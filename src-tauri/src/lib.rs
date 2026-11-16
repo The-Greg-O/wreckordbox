@@ -40,6 +40,7 @@ mod backup_sizes;
 mod backup_restore_scripts;
 mod file_journal;
 mod new_library;
+pub mod library_copy;
 mod diagnostics;
 mod explorer;
 pub mod device_library;
@@ -116,6 +117,13 @@ fn schema_key(db_version: Option<i64>) -> u32 {
 pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         let started = std::time::Instant::now();
+        // The first start asks which Library to work on before any is
+        // opened (wbx-689): nothing is hosted or read until it is chosen.
+        if let Some(welcome) = library_copy::first_run() {
+            tracing::info!("first start: asking whether to work on a copy of the Library");
+            report_problem(&app, welcome);
+            return;
+        }
         let backup_dir = app.state::<Arc<state::AppState>>().backup_dir().to_path_buf();
         // Found even when a restore stopped with `master.db` set aside: its
         // owner recovers it before anything reads it.
@@ -644,6 +652,13 @@ pub fn run() {
             new_library::use_default_library,
             new_library::database_drives,
             new_library::switch_library,
+            // Working on a copy of the Library (wbx-689).
+            library_copy::library_copy_state,
+            library_copy::make_library_copy,
+            library_copy::cancel_library_copy,
+            library_copy::open_real_library,
+            library_copy::switch_library_copy,
+            library_copy::make_library_copy_mine,
             commands::playlist_tree,
             commands::open_view,
             commands::fetch_rows,

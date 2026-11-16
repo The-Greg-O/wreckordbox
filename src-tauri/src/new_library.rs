@@ -25,7 +25,10 @@ pub(crate) fn problem_from(located: &rbl_db::locate::Located) -> Option<LibraryP
     use rbl_db::locate::Located;
     match located {
         Located::Found { .. } => None,
-        Located::Absent { master_db } => Some(LibraryProblemDto::Missing { master_db: master_db.display().to_string() }),
+        Located::Absent { master_db } => Some(LibraryProblemDto::Missing {
+            master_db: master_db.display().to_string(),
+            first_run: crate::library_copy::never_chosen(),
+        }),
         Located::Unavailable { master_db, default_master_db } => Some(LibraryProblemDto::Unavailable {
             master_db: master_db.display().to_string(),
             default_master_db: default_master_db.display().to_string(),
@@ -55,6 +58,8 @@ pub async fn create_library(app: tauri::AppHandle) -> AppResult<()> {
             })?;
             tracing::info!(path = %made.master_db.display(), "made a new library");
         }
+        // The window works on the rekordbox Library from now on (wbx-689).
+        crate::library_copy::choose_real();
         reload(app);
         Ok(())
     })

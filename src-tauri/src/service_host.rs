@@ -496,6 +496,15 @@ pub async fn set_library_protection(
     .await
 }
 
+/// Turns Library Protection as the window's own act (after "Make this copy
+/// my Library", wbx-689), through the writer's core as Preferences does.
+pub(crate) fn set_protection_as_dj(state: &AppState, protect_library: bool) -> Result<(), String> {
+    state
+        .as_protection_writer(|core| core.set_protection(protect_library))?
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
 impl AppState {
     /// Runs `turn` on this window's core only while this window may be the
     /// Library's writer: holding the hosting slot, so hosting is not part-way
