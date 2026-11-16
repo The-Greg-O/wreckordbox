@@ -67,7 +67,7 @@ const overlaps = (a: Box, b: Box) =>
 /** Every visible match of `selector` lies across within [left, right] and none covers another (nesting aside). */
 async function expectLaidOut(scope: Locator, selector: string, left: number, right: number): Promise<void> {
   const { boxes, nested } = await scope.first().evaluate((root, sel) => {
-    const shown = [...root.querySelectorAll(sel)].filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
+    const shown = [...root.querySelectorAll(sel)].filter((el) => el.checkVisibility());
     return {
       boxes: shown.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, name: `${el.tagName} ${el.getAttribute("aria-label") ?? el.getAttribute("data-col") ?? el.textContent?.trim().slice(0, 30) ?? ""}` }; }),
       nested: shown.flatMap((a, i) => shown.flatMap((b, j) => (i !== j && a.contains(b) ? [`${Math.min(i, j)}:${Math.max(i, j)}`] : []))),
