@@ -196,9 +196,18 @@ impl Session {
         if let Some(id) = run.as_ref().and_then(Value::as_i64) {
             refuse_the_djs_run(&mut client, id)?;
         }
+        let snapshot: Option<Value> =
+            if crate::tools::bulk_tracks(tool.command) || crate::tools::bulk_other(tool.command) {
+                Some(client.call("mcp.snapshot", json!({}))?)
+            } else {
+                None
+            };
+        let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
         let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
         if let Some((count, true)) = affected {
-            return Ok(json!({"dry_run": true, "affected_count": count}));
+            return Ok(json!({"dry_run": true, "affected_count": count,
+                "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
+                "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."}));
         }
         let supplied_run = run.clone();
         match tool.who {
@@ -226,6 +235,12 @@ impl Session {
             Who::Starts => insert(&mut args, "source", source.or_else(|| Some(by_us()))),
             Who::Run => insert(&mut args, "run", run),
         }
+        if let Some(snapshot) = snapshot {
+            args.insert(
+                "_mcp_guard".into(),
+                json!({"generation":snapshot["generation"], "max":ceiling}),
+            );
+        }
         let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
@@ -234,6 +249,10 @@ impl Session {
             crate::guardrails::receipt(tool, &args, supplied_run.as_ref(), &mut result);
             if let Some((count, _)) = affected {
                 result["affected_count"] = json!(count);
+                result["count_is_upper_bound"] = json!(matches!(
+                    tool.command,
+                    "runs.unwind" | "library.rebuild_from_stick"
+                ));
             }
         }
         Ok(result)

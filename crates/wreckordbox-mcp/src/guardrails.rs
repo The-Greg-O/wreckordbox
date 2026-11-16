@@ -87,6 +87,9 @@ pub fn bulk(
         .remove("dry_run")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    if tool.command == "library.rebuild_from_stick" {
+        args.insert("dry_run".into(), json!(false));
+    }
     let mut selection = args.remove("selection");
     if tool.command == "setplans.build" {
         let mut ids = args
@@ -167,7 +170,7 @@ pub fn bulk(
         .filter_map(|id| id.as_str().map(str::to_owned))
         .collect()
     };
-    let count = ids.len();
+    let count = special_count(tool.command, args, client)?.unwrap_or(ids.len());
     if count == 0 && crate::tools::bulk_tracks(tool.command) && tool.command != "playlists.create" {
         return Err(ServiceError::new(
             "empty_selection",
@@ -176,7 +179,14 @@ pub fn bulk(
     }
     let library: Value = client.call("tracks.query", json!({"limit": 0}))?;
     let total = library["total"].as_u64().unwrap_or(0);
-    if count > 0 && count as u64 >= total && !all {
+    if count > 0
+        && count as u64 >= total
+        && !all
+        && !matches!(
+            tool.command,
+            "runs.unwind" | "library.rebuild_from_stick" | "mytags.rename"
+        )
+    {
         return Err(ServiceError::new("whole_library_refused", format!("affected_count={count}; selection may touch the whole Library ({total}); explicitly set all=true")));
     }
     if max.is_some_and(|max| count as u64 > max) {
@@ -218,4 +228,69 @@ pub fn receipt(
     if id.is_none() {
         result["unwind_note"] = json!("No Ledger Run was created. Library Protection is a switch, not an unwindable Library edit; no-op results may also have no Run.");
     }
+}
+
+// Named operations have no track filter. For complex native inverses and rebuilds,
+// count conservatively: the Library plus referenced Facts/new tracks is an upper
+// bound, never a smaller number masquerading as a ceiling.
+fn special_count(
+    command: &str,
+    args: &Map<String, Value>,
+    client: &mut Client,
+) -> Result<Option<usize>, ServiceError> {
+    if command == "mytags.rename" {
+        let tags: Value = client.call("mytags.list", json!({}))?;
+        let mut tag_ids = Vec::new();
+        for category in tags["categories"].as_array().into_iter().flatten() {
+            for tag in category["tags"].as_array().into_iter().flatten() {
+                if category["id"] == args["id"] || tag["id"] == args["id"] {
+                    tag_ids.push(tag["id"].clone());
+                }
+            }
+        }
+        let mut tracks = BTreeSet::new();
+        for id in tag_ids {
+            let page: Value = client.call("mytags.tracks", json!({"id":id,"limit":usize::MAX}))?;
+            for track in page["tracks"].as_array().into_iter().flatten() {
+                if let Some(id) = track["id"].as_str() {
+                    tracks.insert(id.to_owned());
+                }
+            }
+        }
+        return Ok(Some(tracks.len()));
+    }
+    if matches!(command, "runs.unwind" | "library.rebuild_from_stick") {
+        let library: Value = client.call("tracks.query", json!({"limit":0}))?;
+        let total = library["total"].as_u64().unwrap_or(0);
+        let extra = if command == "runs.unwind" {
+            let plan: Value = client.call("runs.unwind.plan", json!(args))?;
+            plan["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|entry| entry["values"].as_array().into_iter().flatten())
+                .filter(|value| {
+                    value["subject"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("Fact "))
+                })
+                .count()
+        } else {
+            let mut preview = args.clone();
+            preview.insert("dry_run".into(), json!(true));
+            let plan: Value = client.call(command, json!(preview))?;
+            plan["matched"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|track| track["existing"].is_null())
+                .count()
+        };
+        return Ok(Some(
+            usize::try_from(total)
+                .unwrap_or(usize::MAX)
+                .saturating_add(extra),
+        ));
+    }
+    Ok(None)
 }

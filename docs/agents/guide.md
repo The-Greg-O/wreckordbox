@@ -1754,6 +1754,14 @@ tracks for Projection and embedded lyrics. Facts count distinct tracks, not Fact
 Selections are resolved to explicit IDs before sending the write; Projection also
 requires its existing expect plan. Counts are conservative target counts, including
 tracks whose value already agrees. No match is refused, never treated as all.
+Playlist copy/reorder, MyTag rename, Set plan build, Unwind and rebuild also
+accept max and dry_run. Unwind and rebuild report count_is_upper_bound=true:
+these conservatively include the Library and referenced Facts/new tracks,
+so a small ceiling can refuse even when fewer tracks would change. They name
+a Run/Stick rather than a whole-Library filter and do not require all.
+Bulk preflights are bound to the Library generation: if another client edits
+before the write, selection_changed refuses it. Rebuild checks its ceiling
+again against its actual plan before making its backup.
 
 Every successful changing tool returns run_id and unwind (`wreckordbox runs unwind
 <id>`). Finish an open Run first; preview with `--dry-run` before unwinding. Some

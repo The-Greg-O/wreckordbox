@@ -1334,6 +1334,12 @@ pub fn bulk_tracks(command: &str) -> bool {
 pub fn bulk_other(command: &str) -> bool {
     matches!(
         command,
-        "facts.record" | "playlists.copy" | "playlists.reorder" | "setplans.build"
+        "facts.record"
+            | "playlists.copy"
+            | "playlists.reorder"
+            | "setplans.build"
+            | "mytags.rename"
+            | "runs.unwind"
+            | "library.rebuild_from_stick"
     )
 }

@@ -889,3 +889,48 @@ fn playlist_compact_pages_preserve_entry_identity_and_position() {
         3
     );
 }
+
+#[test]
+fn a_bulk_count_cannot_be_used_after_another_client_changes_the_library() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    structured(&server.call("read_status", json!({})));
+    let mut client = sandbox.client();
+    let snapshot: Value = client.call("mcp.snapshot", json!({})).unwrap();
+    structured(&server.call("change_track_rating", json!({"id":"10001","rating":2})));
+    let error = client.call::<Value>("mytags.assign",json!({"id":fixture::MY_TAG_PEAK,"tracks":["10003"],"_mcp_guard":{"generation":snapshot["generation"],"max":1}})).unwrap_err();
+    assert_eq!(error.code, "selection_changed");
+    assert_eq!(
+        structured(&server.call("read_track_mytags", json!({"id":"10003"})))["my_tags"],
+        json!([])
+    );
+    // The request-local guard must not leak into the next request on this connection.
+    let status: Value = client.call("status", json!({})).unwrap();
+    assert_eq!(status["running"], true);
+}
+
+#[test]
+fn unwind_ceiling_is_explicitly_conservative_and_refuses_before_changing() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let changed =
+        structured(&server.call("change_track_rating", json!({"id":"10003","rating":4}))).clone();
+    let run = changed["run_id"].clone();
+    assert_eq!(
+        refused(&server.call("change_run_unwind", json!({"id":run,"max":0})))["code"],
+        "max_exceeded"
+    );
+    assert_eq!(rating_of(&mut sandbox.client(), "10003"), 4);
+    let preview =
+        structured(&server.call("change_run_unwind", json!({"id":run,"dry_run":true}))).clone();
+    assert_eq!(preview["count_is_upper_bound"], true);
+    let applied = structured(&server.call(
+        "change_run_unwind",
+        json!({"id":run,"max":preview["affected_count"]}),
+    ))
+    .clone();
+    assert_eq!(applied["reversed"], 1);
+    assert_eq!(rating_of(&mut sandbox.client(), "10003"), 0);
+}
