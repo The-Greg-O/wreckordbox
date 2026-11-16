@@ -9,7 +9,7 @@
 
   <!-- A Stick is a removable volume: its export is read and written there. -->
   <key>NSRemovableVolumesUsageDescription</key>
-  <string>wreckordbox reads the USB sticks you connect, to show their playlists and to export to them. A stick stays protected, with nothing written to it, until you unlock it.</string>
+  <string>wreckordbox reads removable drives and USB sticks to play music kept on them, to show a DJ stick's playlists and to export to it. A DJ stick carrying a player export stays protected, with nothing written to it, until you unlock it.</string>
 
   <!-- Music kept in these folders, as part of the Library or imported. -->
   <key>NSDesktopFolderUsageDescription</key>

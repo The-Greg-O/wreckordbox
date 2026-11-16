@@ -111,21 +111,7 @@ fn present(layout: &Layout, name: &str) -> Present {
     }
     // `…/<something>.app/Contents/MacOS/<name>`: the same program, in an
     // app bundle somewhere else.
-    let mut up = target.ancestors().skip(1);
-    let in_app_bundle = target.file_name().is_some_and(|f| f == name)
-        && up
-            .next()
-            .and_then(Path::file_name)
-            .is_some_and(|f| f == "MacOS")
-        && up
-            .next()
-            .and_then(Path::file_name)
-            .is_some_and(|f| f == "Contents")
-        && up
-            .next()
-            .and_then(Path::extension)
-            .is_some_and(|ext| ext == "app");
-    if in_app_bundle {
+    if in_app_bundle(&target, name) {
         Present::OurStale
     } else {
         Present::Foreign(format!(
@@ -165,13 +151,37 @@ fn on_path(layout: &Layout, folder: &Path) -> bool {
     })
 }
 
+/// Whether `path` is `…/<something>.app/Contents/MacOS/<name>`: a program
+/// inside an app bundle. Only such a program is offered for linking, so a
+/// development build in `target/` never plants a link the installed app
+/// would then refuse to replace.
+fn in_app_bundle(path: &Path, name: &str) -> bool {
+    let mut up = path.ancestors().skip(1);
+    path.file_name().is_some_and(|f| f == name)
+        && up
+            .next()
+            .and_then(Path::file_name)
+            .is_some_and(|f| f == "MacOS")
+        && up
+            .next()
+            .and_then(Path::file_name)
+            .is_some_and(|f| f == "Contents")
+        && up
+            .next()
+            .and_then(Path::extension)
+            .is_some_and(|ext| ext == "app")
+}
+
 /// The section's state now.
 #[must_use]
 pub fn status(layout: &Layout) -> CliToolDto {
     let folder = layout.folder();
     let link = folder.join(PROGRAMS[0]);
     let target = layout.bundled(PROGRAMS[0]);
-    let bundled = PROGRAMS.iter().all(|name| layout.bundled(name).is_file());
+    let bundled = PROGRAMS.iter().all(|name| {
+        let path = layout.bundled(name);
+        in_app_bundle(&path, name) && path.is_file()
+    });
     let installed = PROGRAMS
         .iter()
         .all(|name| present(layout, name) == Present::Ours);
@@ -311,6 +321,29 @@ mod tests {
             offered: true,
         };
         (dir, layout)
+    }
+
+    /// A development build in `target/debug/` holds all three programs side by
+    /// side too, but is no app bundle: it must not be offered, or its links
+    /// would block the installed app later.
+    #[test]
+    fn a_development_build_outside_an_app_bundle_is_not_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe_dir = dir.path().join("src/wreckordbox/target/debug");
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        for name in ["wreckordbox-desktop", "wreckordbox", "wreckordbox-mcp"] {
+            std::fs::write(exe_dir.join(name), "#!/bin/sh\n").unwrap();
+        }
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let layout = Layout {
+            exe_dir,
+            home,
+            path_env: Some("/usr/bin:/bin".into()),
+            offered: true,
+        };
+        let state = status(&layout);
+        assert!(!state.available, "{state:?}");
     }
 
     #[test]

@@ -90,7 +90,7 @@ has '"id":2' "no tools/list answer"
 has '"tools":\[' "tools/list answer has no tools"
 has '"id":3' "no read_tracks answer"
 has 'Fixture Track 0' "read_tracks did not read the fixture through the service"
-grep -q '"id":3,"jsonrpc":"2.0","result":{[^}]*"isError":true' <<<"$answers" && fail "read_tracks answered an error"
+grep '"id":3,' <<<"$answers" | grep -q '"isError":true' && fail "read_tracks answered an error"
 echo "tools listed: $(grep -o '"inputSchema"' <<<"$answers" | wc -l | tr -d ' ')"
 
 echo "PASS: $app"
