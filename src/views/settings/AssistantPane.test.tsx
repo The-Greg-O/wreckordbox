@@ -189,3 +189,61 @@ it("asks for a terminal command when the custom terminal is chosen", async () =>
   expect(host.querySelector('input[aria-label="Terminal command"]')).not.toBeNull();
   expect(host.textContent).toContain("stands for the launcher");
 });
+
+it("asks afresh when Check again is clicked, so an agent installed since is found", async () => {
+  const assistant = createMockAssistant();
+  const status = vi.spyOn(assistant, "status");
+  await show(assistant);
+  expect(status.mock.calls.at(-1)?.[0].fresh).toBe(false);
+  act(() => button("Check again")?.click());
+  await settle();
+  expect(status.mock.calls.at(-1)?.[0].fresh).toBe(true);
+});
+
+it("tells a Codex user to trust the folder on its first start", async () => {
+  await show(createMockAssistant(), { prefs: { agent: "codex" } });
+  expect(byTest("assistant-first-start")?.textContent).toContain("only for a folder you trust");
+});
+
+it("sets up Antigravity's workspace plugin, and adds it to Antigravity's own settings only on the button that says so", async () => {
+  const assistant = createMockAssistant();
+  await show(assistant, { prefs: { agent: "antigravity" } });
+  expect(byTest("assistant-agent-found")?.textContent).toContain("/opt/homebrew/bin/agy");
+  act(() => button("Set up folder")?.click());
+  await settle();
+  const review = host.querySelector('[aria-label="What Set up will do"]');
+  expect([...review!.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+    ".agents/plugins/wreckordbox/plugin.json will be written",
+    ".agents/plugins/wreckordbox/mcp_config.json will be written",
+    "AGENTS.md will be written",
+  ]);
+  const settings = host.querySelector('[aria-label="Antigravity\'s own settings"]');
+  expect(settings?.textContent).toContain("every folder");
+  expect(settings?.textContent).toContain("~/.gemini/config/mcp_config.json");
+  expect(byTest("assistant-register-command")?.textContent).toBe("/opt/homebrew/bin/agy mcp add wreckordbox -- /Applications/wreckordbox.app/Contents/MacOS/wreckordbox-mcp");
+  expect(assistant.registered).toEqual([]);
+  act(() => button("Add to Antigravity's settings for every folder")?.click());
+  await settle();
+  expect(assistant.registered).toEqual(["antigravity"]);
+  expect(host.textContent).toContain('Added MCP server "wreckordbox" (stdio)');
+});
+
+it("sets up Grok's project config and offers no global change", async () => {
+  await show(createMockAssistant(), { prefs: { agent: "grok" } });
+  act(() => button("Set up folder")?.click());
+  await settle();
+  const review = host.querySelector('[aria-label="What Set up will do"]');
+  expect(review?.querySelector("li")?.textContent).toBe(".grok/config.toml will be written");
+  expect(host.querySelector('[aria-label="Antigravity\'s own settings"]')).toBeNull();
+});
+
+it("does not open in iTerm when iTerm is not installed", async () => {
+  const assistant = createMockAssistant();
+  await show(assistant, { prefs: { terminal: "iterm" } });
+  act(() => button("Set up folder")?.click());
+  await settle();
+  act(() => button("Write these files")?.click());
+  await settle();
+  expect(button("Open in terminal")?.disabled).toBe(true);
+  expect(byTest("assistant-open-blocked")?.textContent).toBe("iTerm was not found. Choose another terminal.");
+});

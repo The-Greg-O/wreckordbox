@@ -7,7 +7,7 @@ import { DEFAULT_PREFERENCES, sanitisePreferences } from "./preferences";
 const status = (change: Partial<AssistantStatus> = {}): AssistantStatus => ({
   platform: "linux", agentCommand: "claude", agentPath: "/usr/bin/claude", mcpPath: "/opt/wbx/wreckordbox-mcp",
   folder: "/home/dj/wreckordbox-assistant", defaultFolder: "/home/dj/wreckordbox-assistant", folderProblem: null,
-  hostsService: true, env: [], terminals: [{ id: "auto", label: "Automatic", found: true }], ...change,
+  hostsService: true, env: [], terminals: [{ id: "auto", label: "Automatic", found: true }, { id: "custom", label: "Terminal command", found: true }], register: null, ...change,
 });
 const file = (name: string, action: PlannedFile["action"]): PlannedFile => ({ name, action, before: null, after: "" });
 const prefs = DEFAULT_PREFERENCES.assistant;
@@ -30,6 +30,18 @@ describe("readiness", () => {
     expect(readiness(status(), [file(".mcp.json", "create")], prefs).openBlocked).toBe("Set up the folder first.");
     expect(readiness(status({ agentPath: null }), setUp, prefs).openBlocked).toBe("Claude Code was not found.");
     expect(readiness(null, null, prefs).openBlocked).toBe("Looking…");
+  });
+  it("is not set up while any file Set up writes is missing, not only the first", () => {
+    const noClaudeMd = [file(".mcp.json", "unchanged"), file("AGENTS.md", "unchanged"), file("CLAUDE.md", "create")];
+    expect(isSetUp(noClaudeMd)).toBe(false);
+    expect(readiness(status(), noClaudeMd, prefs).openBlocked).toBe("Set up the folder first.");
+    expect(isSetUp([file(".mcp.json", "unchanged"), file("AGENTS.md", "create")])).toBe(false);
+    expect(isSetUp([file(".mcp.json", "unchanged"), file("AGENTS.md", "keep"), file("CLAUDE.md", "unchanged")])).toBe(true);
+  });
+  it("does not open in a terminal that was not found", () => {
+    const mac = status({ platform: "macos", terminals: [{ id: "mac-terminal", label: "Terminal", found: true }, { id: "iterm", label: "iTerm", found: false }] });
+    expect(readiness(mac, setUp, { ...prefs, terminal: "iterm" }).openBlocked).toBe("iTerm was not found. Choose another terminal.");
+    expect(readiness(mac, setUp, { ...prefs, terminal: "mac-terminal" }).openBlocked).toBeNull();
   });
   it("blocks both when the server is missing or the folder is refused", () => {
     expect(readiness(status({ mcpPath: null }), setUp, prefs).setUpBlocked).toContain("wreckordbox-mcp was not found");

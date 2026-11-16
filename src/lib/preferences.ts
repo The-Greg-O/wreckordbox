@@ -411,8 +411,8 @@ export interface KeyboardPreferences {
 }
 
 /** Preferences › Assistant: which agent, where it works, how it starts. */
-export type AssistantAgent = "claude" | "codex" | "custom";
-export const ASSISTANT_AGENTS: readonly AssistantAgent[] = ["claude", "codex", "custom"];
+export type AssistantAgent = "claude" | "codex" | "antigravity" | "grok" | "custom";
+export const ASSISTANT_AGENTS: readonly AssistantAgent[] = ["claude", "codex", "antigravity", "grok", "custom"];
 /** Must match `launch::Terminal` in `src-tauri/src/assistant/launch.rs`. */
 export type AssistantTerminal =
   | "auto" | "mac-terminal" | "iterm" | "xdg-terminal-exec" | "ghostty" | "alacritty" | "kitty" | "foot"

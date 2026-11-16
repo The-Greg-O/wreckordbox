@@ -66,4 +66,16 @@ test("the Assistant pane sets up its folder after showing what it writes, then o
   await expect(review.getByRole("listitem").first()).toHaveText(".codex/config.toml will be written");
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("rbl.preferences") ?? "{}") as { assistant?: { agent?: string } });
   expect(stored.assistant?.agent).toBe("codex");
+  await expect(pane.getByTestId("assistant-first-start")).toContainText("only for a folder you trust");
+  await review.getByRole("button", { name: "Cancel" }).click();
+
+  // Antigravity: a workspace plugin, and its own settings only on the button that says so.
+  await pane.getByRole("radio", { name: "Antigravity" }).check();
+  await expect(pane.getByTestId("assistant-agent-found")).toContainText("/opt/homebrew/bin/agy");
+  await pane.getByRole("button", { name: "Set up folder" }).click();
+  await expect(review.getByRole("listitem").first()).toHaveText(".agents/plugins/wreckordbox/plugin.json will be written");
+  const settings = pane.getByRole("group", { name: "Antigravity's own settings" });
+  await expect(settings).toContainText("~/.gemini/config/mcp_config.json");
+  await expect(settings.getByRole("button", { name: "Add to Antigravity's settings for every folder" })).toBeEnabled();
+  await shoot("antigravity");
 });

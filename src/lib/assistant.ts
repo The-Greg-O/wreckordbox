@@ -3,7 +3,7 @@
  * knows, the starter prompt, and what the pane allows from what it found.
  */
 import type { AssistantStatus, FileAction, PlannedFile } from "@/ipc/assistant";
-import type { AssistantAgent, AssistantPreferences } from "./preferences";
+import type { AssistantAgent, AssistantPreferences, AssistantTerminal } from "./preferences";
 
 export interface AgentInfo {
   label: string;
@@ -11,23 +11,40 @@ export interface AgentInfo {
   install: string;
   /** Its official install page. */
   page: string | null;
+  /** What to know before its first start in the folder, when there is something. */
+  firstStart: string | null;
 }
 
 export const AGENTS: Record<AssistantAgent, AgentInfo> = {
   claude: {
     label: "Claude Code",
-    install: "Claude Code is not installed. Install it with Anthropic's installer, then click Check again.",
+    install: "Claude Code is not installed. Install it with Anthropic's installer, run claude once in a terminal to sign in, then click Check again.",
     page: "https://docs.anthropic.com/en/docs/claude-code/setup",
+    firstStart: "On its first start in this folder Claude Code asks whether to trust the folder and whether to use the wreckordbox server from .mcp.json: answer yes to both, or it cannot reach the Library.",
   },
   codex: {
     label: "Codex",
-    install: "Codex is not installed. Install it (npm install -g @openai/codex, or brew install --cask codex on a Mac), then click Check again.",
+    install: "Codex is not installed. Install it (npm install -g @openai/codex, or brew install --cask codex on a Mac), run codex once in a terminal to sign in, then click Check again.",
     page: "https://github.com/openai/codex",
+    firstStart: "Codex reads this folder's .codex/config.toml only for a folder you trust. On its first start here it asks whether to trust the folder: answer yes, or it cannot reach the Library.",
+  },
+  antigravity: {
+    label: "Antigravity",
+    install: "Antigravity's agy is not installed. Install the Antigravity command-line tool, run agy once in a terminal to sign in, then click Check again.",
+    page: "https://antigravity.google/docs",
+    firstStart: "Antigravity finds the wreckordbox tools in this folder's .agents/plugins. If they are not listed when you type /mcp in Antigravity, add them to Antigravity's own settings below.",
+  },
+  grok: {
+    label: "Grok",
+    install: "Grok is not installed. Install it (curl -fsSL https://x.ai/cli/install.sh | bash), run grok once in a terminal to sign in, then click Check again.",
+    page: null,
+    firstStart: null,
   },
   custom: {
     label: "Custom",
     install: "That command was not found on the PATH, in the usual install folders or by your login shell.",
     page: null,
+    firstStart: null,
   },
 };
 
@@ -61,9 +78,9 @@ export function describeAction(file: PlannedFile): string {
   return `${file.name} ${says[file.action]}`;
 }
 
-/** The folder is set up for the agent: its MCP configuration says what Set up would write. */
+/** The folder is set up for the agent: every file Set up writes is there and says what it should. */
 export function isSetUp(plan: readonly PlannedFile[] | null): boolean {
-  return plan !== null && plan.length > 0 && plan[0]!.action === "unchanged";
+  return plan !== null && plan.length > 0 && !hasWork(plan);
 }
 
 /** Whether Set up has anything to write. */
@@ -78,15 +95,27 @@ export interface PaneReadiness {
   openBlocked: string | null;
 }
 
+/** The terminal Open in terminal uses: the chosen one when this computer offers it, else the first offered. */
+export function chosenTerminal(status: AssistantStatus | null, preferences: AssistantPreferences): AssistantTerminal {
+  const terminals = status?.terminals ?? [];
+  return terminals.some((t) => t.id === preferences.terminal) ? preferences.terminal : terminals[0]?.id ?? "auto";
+}
+
 export function readiness(status: AssistantStatus | null, plan: readonly PlannedFile[] | null, preferences: AssistantPreferences): PaneReadiness {
   if (status === null) return { setUpBlocked: "Looking…", openBlocked: "Looking…" };
   const setUpBlocked = status.mcpPath === null
     ? "wreckordbox-mcp was not found, so the agent would have no way to reach the Library."
     : status.folderProblem;
-  const customTerminal = preferences.terminal === "custom" && preferences.terminalCommand.trim() === "";
+  const terminal = chosenTerminal(status, preferences);
+  const choice = status.terminals.find((t) => t.id === terminal);
+  const customTerminal = terminal === "custom" && preferences.terminalCommand.trim() === "";
+  const missingTerminal = choice && !choice.found
+    ? terminal === "auto" ? "No terminal was found. Choose one, or type a Terminal command." : `${choice.label} was not found. Choose another terminal.`
+    : null;
   const openBlocked = setUpBlocked
     ?? (status.agentPath === null ? `${preferences.agent === "custom" ? "The command" : AGENTS[preferences.agent].label} was not found.` : null)
     ?? (isSetUp(plan) ? null : "Set up the folder first.")
+    ?? missingTerminal
     ?? (customTerminal ? "Type the terminal command first." : null);
   return { setUpBlocked, openBlocked };
 }

@@ -13,7 +13,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { getAssistant, type AssistantStatus, type Launched, type PlannedFile } from "@/ipc/assistant";
 import { getBackend } from "@/ipc/client";
 import {
-  AGENTS, DEFAULT_STARTER_PROMPT, describeAction, hasWork, homeShort, isSetUp, readiness, starterPrompt, wordCount,
+  AGENTS, DEFAULT_STARTER_PROMPT, chosenTerminal, describeAction, hasWork, homeShort, isSetUp, readiness, starterPrompt, wordCount,
 } from "@/lib/assistant";
 import { errorMessage } from "@/lib/errorMessage";
 import type { AssistantAgent, AssistantTerminal } from "@/lib/preferences";
@@ -25,6 +25,8 @@ import { Button, Note, Radios, Section, Select } from "./controls";
 const AGENT_CHOICES: readonly { value: AssistantAgent; label: string }[] = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
+  { value: "antigravity", label: "Antigravity" },
+  { value: "grok", label: "Grok" },
   { value: "custom", label: "Custom command" },
 ];
 
@@ -43,18 +45,18 @@ export function AssistantPane() {
   const [plan, setPlan] = useState<PlannedFile[] | null>(null);
   // The plan the DJ is looking at before Write these files.
   const [review, setReview] = useState<PlannedFile[] | null>(null);
-  const [message, setMessage] = useState<{ where: "status" | "setUp" | "open"; text: string; failed: boolean } | null>(null);
+  const [message, setMessage] = useState<{ where: "status" | "setUp" | "register" | "open"; text: string; failed: boolean } | null>(null);
   const [launched, setLaunched] = useState<Launched | null>(null);
   const [busy, setBusy] = useState(false);
   const [protection, setProtection] = useState<boolean | null>(null);
   const asked = useRef(0);
 
-  const look = useCallback(async () => {
+  const look = useCallback(async (fresh = false) => {
     const turn = ++asked.current;
     setStatus(null);
     const assistant = getAssistant();
     try {
-      const found = await assistant.status({ agent: prefs.agent, customCommand: prefs.customCommand, folder: prefs.folder });
+      const found = await assistant.status({ agent: prefs.agent, customCommand: prefs.customCommand, folder: prefs.folder, fresh });
       if (turn !== asked.current) return;
       setStatus(found);
       const planned = found.mcpPath !== null && found.folderProblem === null
@@ -71,6 +73,9 @@ export function AssistantPane() {
     const timer = setTimeout(() => void look(), prefs.agent === "custom" ? 400 : 0);
     return () => clearTimeout(timer);
   }, [look, prefs.agent]);
+
+  // What Set up showed was for that folder and agent only (Reset to defaults changes both).
+  useEffect(() => { setReview(null); }, [prefs.folder, prefs.agent]);
 
   useEffect(() => {
     let live = true;
@@ -90,9 +95,7 @@ export function AssistantPane() {
   const home = parentOf(status?.defaultFolder ?? null);
   const prompt = starterPrompt(prefs);
   const terminals = status?.terminals ?? [];
-  const terminal: AssistantTerminal = terminals.some((t) => t.id === prefs.terminal)
-    ? prefs.terminal
-    : terminals[0]?.id ?? "auto";
+  const terminal: AssistantTerminal = chosenTerminal(status, prefs);
 
   const startSetUp = async () => {
     setMessage(null);
@@ -123,6 +126,19 @@ export function AssistantPane() {
     } catch (error) {
       setMessage({ where: "setUp", text: errorMessage(error), failed: true });
       setReview(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const register = async () => {
+    setMessage(null);
+    setBusy(true);
+    try {
+      const said = await getAssistant().register(prefs.agent);
+      setMessage({ where: "register", text: said === "" ? "Added to Antigravity's settings." : said, failed: false });
+    } catch (error) {
+      setMessage({ where: "register", text: errorMessage(error), failed: true });
     } finally {
       setBusy(false);
     }
@@ -196,7 +212,7 @@ export function AssistantPane() {
             {agent.install}
             {agent.page ? <> <button type="button" className={styles.link} onClick={() => void getAssistant().openPage(agent.page!)}>Install page</button></> : null}
           </span>}
-        <Button className={styles.small} onClick={() => void look()} disabled={status === null}>Check again</Button>
+        <Button className={styles.small} onClick={() => void look(true)} disabled={status === null}>Check again</Button>
       </div>
       {message?.where === "status" ? <Note failed>{message.text}</Note> : null}
     </Section>
@@ -253,6 +269,20 @@ export function AssistantPane() {
         </div>
       )}
       {message?.where === "setUp" ? <Note failed={message.failed}>{message.text}</Note> : null}
+      {agent.firstStart ? <p className={styles.dim} data-testid="assistant-first-start">{agent.firstStart}</p> : null}
+      {status?.register ? (
+        <div className={styles.register} role="group" aria-label="Antigravity's own settings">
+          <p className={styles.dim}>
+            Adding the tools to Antigravity's own settings makes them available in every folder, and changes your
+            Antigravity configuration (<code>{status.register.changes}</code>), not just this folder. Nothing runs until you click.
+          </p>
+          <code className={styles.command} data-testid="assistant-register-command">{status.register.shown}</code>
+          <div className={styles.actions}>
+            <Button onClick={() => void register()} disabled={busy}>Add to Antigravity's settings for every folder</Button>
+          </div>
+          {message?.where === "register" ? <Note failed={message.failed}>{message.text}</Note> : null}
+        </div>
+      ) : null}
     </Section>
 
     <Section title="Starter prompt">

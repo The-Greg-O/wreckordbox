@@ -129,3 +129,22 @@
   resize: vertical;
 }
 .promptFoot { display: flex; justify-content: space-between; margin-top: 4px; }
+
+.register {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-raised);
+  border-radius: 3px;
+}
+.register p { margin: 0 0 8px; line-height: 1.5; }
+.command {
+  display: block;
+  padding: 5px 8px;
+  border-radius: 2px;
+  background: var(--c-black);
+  color: var(--c-icon-on);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: var(--f-size-sm);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
