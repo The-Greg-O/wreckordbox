@@ -79,7 +79,9 @@ import { WaveformThemeChooser } from "@/views/shell/WaveformThemeChooser";
 import { breadcrumbOf } from "@/lib/shellTreeOverlay";
 import { crumbTally } from "@/lib/crumbTally";
 import { useTargetList } from "@/views/shell/useTargetList";
-import { IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand } from "@/views/shell/shellOnDemand";
+import { useSetPlans } from "@/views/shell/useSetPlans";
+import type { PlanDraft } from "@/views/shell/SetPlanView";
+import { SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand } from "@/views/shell/shellOnDemand";
 import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
@@ -3769,7 +3771,18 @@ function AppBody() {
   // The Library's columns at the shell's width, and beside the second list (wbx-60).
   const shellWidth = useShellWidth();
   const libraryLook = libraryLookFor(libraryWidthOf(shellWidth), targetList.shown);
+  const setPlans = useSetPlans(shellOn);
+  const planDrafts = useRef(new Map<number, PlanDraft>());
+  const selectPlan = setPlans.select;
+  const openPlan = useCallback((id: string | null) => selectPlan(id === null ? null : Number(id.replace("set-plan:", "")) || 0), [selectPlan]);
+  const playPlanTrack = useCallback(async (row: RowDto) => {
+    if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
+    await whenLoaded("a", row.id);
+    setPlaying("a", true);
+  }, [openInDeckA]);
   const shellTree = useShellTree({
+    setPlans: setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, count: p.tracks })),
+    selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || "empty"}`, onSelectPlan: openPlan,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,
     view: shellView, onViewChange: changeShellView, queueCounts: intakeCounts, targetId: targetList.targetId,
     // The old tree's handlers (wbx-45.4); a Stick's own tracks may go on its playlists, as in the main tree.
@@ -4073,10 +4086,10 @@ function AppBody() {
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
-          library={library}
-          libraryTarget={targetList.pane}
-          libraryCrumb={libraryCrumb}
-          libraryTally={crumbTally(listTotals)}
+          library={setPlans.selected === null ? library : <SetPlanOnDemand.View key={setPlans.selected} id={setPlans.selected} listingError={setPlans.error} drafts={planDrafts.current} onLoad={playPlanTrack} />}
+          libraryTarget={setPlans.selected === null ? targetList.pane : null}
+          libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
+          libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}
           status={<>{linkStrip}{statusBar}</>}
           topBarEnd={<><WaveformThemeChooser /><CommandPaletteButton platform={platform} /></>}
         />

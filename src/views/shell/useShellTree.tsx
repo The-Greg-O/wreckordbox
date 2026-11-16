@@ -17,7 +17,7 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import type { TreeNode } from "@/ipc/types";
-import { shellTreeQueueId, shellViewForRow, type IntakeQueue, type ShellStick, type ShellTreeRow } from "@/lib/shellTree";
+import { shellTreeQueueId, shellViewForRow, type IntakeQueue, type ShellSetPlan, type ShellStick, type ShellTreeRow } from "@/lib/shellTree";
 import type { TreeExpansion } from "@/lib/session";
 import { deleteQuestion, setShellFolderOpen, shellCollapsed } from "@/lib/shellTreeActions";
 import type { ShellView } from "@/lib/shellViews";
@@ -27,8 +27,11 @@ import type { StickWriteGate } from "./StickWriteGate";
 
 export function useShellTree({
   library, sticks, selectedNode, onSelectNode, view, onViewChange, queueCounts, actions, fromStick = false, expansion, onExpansionChange,
-  stickGate, confirmDelete, targetId,
+  stickGate, confirmDelete, targetId, setPlans, selectedPlan, onSelectPlan,
 }: {
+  setPlans?: readonly ShellSetPlan[];
+  selectedPlan?: string | null;
+  onSelectPlan?: (id: string | null) => void;
   /** The Library's tree, as the backend sends it. */
   library: readonly TreeNode[];
   /** The mounted Sticks, as `useStickOutlines` reads them. */
@@ -61,11 +64,12 @@ export function useShellTree({
   const [queueChosen, setQueueChosen] = useState(false);
 
   const open = useCallback((row: ShellTreeRow) => {
+    onSelectPlan?.(row.kind === "setPlan" ? row.id : null);
     setQueueChosen(row.queue !== undefined);
     if (row.queue !== undefined) setIntakeQueue(row.queue);
     else if (row.node !== undefined) onSelectNode(row.node);
     onViewChange(shellViewForRow(row.kind));
-  }, [onSelectNode, onViewChange]);
+  }, [onSelectNode, onViewChange, onSelectPlan]);
 
   /** Shows a queue in the Intake view as choosing it in the tree does (the empty queue's offer of Problems). */
   const showQueue = useCallback((queue: IntakeQueue) => {
@@ -74,7 +78,7 @@ export function useShellTree({
     onViewChange("intake");
   }, [onViewChange]);
 
-  const selectedId = view === "intake" && queueChosen ? shellTreeQueueId(intakeQueue) : selectedNode?.id ?? null;
+  const selectedId = view === "intake" && queueChosen ? shellTreeQueueId(intakeQueue) : selectedPlan ?? selectedNode?.id ?? null;
   const treeActions = useMemo(() => {
     if (!actions) return undefined;
     const { onDeleteNode: remove, ...kept } = actions;
@@ -98,7 +102,7 @@ export function useShellTree({
   }, [expansion, onExpansionChange]);
   const tree = (
     <ShellTree
-      library={library} sticks={sticks} selectedId={selectedId} onOpen={open}
+      setPlans={setPlans ?? []} library={library} sticks={sticks} selectedId={selectedId} onOpen={open}
       actions={treeActions} selectedNode={selectedNode} collapsed={collapsed} onFolderOpen={folderOpen}
       stickRefusal={stickGate?.refusal} queueCounts={queueCounts} targetId={targetId ?? null}
     />

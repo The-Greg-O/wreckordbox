@@ -7,6 +7,7 @@
  */
 import type { ComponentProps } from "react";
 
+import type { SetPlanView } from "./SetPlanView";
 import type { IntakeView } from "./IntakeView";
 import type { ReviewView } from "./ReviewView";
 import type { StickLoadView } from "./StickLoadView";
@@ -26,6 +27,8 @@ export const ReviewOnDemand = onDemand<ComponentProps<typeof ReviewView>>(
   "Review",
   () => import("./ReviewView").then((m) => m.ReviewView),
 );
+
+export const SetPlanOnDemand = onDemand<ComponentProps<typeof SetPlanView>>("Set plan", () => import("./SetPlanView").then(m => m.SetPlanView));
 
 /** Fetches every on-demand view's code; a failure is shown when that view is drawn. */
 export function preloadShellViews(): void {

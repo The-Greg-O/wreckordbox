@@ -1,3 +1,4 @@
+import { createMockSetPlan } from "./mock-set-plan";
 import { lockAnalysisSelection } from "./mock-analysis-lock";
 import { createMockBulkLedger } from "./mock-bulk-ledger";
 /**
@@ -2576,6 +2577,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   const tagApply: { fn: ((track: string, dimension: string, terms: readonly string[]) => Promise<unknown>) | null } = { fn: null };
   const tagsNow: { fn: ((track: string, dimension: string) => { terms: string[]; label: string }) | null } = { fn: null };
   // The Review queue (wbx-74): `mock-review.ts`.
+  const setPlans = createMockSetPlan(all);
   const review = createMockReview({
     all, wait, ready: () => ready,
     rate: (id, stars) => edits.setTrackRating([id], stars),
@@ -2632,6 +2634,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     stickLoadReportDismiss: (id) => stickLoad.stickLoadReportDismiss(id),
     stickLoadReportReserve: () => stickLoad.stickLoadReportReserve(),
     intakeQueue: intake.intakeQueue,
+    ...setPlans,
     reviewWaiting: review.reviewWaiting,
     reviewAccept: review.reviewAccept,
     reviewReject: review.reviewReject,

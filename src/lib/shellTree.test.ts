@@ -51,7 +51,7 @@ describe("the shell's tree", () => {
       "smartPlaylist 1 Fresh 128s",
       "playlist 0 Loose 0",
       "heading 0 Set plans",
-      "empty 0 No Set plans yet",
+      "setPlan 0 No Set plans yet",
     ]);
   });
 

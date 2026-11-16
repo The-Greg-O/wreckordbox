@@ -1751,3 +1751,36 @@ fn a_playlist_renamed_or_moved_from_the_command_is_one_undo_in_the_window() {
     assert_eq!(undone.redo_label.as_deref(), Some("Rename Playlist"));
     assert_eq!(window.playlist_node(&id), Some(("Set".to_owned(), None)));
 }
+
+#[test]
+fn set_plan_view_reads_a_cli_built_plan_and_hears_its_arrival_without_writes() {
+    use rbxport_lib::set_plan_view;
+    use serde_json::json;
+    let window = window();
+    window.host().unwrap();
+    window.protect(true);
+    let heard = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = Arc::clone(&heard);
+    window.app.listen("set-plan:built", move |_| {
+        told.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    assert_eq!(set_plan_view::read(&window.state(), "setplans.list", json!({})).unwrap()["set_plans"], json!([]));
+    let recipe = window.dir.path().join("journey.recipe");
+    std::fs::write(&recipe, "version = 1\nname = \"Journey\"\ntracks = 3\n").unwrap();
+    let built = window.cli(&["--json", "set-plan", "build", recipe.to_str().unwrap(), "--all"]).json();
+    let id = built["set_plan"]["id"].as_i64().unwrap();
+    eventually("Set plan arrival", || heard.load(std::sync::atomic::Ordering::SeqCst));
+    let generation = window.generation();
+    let shown = set_plan_view::read(&window.state(), "setplans.show", json!({"id": id})).unwrap();
+    assert_eq!(shown, window.cli(&["--json", "set-plan", "show", &id.to_string()]).json());
+    let ids: Vec<String> = shown["plan"]["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_owned()).collect();
+    let rows = set_plan_view::rows(&window.state(), &ids).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert_eq!(rows[0]["id"], ids[0]);
+    let checked = set_plan_view::read(&window.state(), "setplans.check", json!({"recipe": shown["recipe"]})).unwrap();
+    assert_eq!(checked["valid"], true);
+    assert!(set_plan_view::read(&window.state(), "setplans.build", json!({})).is_err());
+    assert!(set_plan_view::read(&window.state(), "setplans.show", json!({"id": -1})).is_err());
+    assert_eq!(window.generation(), generation);
+    assert!(window.changes.lock().unwrap().is_empty());
+}
