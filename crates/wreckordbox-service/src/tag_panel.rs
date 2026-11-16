@@ -292,26 +292,7 @@ impl Resolved {
                 )
             })
         })?;
-        let mut resolved = Self::from_my_tags(my_tags, stems.sidecar_dir());
-        if resolved.source == "my_tags" {
-            let used = library.with_db(|db| {
-                let mut statement = db.connection().prepare(
-                    "SELECT DISTINCT s.MyTagID FROM djmdSongMyTag s JOIN djmdContent c ON c.ID = s.ContentID
-                     WHERE s.rb_local_deleted = 0 AND c.rb_local_deleted = 0",
-                ).map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?;
-                let ids = statement.query_map([], |row| row.get::<_, String>(0))
-                    .map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?
-                    .collect::<Result<std::collections::HashSet<_>, _>>()
-                    .map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?;
-                Ok(ids)
-            })?;
-            for dimension in &mut resolved.dimensions {
-                for tag in &mut dimension.tags {
-                    tag.unused = !used.contains(&tag.id);
-                }
-            }
-        }
-        Ok(resolved)
+        Ok(Self::from_my_tags(my_tags, stems.sidecar_dir()))
     }
 
     fn from_my_tags(my_tags: Vec<MyTagRow>, sidecar_dir: &std::path::Path) -> Self {
@@ -400,11 +381,32 @@ fn panel_of(
         Some(id) => Some(track_tags(library, stems, resolved, id)?),
         None => None,
     };
+    // Usage is presentation only: another track starting to use a tag must
+    // not invalidate this track's edit version or change the schema version.
+    let mut dimensions = resolved.dimensions.clone();
+    if resolved.source == "my_tags" {
+        let used = library.with_db(|db| {
+                let mut statement = db.connection().prepare(
+                    "SELECT DISTINCT s.MyTagID FROM djmdSongMyTag s JOIN djmdContent c ON c.ID = s.ContentID
+                     WHERE s.rb_local_deleted = 0 AND c.rb_local_deleted = 0",
+                ).map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?;
+                let ids = statement.query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?
+                    .collect::<Result<std::collections::HashSet<_>, _>>()
+                    .map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?;
+                Ok(ids)
+            })?;
+        for dimension in &mut dimensions {
+            for tag in &mut dimension.tags {
+                tag.unused = !used.contains(&tag.id);
+            }
+        }
+    }
     Ok(TagPanel {
         source: resolved.source.to_owned(),
         schema_problem: resolved.schema_problem.clone(),
         schema_version: resolved.schema_version(),
-        dimensions: resolved.dimensions.clone(),
+        dimensions,
         track,
     })
 }

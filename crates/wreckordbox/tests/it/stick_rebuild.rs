@@ -1276,4 +1276,25 @@ fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
         rig.call("intake.tag_panel", json!({}))["dimensions"][0]["tags"],
         panel["dimensions"][0]["tags"]
     );
+    let collection = rig.collection();
+    let first = collection.values().next().unwrap()["id"].as_str().unwrap();
+    let other = collection.values().last().unwrap()["id"].as_str().unwrap();
+    let before = rig.call("intake.tag_panel", json!({"id": other}));
+    let dimension = panel["dimensions"][0]["id"].as_str().unwrap();
+    let unused = tags.last().unwrap()["id"].as_str().unwrap();
+    let edit = rig.sandbox.cli(&[
+        "--json", "intake", "tag", first, dimension, unused, "--source", "dj",
+    ]);
+    assert!(edit.status.success(), "{}", edit.stderr);
+    let after = rig.call("intake.tag_panel", json!({"id": other}));
+    assert_eq!(before["schema_version"], after["schema_version"]);
+    assert_eq!(before["track"]["versions"], after["track"]["versions"]);
+    assert_eq!(
+        after["dimensions"][0]["tags"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["unused"],
+        false
+    );
 }
