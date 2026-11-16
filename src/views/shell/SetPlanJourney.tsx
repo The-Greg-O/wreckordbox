@@ -16,23 +16,25 @@ export function SetPlanJourney({ tracks, recipe, selected, broken, onChoose }: {
   const curves = useMemo(() => tracks.map(t => smoothIntensity(t.curve ?? [], t.curveStep)), [tracks]);
   const peak = useMemo(() => {
     let top: { value: number; index: number } | null = null;
-    curves.forEach((curve, index) => curve.forEach((value, sample) => {
+    for (const [index, curve] of curves.entries()) {
       const track = tracks[index]!;
-      const second = (track.curveOffset ?? 0) + sample * (track.curveStep ?? 1);
-      if (second <= route.blocks[index]!.duration && (!top || value > top.value)) top = { value, index };
-    }));
-    return top as { value: number; index: number } | null;
+      for (const [sample, value] of curve.entries()) {
+        const second = (track.curveOffset ?? 0) + sample * (track.curveStep ?? 1);
+        if (second <= route.blocks[index]!.duration && (!top || value > top.value)) top = { value, index };
+      }
+    }
+    return top;
   }, [curves, tracks, route]);
   const targets = tracks.map((_, i) => recipeTarget(recipe.intensity?.shape, i / Math.max(1, tracks.length - 1)));
   const scale = meanScale([...tracks.map(t => t.measuredMean), ...targets]);
   const meanY = (v: number) => 74 - (v - scale.low) / (scale.high - scale.low) * 68;
   const targetPoints = [
     ...(targets[0] == null ? [] : [`0,${meanY(targets[0])}`]),
-    ...route.blocks.flatMap((b, i) => targets[i] == null ? [] : [`${(b.start + b.duration / 2) / route.total * 1000},${meanY(targets[i]!)}`]),
+    ...route.blocks.flatMap((b, i) => targets[i] == null ? [] : [`${(b.start + b.duration / 2) / route.total * 1000},${meanY(targets[i])}`]),
     ...(targets.at(-1) == null ? [] : [`1000,${meanY(targets.at(-1)!)}`]),
   ].join(" ");
   const selectedAt = tracks.findIndex(t => t.id === selected);
-  const missing = tracks.filter(t => !t.curve?.length).length;
+  const missing = tracks.reduce((count, t) => count + Number(!t.curve?.length), 0);
   return <div className={styles.root} data-testid="set-plan-journey">
     <div className={styles.heading}>
       <strong>JOURNEY</strong><span>Intensity · 20 s average · full track lengths</span>

@@ -30,7 +30,7 @@
 .blocks b { color: var(--role-text-bright); font-size: 11px; }
 .blocks span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; font-size: 11px; }
 .blocks small { position: absolute; bottom: 4px; font-size: 10px; color: var(--role-text-dim); }
-.meanHeading { height: 28px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; font-size: 10px; color: var(--role-text-bright); }
+.meanHeading { position: sticky; left: 0; width: fit-content; max-width: 100%; height: 28px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; font-size: 10px; color: var(--role-text-bright); }
 .meanHeading span { color: var(--role-text-dim); }
 .means { display: block; width: 100%; height: 80px; }
 .foot { display: flex; justify-content: space-between; gap: 12px; padding: 6px 18px 8px; font-size: 10px; color: var(--role-text-dim); }

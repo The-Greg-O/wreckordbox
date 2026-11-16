@@ -104,6 +104,10 @@ for (const skin of ["graphite", "vinyl"]) test(`crowded journey: zoom, full sele
   expect(await scroller.evaluate(el => el.scrollWidth / el.clientWidth)).toBeCloseTo(4, 1);
   await scroller.evaluate(el => { el.scrollLeft = el.clientWidth; });
   expect(await scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
+  const caption = view.getByText("MEAN INTENSITY", { exact: false }).filter({ hasText: "scale" });
+  const captionBox = (await caption.boundingBox())!, scrollBox = (await scroller.boundingBox())!;
+  expect(captionBox.x).toBeGreaterThanOrEqual(scrollBox.x - 1);
+  expect(captionBox.x + captionBox.width).toBeLessThanOrEqual(scrollBox.x + scrollBox.width + 1);
   await shot(page, `${skin}-journey-4x`);
   const resize = view.getByRole("separator", { name: "Journey height" });
   const initial = Number(await resize.getAttribute("aria-valuenow"));
