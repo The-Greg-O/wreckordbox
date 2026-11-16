@@ -1735,7 +1735,7 @@ pub(crate) fn answer(
         usize::try_from(library.track_count()?)
             .unwrap_or(usize::MAX)
             .saturating_add(
-                report
+                plan.answer
                     .matched
                     .iter()
                     .filter(|track| track.existing.is_none())
