@@ -11,7 +11,7 @@ import { confirmHandler } from "./confirmHost";
 import type {
   AnalysisStageDescriptor, AnalysisResult, AudioDevices, Backend, Backup, BackupProgress, BackupSizes, ConfirmReplace, Cue, SyncEstimate, StickWritePlan, StickProtection, DeckEvent, Device, DeviceLibrary,
   DevicePlaylistEditResult, DevicePlaylistImportPlan, DevicePlaylistImportResult, DeviceSettings, DeviceSyncState,
-  Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRuleRead, SyncDeviceReport, SyncProgress, XmlImportReport,
+  CliTool, Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRuleRead, SyncDeviceReport, SyncProgress, XmlImportReport,
   ExportProgress, ExportReport, ExplorerChildren, ExplorerRoot, FilterValues, FolderPlaylistReport, Phrase, ImportReport,
   DatabaseDrive, EditHistoryState, ItunesLibrary, LibraryProblem, LibrarySummary, LinkPeerSeen, Meters,
   LinkStatus, MissingExportFile, MissingTrack, MissingTracks, PreviewState, UnanalysedTracks, ReferenceStickSettings, RelocateReport, RowDto, ScriptRequest, Tick,
@@ -483,6 +483,9 @@ async function realBackend(): Promise<Backend> {
     serviceProblem: () => invoke<string | null>("service_problem"),
     serviceActivity: () => invoke<import("./serviceActivity").ServiceActivity>("service_activity"),
     libraryProtection: () => invoke<LibraryProtection>("library_protection"),
+    cliTool: () => invoke<CliTool>("cli_tool_status"),
+    installCliTool: () => invoke<CliTool>("cli_tool_install"),
+    removeCliTool: () => invoke<CliTool>("cli_tool_remove"),
     adoptLibraryProtection: (windowPreference) => invoke<LibraryProtection>("adopt_library_protection", { windowPreference }),
     setLibraryProtection: (protectLibrary) => invoke<LibraryProtection>("set_library_protection", { protectLibrary }),
     onLibraryProtectionChanged: (listener) => subscribeListening<LibraryProtection>("library-protection:changed", listener),

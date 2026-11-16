@@ -18,6 +18,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { IntakeColourSettings } from "../shell/IntakeColourSettings";
+import { CommandLineToolSection } from "./CommandLineToolSection";
 import { getBackend } from "@/ipc/client";
 import type { DatabaseDrive, LibrarySummary } from "@/ipc/types";
 import { useTranslation } from "@/i18n";
@@ -281,6 +282,7 @@ export function AdvancedPane({ tab, summary }: {
             onChange={(syncDoubleHalf) => set({ syncDoubleHalf })}
           />
         </Section>
+        <CommandLineToolSection />
       </>
     );
   }

@@ -1216,6 +1216,10 @@ const APP_FILE_WRITERS: &[&str] = &[
 /// Every registered command that cannot write to a Stick: a new command
 /// must be added here or to `STICK_WRITERS`, after deciding which it is.
 const NOT_STICK_WRITERS: &[&str] = &[
+    // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs).
+    "cli_tool_install",
+    "cli_tool_remove",
+    "cli_tool_status",
     "begin_ledger_operation",
     "finish_ledger_operation",
     "add_artwork",
