@@ -86,6 +86,18 @@ impl Tool {
         })
     }
 
+    /// Whether the change is one a person should confirm: it removes a
+    /// safeguard (Library Protection off) or rewrites much of the Library at
+    /// once (a rebuild from a Stick). A host that runs a tool marked not
+    /// destructive without asking must ask for these (review 1.2).
+    #[must_use]
+    pub fn consequential(&self) -> bool {
+        matches!(
+            self.name,
+            "change_protection_off" | "change_rebuild_from_stick"
+        )
+    }
+
     /// The tool as `tools/list` lists it.
     #[must_use]
     pub fn listed(&self) -> Value {
@@ -95,7 +107,7 @@ impl Tool {
             "inputSchema": self.input_schema(),
             "annotations": {
                 "readOnlyHint": !self.changes(),
-                "destructiveHint": false,
+                "destructiveHint": self.consequential(),
                 "idempotentHint": !self.changes(),
                 "openWorldHint": false,
             },
@@ -445,8 +457,8 @@ pub fn catalogue() -> Vec<Tool> {
         vec![],
     );
     b.add(
-        "change_intake_colours", "intake.configure", Effect::Sidecar, Who::Nobody,
-        "Choose the existing colour IDs meaning done and Problem; preserves label names. Stored in intake.toml beside the Tag schema. Zero restores Clean/Problem name defaults.",
+        "change_intake_colours", "intake.configure", Effect::Sidecar, Who::Request,
+        "Choose the existing colour IDs meaning done and Problem; preserves label names. Stored in intake.toml beside the Tag schema. Zero restores Clean/Problem name defaults. A change is recorded in the Ledger with what the colours were and its source; to put it back, set them again (`wreckordbox intake configure`).",
         vec![("done", json!({"type": "integer", "minimum": 0, "maximum": 8})), ("problem", json!({"type": "integer", "minimum": 0, "maximum": 8}))],
         vec!["done", "problem"], json!({}),
     );
@@ -710,6 +722,18 @@ pub fn catalogue() -> Vec<Tool> {
         Who::Nobody,
         "Which tracks have lyrics in their own audio tags: found, none or failed per track, recording \
          nothing (`wreckordbox lyrics import-embedded --dry-run`).",
+        vec![("tracks", texts("The tracks' identifiers; left out, every track."))],
+        vec![],
+        json!({"dry_run": true}),
+    );
+    b.add(
+        "read_artwork_fill",
+        "tracks.artwork.fill",
+        Effect::Read,
+        Who::Nobody,
+        "Which tracks with no artwork have a cover embedded in their audio file: would_fill, kept (has \
+         artwork), no_cover, failed or not_read (its disk did not answer) per track, changing nothing \
+         (`wreckordbox tracks artwork fill`). Reads each file in turn, so name the tracks when you can.",
         vec![("tracks", texts("The tracks' identifiers; left out, every track."))],
         vec![],
         json!({"dry_run": true}),
@@ -1012,14 +1036,18 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["expect"],
         json!({}),
     );
-    library(
-        &mut b,
+    b.add(
         "change_rebuild_from_stick",
         "library.rebuild_from_stick",
+        Effect::Library,
+        // An import Run of its own, never a joined one (review 3.4).
+        Who::OwnRun,
         "Rebuilds the Library from a Stick, as `read_rebuild_from_stick` reported: links each matched track \
          to its file in the music folder (never copies from the Stick), carries its rating, colour, comment, \
          My Tags, cues, loops and beat grid, renames the My Tag categories by slot and rebuilds the playlists; \
-         one import Run; refused under Library Protection; the Stick is only read. Show the DJ the dry run \
+         one import Run of its own, answered as `run_id`; refused under Library Protection; the Stick is only \
+         read. `runs unwind` cannot reverse it: the DJ puts the Library back by restoring the backup taken \
+         first (`backup`, and the command in `unwind`), which is the DJ's decision. Show the DJ the dry run \
          first (`wreckordbox library rebuild-from-stick`).",
         vec![
             ("stick", text("Where the Stick is mounted, as an absolute path. It is only read.")),
@@ -1031,11 +1059,23 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["stick", "music"],
         json!({"dry_run": false}),
     );
+    library(
+        &mut b,
+        "change_artwork_fill",
+        "tracks.artwork.fill",
+        "Fills missing artwork from the cover embedded in each track's audio file, as `read_artwork_fill` \
+         reported; a track that has artwork keeps it. One Track Edit: one step of the window's Undo, \
+         reversible with `runs unwind` (`wreckordbox tracks artwork fill --apply`). The audio files are \
+         only read.",
+        vec![("tracks", texts("The tracks' identifiers; left out, every track (then `all` is required)."))],
+        vec![],
+        json!({"dry_run": false}),
+    );
     b.add(
         "change_protection_on",
         "protection.set",
         Effect::Protection,
-        Who::Nobody,
+        Who::OwnRun,
         "Turns Library Protection on: every Library change is refused, here and in the window, until the \
          DJ turns it off (`wreckordbox protection on`). Turning it off is the DJ's decision.",
         vec![],
@@ -1044,9 +1084,10 @@ pub fn catalogue() -> Vec<Tool> {
     );
 
     b.add(
-        "change_protection_off", "protection.set", Effect::Protection, Who::Nobody,
-        "Turns Library Protection off. An agent calls this ONLY when the DJ explicitly asked for exactly that: turning Library Protection off. Never infer permission from a request to edit tracks. (`wreckordbox protection off`).",
-        vec![], vec![], json!({"protect_library": false}),
+        "change_protection_off", "protection.set", Effect::Protection, Who::OwnRun,
+        "Turns Library Protection off, so the Library can be changed: a consequential change a person should confirm. An agent calls this ONLY when the DJ explicitly asked for exactly that: turning Library Protection off. Never infer permission from a request to edit tracks, and never call it to get past a `library_protected` refusal. The turn is recorded in the Ledger with its source and that the DJ asked (`wreckordbox protection off`).",
+        vec![("dj_asked", json!({"type": "boolean", "enum": [true], "description": "Must be true: the DJ asked, in so many words, for Library Protection to be turned off. Recorded with the turn. If the DJ did not, do not call this tool."}))],
+        vec!["dj_asked"], json!({"protect_library": false}),
     );
 
     // Sidecar writes.
@@ -1336,6 +1377,7 @@ pub fn bulk_tracks(command: &str) -> bool {
             | "playlists.create"
             | "projection.apply"
             | "lyrics.import_embedded"
+            | "tracks.artwork.fill"
     )
 }
 

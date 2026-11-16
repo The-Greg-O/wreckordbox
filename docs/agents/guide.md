@@ -67,7 +67,8 @@ the other decisions remain CLI only:
 
 Backup restore remains CLI only. `read_protection`, `change_protection_on` and
 `change_protection_off` expose the switch; the last still requires the DJ's
-explicit request to turn Library Protection off.
+explicit request to turn Library Protection off, and takes a required
+`dj_asked: true` that says so.
 
 ## How the command works
 
@@ -688,11 +689,23 @@ refused, here and in the window, until it is turned off. Always safe to run.
 {"protect_library": true, "previous": false, "revision": 2}
 ```
 
+A turn that changes the switch (on or off) is recorded in the Ledger: one
+entry of kind `library_protection`, not reversible, with `before`, `after` and
+`dj_asked`, in a Run under `--source` (`tool:wreckordbox` without one). The
+answer then carries `run`. A turn that changes nothing records nothing, and
+the window's own switch, which only the DJ's hand turns, is not recorded.
+
 ### `wreckordbox protection off`
 
 Changes the protection switch: lets the Library be changed. **Only when the
 DJ asks for exactly that.** Unlike the window, it does not ask whether a backup
-exists. MCP: `change_protection_off`, with the same explicit DJ-request rule.
+exists. Give your source, so the Ledger says who turned it:
+`wreckordbox protection --source agent:NAME off`. MCP: `change_protection_off`,
+with the same explicit DJ-request rule: its required argument `dj_asked` must
+be `true` (the DJ asked, in so many words, for Library Protection to be turned
+off), which is recorded with the turn; the tool is marked as one a person
+should confirm (`destructiveHint`). Never call it to get past a
+`library_protected` refusal.
 
 ### `wreckordbox stick`
 
@@ -784,7 +797,8 @@ the Stick's BPM, key, cues, loops and beat grid; the playlist tree is rebuilt
 in the Stick's order (a repeated entry kept); MyTags retain the Stick's order within each category, followed by Library-only tags in their existing order. The My Tag categories are mapped
 by slot and renamed to the Stick's names. Arguments: `<STICK> --music <FOLDER>
 [--dry-run] [--accept-retagged] [--accept-uncertain] [--names-only]`. MCP:
-`read_rebuild_from_stick`, `change_rebuild_from_stick`.
+`read_rebuild_from_stick`, `change_rebuild_from_stick` (marked as a change a
+person should confirm).
 
 Always run `--dry-run` first and show the DJ the counts. A dry run writes
 nothing to the Stick, the music folder or the Library; it may create
@@ -808,7 +822,11 @@ that file is not added again; the Stick's rating, colour and comment replace
 its own, My Tags are only added, and its own analysis is kept. Existing
 folders and playlists of the same name in the same place are reused one to one
 and put in the Stick's order. One import Run under your source and one change
-event. If an apply stops part way, its answer has `"complete": false` and
+event. The Run is the rebuild's own and is answered as `run` (MCP: `run_id`):
+`--run` is refused, since an import never joins another Run. `runs unwind`
+cannot reverse an import Run; what puts the Library back is the backup, which
+the DJ restores (`backup restore`, never an agent). The MCP receipt says so:
+its `unwind` is that restore command for the DJ, not a `runs unwind`. If an apply stops part way, its answer has `"complete": false` and
 `incomplete` (what was done and the advice) and the command exits 1: what it
 wrote is kept; run it again to finish (it does only what is still to do), or
 the DJ restores the backup. Play history is not carried. The Stick's five
@@ -1258,7 +1276,11 @@ is plain text (`done = 4`, `problem = 8`); each request reads it again.
 Intake and Preferences → Advanced → Browse offer the same choice. A service
 change announces `sidecar_changed` with kind `intake_settings`; it does not
 change the Library generation. Library Protection does not prevent this
-setting; a Library hosted on a Stick refuses it.
+setting; a Library hosted on a Stick refuses it. A change is recorded in the
+Ledger: one entry of kind `intake_settings`, not reversible, with the colours
+`before` and `after`, in a Run under `--source` (or the Run given with
+`--run`); the answer carries `run`. To put it back, set the colours again.
+Choosing what is already chosen records nothing.
 
 Without a file, unique labels named Clean and Problem are used automatically.
 The saved Problem choice takes precedence over the legacy service environment
@@ -1773,6 +1795,10 @@ web source are the service's),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).
 
+Artwork: `read_artwork_fill` (`tracks artwork fill`, the dry run) and
+`change_artwork_fill` (`tracks artwork fill --apply`), a bulk Library edit
+behind the same `max`, `all` and `dry_run` as the others.
+
 Changes to Library Protection: `change_protection_on` and `change_protection_off`;
 `read_protection` reports status. An agent calls `change_protection_off` only when
 the DJ explicitly asked for exactly that: turning Library Protection off. A request
@@ -1853,17 +1879,31 @@ Local artwork repair commands.
 
 `wreckordbox tracks artwork fill [ID ...] --dry-run` (also the default without a flag)
 reads embedded covers from the selected tracks' audio files. Omit IDs for the whole
-Library. It reports `would_fill`, `kept`, `no_cover`, or `failed` for each track;
-it changes neither the Library nor audio files. Review that report first, then run
-`wreckordbox tracks --source agent:NAME artwork fill [ID ...] --apply`.
+Library. It reports `would_fill`, `kept`, `no_cover`, `failed` or `not_read` for each
+track; it changes neither the Library nor audio files. Review that report first, then run
+`wreckordbox tracks --source agent:NAME artwork fill [ID ...] --apply`. MCP:
+`read_artwork_fill`, `change_artwork_fill`.
+
+The audio files are read one at a time with no lock held, so the service answers
+everyone else meanwhile. Each file has 15 seconds to answer: one on a disk that does
+not (a network mount gone quiet) is `not_read`, and the files after it on the same
+disk are not tried in that command. Run it again when the disk is back.
 
 Service command: `tracks.artwork.fill`, arguments `{ "ids": [], "dry_run": true }`.
-Apply uses the single edit path, honours Library Protection, notifies connected
-windows and records the batch as one import Run. Existing artwork is never
-replaced, even if its file is missing. Front covers are preferred; otherwise the
-first embedded picture is used. JPEG and PNG covers receive the Library's small
-and medium thumbnails. Unreadable files and invalid covers are reported per track;
-other tracks can still be filled. No online lookup or audio-file write is involved.
+Apply is one recorded edit through the single edit path, like the window's Add
+Artwork: one step of the window's Undo, reversible entries in the Ledger (`runs
+unwind <RUN>` takes the artwork off again), in the Run given with `--run` or a Run
+of its own under `--source` with your `--description`, answered as `run`. It takes
+the backup before a large Run (`large_run`), honours Library Protection and Stick
+Protection before anything is read or begun (also when nothing would be filled),
+and notifies connected windows. Existing artwork is never replaced, even if its
+file is missing: each track is checked again as it is written, so artwork set
+while the covers were being read is `kept`. Front covers are preferred; otherwise
+the first embedded picture is used. Only JPEG and PNG covers that decode are
+filled (anything else is `no_cover` or `failed` with the reason); they receive the
+Library's small and medium thumbnails. Unreadable files and invalid covers are
+reported per track; other tracks can still be filled. No online lookup or
+audio-file write is involved.
 
 Rebuild from a Stick now carries artwork for matched tracks with no Library
 artwork, into the Library's share tree with fresh references and thumbnails. A

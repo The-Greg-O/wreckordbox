@@ -7157,6 +7157,7 @@ dependencies = [
 name = "wreckordbox-mcp"
 version = "1.10.0"
 dependencies = [
+ "lofty",
  "rbl-db",
  "rbl-export",
  "serde_json",
