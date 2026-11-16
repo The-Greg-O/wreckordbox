@@ -13,11 +13,17 @@
  *
  * In a browser tab (the mock build) there is no app shell, so nothing is
  * set and the stylesheet's fallbacks, upstream's own colours, apply.
+ *
+ * A skin the DJ chose (`view.skin`, `skins.ts`) is laid over whatever the
+ * app shell reports: its roles replace the theme's, through the same path,
+ * and `system` shows the theme again.
  */
 
 import { useMemo, useSyncExternalStore } from "react";
 
 import { accentInk, legibleRoles, writtenIn } from "./legibleRoles";
+import { loadPreferences, PREFERENCES_KEY } from "./preferences";
+import { skinned, type SkinChoice } from "./skins";
 
 /** The roles of `docs/design/tokens.md`, each `#rrggbb`. */
 export type ThemeRoles = {
@@ -75,6 +81,8 @@ export type Theme = {
   wave?: ThemeWave | null;
   /** The theme file's waveform colour theme, which wins over Preferences; absent when the file sets none. */
   waveform?: string | null;
+  /** The skin whose roles and waveform colours these are (`skins.ts`); absent while the desktop theme is followed. */
+  skin?: string;
 };
 
 /** The Theme waveform's band colours, each `#rrggbb`: the theme's blue, magenta and bright foreground. */
@@ -222,6 +230,9 @@ export function applyTheme(theme: Theme, root: Root = document.documentElement):
   const mode = theme.roles?.mode === "light" ? "light" : "dark";
   if (theme.roles && (!theme.roles.builtIn || mode === "light")) root.setAttribute("data-theme-mode", mode);
   else root.removeAttribute("data-theme-mode");
+  // A chosen skin, for the rules that draw the shell's finer points under one (styles/shell-skin.css).
+  if (theme.roles && theme.skin) root.setAttribute("data-skin", theme.skin);
+  else root.removeAttribute("data-skin");
 }
 
 /** Where a window learns the theme from: the app shell, or a stand-in for it. */
@@ -242,10 +253,34 @@ export async function followThemeFrom(source: ThemeSource, root?: Root): Promise
 }
 
 function show(theme: Theme, root?: Root): void {
-  applyTheme(theme, root);
+  reported = theme;
+  shownOn = root;
+  draw();
+}
+
+/** Shows what was last reported under the chosen skin. */
+function draw(): void {
+  const theme = skinned(reported, skin);
+  applyTheme(theme, shownOn);
   shown = theme;
   for (const listener of [...listeners]) listener();
 }
+
+/**
+ * Puts the window in `choice` (`view.skin`): a named skin's roles over
+ * whatever the desktop theme gives, or `system` to follow the theme again.
+ * At once, with no restart; the theme goes on being followed underneath.
+ */
+export function showSkin(choice: SkinChoice): void {
+  if (choice === skin) return;
+  skin = choice;
+  if (shownOn !== undefined || typeof document !== "undefined") draw();
+}
+
+/** What the app shell (or its stand-in) last reported, before any skin. */
+let reported: Theme = { roles: null, font: null };
+let shownOn: Root | undefined;
+let skin: SkinChoice = "system";
 
 /** The theme this window last showed, for what React draws from it (the theme file's problems). */
 let shown: Theme = { roles: null, font: null };
@@ -301,6 +336,14 @@ const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
  */
 export function followTheme(): void {
   if (typeof window === "undefined") return;
+  // The DJ's skin, now and on every change to the stored preferences, in
+  // this window (`rbl-preferences`) or another (`storage`), as `uiScale.ts`.
+  const chosen = () => showSkin(loadPreferences().view.skin);
+  chosen();
+  window.addEventListener("rbl-preferences", chosen);
+  window.addEventListener("storage", (event) => {
+    if (event.key === PREFERENCES_KEY || event.key === null) chosen();
+  });
   void (async () => {
     try {
       await followThemeFrom(isTauri ? await appShell() : browserTab);

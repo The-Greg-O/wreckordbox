@@ -183,6 +183,20 @@
   line-height: 1.5;
 }
 
+/* Under a skin (wbx-k5r, styles/shell-skin.css): the frame's areas are told
+   apart by hairlines rather than by the deepest ground alone, the player
+   strip's lower edge is warmed by the accent, and the active tab is lit
+   from its line. Lines are inset shadows or recoloured borders, so no size
+   changes. */
+:global(:root[data-skin]) .topBar { border-bottom-color: var(--skin-edge); }
+:global(:root[data-skin]) .tab[aria-selected="true"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--role-tab-from) 16%, var(--c-panel)), var(--c-panel) 85%);
+  color: var(--role-text-bright);
+}
+:global(:root[data-skin]) .player { border-bottom-color: var(--skin-edge-lit); }
+:global(:root[data-skin]) .tree { border-right-color: var(--skin-edge); }
+:global(:root[data-skin]) .status { box-shadow: inset 0 var(--s-shell-border) 0 var(--skin-edge); }
+
 /* docs/design/tokens.md, Breakpoints: at 800px and below the tree gives way.
    The number is `--s-shell-narrow-max` (tokens-shell.css), written out
    because a container query's condition cannot read a custom property. The

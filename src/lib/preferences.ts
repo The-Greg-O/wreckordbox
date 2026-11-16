@@ -15,6 +15,7 @@ import { KEY_PRESETS, type KeyPreset } from "./keyPresets";
 import type { KeyChord } from "./shortcuts";
 import { fromCamelot, toCamelot, type TrafficLightReach } from "./camelot";
 import { COMPACT_JUMP_DEFAULT, compactJumpBeats, type CompactJumpBeats } from "./compactPlayer";
+import { SKIN_CHOICES, type SkinChoice } from "./skins";
 import type {
   KeyDisplay, MenuSlot, OverviewWaveform, WaveformColor, WaveformPosition,
 } from "@/ipc/types";
@@ -172,6 +173,11 @@ export interface ViewPreferences {
    * this switch with it. No Preferences pane offers it.
    */
   viewShell: boolean;
+  /**
+   * The window's skin (wbx-k5r, `skins.ts`): a named set of colour roles, or
+   * `system` to follow the desktop theme as before.
+   */
+  skin: SkinChoice;
   /** The view shell's compact player: the beat jump size on its selector (#51). */
   shellJumpBeats: CompactJumpBeats;
   /**
@@ -437,6 +443,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     browseLineSpace: BROWSE_SCALE_DEFAULT,
     uiScale: UI_SCALE_DEFAULT,
     viewShell: false,
+    skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,
     keyDisplay: "alphanumeric",
@@ -625,6 +632,7 @@ export function sanitisePreferences(value: unknown): Preferences {
       // a build with a different set of stops is not a size anyone chose.
       uiScale: isUiScaleStop(view.uiScale) ? view.uiScale : d.view.uiScale,
       viewShell: bool(view.viewShell, d.view.viewShell),
+      skin: oneOf(view.skin, SKIN_CHOICES, d.view.skin),
       loudStickLoad: bool(view.loudStickLoad, d.view.loudStickLoad),
       shellJumpBeats: compactJumpBeats(view.shellJumpBeats),
       keyDisplay: oneOf(view.keyDisplay, KEY_DISPLAYS, d.view.keyDisplay),
