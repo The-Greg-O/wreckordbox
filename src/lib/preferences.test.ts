@@ -395,3 +395,23 @@ describe("the transport edge (wbx-45.16)", () => {
     }
   });
 });
+
+describe("the skin", () => {
+  it("follows the desktop theme unless one was chosen", () => {
+    expect(DEFAULT_PREFERENCES.view.skin).toBe("system");
+    expect(sanitisePreferences({}).view.skin).toBe("system");
+    expect(sanitisePreferences({ view: {} }).view.skin).toBe("system");
+  });
+
+  it("keeps a stored skin", () => {
+    for (const stored of ["graphite", "midnight", "ember", "ultraviolet", "vinyl", "booth", "system"]) {
+      expect(sanitisePreferences({ view: { skin: stored } }).view.skin).toBe(stored);
+    }
+  });
+
+  it("reads a skin it does not know as system", () => {
+    for (const stored of ["neon", "Midnight", "", 3, null, true, {}]) {
+      expect(sanitisePreferences({ view: { skin: stored } }).view.skin, JSON.stringify(stored)).toBe("system");
+    }
+  });
+});
