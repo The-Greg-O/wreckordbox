@@ -1295,7 +1295,7 @@ pub fn catalogue() -> Vec<Tool> {
             tool.properties.insert("offset".into(), integer(OFFSET));
             tool.description.push_str(" Compact rows by default: id, title, artist, BPM, key, Energy/rating, duration_seconds. Default page: 20; use next_offset until null. fields adds fields; full returns everything.");
         }
-        if bulk_tracks(tool.command) || tool.command == "facts.record" {
+        if bulk_tracks(tool.command) || bulk_other(tool.command) {
             tool.properties.insert(
                 "max".into(),
                 integer(
@@ -1327,5 +1327,13 @@ pub fn bulk_tracks(command: &str) -> bool {
             | "playlists.create"
             | "projection.apply"
             | "lyrics.import_embedded"
+    )
+}
+
+/// Other tools acting on several tracks without a `tracks` argument.
+pub fn bulk_other(command: &str) -> bool {
+    matches!(
+        command,
+        "facts.record" | "playlists.copy" | "playlists.reorder" | "setplans.build"
     )
 }

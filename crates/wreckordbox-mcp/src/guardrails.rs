@@ -73,7 +73,7 @@ pub fn bulk(
     args: &mut Map<String, Value>,
     client: &mut Client,
 ) -> Result<Option<(usize, bool)>, ServiceError> {
-    if !crate::tools::bulk_tracks(tool.command) && tool.command != "facts.record" {
+    if !crate::tools::bulk_tracks(tool.command) && !crate::tools::bulk_other(tool.command) {
         return Ok(None);
     }
     let all = args
@@ -85,7 +85,27 @@ pub fn bulk(
         .remove("dry_run")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let selection = args.remove("selection");
+    let mut selection = args.remove("selection");
+    if tool.command == "setplans.build" {
+        let mut ids = args
+            .get("ids")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(mut query) = selection.take() {
+            query["limit"] = json!(usize::MAX);
+            query["offset"] = json!(0);
+            let page: Value = client.call("tracks.query", query)?;
+            ids.extend(
+                page["tracks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|t| t["id"].clone()),
+            );
+        }
+        args.insert("ids".into(), json!(ids));
+    }
     if selection.is_some() && args.contains_key("tracks") {
         return Err(ServiceError::new(
             "bad_request",
@@ -110,7 +130,23 @@ pub fn bulk(
             .collect();
         args.insert("tracks".into(), json!(ids));
     }
-    let ids: BTreeSet<String> = if tool.command == "facts.record" {
+    let indirect: Option<Value> = if matches!(tool.command, "playlists.copy" | "playlists.reorder")
+    {
+        Some(client.call(
+            "playlists.tracks",
+            json!({"id":args["playlist"], "limit":usize::MAX}),
+        )?)
+    } else {
+        None
+    };
+    let ids: BTreeSet<String> = if let Some(page) = &indirect {
+        page["tracks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["id"].as_str().map(str::to_owned))
+            .collect()
+    } else if tool.command == "facts.record" {
         args.get("facts")
             .and_then(Value::as_array)
             .into_iter()
@@ -118,15 +154,19 @@ pub fn bulk(
             .filter_map(|fact| fact["track"].as_str().map(str::to_owned))
             .collect()
     } else {
-        args.get("tracks")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|id| id.as_str().map(str::to_owned))
-            .collect()
+        args.get(if tool.command == "setplans.build" {
+            "ids"
+        } else {
+            "tracks"
+        })
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect()
     };
     let count = ids.len();
-    if count == 0 && tool.command != "playlists.create" {
+    if count == 0 && crate::tools::bulk_tracks(tool.command) && tool.command != "playlists.create" {
         return Err(ServiceError::new(
             "empty_selection",
             "No tracks selected; nothing was written",
