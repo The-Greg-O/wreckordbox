@@ -219,3 +219,6 @@
 .onStick { color: var(--role-accent); font-size: var(--f-size-shell-label); }
 .choose input { accent-color: var(--role-accent); }
 .choose .note { margin: 0; }
+
+/* The chooser sits above what a choice changes; its own button needs no gap above it. */
+.chooser .buttons { margin-top: 0; }

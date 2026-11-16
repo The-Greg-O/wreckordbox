@@ -222,6 +222,34 @@ export function setEnergyRange(f: ShellFilter, a: number | null, b: number | nul
   return { ...f, energy: { min, max } };
 }
 
+/**
+ * One click on an Energy level in the bar (round 3 of the user tests: a
+ * tester clicked 1, 2, 3 and the third click threw the range away). What a
+ * click does depends only on what is shown, never on a hidden "first click":
+ *
+ * - nothing picked: that level alone;
+ * - one level picked: the same level again clears it, another makes the
+ *   range between the two;
+ * - a range picked: a level outside it stretches the range to reach it, a
+ *   level inside it (an end too) starts again from that level alone.
+ *
+ * Unrated is its own toggle and is left as it is.
+ */
+export function clickEnergy(f: ShellFilter, level: number): ShellFilter {
+  const now = f.energy;
+  if (now === null) return setEnergyRange(f, level, level);
+  if (now.min === now.max) return level === now.min ? { ...f, energy: null } : setEnergyRange(f, now.min, level);
+  if (level < now.min) return setEnergyRange(f, level, now.max);
+  if (level > now.max) return setEnergyRange(f, now.min, level);
+  return setEnergyRange(f, level, level);
+}
+
+/** The Energy levels picked, in words beside them: "3 only", "2 to 4"; nothing while no level is picked (Any, lit, says that). */
+export function energyReadout(f: ShellFilter): string {
+  if (f.energy === null) return "";
+  return f.energy.min === f.energy.max ? `${f.energy.min} only` : `${f.energy.min} to ${f.energy.max}`;
+}
+
 /** Sets the BPM range in whole BPMs, ends in either order; both open is none. */
 export function setBpmRange(f: ShellFilter, a: number | null, b: number | null): ShellFilter {
   const clamp = (v: number | null) =>

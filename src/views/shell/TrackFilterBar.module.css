@@ -206,3 +206,14 @@
 .energy { display: flex; align-items: center; gap: var(--s-shell-space-2); flex: none; color: var(--role-text); }
 .energy .choice { padding-inline: 0.4em; }
 .energy .choice[aria-pressed="true"] { background: var(--role-accent); color: var(--role-on-accent); border-color: var(--role-accent); }
+
+/* The Energy pick in words ("2 to 4"): a slot wide enough for the longest,
+   so a pick never moves the controls after it. Inside a range the middle
+   levels are quieter than its two ends. */
+.energySaid {
+  flex: none;
+  min-width: 7ch;
+  color: var(--role-text);
+  white-space: nowrap;
+}
+.energy .choice[aria-pressed="true"]:not([data-end]) { background: color-mix(in srgb, var(--role-accent) 45%, transparent); color: var(--role-text-bright); }
