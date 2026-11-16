@@ -1804,7 +1804,13 @@ pub async fn eject_device(state: State<'_, Arc<AppState>>, path: String) -> AppR
         // write to the Stick, from here, the service or the CLI, to finish,
         // and keeps new ones out until the volume is gone. Then the export
         // registry, in the order an export takes them.
-        let root = wreckordbox_stick_protection::root_of(std::path::Path::new(&path));
+        // A Stick that does not say which one it is in time is not ejected:
+        // its execution lock cannot be named, so a write to it in progress
+        // could not be waited for (wbx-u4v).
+        let root = wreckordbox_stick_protection::root_of(std::path::Path::new(&path)).map_err(|e| {
+            AppError::new(ErrorKind::NotFound, "The Stick is not answering, so it was not ejected. Try again when it answers.")
+                .with_detail(e.to_string())
+        })?;
         let drained = wreckordbox_stick_protection::exec_lock(handle.backup_dir(), &root)
             .map_err(|e| AppError::internal("The Stick could not be reserved.").with_detail(e.to_string()))?;
         // Keep new exports from starting until the OS has finished ejecting.

@@ -718,7 +718,10 @@ Gig stick without its name.
 
 ### `wreckordbox stick lock`
 
-Changes Stick Protection: protects the Stick again. Always safe.
+Changes Stick Protection: protects the Stick again. Always safe. It answers
+only once any write to the Stick has finished. If the Stick does not answer
+within a few seconds it fails and says so; the unlock recorded for that Stick
+is ended all the same, so check with `stick status` when the disk answers.
 
 ### `wreckordbox stick list`
 

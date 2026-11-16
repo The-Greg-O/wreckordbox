@@ -42,7 +42,7 @@ use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use wreckordbox_bounded::Lookout;
+use wreckordbox_bounded::{Lookout, Mounts};
 
 use serde::{Deserialize, Serialize};
 
@@ -266,16 +266,23 @@ enum Classified {
 }
 
 fn classified(path: &Path) -> Classified {
-    classified_through(&LOOKOUT, path, VOLUME_BUDGET, classify_now)
+    classified_through(
+        &LOOKOUT,
+        &mut Mounts::read(),
+        path,
+        VOLUME_BUDGET,
+        classify_now,
+    )
 }
 
 fn classified_through(
     lookout: &Lookout,
+    mounts: &mut Mounts,
     path: &Path,
     budget: Duration,
     look: impl FnOnce(&Path) -> Volume + Send + 'static,
 ) -> Classified {
-    match bounded_through(lookout, path, budget, look) {
+    match bounded_through(lookout, mounts, path, budget, look) {
         Ok(volume) => Classified::Known(volume),
         Err(root) => Classified::NotAnswering { root },
     }
@@ -302,28 +309,40 @@ static LOOKOUT: std::sync::LazyLock<Lookout> =
     std::sync::LazyLock::new(|| Lookout::new("stick-lookout", 8));
 
 /// `look(path)` asked of the volume `path` is on, for at most `budget`;
-/// `Err` with that volume's mount point (by the path's spelling) when it
-/// did not answer.
+/// `Err` with that volume's mount point when it did not answer.
+///
+/// The question waits only behind questions to the same mount, and the
+/// mount is the one the path really leads to (a symbolic link on the
+/// machine's own disk into a cloud mount is the cloud mount's:
+/// `wreckordbox_bounded::Mounts`). A cloud mount that hangs a question
+/// therefore refuses writes to itself and to nothing else: keyed by the
+/// path's spelling, it shared the system disk's key and every Library
+/// edit on that disk was refused as "not answering".
 fn bounded<T: Send + 'static>(
     path: &Path,
     budget: Duration,
     look: impl FnOnce(&Path) -> T + Send + 'static,
 ) -> Result<T, PathBuf> {
-    bounded_through(&LOOKOUT, path, budget, look)
+    bounded_through(&LOOKOUT, &mut Mounts::read(), path, budget, look)
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |dir| dir.join(path))
+    }
 }
 
 fn bounded_through<T: Send + 'static>(
     lookout: &Lookout,
+    mounts: &mut Mounts,
     path: &Path,
     budget: Duration,
     look: impl FnOnce(&Path) -> T + Send + 'static,
 ) -> Result<T, PathBuf> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |dir| dir.join(path))
-    };
-    let mount = wreckordbox_bounded::mount_of(&absolute);
+    let absolute = absolute(path);
+    let mount = mounts.key(&absolute);
     let asked = absolute.clone();
     lookout
         .ask(&mount, budget, move || look(&asked))
@@ -542,7 +561,20 @@ pub fn stick_root(path: &Path) -> Option<PathBuf> {
 /// mount point the root (see [`classify`]).
 #[must_use]
 pub fn device_root(path: &Path) -> Option<PathBuf> {
-    bounded(path, VOLUME_BUDGET, device_root_now).unwrap_or_else(Some)
+    device_root_answered(path).unwrap_or_else(Some)
+}
+
+/// [`device_root`], keeping apart a volume that did not answer: `Err` with
+/// its mount point. For whoever takes the Stick's execution lock or
+/// changes its unlock by the root: the mount point of a volume that did
+/// not answer is not known to be the root every writer names (the path
+/// may have been another spelling of it), so it must not be used as one.
+///
+/// # Errors
+///
+/// The volume's mount point, when it did not answer in time.
+pub fn device_root_answered(path: &Path) -> Result<Option<PathBuf>, PathBuf> {
+    bounded(path, VOLUME_BUDGET, device_root_now)
 }
 
 fn device_root_now(path: &Path) -> Option<PathBuf> {
@@ -624,11 +656,19 @@ fn read_stored(state_dir: &Path) -> Stored {
 /// Spare stick: nothing could be read that says otherwise.
 #[must_use]
 pub fn status(state_dir: &Path, path: &Path) -> Status {
-    status_through(&LOOKOUT, VOLUME_BUDGET, state_dir, path, status_now)
+    status_through(
+        &LOOKOUT,
+        &mut Mounts::read(),
+        VOLUME_BUDGET,
+        state_dir,
+        path,
+        status_now,
+    )
 }
 
 fn status_through(
     lookout: &Lookout,
+    mounts: &mut Mounts,
     budget: Duration,
     state_dir: &Path,
     path: &Path,
@@ -636,13 +676,14 @@ fn status_through(
 ) -> Status {
     let stored = read_stored(state_dir);
     let revision = stored.revision;
-    bounded_through(lookout, path, budget, move |path| look(&stored, path)).unwrap_or_else(|root| {
-        Status {
-            protected: true,
-            spare: false,
-            name: name_of(&root),
-            revision,
-        }
+    bounded_through(lookout, mounts, path, budget, move |path| {
+        look(&stored, path)
+    })
+    .unwrap_or_else(|root| Status {
+        protected: true,
+        spare: false,
+        name: name_of(&root),
+        revision,
     })
 }
 
@@ -675,7 +716,21 @@ pub fn refusal(root: &Path) -> String {
 ///
 /// See [`UnlockError`]; the Stick stays protected.
 pub fn unlock(state_dir: &Path, path: &Path, typed: Option<&str>) -> Result<Status, UnlockError> {
-    let root = device_root(path).ok_or(UnlockError::NotAStick)?;
+    unlock_found(state_dir, typed, device_root_answered(path))
+}
+
+/// [`unlock`], given what the volume said of itself (`Err`: it did not
+/// answer, and this is its mount point).
+fn unlock_found(
+    state_dir: &Path,
+    typed: Option<&str>,
+    found: Result<Option<PathBuf>, PathBuf>,
+) -> Result<Status, UnlockError> {
+    // A Stick that does not say what it is cannot be named, so cannot be
+    // unlocked: it stays protected.
+    let root = found
+        .map_err(|silent| UnlockError::Io(format!("{} is not answering", name_of(&silent))))?
+        .ok_or(UnlockError::NotAStick)?;
     let name = name_of(&root);
     if !is_spare(&root) {
         match typed.map(str::trim) {
@@ -697,21 +752,125 @@ pub fn unlock(state_dir: &Path, path: &Path, typed: Option<&str>) -> Result<Stat
 /// for any write to it to finish first (its execution lock), so a lock is
 /// never acknowledged while something is still writing.
 ///
+/// It answers `Ok` only when the Stick is protected, having held the
+/// execution lock every writer of that Stick takes. A volume that does not
+/// say in time which Stick `path` is on ([`VOLUME_BUDGET`]) cannot be
+/// named by the root those writers use (`path` may be a link to it, or
+/// another spelling), so that is an error. Even then the safe direction is
+/// taken first: the unlock of every Stick the path is inside, as it was
+/// recorded, is ended under that Stick's own execution lock.
+///
 /// # Errors
 ///
-/// When the record cannot be written. A Stick whose unlock cannot be
-/// written away is still protected once it is removed or put back.
+/// When the volume did not answer in time, or the record cannot be
+/// written. A Stick whose unlock cannot be written away is still protected
+/// once it is removed or put back.
 pub fn lock(state_dir: &Path, path: &Path) -> std::io::Result<Status> {
-    let root = root_of(path);
-    let drained = exec_lock(state_dir, &root)?;
-    lock_held(state_dir, &root, &drained)
+    lock_through(
+        &LOOKOUT,
+        &mut Mounts::read(),
+        VOLUME_BUDGET,
+        state_dir,
+        path,
+        device_root_now,
+    )
 }
 
-/// The root [`lock`] and [`exec_lock`] callers use for `path`: its Stick's
-/// (or removable volume's), else the folder itself.
-#[must_use]
-pub fn root_of(path: &Path) -> PathBuf {
-    device_root(path).unwrap_or_else(|| path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+fn lock_through(
+    lookout: &Lookout,
+    mounts: &mut Mounts,
+    budget: Duration,
+    state_dir: &Path,
+    path: &Path,
+    look: impl FnOnce(&Path) -> Option<PathBuf> + Send + 'static,
+) -> std::io::Result<Status> {
+    let root = match bounded_through(lookout, mounts, path, budget, look) {
+        Ok(Some(root)) => root,
+        // Answered for, and no device: the folder itself.
+        Ok(None) => path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
+        Err(silent) => return Err(lock_unanswered(mounts, state_dir, path, &silent)),
+    };
+    let drained = exec_lock(state_dir, &root)?;
+    let status = lock_held(state_dir, &root, &drained)?;
+    if !status.protected {
+        return Err(std::io::Error::other(format!(
+            "{} is still unlocked: its unlock could not be ended.",
+            status.name
+        )));
+    }
+    Ok(status)
+}
+
+/// [`lock`] of a path whose volume did not answer. Which Stick it is was
+/// not said, but which Sticks were unlocked is on record, each with the
+/// root its writers name: the unlock of every one `path` is inside is
+/// ended, after waiting for a write to it to finish. The error says what
+/// could and could not be done.
+fn lock_unanswered(
+    mounts: &mut Mounts,
+    state_dir: &Path,
+    path: &Path,
+    silent: &Path,
+) -> std::io::Error {
+    // Where the path leads, as far as that is known without asking the
+    // volume: links on the machine's own disks followed, the rest as spelled.
+    let (leads_to, _, _) = mounts.resolved(&absolute(path));
+    let inside = |root: &Path| leads_to.starts_with(root) || root == silent;
+    let recorded: Vec<PathBuf> = read_stored(state_dir)
+        .unlocked
+        .into_iter()
+        .map(|unlock| unlock.root)
+        .filter(|root| inside(root))
+        .collect();
+    let name = name_of(silent);
+    let ended = (|| {
+        // Each under its own execution lock, all held until the record is
+        // written: no writer is in the middle of a write when it changes.
+        let drained = recorded
+            .iter()
+            .map(|root| exec_lock(state_dir, root))
+            .collect::<std::io::Result<Vec<ExecLock>>>()?;
+        change(state_dir, |stored| {
+            stored.unlocked.retain(|unlock| !inside(&unlock.root));
+        })?;
+        drop(drained);
+        Ok::<(), std::io::Error>(())
+    })();
+    let said = match ended {
+        Ok(()) => format!(
+            "{name} did not answer in time, so it could not be confirmed which Stick this is. \
+             Any unlock recorded for it was ended, so nothing can write to it. \
+             Check it again when the disk answers."
+        ),
+        Err(error) => format!(
+            "{name} did not answer in time, so it could not be locked, and its unlock \
+             could not be ended either ({error}). It may still be unlocked: lock it again \
+             when the disk answers, or remove it."
+        ),
+    };
+    std::io::Error::new(std::io::ErrorKind::TimedOut, said)
+}
+
+/// The root an eject names for `path`: its Stick's (or removable
+/// volume's), else the folder itself. The root every writer of that Stick
+/// takes the execution lock by.
+///
+/// # Errors
+///
+/// When the volume did not answer in time: its mount point is not known to
+/// be that root, so nothing may be done by it.
+pub fn root_of(path: &Path) -> std::io::Result<PathBuf> {
+    match device_root_answered(path) {
+        Ok(Some(root)) => Ok(root),
+        Ok(None) => Ok(path.canonicalize().unwrap_or_else(|_| path.to_path_buf())),
+        Err(silent) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!(
+                "{} is not answering, so it cannot be told which Stick this is.",
+                name_of(&silent)
+            ),
+        )),
+    }
 }
 
 /// [`lock`] by a caller already holding the Stick's execution lock (an
@@ -1013,8 +1172,24 @@ fn authorize_classified(
 ///
 /// [`Refused`]: nothing may be written.
 pub fn authorize_stick(state_dir: &Path, root: &Path) -> Result<Authorization, Refused> {
-    let root = device_root(root)
-        .unwrap_or_else(|| root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
+    authorize_found(state_dir, root, device_root_answered(root))
+}
+
+/// [`authorize_stick`], given what the volume said of itself (`Err`: it
+/// did not answer, and this is its mount point).
+fn authorize_found(
+    state_dir: &Path,
+    root: &Path,
+    found: Result<Option<PathBuf>, PathBuf>,
+) -> Result<Authorization, Refused> {
+    // A volume that did not answer is not written to, and its mount point
+    // is not taken for the root other writers, a lock and an eject name:
+    // the execution lock by it could be another lock than theirs.
+    let root = match found {
+        Ok(Some(root)) => root,
+        Ok(None) => root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+        Err(silent) => return Err(Refused::NotAnswering { root: silent }),
+    };
     let held = exec_lock(state_dir, &root).map_err(|e| Refused::Io {
         root: root.clone(),
         why: e.to_string(),
@@ -1100,7 +1275,13 @@ mod tests {
         let path = Path::new("/wbx-no-such-mount/DJ/track.mp3");
 
         let asked = std::time::Instant::now();
-        let first = classified_through(&lookout, path, budget, never_until(&gate, &looks));
+        let first = classified_through(
+            &lookout,
+            &mut Mounts::read(),
+            path,
+            budget,
+            never_until(&gate, &looks),
+        );
         assert!(
             asked.elapsed() < budget * 10,
             "it took {:?}",
@@ -1112,7 +1293,13 @@ mod tests {
         }
         .expect("a volume that did not answer must not be taken for a known one");
         // Whoever only asks what the volume is hears a Stick, never ordinary...
-        let heard = match classified_through(&lookout, path, budget, never_until(&gate, &looks)) {
+        let heard = match classified_through(
+            &lookout,
+            &mut Mounts::read(),
+            path,
+            budget,
+            never_until(&gate, &looks),
+        ) {
             Classified::Known(volume) => volume,
             Classified::NotAnswering { root } => Volume::Stick { root },
         };
@@ -1135,7 +1322,13 @@ mod tests {
         let asked = std::time::Instant::now();
         for _ in 0..200 {
             assert!(matches!(
-                classified_through(&lookout, path, budget, never_until(&gate, &looks)),
+                classified_through(
+                    &lookout,
+                    &mut Mounts::read(),
+                    path,
+                    budget,
+                    never_until(&gate, &looks),
+                ),
                 Classified::NotAnswering { .. }
             ));
         }
@@ -1161,6 +1354,7 @@ mod tests {
         let asked = std::time::Instant::now();
         let status = status_through(
             &lookout,
+            &mut Mounts::read(),
             Duration::from_millis(100),
             state.path(),
             Path::new("/wbx-no-such-mount/STICK"),
@@ -1188,6 +1382,257 @@ mod tests {
         assert_eq!(status.name, "STICK");
         *gate.0.lock().expect("the gate") = true;
         gate.1.notify_all();
+    }
+
+    type Gate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+
+    fn open(gate: &Gate) {
+        *gate.0.lock().expect("the gate") = true;
+        gate.1.notify_all();
+    }
+
+    fn wait_for(gate: &Gate) {
+        let mut open = gate.0.lock().expect("the gate");
+        while !*open {
+            open = gate.1.wait(open).expect("the gate");
+        }
+    }
+
+    /// A machine whose mount table holds, besides the real root, a cloud
+    /// mount at `drive` (a plain folder here, so nothing can really hang).
+    fn with_cloud_mount(drive: &Path, follow_links: bool) -> Mounts {
+        let table = vec![wreckordbox_bounded::Mount {
+            point: drive.to_path_buf(),
+            file_system: "fuse.rclone".into(),
+            local: false,
+        }];
+        Mounts::of(table, move |path| {
+            follow_links
+                .then(|| std::fs::read_link(path).ok())
+                .flatten()
+        })
+    }
+
+    /// The review's case (wbx-u4v, safety 2): the DJ's music folder holds a
+    /// link into a cloud mount, the machine is offline, and one tag write
+    /// to a track behind the link hangs in the mount. Only the mount is
+    /// "not answering": a path on the machine's own disk is classified at
+    /// once, as before.
+    #[test]
+    fn a_hung_cloud_mount_reached_through_a_link_refuses_nothing_on_the_local_disk() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let home = dir.path().canonicalize().expect("it exists");
+        let drive = home.join("GoogleDrive");
+        std::fs::create_dir_all(drive.join("DJ")).expect("made");
+        std::fs::create_dir_all(home.join("Music")).expect("made");
+        std::os::unix::fs::symlink(&drive, home.join("Music/Drive")).expect("linked");
+        let on_the_drive = home.join("Music/Drive/DJ/track.mp3");
+        let local = home.join("Music/local.mp3");
+        let budget = Duration::from_millis(150);
+
+        let lookout = Lookout::new("test-stick", 8);
+        let gate: Gate = std::sync::Arc::default();
+        let looks = std::sync::Arc::default();
+        let mut mounts = with_cloud_mount(&drive, true);
+        let hung = classified_through(
+            &lookout,
+            &mut mounts,
+            &on_the_drive,
+            budget,
+            never_until(&gate, &looks),
+        );
+        let root = match hung {
+            Classified::NotAnswering { root } => Some(root),
+            Classified::Known(_) => None,
+        }
+        .expect("the cloud mount did not answer");
+        assert_eq!(root, drive, "and it is the cloud mount that is named");
+        std::thread::sleep(budget);
+        // The Library edit on the local disk: answered, at once.
+        let asked = std::time::Instant::now();
+        for _ in 0..20 {
+            let heard =
+                classified_through(&lookout, &mut mounts, &local, budget, |_| Volume::Ordinary);
+            assert!(matches!(heard, Classified::Known(Volume::Ordinary)));
+        }
+        assert!(asked.elapsed() < budget, "it took {:?}", asked.elapsed());
+        // And the path on the mount is still refused, at once.
+        assert!(matches!(
+            classified_through(&lookout, &mut mounts, &on_the_drive, budget, |_| {
+                Volume::Ordinary
+            }),
+            Classified::NotAnswering { .. }
+        ));
+
+        // What went wrong before: keyed by the path's spelling (links not
+        // followed), the track behind the link has the local disk's key,
+        // and the local disk is refused with it.
+        let lookout = Lookout::new("test-stick", 8);
+        let mut by_spelling = with_cloud_mount(&drive, false);
+        let hung = classified_through(
+            &lookout,
+            &mut by_spelling,
+            &on_the_drive,
+            budget,
+            never_until(&gate, &looks),
+        );
+        assert!(matches!(hung, Classified::NotAnswering { .. }));
+        std::thread::sleep(budget);
+        assert!(
+            matches!(
+                classified_through(&lookout, &mut by_spelling, &local, budget, |_| {
+                    Volume::Ordinary
+                }),
+                Classified::NotAnswering { .. }
+            ),
+            "the spelling alone shares the key"
+        );
+        open(&gate);
+    }
+
+    /// A stand-in Spare stick, unlocked, and a link to it from elsewhere.
+    fn unlocked_stick_and_a_link(dir: &Path) -> (PathBuf, PathBuf) {
+        let stick = dir.join("GIG");
+        std::fs::create_dir_all(stick.join("PIONEER")).expect("made");
+        std::fs::write(stick.join(STAND_IN_MARKER), b"").expect("marked");
+        std::fs::write(stick.join(SPARE_MARKER), b"").expect("marked");
+        let link = dir.join("link-to-gig");
+        std::os::unix::fs::symlink(&stick, &link).expect("linked");
+        (stick, link)
+    }
+
+    /// wbx-u4v, safety 1, the Stick that never answers: `stick lock` given
+    /// another spelling of the Stick (a link) while the Stick is silent.
+    /// It is an error, it waited for the writer in progress on the Stick's
+    /// own execution lock, and the Stick's unlock is ended all the same.
+    #[test]
+    fn locking_a_stick_that_never_answers_is_an_error_waits_for_its_writer_and_ends_its_unlock() {
+        if !test_mode() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let home = dir.path().canonicalize().expect("it exists");
+        let state = home.join("state");
+        let (stick, link) = unlocked_stick_and_a_link(&home);
+        assert!(!unlock(&state, &stick, None).expect("unlocked").protected);
+
+        // A write to the Stick is in progress.
+        let writer = authorize(&state, &stick.join("PIONEER/x")).expect("it is unlocked");
+        let gate: Gate = std::sync::Arc::default();
+        let (held, state_dir, asked) = (std::sync::Arc::clone(&gate), state.clone(), link.clone());
+        let locking = std::thread::spawn(move || {
+            let lookout = Lookout::new("test-stick", 8);
+            lock_through(
+                &lookout,
+                &mut Mounts::read(),
+                Duration::from_millis(100),
+                &state_dir,
+                &asked,
+                move |_| {
+                    wait_for(&held);
+                    None
+                },
+            )
+        });
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(
+            !locking.is_finished(),
+            "the lock answered while a write was in progress"
+        );
+        assert!(
+            read_stored(&state).unlocked.iter().any(|m| m.root == stick),
+            "and the record is not changed under the writer"
+        );
+        drop(writer);
+        let answer = locking.join().expect("no panic");
+        let error = answer.expect_err("a Stick that did not answer is not acknowledged as locked");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(
+            error.to_string().contains("did not answer in time"),
+            "{error}"
+        );
+        assert!(
+            read_stored(&state).unlocked.is_empty(),
+            "its unlock is ended"
+        );
+        assert!(status(&state, &stick).protected);
+        assert!(matches!(
+            authorize(&state, &stick.join("PIONEER/x")),
+            Err(Refused::Protected { .. })
+        ));
+        open(&gate);
+    }
+
+    /// The same, with the Stick answering just after the deadline: the
+    /// late answer changes nothing. Before, the lock was acknowledged
+    /// (`Ok`) with the Stick still unlocked, because the unlock was looked
+    /// for under the link's name.
+    #[test]
+    fn locking_a_stick_that_answers_too_late_never_says_ok_while_it_stays_unlocked() {
+        if !test_mode() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let home = dir.path().canonicalize().expect("it exists");
+        let state = home.join("state");
+        let (stick, link) = unlocked_stick_and_a_link(&home);
+        assert!(!unlock(&state, &stick, None).expect("unlocked").protected);
+
+        let lookout = Lookout::new("test-stick", 8);
+        let answer = lock_through(
+            &lookout,
+            &mut Mounts::read(),
+            Duration::from_millis(100),
+            &state,
+            &link,
+            |path| {
+                std::thread::sleep(Duration::from_millis(250));
+                device_root_now(path)
+            },
+        );
+        // Let the late answer land before looking.
+        std::thread::sleep(Duration::from_millis(400));
+        let unlocked = !status(&state, &stick).protected;
+        assert!(
+            !(answer.is_ok() && unlocked),
+            "acknowledged as locked while still unlocked"
+        );
+        assert!(answer.is_err(), "the volume was not resolved in time");
+        assert!(!unlocked, "and the safe direction was taken");
+
+        // A Stick that answers in time is locked as ever, by any spelling.
+        assert!(!unlock(&state, &stick, None).expect("unlocked").protected);
+        let locked = lock(&state, &link).expect("it answers");
+        assert!(locked.protected);
+        assert_eq!(read_stored(&state).unlocked, Vec::<Identity>::new());
+    }
+
+    /// A writer is not authorized by the mount point of a volume that did
+    /// not answer, nor is such a Stick unlocked: the execution lock taken
+    /// by that name could be another lock than the one a lock or an eject
+    /// waits on. Even when the Stick is unlocked and answers a moment later.
+    #[test]
+    fn a_volume_that_did_not_answer_is_neither_written_to_nor_unlocked_by_its_mount_point() {
+        if !test_mode() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let home = dir.path().canonicalize().expect("it exists");
+        let state = home.join("state");
+        let (stick, link) = unlocked_stick_and_a_link(&home);
+
+        let refused = unlock_found(&state, None, Err(link.clone())).expect_err("not unlocked");
+        assert!(matches!(&refused, UnlockError::Io(why) if why.contains("not answering")));
+        assert!(status(&state, &stick).protected);
+
+        assert!(!unlock(&state, &stick, None).expect("unlocked").protected);
+        let refused = authorize_found(&state, &link, Err(link.clone())).expect_err("no write");
+        assert_eq!(refused, Refused::NotAnswering { root: link.clone() });
+        // Nothing was reserved under the link's name.
+        let free = try_exec_lock(&state, &link).expect("the lock file opens");
+        assert!(free.is_some());
+        // Answered for, the same spelling is the Stick, and may be written to.
+        assert!(authorize_stick(&state, &link).is_ok());
     }
 
     #[test]
