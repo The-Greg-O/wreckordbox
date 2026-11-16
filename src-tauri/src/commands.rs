@@ -319,13 +319,35 @@ fn enrich_my_tags(state: &AppState, rows: &mut [RowDto]) -> AppResult<()> {
 /// The file system's creation time of each row's file, in seconds since the
 /// Unix epoch, or null where it cannot be read (#308). Read from the files on
 /// this page only, unless a sort by the column has already read them all.
+///
+/// One read for the page, each mount the files are on given
+/// `rbl_index::file_time::PAGE_BUDGET`: a file on a mount that does not
+/// answer is null, and the page does not wait for it (wbx-u4v).
 fn enrich_file_created(state: &AppState, rows: &mut [RowDto]) -> AppResult<()> {
     let library = state.library()?;
-    for row in rows {
-        let created = match rbl_index::folder::loose_path(&row.id) {
-            Some(path) => rbl_index::file_time::created_secs(path),
-            None => library.row_of(&row.id).and_then(|index| library.file_created(index)),
-        };
+    let mut created = vec![None; rows.len()];
+    let (mut tracks, mut loose) = (Vec::new(), Vec::new());
+    for (at, row) in rows.iter().enumerate() {
+        match rbl_index::folder::loose_path(&row.id) {
+            Some(path) => loose.push((at, path.to_string_lossy().into_owned())),
+            None => {
+                if let Some(index) = library.row_of(&row.id) {
+                    tracks.push((at, index));
+                }
+            }
+        }
+    }
+    let indexes: Vec<rbl_index::Row> = tracks.iter().map(|&(_, index)| index).collect();
+    for ((at, _), secs) in tracks.iter().zip(library.file_created_of(&indexes)) {
+        created[*at] = secs;
+    }
+    let (ats, paths): (Vec<usize>, Vec<String>) = loose.into_iter().unzip();
+    if !paths.is_empty() {
+        for (at, secs) in ats.into_iter().zip(rbl_index::file_time::created_within(paths, rbl_index::file_time::PAGE_BUDGET)) {
+            created[at] = secs;
+        }
+    }
+    for (row, created) in rows.iter_mut().zip(created) {
         row.extra.get_or_insert_with(Default::default).insert("fileCreated".to_owned(), serde_json::json!(created));
     }
     Ok(())
