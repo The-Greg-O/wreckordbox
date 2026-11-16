@@ -10,3 +10,9 @@ description = "Questions to a disk that may never answer: one thread a mount, a 
 workspace = true
 
 [dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"

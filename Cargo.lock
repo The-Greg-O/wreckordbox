@@ -3993,7 +3993,6 @@ dependencies = [
  "rbl-export",
  "rbl-onelibrary",
  "rbl-pdb",
- "rustix",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.20",
@@ -4214,6 +4213,7 @@ dependencies = [
  "webview2-com",
  "windows-core 0.61.2",
  "windows-sys 0.61.2",
+ "wreckordbox-bounded",
  "wreckordbox-service",
  "wreckordbox-sidecar",
  "wreckordbox-stick-outline",
@@ -7146,6 +7146,10 @@ dependencies = [
 [[package]]
 name = "wreckordbox-bounded"
 version = "1.10.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+]
 
 [[package]]
 name = "wreckordbox-intensity"

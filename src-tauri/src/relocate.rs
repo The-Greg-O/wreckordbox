@@ -58,9 +58,12 @@ use crate::state::{AppState, LibraryEdit};
 ///
 /// An empty path is a track that never had a file, not one that lost it.
 pub fn is_missing(path: &str) -> bool {
-    // perf-ok: one `stat` per row drawn, which is what rekordbox's own
-    // browser does; whole-library scans run under `blocking`.
-    !path.is_empty() && !Path::new(path).exists()
+    // One `stat` per row drawn, which is what rekordbox's own browser does;
+    // whole-library scans run under `blocking`. Asked by the mount helper
+    // where the window runs with one (wbx-u4v), so the thread asking waits
+    // on a pipe, which closing the window releases, and not in a mount
+    // that may never answer.
+    !path.is_empty() && !wreckordbox_bounded::helper::exists(Path::new(path))
 }
 
 /// How long a page of rows waits to learn which of its files are gone.

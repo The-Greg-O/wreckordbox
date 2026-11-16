@@ -24,6 +24,8 @@
 //! Whoever asks decides what `None` means, and it must be the safe answer:
 //! a volume whose kind was not answered for is never treated as ordinary.
 
+pub mod helper;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc;

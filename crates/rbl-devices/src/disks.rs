@@ -251,13 +251,18 @@ mod platform {
     }
 
     /// The size of the mount at `point`, and its device number. The one
-    /// place a mount is asked anything for a list.
+    /// place a mount is asked anything for a list; asked by the mount
+    /// helper where the program runs with one, so that not even this
+    /// lookout's thread is inside a mount that never answers.
     fn space(point: &Path) -> Option<Space> {
-        let stat = rustix::fs::statvfs(point).ok()?;
+        let found = wreckordbox_bounded::helper::space(point)?;
         Some(Space {
-            total: stat.f_bsize.saturating_mul(stat.f_blocks),
-            available: stat.f_bsize.saturating_mul(stat.f_bavail),
-            volume_id: crate::volume_id(point),
+            total: found.total,
+            available: found.available,
+            // As `crate::volume_id` names it.
+            volume_id: found
+                .dev
+                .map_or_else(|| format!("path:{}", point.to_string_lossy()), |dev| format!("dev:{dev}")),
         })
     }
 
