@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { seedShell } from "./compactPlayer";
 
 test.setTimeout(90_000);
-if (process.env.E2E_STATIC) test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+if (process.env.E2E_STATIC) test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}`, deviceScaleFactor: 2 });
 
 async function open(page: Page, query = "?noCleanColour&noProblemColour") {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -52,9 +52,9 @@ test("native tags without a schema give one truthful status and refresh needs", 
   await expect(page.getByTestId("intake-tags-failed")).toHaveCount(0);
   await expect(page.getByTestId("intake-tag-failures")).toHaveCount(0);
   await expect(page.getByTestId("intake-panel-needs")).not.toContainText(/tags|Situation|Components|everything/);
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/intake-tag-save.png` });
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(page.getByTestId("intake-tag-failures")).toHaveCount(0);
-  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/intake-tag-save.png` });
 });
 
 test("completion controls stay in view above long scrolling tag columns", async ({ page }) => {

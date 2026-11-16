@@ -150,7 +150,7 @@ describe("TagStore", () => {
 
   it("keeps saved tags without collecting partial-recording warnings as failed edits", async () => {
     const fake = fakeService();
-    const write = fake.backend.write;
+    const write = fake.backend.write.bind(fake.backend);
     fake.backend.write = async (change) => ({ ...await write(change), factsNotRecorded: ["No Tag schema is set up."] });
     const store = new TagStore(fake.backend);
     await ready(store, "t1");

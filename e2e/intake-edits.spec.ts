@@ -121,10 +121,10 @@ test("the Prep colour can be any of the DJ's labels", async ({ page }) => {
   await expect(rowOf(page, id)).toHaveCount(0);
 });
 
-/** Ctrl+Z with nothing focused: the window's Undo. */
+/** The native menu's Undo; macOS handles its accelerator outside the webview. */
 async function undo(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("ControlOrMeta+z");
+  await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu("undo"));
 }
 
 for (const how of ["Mark done and next", "P"] as const) {
