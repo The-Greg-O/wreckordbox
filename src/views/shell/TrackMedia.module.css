@@ -1,5 +1,5 @@
 .art { position: relative; display: inline-block; width: 20px; height: 20px; flex: none; overflow: hidden; vertical-align: middle; background: var(--role-ground); }
-.placeholder { width: 100%; height: 100%; fill: none; stroke: var(--role-text-dim); stroke-width: 1; opacity: .5; }
+.placeholder { width: 100%; height: 100%; fill: none; stroke: var(--role-text-dim); stroke-width: 1; }
 .image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .image:not([data-state="shown"]) { visibility: hidden; }
 .menu { position: relative; flex: none; font-size: var(--f-size-shell-label); color: var(--role-text-dim); }

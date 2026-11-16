@@ -11,7 +11,7 @@
 .rows { display: grid; gap: 0; }
 .rows[data-split] { grid-auto-flow: column; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s-shell-space-4); }
 .tagRow, .small, .dimensionNav button { border: var(--s-shell-border) solid transparent; border-radius: var(--s-shell-radius); background: transparent; color: var(--role-text-dim); font: inherit; cursor: pointer; text-align: left; }
-.tagRow { display: flex; align-items: center; gap: var(--s-shell-space-2); min-height: 20px; padding: var(--s-shell-space-1) var(--s-shell-space-3); width: 100%; overflow-wrap: anywhere; }
+.tagRow { color: var(--role-text); display: flex; align-items: center; gap: var(--s-shell-space-2); min-height: 20px; padding: var(--s-shell-space-1) var(--s-shell-space-3); width: 100%; overflow-wrap: anywhere; }
 .stateMark { width: .65em; flex: none; }
 .tagRow[data-state="set"] .stateMark::before { content: "✓"; }
 .tagRow:hover:not(:disabled), .small:hover, .dimensionNav button:hover { background: var(--role-selection); color: var(--role-text-bright); }
@@ -22,7 +22,7 @@
 .tagRow[data-depth="1"] { padding-left: 14px; }
 .tagRow[data-depth="2"] { padding-left: 22px; }
 .tagRow[data-depth="3"] { padding-left: 30px; }
-.tagRow[data-unused="true"] { color: color-mix(in srgb, var(--role-text-dim) 75%, var(--role-working)); font-style: italic; }
+.tagRow[data-unused="true"] { color: var(--role-text-dim); font-style: italic; }
 .tagRow:disabled { cursor: not-allowed; opacity: .5; }
 .single { text-transform: none; letter-spacing: 0; color: var(--role-text-dim); }
 .tagRow[data-state="unmapped"], .tagRow[data-state="proposed"] { border-style: dashed; border-color: var(--role-tab-to-ink, var(--role-tab-to)); }
@@ -66,3 +66,7 @@
 .options { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow: auto; }
 .option { padding: var(--s-shell-space-2) var(--s-shell-space-4); cursor: pointer; }
 .option[aria-selected="true"] { background: var(--role-selection, var(--role-control)); color: var(--role-text-bright); }
+
+@container shell (max-width: 800px) {
+  .tags { gap: var(--s-shell-space-2); }
+}

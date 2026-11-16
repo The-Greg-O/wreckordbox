@@ -24,13 +24,13 @@ for (const width of [1600, 800, 436, 360]) {
       expect(await rows.allTextContents()).toEqual(Array.from({ length: 15 }, (_, i) => `${["Warm", "Deep", "Bright", "Late", "Open"][i % 5]} ${Math.floor(i / 5) + 1}`));
       const boxes = await rows.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom }; }));
       expect(new Set(boxes.map((b) => b.x)).size).toBe(width === 1600 ? 1 : 2);
-      expect(Math.max(...boxes.map((b) => b.bottom))).toBeLessThan((await page.getByTestId("intake-actions").boundingBox())!.y);
+      expect(Math.max(...boxes.map((b) => b.bottom))).toBeLessThan((await page.getByRole("region", { name: "Track", exact: true }).locator("footer").boundingBox())!.y);
       expect(boxes.every((b) => b.x >= 0 && b.right <= width)).toBe(true);
       await rows.last().click();
       await expect(rows.last()).toHaveAttribute("aria-pressed", "true");
       expect(await rows.last().evaluate((el) => el.getBoundingClientRect().y)).toBe(boxes.at(-1)!.y);
     }
-    expect(await page.getByRole("region", { name: "Track", exact: true }).evaluate((el) => el.scrollTop)).toBe(0);
+    expect(await page.getByTestId("intake-editor").evaluate((el) => el.scrollTop)).toBe(0);
     if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/intake-columns-${width}.png` });
   });
 }

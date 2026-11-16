@@ -189,6 +189,16 @@
 .scroll > * { flex-shrink: 0; }
 .footer { flex: none; padding: var(--s-shell-space-5) var(--s-shell-space-6); border-top: var(--s-shell-border) solid var(--role-hairline); background: var(--role-working); }
 .footer .actions { position: static; margin: 0; padding: 0; border: 0; }
-@container shell (max-width: 800px) { .panel { padding: 0; gap: 0; } }
+@container shell (max-width: 800px) {
+  .panel { padding: 0; gap: 0; }
+  /* Keep the ordered tag rows above the fixed completion footer, alongside
+     the expanded player. Shorter windows still scroll the editor alone. */
+  .scroll { padding: var(--s-shell-space-3); gap: var(--s-shell-space-3); }
+  .pickers { gap: var(--s-shell-space-3); }
+  .picker { gap: var(--s-shell-space-2); }
+  .input { padding-block: var(--s-shell-space-2); }
+  .chip, .level { padding-top: var(--s-shell-space-2); padding-bottom: var(--s-shell-space-2); }
+  .chip { padding-inline: var(--s-shell-space-3); }
+}
 
 .markClean[data-choose] { border-color: var(--role-border); background: var(--role-control); color: var(--role-text); font-weight: normal; }

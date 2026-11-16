@@ -99,7 +99,7 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
       onFocusCapture={proposalKeys.onFocusCapture}
       onKeyDown={proposalKeys.onKeyDown}
     >
-      <div className={styles.scroll}>
+      <div className={styles.scroll} data-testid="intake-editor">
       <div className={styles.fields}>
         <div className={styles.fieldWithProposals}>
           <InPlaceField key={`title:${track.id}`} label={t("Title")} value={track.title} onCommit={props.onTitle} onSaveThenMark={props.onSaveThenMark} />
