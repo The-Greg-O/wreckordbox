@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
-  engine, expectHeadAt, jumpForward, load, overview, pauseButton, playButton, player, seekTo, size,
+  elapsedSeconds, engine, expectHeadAt, jumpForward, load, overview, pauseButton, playButton, player, seekTo, size,
 } from "./compactPlayer";
 
 // Exercise the shipped mock bundle, with the view shell enabled by load().
@@ -50,6 +50,7 @@ for (const playing of [false, true]) {
     await playButton(page).click();
     await expect(pauseButton(page)).toBeVisible();
     await expect.poll(async () => (await engine(page)).a).toBeLessThan(2);
+    await expect.poll(() => elapsedSeconds(page)).toBeLessThan(2);
     if (process.env.DECK_SCREENSHOTS) {
       await page.screenshot({ path: `${process.env.DECK_SCREENSHOTS}/restarted-${playing ? "playing" : "paused"}.png` });
     }

@@ -641,6 +641,14 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
       anchor.current = pinned(anchor.current, positionRef.current, performance.now());
       return;
     }
+    if (wanted && duration > 0 && positionRef.current >= duration) {
+      // Play at the end restarts the engine. Drop a scrub's pending landing
+      // too, or it pins the old end for half a second after audio restarts.
+      landing.current = null;
+      anchor.current = pinned(anchor.current, 0, performance.now());
+      setPosition(0);
+      emit(0);
+    }
     setPlaying(wanted);
     if (wanted) setError(null);
     anchor.current = { ...anchor.current, playing: wanted, at: performance.now() };
@@ -656,7 +664,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         setError(reasonFrom(failure));
       }
     })();
-  }, [idle, isReady, playing, DECK]);
+  }, [idle, isReady, playing, DECK, duration, emit, setPosition]);
 
   const playAfter = useCallback(
     (delayMs: number) => {
@@ -670,6 +678,13 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         anchor.current = pinned(anchor.current, positionRef.current, performance.now());
         return;
       }
+      if (duration > 0 && positionRef.current >= duration) {
+        landing.current = null;
+        anchor.current = pinned(anchor.current, 0, performance.now());
+        setPosition(0);
+        emit(0);
+      }
+      setError(null);
       setPlaying(true);
       // Anchored in the future: `extrapolate` holds the head still until then.
       anchor.current = { ...anchor.current, playing: true, at: performance.now() + wait };
@@ -685,7 +700,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         }
       })();
     },
-    [idle, isReady, playing, DECK],
+    [idle, isReady, playing, DECK, duration, emit, setPosition],
   );
 
   const seek = useCallback(

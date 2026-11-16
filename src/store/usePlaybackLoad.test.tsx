@@ -302,3 +302,21 @@ it("keeps a failed loaded deck retryable and lets its stopped tick correct a scr
   expect(deck.error).toBeNull();
   expect(loads).toHaveLength(1);
 });
+
+for (const delayed of [false, true]) {
+  it(`redraws zero immediately when ${delayed ? "delayed Play" : "Play"} restarts after an end scrub`, async () => {
+    finish(loads[0]!);
+    await settle();
+    const request = loads[0]!;
+    act(() => tick({ ...emptyTick, b: { ...emptyDeck, loaded: true, loadId: request.id,
+      totalFrames: RATE * 30, frames: RATE * 30, generation: 3 } }));
+    act(() => { deck.scrubBegin(); deck.scrubTo(30); deck.scrubEnd(); });
+    await settle();
+    act(() => { if (delayed) deck.playAfter(100); else deck.toggle(); });
+    expect(deck.positionRef.current).toBe(0);
+    expect(deck.position).toBe(0);
+    expect(deck.isScrubbing()).toBe(false);
+    await settle();
+    expect(sent).toContain(delayed ? "play-after:100" : "play");
+  });
+}
