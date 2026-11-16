@@ -338,8 +338,12 @@ pub async fn assistant_launch(
     crate::commands::blocking("assistant_launch", move || {
         let refuse = |why: String| AppError::new(ErrorKind::NotFound, why);
         let folder = usable_folder(&state, folder)?;
-        if !folder.is_dir() {
-            return Err(refuse("Set up the folder first.".into()));
+        // Without its MCP configuration the agent could not reach the Library.
+        if !folder.join(files::config_name(agent)).is_file() {
+            return Err(refuse(format!(
+                "Set up the folder for {} first.",
+                agent.label()
+            )));
         }
         let command = agent_command(agent, custom_command.as_deref());
         let runs = match agent {

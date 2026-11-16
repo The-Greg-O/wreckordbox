@@ -1,0 +1,98 @@
+/**
+ * Preferences › Assistant, the parts that are not drawing: the agents it
+ * knows, the starter prompt, and what the pane allows from what it found.
+ */
+import type { AssistantStatus, FileAction, PlannedFile } from "@/ipc/assistant";
+import type { AssistantAgent, AssistantPreferences } from "./preferences";
+
+export interface AgentInfo {
+  label: string;
+  /** What to do when it is not found: one plain line. */
+  install: string;
+  /** Its official install page. */
+  page: string | null;
+}
+
+export const AGENTS: Record<AssistantAgent, AgentInfo> = {
+  claude: {
+    label: "Claude Code",
+    install: "Claude Code is not installed. Install it with Anthropic's installer, then click Check again.",
+    page: "https://docs.anthropic.com/en/docs/claude-code/setup",
+  },
+  codex: {
+    label: "Codex",
+    install: "Codex is not installed. Install it (npm install -g @openai/codex, or brew install --cask codex on a Mac), then click Check again.",
+    page: "https://github.com/openai/codex",
+  },
+  custom: {
+    label: "Custom",
+    install: "That command was not found on the PATH, in the usual install folders or by your login shell.",
+    page: null,
+  },
+};
+
+/** The first message the agent is given, unless the DJ wrote their own. */
+export const DEFAULT_STARTER_PROMPT = [
+  "Hi! I'm a DJ and this is my wreckordbox Library.",
+  "Using the wreckordbox tools, please tell me briefly what you can do with it,",
+  "then read its summary: how many tracks and playlists, what is waiting in Intake,",
+  "and whether Library Protection is on.",
+  "Then suggest three useful first jobs for me, such as finding tracks missing Energy or tags,",
+  "a warm-up set from one of my playlists, or checking for duplicates.",
+  "Don't change anything until I pick one.",
+].join(" ");
+
+export function starterPrompt(preferences: AssistantPreferences): string {
+  return preferences.prompt ?? DEFAULT_STARTER_PROMPT;
+}
+
+export function wordCount(text: string): number {
+  return text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
+}
+
+/** What a planned file's line says. */
+export function describeAction(file: PlannedFile): string {
+  const says: Record<FileAction, string> = {
+    create: "will be written",
+    merge: "is already there: the wreckordbox server will be added to it, everything else in it kept",
+    unchanged: "is already set up",
+    keep: "is already there and is left as it is",
+  };
+  return `${file.name} ${says[file.action]}`;
+}
+
+/** The folder is set up for the agent: its MCP configuration says what Set up would write. */
+export function isSetUp(plan: readonly PlannedFile[] | null): boolean {
+  return plan !== null && plan.length > 0 && plan[0]!.action === "unchanged";
+}
+
+/** Whether Set up has anything to write. */
+export function hasWork(plan: readonly PlannedFile[]): boolean {
+  return plan.some((file) => file.action === "create" || file.action === "merge");
+}
+
+export interface PaneReadiness {
+  /** Why Set up folder is unavailable, or null when it is available. */
+  setUpBlocked: string | null;
+  /** Why Open in terminal is unavailable, or null when it is available. */
+  openBlocked: string | null;
+}
+
+export function readiness(status: AssistantStatus | null, plan: readonly PlannedFile[] | null, preferences: AssistantPreferences): PaneReadiness {
+  if (status === null) return { setUpBlocked: "Looking…", openBlocked: "Looking…" };
+  const setUpBlocked = status.mcpPath === null
+    ? "wreckordbox-mcp was not found, so the agent would have no way to reach the Library."
+    : status.folderProblem;
+  const customTerminal = preferences.terminal === "custom" && preferences.terminalCommand.trim() === "";
+  const openBlocked = setUpBlocked
+    ?? (status.agentPath === null ? `${preferences.agent === "custom" ? "The command" : AGENTS[preferences.agent].label} was not found.` : null)
+    ?? (isSetUp(plan) ? null : "Set up the folder first.")
+    ?? (customTerminal ? "Type the terminal command first." : null);
+  return { setUpBlocked, openBlocked };
+}
+
+/** `path` with the home folder shown as `~`. */
+export function homeShort(path: string, home: string | null): string {
+  if (home && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
+  return path;
+}

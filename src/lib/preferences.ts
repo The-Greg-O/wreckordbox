@@ -410,8 +410,34 @@ export interface KeyboardPreferences {
   overrides: Record<string, KeyChord>;
 }
 
+/** Preferences › Assistant: which agent, where it works, how it starts. */
+export type AssistantAgent = "claude" | "codex" | "custom";
+export const ASSISTANT_AGENTS: readonly AssistantAgent[] = ["claude", "codex", "custom"];
+/** Must match `launch::Terminal` in `src-tauri/src/assistant/launch.rs`. */
+export type AssistantTerminal =
+  | "auto" | "mac-terminal" | "iterm" | "xdg-terminal-exec" | "ghostty" | "alacritty" | "kitty" | "foot"
+  | "gnome-terminal" | "konsole" | "xterm" | "custom";
+export const ASSISTANT_TERMINALS: readonly AssistantTerminal[] = [
+  "auto", "mac-terminal", "iterm", "xdg-terminal-exec", "ghostty", "alacritty", "kitty", "foot",
+  "gnome-terminal", "konsole", "xterm", "custom",
+];
+
+export interface AssistantPreferences {
+  agent: AssistantAgent;
+  /** The Custom agent's command line. */
+  customCommand: string;
+  /** The working folder; empty for the default (`~/wreckordbox-assistant`). */
+  folder: string;
+  /** The starter prompt; `null` for the default one. */
+  prompt: string | null;
+  terminal: AssistantTerminal;
+  /** The Terminal command, for a terminal not in the list. */
+  terminalCommand: string;
+}
+
 export interface Preferences {
   rekordbox: { syncBrowseSettings: boolean };
+  assistant: AssistantPreferences;
   view: ViewPreferences;
   audio: AudioPreferences;
   analysis: AnalysisPreferences;
@@ -440,6 +466,7 @@ export type PreferencePane = keyof Preferences;
  */
 export const DEFAULT_PREFERENCES: Preferences = {
   rekordbox: { syncBrowseSettings: true },
+  assistant: { agent: "claude", customCommand: "", folder: "", prompt: null, terminal: "auto", terminalCommand: "" },
   view: {
     locale: "en",
     showBpmChanges: true,
@@ -629,9 +656,19 @@ export function sanitisePreferences(value: unknown): Preferences {
   const keyboard = part<KeyboardPreferences>(raw.keyboard);
   const usb = part<Preferences["usbExport"]>(raw.usbExport);
   const rekordbox = part<Preferences["rekordbox"]>(raw.rekordbox);
+  const assistant = part<AssistantPreferences>(raw.assistant);
   const d = DEFAULT_PREFERENCES;
+  const text = (value: unknown, max = 4000) => typeof value === "string" ? value.slice(0, max) : "";
   return {
     rekordbox: { syncBrowseSettings: bool(rekordbox.syncBrowseSettings, true) },
+    assistant: {
+      agent: oneOf(assistant.agent, ASSISTANT_AGENTS, d.assistant.agent),
+      customCommand: text(assistant.customCommand),
+      folder: text(assistant.folder),
+      prompt: typeof assistant.prompt === "string" ? assistant.prompt.slice(0, 8000) : null,
+      terminal: oneOf(assistant.terminal, ASSISTANT_TERMINALS, d.assistant.terminal),
+      terminalCommand: text(assistant.terminalCommand),
+    },
     usbExport: { deleteUnlistedMusic: bool(usb.deleteUnlistedMusic, false), maximumCompatibility: bool(usb.maximumCompatibility, false), conversionFormat: oneOf(usb.conversionFormat, ["wav", "aiff", "mp3"] as const, "wav"), verifyAllFiles: bool(usb.verifyAllFiles, false), importButtonCues: bool(usb.importButtonCues, true), importButtonHistory: bool(usb.importButtonHistory, true), importButtonSettings: bool(usb.importButtonSettings, false), importButtonRatings: bool(usb.importButtonRatings, true) },
     view: {
       locale: oneOf(view.locale, LOCALES, d.view.locale),

@@ -1,0 +1,131 @@
+/* Preferences › Assistant. The Preferences window's own colours (--c-*), which keep its
+   dark look under every skin, as the other panes do. */
+
+.facts { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.fact,
+.caution {
+  margin: 0;
+  padding: 7px 10px;
+  border-left: 2px solid var(--c-raised);
+  background: var(--c-black);
+  color: var(--c-icon-on);
+  font-size: var(--f-size-sm);
+  line-height: 1.45;
+}
+.caution { border-left-color: var(--c-accent); color: var(--c-icon-on); }
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  font-size: var(--f-size-sm);
+  color: var(--c-text-dim);
+}
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--c-raised);
+  border-radius: 2px;
+  background: var(--c-black);
+  color: var(--c-icon-on);
+  font: inherit;
+  font-family: ui-monospace, Menlo, monospace;
+}
+.field input:focus-visible,
+.prompt:focus-visible { outline: 1px solid var(--c-accent); outline-offset: 0; }
+
+.found {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: var(--f-size-sm);
+  line-height: 1.45;
+  color: var(--c-icon-on);
+}
+.found code,
+.server code,
+.path {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: var(--f-size-sm);
+  color: var(--c-icon-on);
+  overflow-wrap: anywhere;
+}
+.server code { margin-right: 6px; }
+.small { flex: none; }
+.dim { color: var(--c-text-dim); font-size: var(--f-size-sm); }
+.missing { color: var(--c-icon-on); }
+.ok { color: var(--c-icon-on); font-size: var(--f-size-sm); }
+.ok::before { content: "✓ "; color: var(--c-accent); }
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.link:hover { color: var(--c-accent); }
+
+.pathRow { display: flex; align-items: center; gap: 8px; }
+.path {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--c-raised);
+  border-radius: 2px;
+  background: var(--c-black);
+}
+
+.server { margin: 10px 0 0; color: var(--c-text-dim); font-size: var(--f-size-sm); line-height: 1.5; }
+
+.actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.primary { border-color: var(--c-accent); }
+
+.review {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-raised);
+  border-radius: 3px;
+  background: var(--c-black);
+}
+.reviewTitle { margin: 0 0 6px; color: var(--c-icon-on); font-size: var(--f-size-sm); }
+.files { margin: 0 0 8px; padding-left: 18px; color: var(--c-icon-on); font-size: var(--f-size-sm); line-height: 1.6; }
+.files li[data-action="keep"],
+.files li[data-action="unchanged"] { color: var(--c-text-dim); }
+.diff summary { color: var(--c-accent); cursor: pointer; }
+.diffPair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.diffPair span { color: var(--c-text-dim); }
+.diffPair pre {
+  max-height: 180px;
+  margin: 2px 0 0;
+  padding: 6px;
+  overflow: auto;
+  border: 1px solid var(--c-raised);
+  background: var(--c-black);
+  color: var(--c-icon-on);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.prompt {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--c-raised);
+  border-radius: 2px;
+  background: var(--c-black);
+  color: var(--c-icon-on);
+  font: inherit;
+  font-size: var(--f-size-sm);
+  line-height: 1.5;
+  resize: vertical;
+}
+.promptFoot { display: flex; justify-content: space-between; margin-top: 4px; }
