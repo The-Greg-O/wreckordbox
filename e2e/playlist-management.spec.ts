@@ -123,7 +123,7 @@ test("a track dropped on a new playlist is in it, and its menu takes it out agai
   await expect(page.getByRole("contentinfo")).toContainText("Already in New playlist.");
 
   await made.click();
-  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Tracks)");
+  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Track)");
   const only = rows(page).first();
   await expect(only.locator('[data-col="title"]')).toHaveText(title);
   // Numbered by its place in the playlist, not the collection.
@@ -176,7 +176,7 @@ test("a repeated input ID reports the one membership actually added", async ({ p
     .repeatedPlaylistDragInjected?.())).toBe(true);
   await expect(page.getByRole("contentinfo")).toContainText("Added 1 track to New playlist.");
   await made.click();
-  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Tracks)");
+  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Track)");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first().locator('[data-col="title"]')).toHaveText(title);
 });

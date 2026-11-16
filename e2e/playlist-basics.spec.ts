@@ -37,7 +37,7 @@ async function answerRemovalDialog(page: Page, by: 'key' | 'click' = 'click') {
 
 test('F33: the advertised second-list shortcut also works while search has focus', async ({ page }) => {
   await open(page);
-  await page.getByPlaceholder(/Search within/).focus();
+  await page.getByRole("textbox", { name: "Filter text" }).focus();
   await page.keyboard.press('ControlOrMeta+Backslash');
   await expect(target(page)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+Backslash');
@@ -151,13 +151,13 @@ test('F34: focused OK confirms folder deletion with Enter', async ({ page }) => 
 });
 test('F36: Escape closes the track menu before it clears the search', async ({ page }) => {
   await open(page);
-  await page.getByPlaceholder(/Search within/).fill('Bar 03');
+  await page.getByRole("textbox", { name: "Filter text" }).fill('Bar 03');
   await expect(rows(page)).toHaveCount(1);
   await rows(page).first().click({ button: 'right' });
   await expect(page.getByRole('menu', { name: 'Track', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu', { name: 'Track', exact: true })).toHaveCount(0);
-  await expect(page.getByPlaceholder(/Search within/)).toHaveValue('Bar 03');
+  await expect(page.getByRole("textbox", { name: "Filter text" })).toHaveValue('Bar 03');
 });
 
 test('selected target rows remove together, and Library Protection refuses removal and Energy edits', async ({ page }) => {
@@ -198,10 +198,10 @@ test('selected target rows remove together, and Library Protection refuses remov
 test('Energy keys leave text fields and view switching alone; info does not load the deck', async ({ page }) => {
   await open(page);
   await rows(page).first().locator('[data-col="title"]').click();
-  await page.getByPlaceholder(/Search within/).focus();
+  await page.getByRole("textbox", { name: "Filter text" }).focus();
   await page.keyboard.press('Shift+5');
   await expect(status(page)).not.toContainText('Rated 5');
-  await page.getByPlaceholder(/Search within/).fill('');
+  await page.getByRole("textbox", { name: "Filter text" }).fill('');
   await rows(page).first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Show information', exact: true }).click();
   await expect(page.getByRole('complementary', { name: 'Track information', exact: true })).toBeVisible();
@@ -221,4 +221,78 @@ test('creating inside a collapsed folder reveals the selected name editor', asyn
   await expect(page.getByRole('textbox', { name: 'Rename New playlist' })).toBeFocused();
   await page.getByRole('textbox', { name: 'Rename New playlist' }).press('Escape');
   await expect(playlist(page, 'New playlist')).toBeFocused();
+});
+
+// Exercise physical key events: shifted digits have punctuation as their key
+// and DigitN as their code, just as they do on the DJ's keyboard.
+async function typeShortcutKeys(page: Page) {
+  await page.keyboard.press('Shift+Digit5');
+  await page.keyboard.press('Digit2');
+  await page.keyboard.press('Digit3');
+  await page.keyboard.press('Digit4');
+  await page.keyboard.press('KeyT');
+  await page.keyboard.press('Shift+KeyT');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Delete');
+}
+const history = (page: Page) => page.evaluate(() =>
+  (window as unknown as { __undoLabels: () => string[] }).__undoLabels());
+
+test('search owns digits, shifted digits, T and deletion; Escape closes a filter panel before clearing text', async ({ page }) => {
+  await open(page);
+  await playlist(page, 'Melodic Vox').click();
+  await rows(page).first().locator('[data-col="title"]').click();
+  const before = await history(page);
+  const search = page.getByRole('textbox', { name: 'Filter text' });
+  await search.focus();
+  await typeShortcutKeys(page);
+  await expect(search).toHaveValue('234t');
+  await expect(page.getByRole('tab', { name: /^Library/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect(await history(page)).toEqual(before);
+
+  await search.fill('Bar');
+  const situation = page.getByRole('search', { name: 'Track Filter' }).getByRole('button', { name: 'Situation', exact: true });
+  await situation.click();
+  await search.focus();
+  await page.keyboard.press('Escape');
+  await expect(situation).toHaveAttribute('aria-expanded', 'false');
+  await expect(search).toHaveValue('Bar');
+  await expect(situation).toBeFocused();
+  await search.focus();
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(rows(page)).toHaveCount(18);
+  await page.keyboard.press('Escape');
+  await expect(search).not.toBeFocused();
+  expect(await history(page)).toEqual(before);
+});
+
+test('the tag picker owns typing and Escape before the retained Library search', async ({ page }) => {
+  await open(page);
+  const search = page.getByRole('textbox', { name: 'Filter text' });
+  await search.fill('Bar');
+  await page.getByRole('tab', { name: /^Intake/ }).click();
+  await page.getByRole('listbox', { name: 'Intake queue' }).getByRole('option').first().click();
+  const opener = page.getByRole('button', { name: 'Find a tag T' });
+  await expect(opener).toBeEnabled();
+  await opener.focus();
+  await page.keyboard.press('t');
+  const picker = page.getByRole('dialog', { name: 'Tag the track' });
+  const field = picker.getByRole('combobox', { name: 'Find a tag', exact: true });
+  await expect(field).toBeFocused();
+  const before = await history(page);
+  await typeShortcutKeys(page);
+  await expect(field).toHaveValue('234t');
+  await expect(page.getByRole('tab', { name: /^Intake/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect(await history(page)).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await page.getByRole('tab', { name: /^Library/ }).click();
+  await expect(search).toHaveValue('Bar');
+  expect(await history(page)).toEqual(before);
 });

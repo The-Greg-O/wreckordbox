@@ -37,7 +37,7 @@ async function open(page: Page, query = "") {
 }
 
 async function openPalette(page: Page) {
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await expect(palette(page)).toBeVisible();
   await expect(search(page)).toBeFocused();
 }
@@ -45,10 +45,11 @@ async function openPalette(page: Page) {
 test("the palette opens on its key, lists every action with its key, and closes on Escape", async ({ page }) => {
   await open(page);
   await openPalette(page);
-  // Native menu items, with the keys they had.
-  await expect(option(page, /^Import Folder…/)).toContainText("shift + ctrl + O");
-  await expect(option(page, /^Preferences/)).toContainText("ctrl + ,");
-  await expect(option(page, /^Locate track loaded on deck/)).toContainText("ctrl + L");
+  // Native menu items, with the keys for this platform.
+  const primary = await page.evaluate(() => /Mac/.test(navigator.platform) ? "command" : "ctrl");
+  await expect(option(page, /^Import Folder…/)).toContainText(`shift + ${primary} + O`);
+  await expect(option(page, /^Preferences/)).toContainText(`${primary} + ,`);
+  await expect(option(page, /^Locate track loaded on deck/)).toContainText(`${primary} + L`);
   // An action with no key shows none.
   await expect(option(page, /^Backups/)).not.toContainText("ctrl");
   expect(await results(page).getByRole("option").count()).toBeGreaterThan(40);
@@ -145,7 +146,8 @@ test.describe("with the view shell", () => {
     await enableViewShell(page);
     await open(page);
     const opener = page.getByTestId("shell-top-bar-end").getByRole("button", { name: "Command palette" });
-    await expect(opener).toContainText("shift + ctrl + P");
+    const primary = await page.evaluate(() => /Mac/.test(navigator.platform) ? "command" : "ctrl");
+    await expect(opener).toContainText(`shift + ${primary} + P`);
     await opener.click();
     await expect(palette(page)).toBeVisible();
 
@@ -185,12 +187,12 @@ test.describe("with the view shell, the old layout's parts", () => {
     await expect(page.getByRole("region", { name: "Preview player B" })).toHaveCount(0);
   });
 
-  test("the Information window opens in the old layout", async ({ page }) => {
+  test("the Information window opens beside the Library in the view shell", async ({ page }) => {
     await enableViewShell(page);
     await open(page);
     await runEntry(page, "information window", /^Information Window/);
-    await expect(page.getByTestId("shell")).toHaveCount(0);
-    await expect(page.getByRole("complementary", { name: "Information" })).toBeVisible();
+    await expect(page.getByTestId("shell")).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Track information", exact: true })).toBeVisible();
   });
 });
 
@@ -242,10 +244,10 @@ test.describe("while a modal dialog owns the keyboard the palette does not open"
   test("a native modal <dialog>: Analyze Track", async ({ page }) => {
     await open(page, "?writable=1");
     await rows(page).nth(1).click();
-    await page.keyboard.press("Control+Shift+A");
+    await page.keyboard.press("ControlOrMeta+Shift+A");
     const analyze = page.getByRole("dialog", { name: /analy/i });
     await expect(analyze).toBeVisible();
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     await page.waitForTimeout(200);
     await expect(page.getByTestId("command-palette")).toHaveCount(0);
     await expect(analyze).toBeVisible();
@@ -261,7 +263,7 @@ test.describe("while a modal dialog owns the keyboard the palette does not open"
       document.body.append(prompt);
       prompt.querySelector("button")?.focus();
     });
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     await page.waitForTimeout(200);
     await expect(page.getByTestId("command-palette")).toHaveCount(0);
   });

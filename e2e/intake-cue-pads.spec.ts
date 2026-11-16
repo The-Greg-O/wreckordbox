@@ -45,6 +45,14 @@ const hotCuesOf = async (page: Page, id: string) => (await call(page, "__hotCues
 const gridOf = async (page: Page, id: string) => (await call(page, "__gridOf", id)) as Grid;
 const beatsOf = async (page: Page, id: string) => (await call(page, "__gridBeatsOf", id)) as number[][];
 const undoLabels = async (page: Page) => (await call(page, "__undoLabels")) as string[];
+/** macOS delivers these through its native menu, absent in plain Chromium.
+ * Linux still exercises the real keyboard path, including the current focus. */
+async function undoKey(page: Page, redo = false): Promise<void> {
+  if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
+    await call(page, "__menu", redo ? "redo" : "undo");
+  } else await page.keyboard.press(redo ? "Control+Shift+z" : "Control+z");
+}
+
 const cueWrites = async (page: Page) => (await call(page, "__cueWrites")) as number;
 const gridWrites = async (page: Page, kind?: string) => (await call(page, "__gridWrites", kind)) as number;
 const deckSeconds = (page: Page) =>
@@ -190,17 +198,17 @@ test("a hot cue set or cleared is one step of the shared Undo history, with Redo
   await pad(page, "H").click();
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length + 1);
 
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => hotCuesOf(page, id)).toEqual(cues);
   await expect(pad(page, "H")).toContainText("unset");
 
-  await page.keyboard.press("Control+Shift+z");
+  await undoKey(page, true);
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length + 1);
   await expect(pad(page, "H")).toHaveAttribute("data-set", "");
 
   await clear(page, "H").click();
   await expect.poll(() => hotCuesOf(page, id)).toEqual(cues);
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(async () => (await hotCuesOf(page, id)).some((c) => c.letter === "H")).toBe(true);
 });
 
@@ -219,17 +227,17 @@ test("Ctrl+Z follows the order of the DJ's steps: Energy, then a nudge, then foc
   // Focus elsewhere: the queue, away from the player.
   await queue(page).focus();
 
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
   expect(await rating()).toBe(energy);
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(rating).toBe(energyBefore);
   expect(await beatsOf(page, id)).toEqual(before);
 
-  await page.keyboard.press("Control+Shift+z");
+  await undoKey(page, true);
   await expect.poll(rating).toBe(energy);
   expect(await beatsOf(page, id)).toEqual(before);
-  await page.keyboard.press("Control+Shift+z");
+  await undoKey(page, true);
   await expect.poll(() => beatsOf(page, id)).toEqual(nudged);
 });
 
@@ -244,10 +252,10 @@ test("a nudge then a cleared cue: Ctrl+Z brings the cue back first, then the gri
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length - 1);
 
   // The player still has the keyboard: Undo is the latest step all the same.
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => hotCuesOf(page, id)).toEqual(cues);
   expect(await beatsOf(page, id)).toEqual(nudged);
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -296,7 +304,7 @@ test("the grid nudges a millisecond earlier and later, and Ctrl+Z puts back the 
   const { id } = await chooseTrack(page, () => true);
   const start = (await gridOf(page, id))!;
   const before = await beatsOf(page, id);
-  await expect(bpmReadout(page)).toHaveText((start.bpmX100 / 100).toFixed(2));
+  await expect(bpmReadout(page)).toHaveValue((start.bpmX100 / 100).toFixed(2));
 
   await later(page).click();
   await expect.poll(async () => (await gridOf(page, id))!.beatMs).toBe(start.beatMs + 1);
@@ -308,7 +316,7 @@ test("the grid nudges a millisecond earlier and later, and Ctrl+Z puts back the 
 
   const steps = (await undoLabels(page)).filter((l) => l.startsWith("Shift Beat Grid")).length;
   expect(steps).toBeGreaterThanOrEqual(1);
-  for (let n = 0; n < steps; n += 1) await page.keyboard.press("Control+z");
+  for (let n = 0; n < steps; n += 1) await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -327,7 +335,7 @@ test("a tap run is applied to the grid as the taps go, counts each tap, and is o
   const applied = (await gridOf(page, id))!.bpmX100;
   expect(applied).toBeGreaterThan(11_000);
   expect(applied).toBeLessThan(20_000);
-  await expect(bpmReadout(page)).toHaveText((applied / 100).toFixed(2));
+  await expect(bpmReadout(page)).toHaveValue((applied / 100).toFixed(2));
   // Five taps in one run: four tempo writes, one Undo step. (On a busy
   // machine a tap delayed past the run's end begins a second run, a second
   // step and one write fewer, and one off by more than the outlier gate is
@@ -341,7 +349,7 @@ test("a tap run is applied to the grid as the taps go, counts each tap, and is o
   expect((await undoLabels(page)).slice(steps)).toEqual(Array(runs).fill("Tap Tempo"));
 
   await page.waitForTimeout(1600);
-  for (let n = 0; n < runs; n += 1) await page.keyboard.press("Control+z");
+  for (let n = 0; n < runs; n += 1) await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -381,7 +389,7 @@ test("a tap over tempo changes asks first, once a run: No keeps every beat, Yes 
   await page.waitForTimeout(1600);
   const runs = (await undoLabels(page)).filter((l) => l === "Tap Tempo").length;
   expect(runs).toBeGreaterThanOrEqual(1);
-  for (let n = 0; n < runs; n += 1) await page.keyboard.press("Control+z");
+  for (let n = 0; n < runs; n += 1) await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -536,7 +544,7 @@ test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space
   expect((await undoLabels(page)).length).toBe(steps + 1);
   expect(await gridWrites(page, "nudge") - writes).toBeLessThanOrEqual(3);
   await expect(playButton(page)).toBeVisible();
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(async () => (await gridOf(page, id))!.beatMs).toBe(start.beatMs);
 
   // A held Space on Tap taps once: two held presses are two taps, one write.
@@ -566,7 +574,7 @@ test("the palette has Tap Tempo, greyed exactly when the button is", async ({ pa
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const entry = palette.getByRole("listbox", { name: "Actions" }).getByRole("option", { name: /^Tap Tempo/ }).first();
   const runTap = async () => {
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     await palette.getByRole("combobox", { name: "Search actions" }).fill("Tap Tempo");
     await expect(entry).not.toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Enter");
@@ -587,7 +595,7 @@ test("the palette's Tap Tempo is greyed under Library Protection, as the button 
   await chooseTrack(page, () => true);
   await expect(tap(page)).toBeDisabled();
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await palette.getByRole("combobox", { name: "Search actions" }).fill("Tap Tempo");
   await expect(palette.getByRole("listbox", { name: "Actions" }).getByRole("option", { name: /^Tap Tempo/ }).first())
     .toHaveAttribute("aria-disabled", "true");

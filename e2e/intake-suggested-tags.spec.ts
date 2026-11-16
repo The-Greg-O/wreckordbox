@@ -266,7 +266,7 @@ test("Review's confidence bulk accept takes a proposed tag and still never a tit
   const bulk = tagging.getByTestId("review-bulk-accept");
   await expect(tagging.getByRole("button", { name: /^Accept Title A Better Title/ })).toBeVisible();
   await expect(tagging.getByRole("button", { name: /^Accept Tag Situation: Warm-up/ })).toBeVisible();
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 6");
+  await expect(bulk).toHaveText("Accept 6 Energy / Tag suggestions at 0.80 or above");
   await bulk.click();
   await expect.poll(async () => (await accepts(page)).length).toBe(1);
   const [call] = await accepts(page);

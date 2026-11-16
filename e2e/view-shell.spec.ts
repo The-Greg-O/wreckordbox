@@ -164,7 +164,7 @@ test("a digit typed into the search field is text, not a view switch", async ({ 
   await enableViewShell(page);
   await open(page);
 
-  const search = working(page).getByRole("searchbox");
+  const search = working(page).getByRole("textbox", { name: "Filter text" });
   await search.click();
   await page.keyboard.type("2");
   await expect(search).toHaveValue("2");
