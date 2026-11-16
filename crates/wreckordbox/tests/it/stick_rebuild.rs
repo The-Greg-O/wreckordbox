@@ -1251,7 +1251,12 @@ fn an_apply_cut_off_after_any_step_is_finished_by_running_it_again() {
 
 #[test]
 fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
-    let rig = Rig::new();
+    let rig = Rig::with_library(|writer, _| {
+        let categories = rbl_db::export_info::my_tags(writer.library().connection()).unwrap();
+        let category = categories.iter().find(|row| row.attribute == 1).unwrap();
+        let tag = writer.create_my_tag(&category.id).unwrap();
+        writer.rename_my_tag(&tag.id, "Unused starter").unwrap();
+    });
     rig.rebuilt(&[]);
     let panel = rig.call("intake.tag_panel", json!({}));
     let tags = panel["dimensions"][0]["tags"].as_array().unwrap();
@@ -1262,7 +1267,8 @@ fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
         "source sequence, not alphabetic or map iteration order"
     );
     assert!(
-        tags.iter().any(|t| t["unused"] == true),
+        tags.last()
+            .is_some_and(|t| t["unused"] == true && t["name"] == "Unused starter"),
         "Library-only unused vocabulary is identified"
     );
     rig.rebuilt(&[]);
