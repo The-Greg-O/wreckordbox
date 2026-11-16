@@ -238,7 +238,7 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
   );
 
   out.push(heading("setPlans", "Set plans"));
-  if (setPlans.length === 0) out.push(empty("setPlans", "No Set plans yet"));
+  if (setPlans.length === 0) out.push({ id: "set-plan:empty", kind: "setPlan", name: "No Set plans yet", depth: 0 });
   for (const plan of setPlans) {
     out.push({
       id: plan.id, kind: "setPlan", name: plan.name, depth: 0,

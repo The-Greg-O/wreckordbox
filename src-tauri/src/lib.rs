@@ -71,6 +71,7 @@ pub mod intake_tags;
 pub mod intake_stems;
 pub mod intake_view;
 pub mod review_view;
+pub mod set_plan_view;
 pub mod stick_view;
 pub mod shutdown;
 pub mod test_holds;
@@ -606,6 +607,8 @@ pub fn run() {
             intake_stems::intake_stems_separate,
             intake_stems::intake_stems_status,
             intake_view::intake_queue,
+            set_plan_view::set_plan_read,
+            set_plan_view::set_plan_rows,
             review_view::review_waiting,
             review_view::review_accept,
             review_view::review_reject,

@@ -48,11 +48,10 @@ test("the tree lists the Library's All Tracks, Intake and Problems, every playli
   // Nothing from Histories or the Explorer: those are not places this tree opens.
   expect(listed).not.toContain("2026");
 
-  // No Set plans exist yet: the group says so.
+  // The mock now seeds a Set plan (wbx-76).
   const plans = group(page, "Set plans");
   await expect(plans).toBeVisible();
-  await expect(plans.getByRole("treeitem")).toHaveCount(0);
-  await expect(plans).toContainText("No Set plans yet");
+  await expect(plans.getByRole("treeitem", { name: "Friday · slow burn" })).toBeVisible();
 });
 
 test("a folder closes and opens, hiding and showing what is in it", async ({ page }) => {

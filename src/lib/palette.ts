@@ -162,6 +162,14 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     run: { kind: "command", action: GO_TO_TREE.action },
     key: chord(GO_TO_TREE.chord, "window"),
   },
+  ...([
+    ["setPlanMoveUp", "Set plan: move selected track up"],
+    ["setPlanMoveDown", "Set plan: move selected track down"],
+    ["setPlanSwap", "Set plan: swap selected track"],
+    ["setPlanReset", "Set plan: reset what-if order"],
+  ] as const).map(([action, label]): PaletteEntry => ({
+    id: action, label, group: "Library", keywords: ["journey", "set plan", "not saved"], run: { kind: "command", action },
+  })),
   // The Library view's second list (wbx-59): registered by the shell while
   // the Library view shows, so greyed elsewhere.
   ...TARGET_ACTIONS.map((entry): PaletteEntry => ({
