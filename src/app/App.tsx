@@ -1133,7 +1133,7 @@ function AppBody() {
 
   /** Runs one edit and reports what happened, refusals included; resolves whether it was written. */
   const writeEdit = useCallback(
-    async (what: string, edit: (b: Awaited<ReturnType<typeof getBackend>>) => Promise<unknown>): Promise<boolean> => {
+    async (what: string | (() => string), edit: (b: Awaited<ReturnType<typeof getBackend>>) => Promise<unknown>): Promise<boolean> => {
       // Library Protection is a choice the backend cannot see, so it is
       // refused here, with the same words the menu uses. rekordbox holding
       // the database is the backend's to refuse, checked as the write starts.
@@ -1144,7 +1144,7 @@ function AppBody() {
       const backend = await getBackend();
       try {
         await edit(backend);
-        report(what);
+        report(typeof what === "function" ? what() : what);
         return true;
       } catch (e) {
         refuse(e instanceof Error ? e.message : "That could not be saved.");

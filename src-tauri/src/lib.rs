@@ -623,6 +623,7 @@ pub fn run() {
             mutant_window::collection_removal_mutants,
             intake_view::intake_counts,
             intake_view::intake_colours,
+            intake_view::intake_configure,
             intake_view::intake_set_prep_colour,
             intake_tags::intake_tag_panel,
             intake_tags::intake_set_tags,

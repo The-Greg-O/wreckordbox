@@ -444,6 +444,12 @@ pub fn catalogue() -> Vec<Tool> {
         vec![],
         vec![],
     );
+    b.add(
+        "change_intake_colours", "intake.configure", Effect::Sidecar, Who::Nobody,
+        "Choose the existing colour IDs meaning done and Problem; preserves label names. Stored in intake.toml beside the Tag schema. Zero restores Clean/Problem name defaults.",
+        vec![("done", json!({"type": "integer", "minimum": 0, "maximum": 8})), ("problem", json!({"type": "integer", "minimum": 0, "maximum": 8}))],
+        vec!["done", "problem"], json!({}),
+    );
     b.read(
         "read_track_tag_panel",
         "intake.tag_panel",

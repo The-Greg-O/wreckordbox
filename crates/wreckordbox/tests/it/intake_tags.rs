@@ -164,3 +164,41 @@ fn intake_tag_is_refused_under_library_protection_and_for_a_tag_the_dimension_la
     let panel = ok(&sandbox, &["intake", "tags", &track]);
     assert_eq!(panel["track"]["set"]["genre"], json!([]));
 }
+
+#[test]
+fn native_mytags_save_without_schema_and_needs_follow_the_library() {
+    let sandbox = Sandbox::new();
+    let track = track_id(0);
+    let panel = ok(&sandbox, &["intake", "tags", &track]);
+    assert_eq!(panel["source"], "my_tags");
+    assert!(!sandbox.sidecar_dir().join("tag-schema.toml").exists());
+    let dimension = &panel["dimensions"][0];
+    let dim = dimension["id"].as_str().unwrap();
+    let term = dimension["tags"][0]["id"].as_str().unwrap();
+    let set = ok(
+        &sandbox,
+        &["intake", "tag", &track, dim, term, "--source", "dj"],
+    );
+    assert_eq!(set["panel"]["track"]["set"][dim], json!([term]));
+    assert!(set["facts_not_recorded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| s.as_str().unwrap().contains("no Tag schema")));
+    let queue = ok(&sandbox, &["intake", "list"]);
+    let row = queue["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == track)
+        .unwrap();
+    assert!(!row["empty_dimensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["id"] == dim));
+    assert_eq!(
+        ok(&sandbox, &["intake", "tags", &track])["track"]["set"][dim],
+        json!([term])
+    );
+}

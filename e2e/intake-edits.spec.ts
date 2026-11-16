@@ -2,7 +2,7 @@
  * Intake edits (wbx-63): the track panel beside the Intake queue. Title and
  * artist are edited in place and saved on commit; Energy is set 1 to 5 by
  * click or Shift with the digit; the Prep colour is any of the DJ's labels;
- * "Mark Clean and next" (Ctrl+Enter) sets Clean and loads the next queued
+ * "Mark done and next" (Ctrl+Enter) sets Clean and loads the next queued
  * track as one undoable step; P marks Problem and moves on; ] skips. What
  * is still empty is shown and blocks nothing; an edit made elsewhere (the
  * CLI, an agent) shows at once.
@@ -121,13 +121,13 @@ test("the Prep colour can be any of the DJ's labels", async ({ page }) => {
   await expect(rowOf(page, id)).toHaveCount(0);
 });
 
-/** Ctrl+Z with nothing focused: the window's Undo. */
+/** The native menu's Undo; macOS handles its accelerator outside the webview. */
 async function undo(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Control+z");
+  await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu("undo"));
 }
 
-for (const how of ["Mark Clean and next", "P"] as const) {
+for (const how of ["Mark done and next", "P"] as const) {
   test(`${how}: one Undo takes the whole action back, the track queued, selected and loaded again`, async ({ page }) => {
     await openIntake(page);
     const second = await options(page).nth(1).locator("span").first().innerText();
@@ -137,7 +137,7 @@ for (const how of ["Mark Clean and next", "P"] as const) {
       await options(page).first().focus();
       await page.keyboard.press("p");
     } else {
-      await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+      await panel(page).getByRole("button", { name: "Mark done and next" }).click();
     }
 
     await expect.poll(() => prepColourOf(page, id)).toBe(how === "P" ? 2 : 5);
@@ -154,13 +154,13 @@ for (const how of ["Mark Clean and next", "P"] as const) {
   });
 }
 
-test("Undo of Mark Clean and next across a page boundary goes back to the page and the track", async ({ page }) => {
+test("Undo of Mark done and next across a page boundary goes back to the page and the track", async ({ page }) => {
   await openIntake(page);
   // The last track of the first page: the next one is on the second page.
   const { id, title } = await choose(page, 199);
   await expect(page.getByTestId("intake-page")).toHaveText(/^1–200 of /);
 
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect.poll(() => prepColourOf(page, id)).toBe(5);
   await expect(page.getByTestId("intake-page")).not.toHaveText(/^1–200 of /);
   await expect(loadedTitle(page)).not.toHaveText(title);
@@ -177,7 +177,7 @@ test("Ctrl+Enter marks Clean and next, also straight from the title field after 
   const { id: first } = await choose(page);
 
   await options(page).first().focus();
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect.poll(() => prepColourOf(page, first)).toBe(5);
   const second = options(page).first();
   await expect(second).toHaveAttribute("aria-selected", "true");
@@ -186,7 +186,7 @@ test("Ctrl+Enter marks Clean and next, also straight from the title field after 
   // Typing a fix, then Ctrl+Enter in the field: the fix is saved, then marked.
   const field = panel(page).getByRole("textbox", { name: "Title" });
   await field.fill("Typed Then Marked");
-  await field.press("Control+Enter");
+  await field.press("ControlOrMeta+Enter");
   await expect.poll(() => prepColourOf(page, secondId)).toBe(5);
   await expect(loadedTitle(page)).toHaveText(third);
   const writes = await prepWrites(page);
@@ -220,7 +220,7 @@ test("what is still empty is shown and blocks nothing", async ({ page }) => {
   const id = (await needy.getAttribute("data-track"))!;
   await needy.click();
   await expect(panel(page).getByTestId("intake-panel-needs")).toHaveText("needs everything");
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect.poll(() => prepColourOf(page, id)).toBe(5);
 });
 
@@ -237,11 +237,11 @@ test("an edit made through the CLI to the track on screen appears without reload
   await expect(energy(page).getByRole("radio", { name: "Energy 4" })).toHaveAttribute("aria-checked", "true");
 });
 
-test("with Library Protection on, Mark Clean and next is refused, said, and the track stays", async ({ page }) => {
+test("with Library Protection on, Mark done and next is refused, said, and the track stays", async ({ page }) => {
   await openIntake(page, true);
   const { id, title } = await choose(page);
 
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
 
   await expect(page.getByTestId("shell-status")).toContainText("Editing is locked by Library Protection");
   await expect(panel(page).getByTestId("intake-edit-failed")).toContainText("Library Protection");
@@ -329,12 +329,12 @@ test("a held Ctrl+Enter in the title field saves once, then marks once, only aft
   await hold(page, "__holdFieldWrites");
 
   await field.fill("Slow Save");
-  await page.keyboard.down("Control");
+  await page.keyboard.down("ControlOrMeta");
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");
-  await page.keyboard.up("Control");
+  await page.keyboard.up("ControlOrMeta");
   await page.waitForTimeout(300);
   expect(await prepWrites(page)).toEqual([]);
 
@@ -350,7 +350,7 @@ test("a save that is refused is not followed by the mark", async ({ page }) => {
   const { id } = await choose(page);
   const field = panel(page).getByRole("textbox", { name: "Title" });
   await field.fill("Refused");
-  await field.press("Control+Enter");
+  await field.press("ControlOrMeta+Enter");
   await expect(panel(page).getByTestId("intake-edit-failed")).toContainText("Library Protection");
   await page.waitForTimeout(300);
   expect(await prepWrites(page)).toEqual([]);
@@ -388,7 +388,7 @@ test("a mark still being written does not move on once the DJ has chosen another
   const third = await options(page).nth(2).locator("span").first().innerText();
   await hold(page, "__holdPrepWrites");
 
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await options(page).nth(2).click();
   await expect(loadedTitle(page)).toHaveText(third);
   await hold(page, "__releasePrepWrites");
@@ -407,7 +407,7 @@ test("a Ctrl+Enter whose save finishes after the DJ chose another track saves bu
 
   const field = panel(page).getByRole("textbox", { name: "Title" });
   await field.fill("Saved Late");
-  await field.press("Control+Enter");
+  await field.press("ControlOrMeta+Enter");
   await options(page).nth(2).click();
   await expect(loadedTitle(page)).toHaveText(third);
   await hold(page, "__releaseFieldWrites");
@@ -425,7 +425,7 @@ test("a next page read that finishes after the DJ chose another track does not m
   const otherTitle = await other.locator("span").first().innerText();
   await hold(page, "__holdIntakeReads");
 
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect.poll(() => prepColourOf(page, id)).toBe(5);
   await other.click();
   await expect(loadedTitle(page)).toHaveText(otherTitle);

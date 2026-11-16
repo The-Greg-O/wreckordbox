@@ -261,7 +261,11 @@ fn problems_is_refused_clearly_when_no_colour_label_is_named_problem() {
 
     let plain = sandbox.cli(&["intake", "problems"]);
     assert!(!plain.status.success());
-    assert!(plain.stderr.contains("Kaputt (Yellow)"), "{}", plain.stderr);
+    assert!(
+        plain.stderr.contains("intake configure"),
+        "{}",
+        plain.stderr
+    );
 
     // Intake is still counted, and the count says why Problems is not.
     let counts = ok(&sandbox, &["intake", "count"]);
@@ -385,7 +389,7 @@ fn intake_colours_lists_the_djs_labels_and_which_mean_clean_and_problem() {
          2   Red     Problem  Problem\n\
          3   Orange  Orange\n\
          4   Yellow  Sample\n\
-         5   Green   Clean    Clean\n\
+         5   Green   Clean    Done\n\
          6   Aqua    Aqua\n\
          7   Blue    Blue\n\
          8   Purple  Delete"
@@ -416,4 +420,53 @@ fn intake_colour_takes_the_colour_labels_number_when_names_overlap() {
     );
     let neither = sandbox.cli(&["intake", "colour", &id]);
     assert!(!neither.status.success(), "one of them is needed");
+}
+
+#[test]
+fn chosen_colours_are_shared_without_renaming_library_labels() {
+    let sandbox = Sandbox::new();
+    let before = ok(&sandbox, &["intake", "colours"]);
+    assert!(before["clean"].is_null());
+    assert!(before["problem"].is_null());
+    let mut observer = sandbox.client();
+    observer.subscribe().unwrap();
+    sandbox.protect(true);
+    let set = ok(
+        &sandbox,
+        &["intake", "configure", "--done", "4", "--problem", "8"],
+    );
+    let event = observer
+        .next_event(std::time::Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.event, "sidecar_changed");
+    assert_eq!(event.data["kind"], "intake_settings");
+    sandbox.protect(false);
+    assert_eq!(set["clean"]["id"], 4);
+    assert_eq!(set["problem"]["id"], 8);
+    assert_eq!(set["colours"], before["colours"]);
+    ok(&sandbox, &["stop"]);
+    let restarted = ok(&sandbox, &["intake", "colours"]);
+    assert_eq!(restarted["clean"]["id"], 4);
+    assert_eq!(restarted["problem"]["id"], 8);
+    let file = sandbox.sidecar_dir().join("intake.toml");
+    assert!(file.exists());
+    ok(&sandbox, &["intake", "colour", "10000", "--colour-id", "8"]);
+    assert_eq!(ids(&ok(&sandbox, &["intake", "problems"])), ["10000"]);
+    assert_eq!(ok(&sandbox, &["intake", "count"])["problems"], 1);
+    ok(&sandbox, &["intake", "colour", "10000", "--colour-id", "4"]);
+    assert_eq!(ok(&sandbox, &["intake", "count"])["problems"], 0);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    let bad = sandbox.cli(&["intake", "configure", "--done", "4", "--problem", "4"]);
+    assert!(!bad.status.success());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+    // The file is read on every request, including edits made outside the window.
+    std::fs::write(
+        sandbox.sidecar_dir().join("intake.toml"),
+        "done = 3\nproblem = 6\n",
+    )
+    .unwrap();
+    let read = ok(&sandbox, &["intake", "colours"]);
+    assert_eq!(read["clean"]["id"], 3);
+    assert_eq!(read["problem"]["id"], 6);
 }

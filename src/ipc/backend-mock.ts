@@ -2566,7 +2566,9 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   };
 
   // The Intake view's queues (wbx-62): `mock-intake.ts`.
+  const intakeSettingsListeners = new Set<() => void>();
   const intake = createMockIntake({
+    settingsChanged: () => { for (const listener of intakeSettingsListeners) listener(); },
     all, colors, tagsOf: (row) => detailsOf(row).myTags, categories: myTagCategories,
     gridLocked: (id) => analysisLocks.get(id) ?? gridStore.get(id)?.locked ?? false, wait, ready: () => ready,
     setColour: (id, colour) => edits.setTrackColor([id], colour === null ? null : String(colour)),
@@ -2643,14 +2645,17 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     onReviewChanged: review.onReviewChanged,
     intakeCounts: intake.intakeCounts,
     intakeColours: intake.intakeColours,
+    intakeConfigure: intake.intakeConfigure,
     intakeSetPrepColour: intake.intakeSetPrepColour,
     intakeTagPanel: async (track) => fromServicePanel(await tagPanel.intakeTagPanel(track)),
     intakeSetTags: async (track, dimension, terms, version, dropUnmapped) =>
       fromServiceTagsSet(await tagPanel.intakeSetTags(track, dimension, terms, version, dropUnmapped)),
     onSidecarChanged: (listener) => {
+      const settings = () => listener({ trackId: "", kind: "intake_settings" });
+      intakeSettingsListeners.add(settings);
       const tags = tagPanel.onSidecarChanged(listener);
       const stemSets = stems.onSidecarChanged(listener);
-      return () => { tags(); stemSets(); };
+      return () => { tags(); stemSets(); intakeSettingsListeners.delete(settings); };
     },
     stemsStatus: stems.stemsStatus,
     stemsSeparate: stems.stemsSeparate,

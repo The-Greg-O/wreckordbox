@@ -45,6 +45,7 @@ import { energyOf, intakeActionForKey, intakeChord, nextQueuedIndex, type Intake
 import { needsLine, queuePosition, type IntakeCounts, type IntakeQueueName, type IntakeQueuePage, type IntakeSuggestion, type QueuedTrack } from "@/lib/intakeQueue";
 import { refusal } from "@/lib/menu";
 import type { TagsSet } from "@/lib/tagPanel";
+import { tagSaveMessage } from "@/lib/tagSaveMessage";
 import { TagStore, tagError } from "@/lib/tagStore";
 import { formatKey } from "@/lib/preferences";
 import type { KeyOverrides, Platform } from "@/lib/shortcuts";
@@ -54,6 +55,7 @@ import { usePreferences } from "@/store/usePreferences";
 import { IntakeTagPanel, TagFailures, TagPicker } from "./IntakeTagPanel";
 import { DeckWriteFailures } from "./DeckWriteFailures";
 import { deckWrites } from "@/lib/trackWrites";
+import { IntakeColourSettings } from "./IntakeColourSettings";
 import { IntakeTrackPanel } from "./IntakeTrackPanel";
 import styles from "./IntakeView.module.css";
 import { useIntakeColours } from "./useIntakeColours";
@@ -100,7 +102,7 @@ export interface IntakeViewProps {
    * `writeEdit`: Library Protection, the status line's report); resolves
    * whether it was written (wbx-63).
    */
-  onEdit: (what: string, edit: (backend: Backend) => Promise<unknown>) => Promise<boolean>;
+  onEdit: (what: string | (() => string), edit: (backend: Backend) => Promise<unknown>) => Promise<boolean>;
   /** Library Protection is on: why `onEdit` refused, when it says no more. */
   protectLibrary: boolean;
   platform: Platform;
@@ -331,10 +333,10 @@ export function IntakeView(props: IntakeViewProps) {
   const [tagStore] = useState(() => new TagStore({
     read: async (track) => (await getBackend()).intakeTagPanel(track),
     write: async (write) => {
-      const { onEdit: writeEdit, protectLibrary: locked, myTagComments: comments, t: tr } = tagEdit.current;
+      const { onEdit: writeEdit, protectLibrary: locked, myTagComments: comments } = tagEdit.current;
       let answer: TagsSet | null = null;
       let reason: unknown = null;
-      const written = await writeEdit(tr("Tags saved."), async (backend) => {
+      const written = await writeEdit(() => tagSaveMessage(answer), async (backend) => {
         try {
           answer = await backend.intakeSetTags(write.track, write.dimension, write.terms, write.version, write.dropUnmapped, comments);
           return answer;
@@ -400,7 +402,7 @@ export function IntakeView(props: IntakeViewProps) {
     const op = begin();
     if (!op) return;
     if (colours?.clean) { const clean = colours.clean; void exclusive(() => colourThenNext(op, clean)); }
-    else if (colours) setEditFailure(t("No colour label is named Clean, so there is no Clean to mark."));
+    else if (colours) document.querySelector<HTMLSelectElement>('[data-testid="intake-colour-settings"] select[data-colour-meaning="done"]')?.focus();
   });
   /** Ctrl+Enter in a field: its save, and only if it was written and the DJ is still on the track, the mark. */
   const saveThenMark = useEventCallback((save: () => Promise<boolean>) => {
@@ -411,7 +413,7 @@ export function IntakeView(props: IntakeViewProps) {
       const saved = await save();
       if (!saved || !owns(op)) return;
       if (clean) await colourThenNext(op, clean);
-      else setEditFailure(t("No colour label is named Clean, so there is no Clean to mark."));
+      else document.querySelector<HTMLSelectElement>('[data-testid="intake-colour-settings"] select[data-colour-meaning="done"]')?.focus();
     });
   });
   const markProblem = useEventCallback(() => {
@@ -424,7 +426,7 @@ export function IntakeView(props: IntakeViewProps) {
     } else if (problem) {
       void exclusive(() => colourThenNext(op, problem));
     } else if (colours) {
-      setEditFailure(t("No colour label is named Problem, so there is no Problem to mark."));
+      document.querySelector<HTMLSelectElement>('[data-testid="intake-colour-settings"] select[data-colour-meaning="problem"]')?.focus();
     }
   });
   const skip = useEventCallback(() => {
@@ -556,7 +558,7 @@ export function IntakeView(props: IntakeViewProps) {
       <div className={styles.emptyState} data-testid="intake-empty" data-own-activation="">
         <h2>{title}</h2>
         {stale}
-        <p>{page.unavailable}</p>
+        <IntakeColourSettings />
         <button type="button" className={styles.offer} onClick={() => onQueue("intake")}>{t("Show Intake")}</button>
       </div>
     );

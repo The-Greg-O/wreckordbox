@@ -21,6 +21,7 @@ import type { IntakeColours, PrepColour } from "@/lib/intakeEdits";
 import { needsLine, type IntakeSuggestion, type QueuedTrack } from "@/lib/intakeQueue";
 import { describeChord, type KeyChord, type Platform } from "@/lib/shortcuts";
 import { FieldSuggestions, useSuggestionKeys } from "./IntakeSuggestions";
+import { IntakeColourSettings } from "./IntakeColourSettings";
 import styles from "./IntakeTrackPanel.module.css";
 
 export interface IntakeTrackPanelProps {
@@ -98,6 +99,7 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
       onFocusCapture={proposalKeys.onFocusCapture}
       onKeyDown={proposalKeys.onKeyDown}
     >
+      <div className={styles.scroll}>
       <div className={styles.fields}>
         <div className={styles.fieldWithProposals}>
           <InPlaceField key={`title:${track.id}`} label={t("Title")} value={track.title} onCommit={props.onTitle} onSaveThenMark={props.onSaveThenMark} />
@@ -176,30 +178,33 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
       {failure !== null ? <p className={styles.failed} data-testid="intake-edit-failed" role="alert">{failure}</p> : null}
       {note !== null ? <p className={styles.note} data-testid="intake-note" role="status">{note}</p> : null}
 
+      </div>
+      <footer className={styles.footer}>
+      {(!colours?.clean || !colours?.problem) ? <IntakeColourSettings /> : null}
       <div className={styles.actions} data-testid="intake-actions">
         <button
           type="button"
           className={styles.markClean}
-          disabled={busy || clean === null}
-          title={clean === null ? t("No colour label is named Clean, so there is no Clean to mark.") : `${clean.label} (${clean.colour})`}
+          data-choose={clean === null || undefined}
+          disabled={busy || !colours}
+          title={clean === null ? t("Choose a Done colour below to mark this track done.") : `${clean.label} (${clean.colour})`}
           onClick={props.onMarkClean}
         >
-          {t("Mark Clean and next")}
+          {t("Mark done and next")}
         </button>
         {key(keys.markClean)}
         <span className={styles.open} data-testid="intake-panel-needs">{t(needsLine(track))}</span>
-        {clean === null
-          ? <span className={styles.noClean} data-testid="intake-no-clean">{t("No colour label is named Clean, so there is no Clean to mark.")}</span>
-          : null}
+
         <span className={styles.secondary}>
           {key(keys.markProblem)}
-          <button type="button" className={styles.small} disabled={busy || colours?.problem == null} onClick={props.onMarkProblem}>
+          <button type="button" className={styles.small} disabled={busy || !colours} onClick={props.onMarkProblem}>
             {t("Mark Problem")}
           </button>
           {key(keys.skip)}
           <button type="button" className={styles.small} disabled={busy} onClick={props.onSkip}>{t("Skip")}</button>
         </span>
       </div>
+      </footer>
     </section>
   );
 }

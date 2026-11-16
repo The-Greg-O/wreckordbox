@@ -3,7 +3,7 @@
  * click-to-toggle tags, drawn from the description the Library service
  * reports, deck-facing ones marked and first. Every click is one step of
  * the shared Undo (a MyTag edit or the DJ's Fact), refused under Library
- * Protection, checked against the panel's version; "Mark Clean and next",
+ * Protection, checked against the panel's version; "Mark done and next",
  * P and Skip wait for the track's tag writes.
  *
  * Mock backend (`src/ipc/mock-tag-panel.ts`): no flag = the mock's MyTag
@@ -76,7 +76,7 @@ async function undo(page: Page): Promise<void> {
   // macOS handles Undo in the native menu before the webview sees a key.
   if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
     await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu("undo"));
-  } else await page.keyboard.press("Control+z");
+  } else await page.keyboard.press("ControlOrMeta+z");
 }
 
 test("with no Tag schema the panel is the MyTag categories, all deck-facing; a click sets and clears the MyTag", async ({ page }) => {
@@ -274,12 +274,12 @@ test("a failed write stays said after an unrelated one succeeds, until retried",
   await expect(tags(page).getByTestId("intake-tags-failed")).toHaveCount(0);
 });
 
-test("Mark Clean and next waits for the track's tag writes, and a failed one stops it and stays said after moving on", async ({ page }) => {
+test("Mark done and next waits for the track's tag writes, and a failed one stops it and stays said after moving on", async ({ page }) => {
   await openIntake(page, "?tagSchema=five");
   const id = await choose(page, 0);
   await call(page, "__holdTagWrites");
   await tag(page, "Feel", "Dark").click();
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await page.waitForTimeout(300);
   expect(await call<unknown[]>(page, "__prepWrites")).toEqual([]);
   await call(page, "__releaseTagWrites");
@@ -293,7 +293,7 @@ test("Mark Clean and next waits for the track's tag writes, and a failed one sto
   await call(page, "__holdTagWrites");
   await call(page, "__failNextTagWrite", "Refused for the test.");
   await tag(page, "Feel", "Bright").click();
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await call(page, "__releaseTagWrites");
   await expect(panel(page).getByTestId("intake-edit-failed")).toContainText("Refused for the test.");
   expect((await call<{ id: string }[]>(page, "__prepWrites")).map((w) => w.id)).not.toContain(next);

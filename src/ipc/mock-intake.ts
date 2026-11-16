@@ -26,9 +26,10 @@ export const MOCK_PROBLEM_COLOUR = 2;
 /** The mock's Clean colour: Green, `ColorID` 5. */
 export const MOCK_CLEAN_COLOUR = 5;
 
-const NO_PROBLEM_COLOUR = "No colour label is named Problem. Name one in rekordbox's colour labels, or set WRECKORDBOX_PROBLEM_LABEL.";
+const NO_PROBLEM_COLOUR = "No colour label is named Problem. Choose the colour label that means Problem in Intake or Preferences.";
 
 export interface MockIntakeSource {
+  settingsChanged: () => void;
   all: readonly RowDto[];
   /** Each row's `ColorID`, by position in `all`; edited in place by the mock. */
   colors: Uint8Array;
@@ -94,12 +95,14 @@ export function createMockIntake(source: MockIntakeSource) {
   const url = readUrl();
   const problemNamed = !url.has("noProblemColour");
   const cleanNamed = !url.has("noCleanColour");
+  let doneId = cleanNamed ? MOCK_CLEAN_COLOUR : 0;
+  let problemId = problemNamed ? MOCK_PROBLEM_COLOUR : 0;
   if (url.get("intake") === "empty") {
     source.colors.forEach((colour, at) => { if (colour === 0) source.colors[at] = MOCK_CLEAN_COLOUR; });
   }
 
   const positions = (queue: IntakeQueueName): number[] => {
-    const wanted = queue === "intake" ? 0 : MOCK_PROBLEM_COLOUR;
+    const wanted = queue === "intake" ? 0 : problemId;
     const out: number[] = [];
     source.all.forEach((_, at) => { if ((source.colors[at] ?? 0) === wanted) out.push(at); });
     return out;
@@ -135,7 +138,7 @@ export function createMockIntake(source: MockIntakeSource) {
   const intakeQueue = (queue: IntakeQueueName, offset: number, limit: number): Promise<IntakeQueuePage> =>
     guarded("queue", () => readQueue(queue, offset, limit));
   const readQueue = (queue: IntakeQueueName, offset: number, limit: number): Promise<IntakeQueuePage> => {
-    if (queue === "problems" && !problemNamed) {
+    if (queue === "problems" && !problemId) {
       return source.wait({ tracks: [], rows: [], total: 0, offset, nextOffset: null, unavailable: NO_PROBLEM_COLOUR, suggestionsUnavailable: null });
     }
     const all = positions(queue);
@@ -159,8 +162,8 @@ export function createMockIntake(source: MockIntakeSource) {
   });
   const intakeColours = (): Promise<IntakeColours> => source.wait({
     labels: labels.map((label) => ({ ...label })),
-    clean: cleanNamed ? { ...labels[MOCK_CLEAN_COLOUR - 1]! } : null,
-    problem: problemNamed ? { ...labels[MOCK_PROBLEM_COLOUR - 1]! } : null,
+    clean: doneId ? { ...labels[doneId - 1]! } : null,
+    problem: problemId ? { ...labels[problemId - 1]! } : null,
   });
   /** Every Prep colour edit asked of the "service", in order: what a test checks really landed. */
   const prepWrites: { id: string; colour: number | null }[] = [];
@@ -196,7 +199,14 @@ export function createMockIntake(source: MockIntakeSource) {
   }
 
   const intakeCounts = (): Promise<IntakeCounts> => guarded("counts", () =>
-    source.wait({ intake: positions("intake").length, problems: problemNamed ? positions("problems").length : null }));
+    source.wait({ intake: positions("intake").length, problems: problemId ? positions("problems").length : null }));
 
-  return { intakeQueue, intakeCounts, intakeColours, intakeSetPrepColour };
+  const intakeConfigure = async (done: number, problem: number) => {
+    if (done && done === problem) throw new Error("Done and Problem need different colour labels.");
+    doneId = done || (cleanNamed ? MOCK_CLEAN_COLOUR : 0);
+    problemId = problem || (problemNamed ? MOCK_PROBLEM_COLOUR : 0);
+    source.settingsChanged();
+    return intakeColours();
+  };
+  return { intakeConfigure, intakeQueue, intakeCounts, intakeColours, intakeSetPrepColour };
 }

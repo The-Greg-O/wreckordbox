@@ -63,9 +63,9 @@ socket2 = { version = "0.6", features = ["all"] }
 unicode-normalization = "0.1"
 # The DJ's projection policy file (`projection-policy.toml`).
 toml = "0.8"
+tempfile = "3"
 # Only to tell a locked Library from a damaged one by SQLite's result code.
 rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
 wreckordbox-service = { path = ".", features = ["test-faults"] }
-tempfile = "3"

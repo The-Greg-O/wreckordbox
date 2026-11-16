@@ -9,6 +9,9 @@
     reason = "MyTag is the glossary's word for the thing, not a code item"
 )]
 
+mod settings;
+pub use settings::Settings;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -48,6 +51,8 @@ pub mod commands {
     /// [`Colours`](super::Colours). Reads only; what the Intake view offers
     /// as Prep colours (wbx-63).
     pub const INTAKE_COLOURS: &str = "intake.colours";
+    /// Save the existing colour IDs used for done and Problem beside the Tag schema.
+    pub const INTAKE_CONFIGURE: &str = "intake.configure";
 }
 
 /// The error codes of the Intake commands, beside the service's own.
@@ -320,6 +325,7 @@ pub(crate) fn answers(command: &str) -> bool {
             | commands::INTAKE_COUNTS
             | commands::TRACKS_SET_PREP_COLOUR
             | commands::INTAKE_COLOURS
+            | commands::INTAKE_CONFIGURE
     )
 }
 
@@ -334,9 +340,30 @@ pub(crate) fn answer(
         let (set, changed) = set_prep_colour(library, &required_arguments(request)?)?;
         return Ok((to_value(&set)?, Some(changed)));
     }
+    if request.command == commands::INTAKE_CONFIGURE {
+        let settings: Settings = required_arguments(request)?;
+        settings.validate()?;
+        let labels = labels(library)?;
+        let resolved = colours(&labels, &settings);
+        if resolved.clean.is_some() && resolved.clean == resolved.problem {
+            return Err(ServiceError::new(
+                service_codes::BAD_REQUEST,
+                "Done and Problem need different colour labels.",
+            ));
+        }
+        settings.write(stems.sidecar_dir())?;
+        stems.publish(
+            crate::stems::events::SIDECAR_CHANGED,
+            serde_json::json!({
+                "track_id": "", "kind": "intake_settings", "fact_id": null, "stale": []
+            }),
+        );
+        return Ok((to_value(&resolved)?, None));
+    }
+    let settings = Settings::read(stems.sidecar_dir())?;
     if request.command == commands::INTAKE_COLOURS {
         let _: Empty = arguments(request)?;
-        return Ok((to_value(&colours(&labels(library)?))?, None));
+        return Ok((to_value(&colours(&labels(library)?, &settings))?, None));
     }
     let index = library.index()?;
     let list = |rows: &[Row], page: &Page, colour: Option<PrepColour>| {
@@ -364,25 +391,27 @@ pub(crate) fn answer(
             let intake = rows_coloured(&index, NO_COLOUR).len();
             // The tab for Intake still needs its number when nothing says
             // which colour means Problem.
-            let counts = match problem_colour(&labels(library)?, wanted.label.as_deref()) {
-                Ok(problem) => Counts {
-                    intake,
-                    problems: Some(rows_coloured(&index, problem.id).len()),
-                    problem_colour: Some(problem),
-                    problems_unavailable: None,
-                },
-                Err(why) => Counts {
-                    intake,
-                    problems: None,
-                    problem_colour: None,
-                    problems_unavailable: Some(why),
-                },
-            };
+            let counts =
+                match configured_problem(&labels(library)?, &settings, wanted.label.as_deref()) {
+                    Ok(problem) => Counts {
+                        intake,
+                        problems: Some(rows_coloured(&index, problem.id).len()),
+                        problem_colour: Some(problem),
+                        problems_unavailable: None,
+                    },
+                    Err(why) => Counts {
+                        intake,
+                        problems: None,
+                        problem_colour: None,
+                        problems_unavailable: Some(why),
+                    },
+                };
             to_value(&counts)?
         }
         _ => {
             let wanted: ProblemsPage = arguments(request)?;
-            let problem = problem_colour(&labels(library)?, wanted.label.as_deref())?;
+            let problem =
+                configured_problem(&labels(library)?, &settings, wanted.label.as_deref())?;
             let page = Page {
                 limit: wanted.limit,
                 offset: wanted.offset,
@@ -595,16 +624,9 @@ fn problem_colour(labels: &[PrepColour], asked: Option<&str>) -> Result<PrepColo
     match named.as_slice() {
         [one] => Ok((*one).clone()),
         [] => {
-            let there: Vec<String> = labels
-                .iter()
-                .map(|colour| format!("{} ({})", colour.label, colour.colour))
-                .collect();
             Err(ServiceError::new(
                 codes::PROBLEM_COLOUR_NOT_FOUND,
-                format!(
-                    "no colour label in the Library is named {wanted:?}, so nothing says which Prep colour means Problem. The colour labels are: {}. Name one {wanted:?} in rekordbox's preferences, or say what you call it with --label or {PROBLEM_LABEL_ENV}.",
-                    there.join(", ")
-                ),
+                "Choose the colour label that means Problem in Intake or Preferences, or with wreckordbox intake configure.",
             ))
         }
         several => Err(ServiceError::new(
@@ -628,20 +650,36 @@ fn problem_colour(labels: &[PrepColour], asked: Option<&str>) -> Result<PrepColo
 struct Empty {}
 
 /// The eight labels, and which mean Clean and Problem.
-fn colours(labels: &[PrepColour]) -> Colours {
+fn configured_problem(
+    labels: &[PrepColour],
+    settings: &Settings,
+    asked: Option<&str>,
+) -> Result<PrepColour, ServiceError> {
+    // Explicit query overrides remain available; saved intent wins over the legacy environment default.
+    if asked.is_none() && settings.problem != 0 {
+        return Ok(labels[usize::from(settings.problem - 1)].clone());
+    }
+    problem_colour(labels, asked)
+}
+
+fn colours(labels: &[PrepColour], settings: &Settings) -> Colours {
     let clean: Vec<&PrepColour> = labels
         .iter()
         .filter(|colour| colour.label.to_lowercase() == CLEAN_LABEL.to_lowercase())
         .collect();
-    let (problem, problem_unavailable) = match problem_colour(labels, None) {
+    let (problem, problem_unavailable) = match configured_problem(labels, settings, None) {
         Ok(problem) => (Some(problem), None),
         Err(why) => (None, Some(why)),
     };
     Colours {
         colours: labels.to_vec(),
-        clean: match clean.as_slice() {
-            [one] => Some((*one).clone()),
-            _ => None,
+        clean: if settings.done != 0 {
+            Some(labels[usize::from(settings.done - 1)].clone())
+        } else {
+            match clean.as_slice() {
+                [one] => Some((*one).clone()),
+                _ => None,
+            }
         },
         problem,
         problem_unavailable,

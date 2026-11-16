@@ -104,7 +104,7 @@ export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept, onP
   const first = Math.min(bank, Math.max(0, Math.ceil(count / columns) - 1)) * columns;
   const anyDeck = panel?.dimensions.some((d) => d.deck) ?? false;
   const factsUnavailable = panel?.track?.factsUnavailable ?? null;
-  const failures = store.failures().filter((failure) => failure.track === trackId);
+  const failures = store.failures().filter((failure) => failure.track === trackId && failure.kind === "failed");
 
   return (
     <section ref={host} className={styles.tags} aria-label={t("Tags")} data-testid="intake-tags" data-track={trackId} data-own-activation>
@@ -256,7 +256,7 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
 export function TagFailures({ store, titleOf, shownTrack }: { store: TagStore; titleOf: (id: string) => string; shownTrack: string | null }) {
   const t = useTranslation();
   useStore(store);
-  const failures = store.failures().filter((failure) => failure.track !== shownTrack);
+  const failures = store.failures().filter((failure) => failure.track !== shownTrack && failure.kind === "failed");
   if (failures.length === 0) return null;
   return (
     <ul className={styles.failures} data-testid="intake-tag-failures" role="alert" data-own-activation="">

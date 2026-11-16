@@ -29,6 +29,7 @@ const RECORDS: &[&str] = &[
     "decisions.decide",
     "facts.record",
     "intensity.measure",
+    "intake.configure",
     "lookup.check",
     "lyrics.import_embedded",
     "lyrics.set",
@@ -205,6 +206,9 @@ fn declared_commands() -> BTreeSet<String> {
                     && matches!(value, "status" | "subscribe" | "stop");
                 if protocol
                     || (value.contains('.')
+                        && !std::path::Path::new(value)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
                         && value
                             .chars()
                             .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.'))
