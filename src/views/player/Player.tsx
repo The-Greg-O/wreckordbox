@@ -100,7 +100,7 @@ import { loadDeckQuantize, saveDeckQuantize } from "@/lib/deckQuantize";
 import {
   beatNudgeFor, beatWait, inPhaseAt, MAX_TEMPO, MIN_TEMPO, syncTo, tempoFor, type Deck as SyncDeck,
 } from "@/lib/sync";
-import { detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
+import { describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
 import { PALETTE_SURFACE } from "@/lib/palette";
 import { runCommand, type CommandHandler, type CommandHandlers, type CommandInput } from "@/lib/commands";
 import { useCommands } from "@/store/useCommands";
@@ -121,6 +121,7 @@ import { useTrackDetails } from "./useTrackDetails";
 import { useTrackGrid } from "./useTrackGrid";
 import { useGridEditor } from "./useGridEditor";
 import { nudgeGrid } from "@/lib/gridEdit";
+import { gridOffReason } from "@/lib/gridOffReason";
 import { registerDeck } from "@/lib/scripting";
 import { useHoldRepeat } from "./useHoldRepeat";
 import { jumpHead } from "./beatJump";
@@ -320,6 +321,8 @@ export interface PlayerProps {
    * drawn and disabled, with the same reason the menus give.
    */
   readOnly?: boolean;
+  /** Opens Preferences at Library Protection: offered beside a control Protection turned off. */
+  onOpenProtection?: (() => void) | undefined;
   /**
    * The track was not analysed when it was loaded and is being analysed for
    * this deck now: its waveform is drawn as the analysis decodes it.
@@ -917,7 +920,7 @@ export const Player = memo(function Player({
   bars: linkedBars, onBars, jumpSize: linkedJump, onJumpSize,
   publishSync, peerSync, isMaster = false, onMaster, synced = false, syncOn = synced, onSyncToggle, onStartPlaying,
   leaderBpmX100 = null, onPlayingBpm, onKeyShift, onGridNudge, publishGridFollow, readOnly = false,
-  drawing = false,
+  onOpenProtection, drawing = false,
 }: PlayerProps) {
   const simple = simpleLayout || compact;
   const { preferences, update: updatePreferences } = usePreferencesContext();
@@ -1626,6 +1629,42 @@ export const Player = memo(function Player({
     isDynamicFrom,
     onNudge,
   });
+  // The grid's first downbeat (round 3 of the user tests: a tester needed
+  // three tries, CUE, the overview and a drag, to get onto it): the first
+  // beat numbered 1, else the first beat there is.
+  const firstBeatMs = useMemo(() => {
+    if (grid.times.length === 0) return null;
+    const one = grid.numbers.indexOf(1);
+    return grid.times[one >= 0 ? one : 0] ?? null;
+  }, [grid]);
+  const toFirstBeat = useEventCallback(() => {
+    if (firstBeatMs !== null && !playback.idle) playback.seek(firstBeatMs / 1000);
+  });
+  // Why the grid's controls are off, said beside them, and what lifts it.
+  const gridOff = gridOffReason({
+    hasTrack: track !== null,
+    canLoadSelected: Boolean(onLoadSelected) && selectedTrackId !== null,
+    idle: playback.idle,
+    missing: track?.missing === true,
+    analysing: drawing,
+    analysed: (track?.analysed ?? 0) > 0,
+    canAnalyse: Boolean(onAnalyse) && !readOnly,
+    gridRead: gridOwned,
+    hasGrid: gridEditor.hasGrid,
+    readOnly,
+    protection: preferences.advanced.protectLibrary,
+    canOpenProtection: Boolean(onOpenProtection),
+    locked: gridEditor.state?.locked ?? false,
+  });
+  const liftGridOff = useEventCallback(() => {
+    switch (gridOff?.action) {
+      case "load": onLoadSelected?.(); break;
+      case "analyse": if (track) onAnalyse?.(track.id, track.title); break;
+      case "protection": onOpenProtection?.(); break;
+      case "unlock": gridEditor.toggleLock(); break;
+      default: break;
+    }
+  });
   // Ctrl+Z and Edit › Undo take back the latest step of the one shared
   // history, grid edits among them, whatever has the focus (wbx-64 review
   // 2): the deck no longer claims them while it is armed.
@@ -2172,6 +2211,8 @@ export const Player = memo(function Player({
    * been clicked, which is what turns the playhead red.
    */
   const keyOverrides = keyMap(preferences.keyboard);
+  // The key printed on "First beat": the DJ's own, else the binding's U.
+  const firstBeatChord = deck === "a" ? keyOverrides["a.firstBeat"] ?? { key: "u" } : undefined;
   /*
    * The deck's commands (see `src/lib/commands.ts`), registered for this
    * deck: the keys run them, and the buttons below call the same functions.
@@ -2270,6 +2311,7 @@ export const Player = memo(function Player({
     shiftGridLeft: live(() => gridEditor.shift(-1)),
     shiftGridRight: live(() => gridEditor.shift(1)),
     shiftGridToCenter: once(gridEditor.align),
+    firstBeat: once(toFirstBeat),
     // TAP from the palette or a key the DJ gave it: registered only while the
     // button is on, so the palette greys it exactly when the button is
     // (wbx-64 review 8). A key's repeats do not tap.
@@ -2470,10 +2512,16 @@ export const Player = memo(function Player({
             bpmX100: gridEditor.tapBpmX100 ?? gridEditor.state?.bpmX100 ?? 0,
             tapping: gridEditor.tapBpmX100 !== null,
             canEdit: gridEditor.canEdit,
-            reason: !gridOwned ? "Reading this track's beat grid"
-              : !gridEditor.hasGrid ? "This track has no beat grid to edit"
-                : readOnly ? READ_ONLY_REASON
-                  : gridEditor.state?.locked ? "The beat grid is locked" : "",
+            off: gridOff,
+            onOffAction: liftGridOff,
+            locked: gridEditor.hasGrid && (gridEditor.state?.locked ?? false),
+            canLock: gridEditor.hasGrid && !readOnly,
+            toggleLock: gridEditor.toggleLock,
+            firstBeat: {
+              ready: firstBeatMs !== null && gridOwned && !playback.idle,
+              run: toFirstBeat,
+              key: firstBeatChord === undefined || firstBeatChord.key === "" ? null : describeChord(firstBeatChord, platform),
+            },
             // A pointer press moves the grid SHIFT_MS; held, each repeat
             // HELD_SHIFT_MS, all one hold.
             earlier: hold((repeat) => gridEditor.shift(-1, repeat)),

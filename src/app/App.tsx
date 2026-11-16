@@ -3597,6 +3597,7 @@ function AppBody() {
 
   const tip = useTooltip();
   const openViewSettings = useCallback(() => openPreferences("view"), [openPreferences]);
+  const openLibraryProtection = useCallback(() => openPreferences("libraryProtection"), [openPreferences]);
   const ejectA = useCallback(() => { loadRequest.current.a++; setPlayerTrack(null); }, []);
   const ejectB = useCallback(() => { loadRequest.current.b++; setPlayerTrackB(null); }, []);
   const masterA = useCallback(() => setSyncMaster("a"), [setSyncMaster]);
@@ -3729,6 +3730,7 @@ function AppBody() {
             onGridNudge={gridNudged.a}
             onKeyShift={reportKeyShift.a}
             readOnly={readOnly}
+            onOpenProtection={openLibraryProtection}
           />
   );
   const treeView = (

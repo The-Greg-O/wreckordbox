@@ -122,6 +122,34 @@
   text-align: center;
 }
 .bpm[data-tapping] { border-color: var(--role-accent, var(--c-accent)); }
+.bpm:disabled { opacity: 0.45; }
+.button[aria-pressed="true"] { border-color: var(--role-accent, var(--c-accent)); color: var(--role-text-bright, var(--c-text)); }
+.key {
+  margin-left: var(--s-shell-space-3);
+  padding: 0 var(--s-shell-space-2);
+  border: var(--s-shell-border) solid var(--role-border, var(--c-outline));
+  border-radius: var(--s-shell-radius);
+  color: var(--role-text-dim, var(--c-text-dim));
+  font: inherit;
+  font-size: var(--f-size-shell-label);
+}
+/* Why the grid's controls are off, and the button that lifts it: after the
+   controls, so its coming and going never moves one of them. */
+.off {
+  margin-left: var(--s-shell-space-3);
+  color: var(--role-tab-to-ink, var(--role-tab-to));
+  line-height: 1.3;
+}
+.offAction {
+  padding: 1px var(--s-shell-space-3);
+  border: var(--s-shell-border) solid var(--role-accent, var(--c-accent));
+  border-radius: var(--s-shell-radius);
+  background: none;
+  color: var(--role-text-bright, var(--c-text));
+  font: inherit;
+  cursor: pointer;
+}
+.offAction:focus-visible { outline: 1px solid var(--role-accent, var(--c-accent)); outline-offset: 1px; }
 
 .failed {
   display: flex;
