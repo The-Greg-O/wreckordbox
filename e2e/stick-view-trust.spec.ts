@@ -28,13 +28,14 @@ async function shot(page: Page, name: string) {
 }
 test.use({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
 
-test("a failed eject refreshes every protection surface, preserves the receipt, and can be retried", async ({ page }) => {
+for (const origin of ["receipt", "tree"]) test(`a failed eject from the ${origin} refreshes every protection surface, preserves the receipt, and can be retried`, async ({ page }) => {
   await open(page);
   await ready(page);
   await load(page);
   await expect(view(page).getByTestId("stick-outcome")).toContainText("Loaded DJ STICK.");
   await hook(page, "__failStickEject", DJ, "Something went wrong inside wreckordbox. Device is busy.");
-  await view(page).getByTestId("stick-eject").click();
+  if (origin === "receipt") await view(page).getByTestId("stick-eject").click();
+  else await page.getByTestId("shell-tree").getByRole("button", { name: "Eject DJ STICK", exact: true }).click();
   await expect(view(page).getByTestId("stick-eject-failed")).toContainText("Loaded. DJ STICK could not be ejected: Device is busy.");
   await expect(view(page).getByTestId("stick-eject-failed")).toContainText("file manager before removing it");
   await expect(view(page).getByTestId("stick-protection")).toHaveText("Protected");
@@ -42,7 +43,7 @@ test("a failed eject refreshes every protection surface, preserves the receipt, 
   await expect(page.getByRole("button", { name: "DJ STICK protected", exact: true })).toBeVisible();
   await expect(view(page).getByTestId("stick-safe-to-remove")).toHaveCount(0);
   await expect(view(page).getByTestId("stick-outcome")).toContainText("Loaded DJ STICK.");
-  await shot(page, "failed-eject");
+  await shot(page, `failed-eject-${origin}`);
   await hook(page, "__failStickEject", DJ, null);
   await view(page).getByTestId("stick-eject-failed").getByRole("button", { name: "Retry eject", exact: true }).click();
   await expect(view(page).getByTestId("stick-safe-to-remove")).toHaveText("DJ STICK is safe to remove");

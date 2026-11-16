@@ -262,7 +262,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const retryEject = (removal: StickRemoval) => {
     void ejectStick(removal, ejectDevice).finally(() => { onEjected?.(); });
   };
-  const removalNotes = removals.length > 0 ? <Removals removals={removals} loads={allLoads}
+  const removalNotes = removals.length > 0 ? <Removals removals={removals} loads={allLoads} folderPaths={list.filter((s) => s.standIn).map((s) => s.path)}
     retry={retryEject} mounted={(r) => devices.some((d) => stickIdentity(d.path, d.volumeId) === r.identity)} /> : null;
   const keptReports = kept.length > 0 || removalNotes !== null
     ? <>{removalNotes}{kept.length > 0 ? <KeptReports loads={kept} mounted={(path) => devices.some((d) => d.path === path)} /> : null}</>
@@ -656,8 +656,8 @@ function EjectButton({ name, standIn, removal, onEject }: { name: string; standI
 }
 
 /** What each eject asked from here came to: ready to remove only once it succeeded. */
-function Removals({ removals, loads, retry, mounted }: {
-  removals: readonly StickRemoval[]; loads: readonly StickLoad[];
+function Removals({ removals, loads, retry, mounted, folderPaths }: {
+  removals: readonly StickRemoval[]; loads: readonly StickLoad[]; folderPaths: readonly string[];
   retry: (removal: StickRemoval) => void; mounted: (removal: StickRemoval) => boolean;
 }) {
   return (
@@ -667,6 +667,11 @@ function Removals({ removals, loads, retry, mounted }: {
           <section key={removal.identity} className={styles.safeToRemove} role="status">
             <h3 className={styles.safe} data-testid="stick-safe-to-remove">{removal.name} is safe to remove</h3>
             <button type="button" onClick={() => { dismissStickRemoval(removal.identity); }}>OK</button>
+          </section>
+        ) : removal.state === "failed" && folderPaths.includes(removal.path) ? (
+          <section key={removal.identity} className={styles.note} role="status">
+            <p>{removal.name} is a folder destination. There is no physical device to eject; its files stay in the folder.</p>
+            <button type="button" onClick={() => { dismissStickRemoval(removal.identity); }}>Dismiss</button>
           </section>
         ) : removal.state === "failed" ? (
           <section key={removal.identity} className={styles.failed} role="alert" data-testid="stick-eject-failed">
