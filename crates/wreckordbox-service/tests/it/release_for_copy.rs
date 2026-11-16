@@ -11,7 +11,7 @@
 )]
 
 use rbl_db::fixture::{self, Shape};
-use wreckordbox_service::{library_released, Client, Config, Service};
+use wreckordbox_service::{codes, library_released, Client, Config, Service};
 
 #[test]
 fn an_idle_service_is_stopped_before_a_copy_and_none_starts_while_it_is_held() {
@@ -58,4 +58,100 @@ fn an_idle_service_is_stopped_before_a_copy_and_none_starts_while_it_is_held() {
     drop(held);
     // Nothing to do when nothing holds it.
     wreckordbox_service::release_library(&location, &config).unwrap();
+}
+
+fn fixture_and_config(dir: &std::path::Path) -> (rbl_db::LibraryLocation, Config) {
+    let library = dir.join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let location = fixture::build(
+        &library,
+        Shape {
+            tracks: 1,
+            ..Shape::default()
+        },
+    )
+    .unwrap();
+    let config = Config {
+        runtime_dir: dir.join("run"),
+        idle_exit: None,
+        recovery_dir: dir.join("recovery"),
+    };
+    (location, config)
+}
+
+/// wbx-689 re-review: an agent's Run on the Library is never cut short to
+/// make the copy. The service is left running, and lets go once the Run is
+/// finished.
+#[test]
+fn a_service_with_an_active_run_is_not_stopped_for_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let (location, config) = fixture_and_config(dir.path());
+    let service = Service::start(location.clone(), &config).unwrap();
+    let mut agent = Client::connect(&config.socket_path(&location)).unwrap();
+    let run: serde_json::Value = agent
+        .call(
+            "runs.start",
+            serde_json::json!({ "source": { "kind": "agent", "name": "tagger" }, "description": "Tag the backlog" }),
+        )
+        .unwrap();
+    // The agent is between commands: only the Run says it is working.
+    drop(agent);
+
+    let refused = wreckordbox_service::release_library(&location, &config).unwrap_err();
+    assert_eq!(refused.code, codes::SERVICE_BUSY, "{refused:?}");
+    assert!(
+        refused.message.starts_with(
+            "An assistant or the command-line tool is working on your Library right now."
+        ),
+        "{}",
+        refused.message
+    );
+    assert!(
+        !library_released(&location.master_db),
+        "the service still has it"
+    );
+    assert!(
+        Client::connect(&config.socket_path(&location)).is_ok(),
+        "and still answers"
+    );
+
+    let mut agent = Client::connect(&config.socket_path(&location)).unwrap();
+    let _: serde_json::Value = agent
+        .call("runs.finish", serde_json::json!({ "id": run["id"] }))
+        .unwrap();
+    drop(agent);
+    wreckordbox_service::release_library(&location, &config).unwrap();
+    assert!(library_released(&location.master_db));
+    drop(service);
+}
+
+/// Another client connected (an assistant's session, a command running) is
+/// never disconnected to make the copy.
+#[test]
+fn a_service_with_another_client_attached_is_not_stopped_for_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let (location, config) = fixture_and_config(dir.path());
+    let service = Service::start(location.clone(), &config).unwrap();
+    let mut attached = Client::connect(&config.socket_path(&location)).unwrap();
+    attached.subscribe().unwrap();
+
+    let refused = wreckordbox_service::release_library(&location, &config).unwrap_err();
+    assert_eq!(refused.code, codes::SERVICE_BUSY, "{refused:?}");
+    assert!(!library_released(&location.master_db));
+    let _: serde_json::Value = attached.call("status", serde_json::json!({})).unwrap();
+
+    drop(attached);
+    // The service notices the client left on its own thread.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match wreckordbox_service::release_library(&location, &config) {
+            Ok(()) => break,
+            Err(e) if e.code == codes::SERVICE_BUSY && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+    assert!(library_released(&location.master_db));
+    drop(service);
 }

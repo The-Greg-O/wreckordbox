@@ -262,7 +262,9 @@ pub fn library_released(master_db: &Path) -> bool {
 /// still (a copy of it being made, wbx-689): a service running by itself
 /// for it (one the command line or the MCP server started, waiting out its
 /// idle time) is asked to stop, and waited for, up to ten seconds. Refused,
-/// with the reason, when a window hosts it (`STOP_REFUSED`) or it does not
+/// with the reason, when a window hosts it (`STOP_REFUSED`), when it is
+/// working (`SERVICE_BUSY`: a Run, a separation or a Stick load under way,
+/// or another client connected; nothing is stopped), or when it does not
 /// let go in time. Nothing to do when no service has it.
 pub fn release_library(library: &LibraryLocation, config: &Config) -> Result<(), ServiceError> {
     if library_released(&library.master_db) {
@@ -271,8 +273,12 @@ pub fn release_library(library: &LibraryLocation, config: &Config) -> Result<(),
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         if let Ok(mut running) = Client::connect(&config.socket_path(library)) {
-            match running.stop() {
-                Err(refused) if refused.code == codes::STOP_REFUSED => return Err(refused),
+            match running.stop_if_idle() {
+                Err(refused)
+                    if refused.code == codes::STOP_REFUSED || refused.code == codes::SERVICE_BUSY =>
+                {
+                    return Err(refused)
+                }
                 _ => {}
             }
         }

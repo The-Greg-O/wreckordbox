@@ -547,6 +547,11 @@ impl Shared {
                         "the wreckordbox window is hosting the Library service; it stops when the window is closed",
                     ));
                 }
+                if request.args.get("if_idle").and_then(Value::as_bool) == Some(true) {
+                    if let Some(why) = self.busy() {
+                        return Err(ServiceError::new(codes::SERVICE_BUSY, why));
+                    }
+                }
                 // Stopped by the connection's own thread, once this answer
                 // has been sent.
                 self.stop_requested.store(true, Ordering::Release);
@@ -830,6 +835,24 @@ impl Shared {
             self.tell_host(&changed.event());
         }
         result
+    }
+
+    /// What this service is doing that a stop would cut short, said
+    /// plainly; `None` when it is idle: no Run active (or none known), no
+    /// separation, no Stick load, and no client but the one asking.
+    fn busy(&self) -> Option<String> {
+        const WORKING: &str =
+            "An assistant or the command-line tool is working on your Library right now.";
+        let runs = crate::run_status::active(&self.stems).ok();
+        let runs_active = runs
+            .as_ref()
+            // Null: not known now, so not known to be idle.
+            .is_none_or(|runs| runs.as_array().is_none_or(|runs| !runs.is_empty()));
+        let working = runs_active
+            || self.stems.separating().is_some()
+            || self.loads.running() > 0
+            || lock(&self.connections).len() > 1;
+        working.then(|| WORKING.to_owned())
     }
 
     fn publish(&self, event: &Event) {

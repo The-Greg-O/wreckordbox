@@ -357,6 +357,12 @@ pub async fn switch_library_copy(app: tauri::AppHandle, to_copy: bool) -> AppRes
     .await
 }
 
+/// What the DJ is told when a service by itself is working on the Library
+/// (a Run, a separation, a Stick load, another client) as the copy would be
+/// made: it is never stopped for the copy.
+pub(crate) const BUSY: &str =
+    "An assistant or the command-line tool is working on your Library right now. Wait for it to finish, then make the copy.";
+
 /// Asks a service running by itself for `source` to stop, waits for it,
 /// and answers the Library's lock held shared, so no service starts on it
 /// while the copy is made. Refused while another window has it.
@@ -368,8 +374,13 @@ fn release_for_copy(source: &rbl_db::LibraryLocation) -> AppResult<Option<std::f
         )
     };
     if let Ok(config) = wreckordbox_service::Config::from_env() {
-        wreckordbox_service::release_library(source, &config)
-            .map_err(|error| refused().with_detail(error.message))?;
+        wreckordbox_service::release_library(source, &config).map_err(|error| {
+            if error.code == wreckordbox_service::codes::SERVICE_BUSY {
+                AppError::new(ErrorKind::ReadOnly, BUSY)
+            } else {
+                refused().with_detail(error.message)
+            }
+        })?;
     }
     if !wreckordbox_service::library_released(&source.master_db) {
         return Err(refused());
