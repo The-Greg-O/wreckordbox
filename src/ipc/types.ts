@@ -1233,9 +1233,9 @@ export interface Backend {
    * Refusals and a part-way accept are outcomes, never thrown and never
    * retried.
    */
-  reviewAccept(rows: { fact: number; token: string }[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
+  reviewAccept(rows: { fact: number; token: string }[], skipChanged?: boolean): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The DJ's rejection of `facts` (`review.reject`). */
-  reviewReject(facts: number[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
+  reviewReject(facts: number[], rows?: { fact: number; token: string }[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The suggestions standing rejected (`review.rejected`). A read. */
   reviewRejected(): Promise<import("@/lib/reviewQueue").RejectedFact[]>;
   /** The DJ's reopening of rejected `facts`, or of one rejection (its Ledger entry) as a whole (`review.reopen`). */
@@ -2183,10 +2183,11 @@ export interface EditHistoryState {
 /**
  * The Track Filter bar's filter as `save_filter_playlist` takes it
  * (wbx-58): `tracks.query`'s Track Filter fields (`toServiceSelection`),
- * plus the open list's name when it is not All Tracks and which of Key
- * match (`key`) and BPM ±6% (`bpm`) are on.
+ * plus the open list's name when it is not All Tracks. Relative Key/BPM
+ * matches are resolved to concrete values before saving.
  */
 export interface SaveFilterRequest {
+  match_none?: boolean;
   search?: string;
   within?: string;
   follows?: ("key" | "bpm")[];

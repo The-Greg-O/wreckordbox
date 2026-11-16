@@ -411,7 +411,7 @@ export function clearSelected(board: Board): Board {
 
 /** What a decision came to. */
 export type DecisionOutcome =
-  | { kind: "done"; count: number; facts: number[]; rejection: number | null }
+  | { kind: "done"; skipped?: number[]; count: number; facts: number[]; rejection: number | null }
   | { kind: "refused"; code: string; message: string }
   | { kind: "partial"; message: string; applied: number[] | null; notApplied: number[] | null };
 
@@ -425,7 +425,7 @@ export function outcomeOf(answer: unknown): DecisionOutcome {
       return num(row.fact ?? obj(row.offered).fact);
     });
     const rejection = obj(a.rejection).entry;
-    return { kind: "done", count: num(a.count, decided.length), facts: decided, rejection: typeof rejection === "number" ? rejection : null };
+    return { kind: "done", ...(Array.isArray(a.skipped) ? { skipped: ids(a.skipped) ?? [] } : {}), count: num(a.count, decided.length), facts: decided, rejection: typeof rejection === "number" ? rejection : null };
   }
   const error = obj(a.error);
   const code = str(error.code) || "failed";

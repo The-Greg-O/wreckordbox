@@ -1,3 +1,4 @@
+import { noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { removalQuestion } from "@/lib/collectionRemoval";
 import type { DuplicateAnswer } from "@/components/DuplicateTracksDialog";
@@ -1537,6 +1538,7 @@ function AppBody() {
         const backend = await getBackend();
         const missing = await backend.trackMissing(row.id);
         if (request !== loadRequest.current[deck]) return false;
+        if (missing !== null) noteAudioAvailability(row.id, missing);
         if (missing === true || (missing === null && row.missing === true)) {
           refuse(t("Load error. The file could not be found."));
           return false;
@@ -1777,6 +1779,7 @@ function AppBody() {
   }, [readOnly, advancedPrefs.protectLibrary, afterWrite]);
   const saveShellFilter = useSaveFilterPlaylist({
     filter: shellFilter.model,
+    loaded: shellFilterLoaded,
     within: shellFilterBase.source.kind === "collection" ? null : (listNode?.name ?? "this list"),
     keyName: (identity) => formatKey(identity, viewPrefs.keyDisplay),
     save: saveFilterTo,

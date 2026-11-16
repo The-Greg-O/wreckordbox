@@ -198,3 +198,14 @@
   opacity: 0.5;
   cursor: default;
 }
+
+/* Picks never change a control's footprint. Full values have their own line. */
+.control { width: 15ch; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.summary {
+  height: 2.6em;
+  overflow: auto;
+  padding: 0 var(--s-shell-space-4);
+  color: var(--role-text-dim);
+  line-height: 1.3;
+}
+.count { width: 17ch; text-align: right; }

@@ -1,3 +1,4 @@
+import { ConfidenceInput } from "./ConfidenceInput";
 /**
  * The Review view (wbx-74): the Facts waiting for the DJ, grouped by Run,
  * and the DJ's accept, reject and reopen through the Library service's own
@@ -20,6 +21,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 
+import { confirmHandler } from "@/ipc/confirmHost";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import {
@@ -119,6 +121,9 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
   const [board, setBoard] = useState<Board>(emptyBoard);
   const seen = useRef<unknown>(null);
   const [thresholds, setThresholds] = useState<ReadonlyMap<number | null, number>>(new Map());
+  const [field, setField] = useState("all");
+  const [minimum, setMinimum] = useState(0);
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [lastRejection, setLastRejection] = useState<{ entry: number; count: number } | null>(null);
@@ -140,10 +145,13 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
     }
   }, [read.listing]);
 
-  const pinned = pointerIn || focusIn || busy;
+  const pinned = pointerIn || focusIn || busy || confirming;
   useEffect(() => { setBoard((b) => pinBoard(b, pinned)); }, [pinned]);
 
-  const groups = useMemo(() => shownGroups(board), [board]);
+  const allGroups = useMemo(() => shownGroups(board), [board]);
+  const groups = allGroups.map(group => ({ ...group, rows: group.rows.filter(({ fact }) =>
+    (field === "all" || fact.field === field) && fact.confidence >= minimum) })).filter(group => group.rows.length > 0);
+  const matching = groups.flatMap(group => group.rows.filter(row => !row.ghost).map(row => row.fact));
   const pending = pendingChanges(board);
   const shown = board.shown;
   const working = shown?.runs.some((r) => r.finishedAt === null) ?? false;
@@ -211,7 +219,8 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
     setBoard((b) => afterDecision(b, listing, applied, PAST[verb]));
   }, []);
 
-  const decide = useCallback(async (verb: Verb, facts: number[], rejection: number | null = null) => {
+  const decide = useCallback(async (verb: Verb, facts: number[], rejection: number | null = null,
+    listed?: { fact: number; token: string }[]) => {
     const shownNow = board.shown;
     if ((verb !== "reopen" && (!shownNow || facts.length === 0)) || busy || board.held) return;
     setBusy(true);
@@ -219,9 +228,9 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
     try {
       const backend = await getBackend();
       const asked = verb === "accept"
-        ? backend.reviewAccept(rowsToAccept(shownNow!, facts))
+        ? backend.reviewAccept(listed ?? rowsToAccept(shownNow!, facts), listed !== undefined)
         : verb === "reject"
-          ? backend.reviewReject(facts)
+          ? backend.reviewReject(listed ? [] : facts, listed)
           : backend.reviewReopen(facts, rejection);
       outcome = await within(asked, DECISION_DEADLINE_MS);
     } catch (error) {
@@ -234,6 +243,11 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
       };
     }
     // Shown as soon as it returns: never waiting on the read that follows.
+    if (listed && outcome.kind === "partial" && outcome.applied && outcome.notApplied) {
+      const accounted = new Set([...outcome.applied, ...outcome.notApplied]);
+      const skipped = listed.filter(row => !accounted.has(row.fact)).map(row => row.fact);
+      if (skipped.length) outcome = { ...outcome, message: `${outcome.message} Skipped changed rows: ${skipped.map(id => `Fact ${id}`).join(", ")}.` };
+    }
     const result = outcome;
     setSaid({ verb, outcome: result });
     setBusy(false);
@@ -254,6 +268,19 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
     if (verb !== "accept" && (rejectedOpen || verb === "reopen")) void loadRejected();
     void refreshAfter(verb, applied);
   }, [board, busy, rejectedOpen, loadRejected, refreshAfter]);
+
+  const decideFiltered = async (verb: "accept" | "reject") => {
+    if (!board.shown || busy || confirming || board.held) return;
+    const facts = (verb === "accept" ? bulkAcceptable(matching, minimum) : matching.map(fact => fact.fact));
+    const listed = rowsToAccept(board.shown, facts);
+    setConfirming(true);
+    try {
+      const backend = await getBackend();
+      const allowed = await (confirmHandler() ?? backend.confirm)(`${verb === "accept" ? "Accept" : "Reject"} ${factWord(facts.length)}${field === "all" ? "" : ` · ${fieldText(field)}`} at confidence ≥ ${minimum.toFixed(2)}? This is your decision, recorded in one Run. Rows changed since this listing will be skipped and reported.`,
+        { title: "Confirm Review decision", yes: `Confirm ${verb}`, no: "Cancel" });
+      if (allowed) await decide(verb, facts, null, listed);
+    } finally { setConfirming(false); }
+  };
 
   /**
    * The DJ asked for a fresh read (a new one, whatever a stalled read is
@@ -312,6 +339,20 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
       </header>
 
 
+      <div className={styles.filters}>
+        <label>Field <select aria-label="Review field" value={field} onChange={event => { setField(event.target.value); setBoard(clearSelected); }}>
+          <option value="all">All fields</option>
+          {[...new Set(board.shown?.facts.map(fact => fact.field) ?? [])].map(value => <option key={value} value={value}>{fieldText(value)}</option>)}
+        </select></label>
+        <label>Minimum confidence <ConfidenceInput value={minimum} onChange={value => { setMinimum(value); setBoard(clearSelected); }} label="Minimum confidence" /></label>
+        <span role="status">{matching.length} matching Facts</span>
+        <button type="button" className={styles.accept} disabled={busy || confirming || stale || protectedLibrary || bulkAcceptable(matching, minimum).length === 0}
+          onClick={firstOfGesture(() => void decideFiltered("accept"))}>Accept filtered · {bulkAcceptable(matching, minimum).length}</button>
+        <button type="button" className={styles.button} disabled={busy || confirming || stale || matching.length === 0}
+          onClick={firstOfGesture(() => void decideFiltered("reject"))}>Reject filtered · {matching.length}</button>
+        {matching.some(fact => fact.field === "title" || fact.field === "artist") ? <span className={styles.dim}>Titles and artists are accepted individually.</span> : null}
+      </div>
+
       {/* The list and its footer pin together: the chosen bar's count and the
           notices are part of what the DJ is acting on. Notices go below the
           rows, so one appearing never moves a row. */}
@@ -327,7 +368,7 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
 
         {shown && groups.length === 0 ? (
           <div className={styles.empty} data-testid="review-empty">
-            <h3 className={styles.emptyTitle}>Nothing is waiting for you</h3>
+            <h3 className={styles.emptyTitle}>{total > 0 ? "No Facts match these filters" : "Nothing is waiting for you"}</h3>
             <p className={styles.emptyNote}>When an agent or a tool proposes a value Projection holds back for you, it is listed here by Run.</p>
           </div>
         ) : null}
@@ -464,6 +505,7 @@ function Outcome({ said, onDismiss }: { said: Said; onDismiss: () => void }) {
     return (
       <div className={styles.done} role="status" data-testid="review-outcome" data-outcome="done">
         <span>{PAST[verb][0]!.toUpperCase() + PAST[verb].slice(1)} {factWord(outcome.count)}.</span>
+        {outcome.skipped?.length ? <span>Skipped {outcome.skipped.length}: {outcome.skipped.map(id => `Fact ${id}`).join(", ")} changed since listed.</span> : null}
         <button type="button" className={styles.button} onClick={onDismiss}>Dismiss</button>
       </div>
     );
@@ -536,14 +578,7 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
         <span className={styles.bulk}>
           <label className={styles.threshold}>
             <span>≥</span>
-            <input
-              type="number" min={0} max={1} step={0.05} value={threshold.toFixed(2)}
-              aria-label={`Confidence for ${label}`}
-              onChange={(e) => {
-                const v = Number(e.currentTarget.value);
-                if (Number.isFinite(v)) onThreshold(Math.max(0, Math.min(1, v)));
-              }}
-            />
+            <ConfidenceInput value={threshold} onChange={onThreshold} label={`Confidence for ${label}`} />
           </label>
           <button type="button" className={styles.accept} data-testid="review-bulk-accept"
             disabled={busy || protectedLibrary || acceptable.length === 0}

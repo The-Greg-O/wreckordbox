@@ -130,12 +130,15 @@ pub struct Selection {
     /// Who decides: must be the DJ.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceArg>,
-    /// For `review.accept` only (wbx-74): exactly these listed rows, each
+    /// For `review.accept` or `review.reject`: exactly these listed rows, each
     /// with its own `row_tokens` entry from `review.waiting`, in place of
     /// `token` and any other selection. Every row is checked as it is now;
-    /// any row changed or gone refuses the whole accept, naming it.
+    /// a changed row refuses the decision unless `skip_changed` is set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<RowToken>,
+    /// Bulk decisions apply unchanged listed rows and report those skipped.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub skip_changed: bool,
 }
 
 /// One listed row and the token `review.waiting` gave it.
@@ -306,10 +309,31 @@ pub(crate) fn answer(
             Err(error) => return (None, Err(error)),
         }
     };
-    if !asked.rows.is_empty() && request.command != commands::REVIEW_ACCEPT {
-        return (None, Err(bad_request("rows are for review.accept only")));
+    if !asked.rows.is_empty()
+        && !matches!(
+            request.command.as_str(),
+            commands::REVIEW_ACCEPT | commands::REVIEW_REJECT
+        )
+    {
+        return (
+            None,
+            Err(bad_request(
+                "rows are for review.accept or review.reject only",
+            )),
+        );
     }
-    match request.command.as_str() {
+    if asked.skip_changed
+        && (asked.rows.is_empty()
+            || asked.ways() != 1
+            || asked.token.is_some()
+            || asked.rejection.is_some())
+    {
+        return (
+            None,
+            Err(bad_request("skip_changed needs only listed rows")),
+        );
+    }
+    let (changed, result) = match request.command.as_str() {
         commands::REVIEW_WAITING => (None, waiting(library, stems, &asked)),
         commands::REVIEW_ACCEPT => {
             let (changed, result) = match accept(library, stems, &asked) {
@@ -321,7 +345,25 @@ pub(crate) fn answer(
         commands::REVIEW_REJECT => (None, reject(library, stems, request, &asked)),
         commands::REVIEW_REJECTED => (None, rejected(stems, &asked)),
         _ => (None, reopen(stems, request, &asked)),
-    }
+    };
+    let result = result.map(|mut value| {
+        if asked.skip_changed {
+            let decided: HashSet<i64> = value["decided"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["fact"].as_i64())
+                .collect();
+            value["skipped"] = json!(asked
+                .rows
+                .iter()
+                .filter(|row| !decided.contains(&row.fact))
+                .map(|row| row.fact)
+                .collect::<Vec<_>>());
+        }
+        value
+    });
+    (changed, result)
 }
 
 fn bad_request(why: &str) -> ServiceError {
@@ -502,7 +544,7 @@ fn listed(
                 "rows carry their own tokens: no listing token with them",
             ));
         }
-        return listed_rows(library, stems, &asked.rows);
+        return listed_rows(library, stems, &asked.rows, asked.skip_changed);
     }
     let Some(token) = &asked.token else {
         return Err(bad_request(
@@ -574,6 +616,7 @@ fn listed_rows(
     library: &OpenLibrary,
     stems: &Stems,
     asked: &[RowToken],
+    skip_changed: bool,
 ) -> Result<(Vec<Held>, i64), ServiceError> {
     let (rows, _, watermark) = listing(library, stems, &Selection::default())?;
     let mut stale = Vec::new();
@@ -584,7 +627,7 @@ fn listed_rows(
             None => stale.push(format!("Fact {} is no longer waiting", row.fact)),
         }
     }
-    if !stale.is_empty() {
+    if !stale.is_empty() && !skip_changed {
         return Err(ServiceError::new(
             codes::CHANGED,
             format!(
@@ -593,7 +636,14 @@ fn listed_rows(
             ),
         ));
     }
-    let named: HashSet<i64> = asked.iter().map(|r| r.fact).collect();
+    let named: HashSet<i64> = asked
+        .iter()
+        .filter(|r| {
+            rows.iter()
+                .any(|h| h.fact == r.fact && row_token(h) == r.token)
+        })
+        .map(|r| r.fact)
+        .collect();
     let chosen = rows
         .into_iter()
         .filter(|h| named.contains(&h.fact))
@@ -1183,7 +1233,16 @@ fn reject(
     if asked.token.is_some() {
         return Err(bad_request("token is for review.accept"));
     }
-    let (chosen, _) = chosen(library, stems, asked)?;
+    let (chosen, _) = if asked.rows.is_empty() {
+        chosen(library, stems, asked)?
+    } else {
+        if asked.ways() != 1 || asked.rejection.is_some() {
+            return Err(bad_request(
+                "rows cannot be combined with another selection",
+            ));
+        }
+        listed_rows(library, stems, &asked.rows, asked.skip_changed)?
+    };
     if chosen.is_empty() {
         return Ok(json!(Decided {
             large_run: None,

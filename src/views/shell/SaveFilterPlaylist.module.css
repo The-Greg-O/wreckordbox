@@ -80,3 +80,5 @@
   padding: 0 var(--s-shell-space-4) var(--s-shell-space-2);
   color: var(--c-text-dim);
 }
+
+.form .note { flex: 1 0 100%; padding: 0; }

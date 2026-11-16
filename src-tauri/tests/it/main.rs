@@ -22,3 +22,5 @@ mod stick_mytags_column;
 mod transport_edge;
 mod upstream_pointers;
 mod window_config;
+
+mod paused_jump;

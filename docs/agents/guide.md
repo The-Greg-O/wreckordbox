@@ -1598,6 +1598,15 @@ Reads the waiting Facts and a `token` for the listing.
 
 Show these to the DJ; their answer is theirs to give.
 
+The window can narrow this listing by field and minimum confidence, then
+confirm the exact count. Its bulk decision sends `rows: [{fact, token}]`
+with `skip_changed: true` to `review.accept` or `review.reject`. The service
+checks each listed row, applies only unchanged rows through the existing
+decision path in one Run, and returns `skipped` Fact ids. New arrivals are
+never included. Without `skip_changed`, a changed row refuses the whole
+selection. Library Protection and Stick-hosted refusals still apply.
+
+
 ### `wreckordbox review accept`
 
 **Changes the Library** as the DJ's own hand set. `--source dj` and

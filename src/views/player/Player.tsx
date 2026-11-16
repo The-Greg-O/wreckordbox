@@ -2398,6 +2398,7 @@ export const Player = memo(function Player({
         jumpBeats={compactJump}
         onJumpBeats={setCompactJump}
         onJump={jump}
+        onPhrase={fraction => playback.seekFraction(fraction)}
         drawer={libraryDrawer ? { open: drawerOpen, toggle: () => updatePreferences("view", { libraryWaveformOpen: !drawerOpen }) } : undefined}
       />
     );
@@ -2421,7 +2422,7 @@ export const Player = memo(function Player({
           onPointerCancel={endDrag}
         >
           <div ref={scroller} className={styles.scroller}>
-            <DetailPhrases phrases={compactPhrases} window={window} />
+            <DetailPhrases phrases={compactPhrases} window={window} onPhrase={fraction => playback.seekFraction(fraction)} />
             <div className={largePlayerStyles.wave} data-testid="large-player-wave">
               {track && hasWaveform && detail.height > LARGE_PHRASE_H ? (
                 <WaveformDetail
@@ -2460,7 +2461,7 @@ export const Player = memo(function Player({
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
           <span ref={detailHead} className={styles.playhead} data-testid="large-player-head" aria-hidden />
         </div>
-        <IntakeCueRow
+        <IntakeCueRow key={track?.id ?? "empty"}
           gridOnly={drawerOpen}
           ready={cuesOwned && !playback.idle}
           at={hot.at}
@@ -2486,6 +2487,9 @@ export const Player = memo(function Player({
             // A key moves it SHIFT_MS a press and a repeat, a held key one hold.
             key: (direction, repeat) => gridEditor.shift(direction, false, repeat),
             tap: gridEditor.tap,
+            setBpm: gridEditor.setBpm,
+            double: gridEditor.double,
+            halve: gridEditor.halve,
           }}
           failures={writeFailures}
         />

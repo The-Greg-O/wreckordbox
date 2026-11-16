@@ -95,3 +95,4 @@ button.pip:focus-visible {
 /* A square sleeve at the existing 24px density, never the upstream crop. */
 .list [role="gridcell"][data-col="artwork"] { padding: 0; display: flex; align-items: center; justify-content: center; }
 .list [data-col="preview"] { overflow: hidden; }
+.missingAudio { position: absolute; left: 3px; top: 1px; z-index: 2; color: var(--role-text-bright); background: var(--role-working); font-weight: bold; padding: 0 2px; }

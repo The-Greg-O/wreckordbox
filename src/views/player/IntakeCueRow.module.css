@@ -110,7 +110,8 @@
 .button:not(:disabled):hover { color: var(--role-text-bright, var(--c-text)); }
 .bpm {
   box-sizing: border-box;
-  min-width: 72px;
+  width: 84px;
+  background: var(--role-working, var(--c-panel));
   height: 30px;
   padding: 0 var(--s-shell-space-3);
   border: var(--s-shell-border) solid var(--role-border, var(--c-outline));
@@ -147,7 +148,7 @@
    left/right and Tap Tempo are the deck's palette entries). */
 @container shell (max-width: 800px) {
   .row { padding: var(--s-shell-space-2) var(--s-shell-space-3); }
-  .grid { display: none; }
+  .grid { flex-wrap: wrap; }
   .pads { flex: 1 1 100%; grid-template-columns: repeat(8, minmax(0, 1fr)); }
   .pad { height: 38px; }
 }
@@ -164,3 +165,5 @@
 }
 
 .row[data-grid-only] .grid { display: flex; }
+
+.bpm:focus-visible { outline: 2px solid var(--role-accent); outline-offset: 2px; }

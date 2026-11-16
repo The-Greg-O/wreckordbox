@@ -73,6 +73,7 @@ export interface CompactPlayerProps {
   onJumpBeats: (beats: CompactJumpBeats) => void;
   /** One press of beat jump: -1 back, 1 forward, by `jumpBeats`. */
   onJump: (direction: -1 | 1) => void;
+  onPhrase: (fraction: number) => void;
 }
 
 /** The keys that press a focused button. */
@@ -95,7 +96,7 @@ export const CompactPlayer = memo(function CompactPlayer({
   track, deck, shell, region = true, armed, droppable, onDragOver, onDrop,
   playing, idle, onToggle, onCueDown, onCueUp, positionSource, total, bpmX100, keyText,
   cues, loop, phrases, overviewRef, overview, overviewHead, onScrubStart, onScrubMove, onScrubEnd, drawn,
-  jumpBeats, onJumpBeats, onJump, drawer,
+  jumpBeats, onJumpBeats, onJump, onPhrase, drawer,
 }: CompactPlayerProps) {
   // The selector is a radio group: the arrows inside it move the choice and
   // must not reach the deck's own arrow keys, which jump.
@@ -220,7 +221,11 @@ export const CompactPlayer = memo(function CompactPlayer({
                 className={styles.phrase}
                 data-phrase={span.kind}
                 style={{ left: `${span.from * 100}%`, width: `${(span.to - span.from) * 100}%` }}
-                title={span.label}
+                title={`Jump to ${span.label} start`}
+                role="button" tabIndex={0} aria-label={`Jump to ${span.label} start`}
+                onPointerDown={event => event.stopPropagation()}
+                onClick={event => { event.stopPropagation(); onPhrase(span.from); }}
+                onKeyDown={event => { if (isActivation(event.key)) { event.preventDefault(); event.stopPropagation(); onPhrase(span.from); } }}
               >
                 {span.label}
               </span>
