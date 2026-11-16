@@ -97,7 +97,7 @@ test("unused Library vocabulary is dimmed in place and remains editable", async 
   expect(await group.locator("[data-tag]").allTextContents()).toEqual(before);
 });
 
-test("the tag popup accepts a proposal with Review's decision, replacing the dimension", async ({ page }) => {
+test("the tag popup accepts a proposal with Review's decision, adding it to the tags set (wbx-hpd)", async ({ page }) => {
   await open(page, 1600, "?tagSchema=five&tagProposals");
   await page.getByRole("button", { name: "Find a tag T" }).click();
   const dialog = page.getByRole("dialog", { name: "Tag the track" });
@@ -107,6 +107,6 @@ test("the tag popup accepts a proposal with Review's decision, replacing the dim
   await expect(dialog).toHaveCount(0);
   const group = page.getByTestId("intake-tags").getByRole("group", { name: "Situation", exact: true });
   await expect(group.getByRole("button", { name: "Warm-up", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(group.getByRole("button", { name: "Peak", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(group.getByRole("button", { name: "Peak", exact: true })).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => (window as unknown as { __reviewCalls: () => { command: string }[] }).__reviewCalls().filter((c) => c.command === "review.accept").length)).toBe(1);
 });

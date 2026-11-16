@@ -75,6 +75,7 @@ import { useShellWidth } from "@/store/useShellWidth";
 import { libraryWidthOf } from "@/lib/libraryFit";
 import { libraryLookFor } from "@/views/shell/libraryFitLook";
 import { SHELL_PLAYER_LAYOUT, ViewShell } from "@/views/shell/ViewShell";
+import { EmptyView } from "@/views/shell/EmptyView";
 import { useShellTree } from "@/views/shell/useShellTree";
 import { WaveformThemeChooser } from "@/views/shell/WaveformThemeChooser";
 import { breadcrumbOf } from "@/lib/shellTreeOverlay";
@@ -4215,8 +4216,10 @@ function AppBody() {
           tree={shellTree.tree}
           intakeQueue={shellTree.intakeQueue}
           tabCounts={{ intake: intakeCounts?.intake ?? null, review: reviewCount }}
-          libraryAbsent={libraryState === "open" ? null : libraryAbsentNote(libraryState)}
-          review={<ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
+          // Intake shows its own loading state and reads once the Library is up.
+          libraryAbsent={libraryState === "open" || libraryState === "loading" ? null : libraryAbsentNote(libraryState)}
+          review={libraryState === "loading" ? <EmptyView title="Review" note={libraryAbsentNote("loading")} />
+            : <ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
           intake={(queue) => (
             <IntakeOnDemand.View
               queue={queue} onQueue={shellTree.showQueue} counts={intakeCounts}
