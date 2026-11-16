@@ -17,6 +17,13 @@ import {
 } from "./preferences";
 
 describe("sanitisePreferences", () => {
+  it("starts information closed and remembers bounded journey height independently of old sessions", () => {
+    expect(sanitisePreferences({}).view).toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 240 });
+    expect(sanitisePreferences({ view: { libraryInfoOpen: true, setPlanJourneyHeight: 320 } }).view)
+      .toMatchObject({ libraryInfoOpen: true, setPlanJourneyHeight: 320 });
+    expect(sanitisePreferences({ view: { libraryInfoOpen: "yes", setPlanJourneyHeight: 900 } }).view)
+      .toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 420 });
+  });
   it("fills new shell fields in older blobs without replacing later choices", () => {
     const old = sanitisePreferences({ view: { viewShell: true, tooltips: true } });
     expect(old.view).toMatchObject({ skin: "system", libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });

@@ -2647,7 +2647,8 @@ function AppBody() {
       return;
     }
     if (outcome.action === "info") {
-      setInfoOpen((open) => !open);
+      if (viewPrefs.viewShell) prefs.update("view", { libraryInfoOpen: !viewPrefs.libraryInfoOpen });
+      else setInfoOpen((open) => !open);
       setMyTagOpen(false);
       return;
     }
@@ -2686,7 +2687,7 @@ function AppBody() {
     openPreferences("view");
   }, [
     readOnly, advancedPrefs.protectLibrary, importFromMenu, importFolderFromMenu, importXmlFromMenu, exportXmlFromMenu, refuse,
-    openPreferences, prefs, viewPrefs.tempoSlider,
+    openPreferences, prefs, viewPrefs.tempoSlider, viewPrefs.viewShell, viewPrefs.libraryInfoOpen,
     editHistory, runLibraryHistory,
   ]);
 
@@ -3602,10 +3603,10 @@ function AppBody() {
   const masterB = useCallback(() => setSyncMaster("b"), [setSyncMaster]);
   const exportDeckTrack = useCallback((device: string, id: string) => exportTrackTo(device, [id]), [exportTrackTo]);
   const showInformation = useCallback((row: RowDto) => {
-    if (shellOn) setSelectedRow(row);
-    else { loadRequest.current.a++; setPlayerTrack(row); }
-    setInfoOpen(true); setMyTagOpen(false);
-  }, [shellOn]);
+    if (shellOn) { setSelectedRow(row); prefs.update("view", { libraryInfoOpen: true }); }
+    else { loadRequest.current.a++; setPlayerTrack(row); setInfoOpen(true); }
+    setMyTagOpen(false);
+  }, [shellOn, prefs]);
   const toggleFilter = useCallback(() => setFilterOpen(was => !was), []);
   const filterBar = useMemo(() => <TrackFilter state={filterState} onChange={setFilterState}
     values={filterValues} masterBpmX100={masterBpmX100} />, [filterState, filterValues, masterBpmX100]);
@@ -4138,8 +4139,8 @@ function AppBody() {
           stickHoldsLibrary={selectedDevice !== null}
           library={setPlans.selected === null ? <div className={styles.shellLibrary}>
             <div className={styles.shellList}>{library}</div>
-            {infoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="">
-              <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => setInfoOpen(false)}>×</button></header>
+            {viewPrefs.libraryInfoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="">
+              <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => prefs.update("view", { libraryInfoOpen: false })}>×</button></header>
               <Suspense fallback={null}><InfoPanel
                 track={infoSelection.length > 1 ? null : selectedRow ?? playerTrack} selection={infoSelection}
                 readOnly={readOnly} libraryGeneration={libraryGeneration} onRate={rateTracks} onComment={commentTracks} onEdit={runEdit}

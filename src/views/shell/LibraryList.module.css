@@ -108,3 +108,13 @@ button.pip:focus-visible {
 .artworkHeading { width: 11px; height: 11px; flex: none; }
 
 .list [data-track-artwork] { width: 100%; height: 100%; }
+
+/* Comfortable promotes only the identifying text; numeric columns keep their scale. */
+.list.comfortable [role="gridcell"]:is([data-col="title"], [data-col="artist"]) {
+  font-size: var(--f-size-shell-title);
+  font-weight: 500;
+}
+.list.comfortable [role="gridcell"][data-col="title"] {
+  font-weight: 700;
+  color: var(--role-text-bright);
+}
