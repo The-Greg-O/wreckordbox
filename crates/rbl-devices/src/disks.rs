@@ -64,7 +64,9 @@ impl Disk {
     /// What names the medium across a rename ([`crate::volume_id`]).
     #[must_use]
     pub fn volume_id(&self) -> String {
-        self.volume_id.clone().unwrap_or_else(|| crate::volume_id(&self.mount_point))
+        self.volume_id
+            .clone()
+            .unwrap_or_else(|| crate::volume_id(&self.mount_point))
     }
 }
 
@@ -189,7 +191,14 @@ mod platform {
         let removable = removable_devices();
         let mut points: Vec<PathBuf> = mounted(&table)
             .into_iter()
-            .filter(|mount| crate::is_offerable(&mount.point, removable.iter().any(|d| d.as_os_str() == mount.device.as_str())))
+            .filter(|mount| {
+                crate::is_offerable(
+                    &mount.point,
+                    removable
+                        .iter()
+                        .any(|d| d.as_os_str() == mount.device.as_str()),
+                )
+            })
             .map(|mount| mount.point)
             .collect();
         points.sort();
@@ -207,9 +216,14 @@ mod platform {
     ) -> Disks {
         let mut disks = Disks::default();
         for mount in mounted(table) {
-            let is_removable = removable.iter().any(|d| d.as_os_str() == mount.device.as_str());
-            let budget =
-                if crate::is_offerable(&mount.point, is_removable) { STICK_BUDGET } else { OTHER_BUDGET };
+            let is_removable = removable
+                .iter()
+                .any(|d| d.as_os_str() == mount.device.as_str());
+            let budget = if crate::is_offerable(&mount.point, is_removable) {
+                STICK_BUDGET
+            } else {
+                OTHER_BUDGET
+            };
             let key = mount.point.to_string_lossy().into_owned();
             let answer = {
                 let look = Arc::clone(&look);
@@ -260,16 +274,19 @@ mod platform {
             total: found.total,
             available: found.available,
             // As `crate::volume_id` names it.
-            volume_id: found
-                .dev
-                .map_or_else(|| format!("path:{}", point.to_string_lossy()), |dev| format!("dev:{dev}")),
+            volume_id: found.dev.map_or_else(
+                || format!("path:{}", point.to_string_lossy()),
+                |dev| format!("dev:{dev}"),
+            ),
         })
     }
 
     /// The device nodes of USB storage, as `/dev/disk/by-id` names them.
     /// Local to the machine: no mount is touched.
     fn removable_devices() -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir("/dev/disk/by-id/") else { return Vec::new() };
+        let Ok(entries) = std::fs::read_dir("/dev/disk/by-id/") else {
+            return Vec::new();
+        };
         entries
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("usb-"))
@@ -320,7 +337,10 @@ mod platform {
     /// `/proc/mounts` writes a space, a tab, a newline and a backslash in a
     /// mount point as octal escapes.
     fn unescape(text: &str) -> String {
-        text.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\")
+        text.replace("\\040", " ")
+            .replace("\\011", "\t")
+            .replace("\\012", "\n")
+            .replace("\\134", "\\")
     }
 
     #[cfg(test)]
@@ -346,7 +366,10 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
 
         impl Machine {
             fn new() -> Self {
-                Self { asked_of_the_drive: Arc::default(), gate: Arc::default() }
+                Self {
+                    asked_of_the_drive: Arc::default(),
+                    gate: Arc::default(),
+                }
             }
 
             fn look(&self) -> Arc<dyn Fn(&Path) -> Option<Space> + Send + Sync> {
@@ -360,7 +383,11 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
                             open = gate.1.wait(open).unwrap();
                         }
                     }
-                    Some(Space { total: 64_000_000_000, available: 1_000_000, volume_id: "dev:1".into() })
+                    Some(Space {
+                        total: 64_000_000_000,
+                        available: 1_000_000,
+                        volume_id: "dev:1".into(),
+                    })
                 })
             }
 
@@ -371,7 +398,10 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
         }
 
         fn points(disks: &[Disk]) -> Vec<&str> {
-            disks.iter().map(|disk| disk.mount_point().to_str().unwrap()).collect()
+            disks
+                .iter()
+                .map(|disk| disk.mount_point().to_str().unwrap())
+                .collect()
         }
 
         #[test]
@@ -382,13 +412,23 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
 
             let asked = Instant::now();
             let disks = listed(&lookout, TABLE, &removable, machine.look());
-            assert!(asked.elapsed() < OTHER_BUDGET * 8, "the list took {:?}", asked.elapsed());
+            assert!(
+                asked.elapsed() < OTHER_BUDGET * 8,
+                "the list took {:?}",
+                asked.elapsed()
+            );
             assert_eq!(points(disks.list()), ["/", "/run/media/dj/GIG STICK"]);
             assert_eq!(points(disks.not_answering()), ["/home/dj/GoogleDrive"]);
             let stick = &disks.list()[1];
             assert!(stick.is_removable());
-            assert_eq!((stick.total_space(), stick.file_system().to_str()), (64_000_000_000, Some("exfat")));
-            assert_eq!(disks.not_answering()[0].file_system().to_str(), Some("fuse.rclone"));
+            assert_eq!(
+                (stick.total_space(), stick.file_system().to_str()),
+                (64_000_000_000, Some("exfat"))
+            );
+            assert_eq!(
+                disks.not_answering()[0].file_system().to_str(),
+                Some("fuse.rclone")
+            );
 
             // Every later look says the same at once, and asks the silent
             // mount nothing more: one thread is all it ever holds.
@@ -398,7 +438,11 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
                 assert_eq!(points(again.list()), ["/", "/run/media/dj/GIG STICK"]);
                 assert_eq!(points(again.not_answering()), ["/home/dj/GoogleDrive"]);
             }
-            assert!(asked.elapsed() < OTHER_BUDGET, "50 looks took {:?}", asked.elapsed());
+            assert!(
+                asked.elapsed() < OTHER_BUDGET,
+                "50 looks took {:?}",
+                asked.elapsed()
+            );
             assert_eq!(machine.asked_of_the_drive.load(Ordering::SeqCst), 1);
             assert_eq!(lookout.out().len(), 1);
 
@@ -413,7 +457,10 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
             }
             assert!(LATE_ANSWERS.load(Ordering::SeqCst) > late);
             let disks = listed(&lookout, TABLE, &removable, machine.look());
-            assert_eq!(points(disks.list()), ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]);
+            assert_eq!(
+                points(disks.list()),
+                ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]
+            );
             assert!(disks.not_answering().is_empty());
         }
 
@@ -421,7 +468,10 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
         fn the_table_is_read_as_sysinfo_read_it() {
             let found = mounted(TABLE);
             let points: Vec<_> = found.iter().map(|m| m.point.to_str().unwrap()).collect();
-            assert_eq!(points, ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]);
+            assert_eq!(
+                points,
+                ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]
+            );
             assert_eq!(found[1].device, "gdrive:");
             assert_eq!(found[2].file_system, "exfat");
         }

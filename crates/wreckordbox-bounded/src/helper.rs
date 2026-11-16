@@ -66,7 +66,11 @@ impl Helper {
             let _ = child.kill();
             return None;
         };
-        let mut helper = Self { child, to, from: BufReader::new(from) };
+        let mut helper = Self {
+            child,
+            to,
+            from: BufReader::new(from),
+        };
         // Whatever the program printed on its way to `serve_if_asked`.
         loop {
             match helper.line() {
@@ -111,7 +115,11 @@ struct Pool {
     alive: usize,
 }
 
-static POOL: Mutex<Pool> = Mutex::new(Pool { program: None, idle: Vec::new(), alive: 0 });
+static POOL: Mutex<Pool> = Mutex::new(Pool {
+    program: None,
+    idle: Vec::new(),
+    alive: 0,
+});
 
 fn pool() -> MutexGuard<'static, Pool> {
     POOL.lock().unwrap_or_else(PoisonError::into_inner)
@@ -120,8 +128,30 @@ fn pool() -> MutexGuard<'static, Pool> {
 /// From now on the questions here are put by helpers: `program` started
 /// with `args` (and [`ENV`] set), which must reach [`serve_if_asked`]
 /// before it does anything else.
+///
+/// One helper is started straight away, on a thread of its own so the
+/// caller does not wait for it: started this early (first thing in the
+/// program's life) it inherits nothing the program opens later, and it is
+/// the one a mount that stops answering will hold.
 pub fn enable(program: PathBuf, args: Vec<OsString>) {
-    pool().program = Some((program, args));
+    {
+        let mut pool = pool();
+        pool.program = Some((program.clone(), args.clone()));
+        pool.alive += 1;
+    }
+    let started = std::thread::Builder::new()
+        .name("mount-helper".into())
+        .spawn(move || {
+            let helper = Helper::start(&program, &args);
+            let mut pool = self::pool();
+            match helper {
+                Some(helper) => pool.idle.push(helper),
+                None => pool.alive -= 1,
+            }
+        });
+    if started.is_err() {
+        pool().alive -= 1;
+    }
 }
 
 /// How many helpers are alive (answering, idle, or held by a mount).
@@ -170,7 +200,11 @@ fn remote(question: &str) -> Option<String> {
 /// Whether something is at `path` (`Path::exists`).
 #[must_use]
 pub fn exists(path: &Path) -> bool {
-    match path.to_str().and_then(|text| remote(&format!("E{}", escape(text)))).as_deref() {
+    match path
+        .to_str()
+        .and_then(|text| remote(&format!("E{}", escape(text))))
+        .as_deref()
+    {
         Some("1") => true,
         Some("0") => false,
         // perf-ok: the same one `stat` the helper would have made.
@@ -182,7 +216,10 @@ pub fn exists(path: &Path) -> bool {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn space(point: &Path) -> Option<Space> {
-    match point.to_str().and_then(|text| remote(&format!("S{}", escape(text)))) {
+    match point
+        .to_str()
+        .and_then(|text| remote(&format!("S{}", escape(text))))
+    {
         Some(answer) => parse_space(&answer),
         None => space_here(point),
     }
@@ -205,7 +242,11 @@ fn parse_space(answer: &str) -> Option<Space> {
     let total = fields.next()?.parse().ok()?;
     let available = fields.next()?.parse().ok()?;
     let dev = fields.next().and_then(|dev| dev.parse().ok());
-    Some(Space { total, available, dev })
+    Some(Space {
+        total,
+        available,
+        dev,
+    })
 }
 
 /// A path on one line: a backslash and a newline are written escaped.
@@ -244,13 +285,19 @@ pub fn serve_if_asked() {
 fn serve() {
     let input = std::io::stdin();
     let mut output = std::io::stdout().lock();
-    if writeln!(output, "{READY}").and_then(|()| output.flush()).is_err() {
+    if writeln!(output, "{READY}")
+        .and_then(|()| output.flush())
+        .is_err()
+    {
         return;
     }
     for line in input.lock().lines() {
         let Ok(line) = line else { return };
         let answer = answer(&line);
-        if writeln!(output, "{answer}").and_then(|()| output.flush()).is_err() {
+        if writeln!(output, "{answer}")
+            .and_then(|()| output.flush())
+            .is_err()
+        {
             return;
         }
     }
@@ -295,7 +342,12 @@ mod tests {
 
     #[test]
     fn paths_survive_the_line() {
-        for path in ["/music/a b.mp3", "/odd/back\\slash", "/odd/new\nline", "/odd/both\\n"] {
+        for path in [
+            "/music/a b.mp3",
+            "/odd/back\\slash",
+            "/odd/new\nline",
+            "/odd/both\\n",
+        ] {
             assert_eq!(unescape(&escape(path)), path);
             assert!(!escape(path).contains('\n'));
         }
@@ -318,11 +370,24 @@ mod tests {
         std::env::set_var("WRECKORDBOX_MOUNT_HELPER_TEST", "1");
         enable(
             std::env::current_exe().unwrap(),
-            ["--exact", "helper::tests::the_helper_itself", "--nocapture", "--test-threads=1"]
-                .into_iter()
-                .map(OsString::from)
-                .collect(),
+            [
+                "--exact",
+                "helper::tests::the_helper_itself",
+                "--nocapture",
+                "--test-threads=1",
+            ]
+            .into_iter()
+            .map(OsString::from)
+            .collect(),
         );
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while pool().idle.is_empty() {
+            assert!(
+                std::time::Instant::now() < until,
+                "the first helper never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert!(exists(&there));
         assert!(!exists(&gone));
         assert_eq!(alive(), 1, "one helper serves every question in turn");
@@ -341,7 +406,10 @@ mod tests {
         let taken = || {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
             while !pool().idle.is_empty() {
-                assert!(std::time::Instant::now() < until, "the helper never took the question");
+                assert!(
+                    std::time::Instant::now() < until,
+                    "the helper never took the question"
+                );
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         };
@@ -349,7 +417,10 @@ mod tests {
             std::thread::spawn(|| remote("H/mnt/dead"));
             taken();
             assert_eq!(alive(), held);
-            assert!(exists(&there) && !exists(&gone), "still answered with {held} held");
+            assert!(
+                exists(&there) && !exists(&gone),
+                "still answered with {held} held"
+            );
             assert_eq!(alive(), held + 1);
         }
         // With every helper held, the question is answered in-process:

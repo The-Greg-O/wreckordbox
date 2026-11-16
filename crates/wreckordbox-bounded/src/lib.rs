@@ -72,7 +72,12 @@ impl Lookout {
     #[must_use]
     pub fn new(name: &'static str, cap: usize) -> Self {
         Self {
-            shared: Arc::new(Shared { name, cap, state: Mutex::default(), freed: Condvar::new() }),
+            shared: Arc::new(Shared {
+                name,
+                cap,
+                state: Mutex::default(),
+                freed: Condvar::new(),
+            }),
         }
     }
 
@@ -124,7 +129,9 @@ impl Lookout {
             match idle.send(job) {
                 Ok(()) => {
                     drop(state);
-                    return heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok();
+                    return heard
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        .ok();
                 }
                 Err(mpsc::SendError(back)) => job = back,
             }
@@ -136,7 +143,9 @@ impl Lookout {
             return None;
         }
         drop(state);
-        heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
+        heard
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
     }
 
     fn spawn(shared: &Arc<Shared>, first: Job) -> bool {
@@ -176,7 +185,12 @@ impl Lookout {
     /// answering, for a log or a status line.
     #[must_use]
     pub fn out(&self) -> Vec<(String, Duration)> {
-        self.shared.state().out.iter().map(|(key, began)| (key.clone(), began.elapsed())).collect()
+        self.shared
+            .state()
+            .out
+            .iter()
+            .map(|(key, began)| (key.clone(), began.elapsed()))
+            .collect()
     }
 }
 
@@ -207,7 +221,9 @@ pub fn mount_of(path: &Path) -> String {
 fn mount_in(table: &str, path: &Path) -> String {
     let mut best = String::from("/");
     for line in table.lines() {
-        let Some(point) = line.split(' ').nth(4) else { continue };
+        let Some(point) = line.split(' ').nth(4) else {
+            continue;
+        };
         let point = unescape(point);
         if point.len() > best.len() && path.starts_with(&point) {
             best = point;
@@ -223,8 +239,9 @@ fn unescape(text: &str) -> String {
     let mut at = 0;
     while at < bytes.len() {
         if bytes[at] == b'\\' && at + 3 < bytes.len() {
-            if let Some(code) =
-                std::str::from_utf8(&bytes[at + 1..at + 4]).ok().and_then(|digits| u8::from_str_radix(digits, 8).ok())
+            if let Some(code) = std::str::from_utf8(&bytes[at + 1..at + 4])
+                .ok()
+                .and_then(|digits| u8::from_str_radix(digits, 8).ok())
             {
                 out.push(code);
                 at += 4;
@@ -252,7 +269,10 @@ mod tests {
 
     impl DeadMount {
         fn new() -> Self {
-            Self { began: Arc::default(), gate: Arc::default() }
+            Self {
+                began: Arc::default(),
+                gate: Arc::default(),
+            }
         }
 
         fn look(&self) -> impl FnOnce() -> u32 + Send + 'static {
@@ -290,7 +310,10 @@ mod tests {
     fn a_disk_that_answers_is_answered_for() {
         let lookout = Lookout::new("test-lookout", 4);
         for n in 0..50_u32 {
-            assert_eq!(lookout.ask("/", Duration::from_secs(30), move || n * 2), Some(n * 2));
+            assert_eq!(
+                lookout.ask("/", Duration::from_secs(30), move || n * 2),
+                Some(n * 2)
+            );
         }
         idle(&lookout);
     }
@@ -303,7 +326,10 @@ mod tests {
 
         let asked = Instant::now();
         assert_eq!(lookout.ask("/mnt/dead", budget, mount.look()), None);
-        assert!(asked.elapsed() >= budget, "the first asker waits its budget");
+        assert!(
+            asked.elapsed() >= budget,
+            "the first asker waits its budget"
+        );
         assert!(asked.elapsed() < budget * 10);
 
         // Everyone after is told at once, and nothing more is put to the mount.
@@ -311,7 +337,11 @@ mod tests {
         for _ in 0..300 {
             assert_eq!(lookout.ask("/mnt/dead", budget, mount.look()), None);
         }
-        assert!(asked.elapsed() < budget / 2, "300 askers took {:?}", asked.elapsed());
+        assert!(
+            asked.elapsed() < budget / 2,
+            "300 askers took {:?}",
+            asked.elapsed()
+        );
         assert_eq!(mount.began(), 1);
         assert_eq!(lookout.out().len(), 1);
 
@@ -323,7 +353,10 @@ mod tests {
         // When the mount answers, it can be asked again.
         mount.answer();
         idle(&lookout);
-        assert_eq!(lookout.ask("/mnt/dead", Duration::from_secs(30), || 3), Some(3));
+        assert_eq!(
+            lookout.ask("/mnt/dead", Duration::from_secs(30), || 3),
+            Some(3)
+        );
         assert_eq!(mount.began(), 1);
     }
 
@@ -358,8 +391,14 @@ mod tests {
         assert_eq!(lookout.ask("/a", budget, mounts[0].look()), None);
         assert_eq!(lookout.ask("/b", budget, mounts[1].look()), None);
         let asked = Instant::now();
-        assert_eq!(lookout.ask("/c", Duration::from_secs(30), mounts[2].look()), None);
-        assert!(asked.elapsed() < Duration::from_secs(5), "refused at once at the ceiling");
+        assert_eq!(
+            lookout.ask("/c", Duration::from_secs(30), mounts[2].look()),
+            None
+        );
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "refused at once at the ceiling"
+        );
         assert_eq!(mounts[2].began(), 0);
         for mount in &mounts {
             mount.answer();
@@ -370,7 +409,8 @@ mod tests {
     #[test]
     fn a_look_that_panics_gives_its_mount_back() {
         let lookout = Lookout::new("test-lookout", 2);
-        let answer: Option<u32> = lookout.ask("/", Duration::from_secs(30), || panic!("as a look might"));
+        let answer: Option<u32> =
+            lookout.ask("/", Duration::from_secs(30), || panic!("as a look might"));
         assert_eq!(answer, None);
         idle(&lookout);
         assert_eq!(lookout.ask("/", Duration::from_secs(30), || 5), Some(5));
@@ -382,9 +422,18 @@ mod tests {
 22 1 0:21 / / rw - ext4 /dev/root rw\n\
 30 22 0:40 / /home/dj/GoogleDrive rw - fuse.rclone gdrive: rw\n\
 31 22 8:17 / /run/media/dj/GIG\\040STICK rw - exfat /dev/sdb1 rw\n";
-        assert_eq!(mount_in(table, Path::new("/home/dj/GoogleDrive/DJ/a.mp3")), "/home/dj/GoogleDrive");
-        assert_eq!(mount_in(table, Path::new("/home/dj/GoogleDriveX/a.mp3")), "/");
-        assert_eq!(mount_in(table, Path::new("/run/media/dj/GIG STICK/PIONEER")), "/run/media/dj/GIG STICK");
+        assert_eq!(
+            mount_in(table, Path::new("/home/dj/GoogleDrive/DJ/a.mp3")),
+            "/home/dj/GoogleDrive"
+        );
+        assert_eq!(
+            mount_in(table, Path::new("/home/dj/GoogleDriveX/a.mp3")),
+            "/"
+        );
+        assert_eq!(
+            mount_in(table, Path::new("/run/media/dj/GIG STICK/PIONEER")),
+            "/run/media/dj/GIG STICK"
+        );
         assert_eq!(mount_in(table, Path::new("/home/dj/Music/a.mp3")), "/");
     }
 }

@@ -330,7 +330,11 @@ fn bounded_through<T: Send + 'static>(
         .ok_or_else(|| {
             // The mount point when the path is under one; the path itself
             // when all that is known is the root volume.
-            if mount == "/" { absolute } else { PathBuf::from(mount) }
+            if mount == "/" {
+                absolute
+            } else {
+                PathBuf::from(mount)
+            }
         })
 }
 
@@ -632,11 +636,13 @@ fn status_through(
 ) -> Status {
     let stored = read_stored(state_dir);
     let revision = stored.revision;
-    bounded_through(lookout, path, budget, move |path| look(&stored, path)).unwrap_or_else(|root| Status {
-        protected: true,
-        spare: false,
-        name: name_of(&root),
-        revision,
+    bounded_through(lookout, path, budget, move |path| look(&stored, path)).unwrap_or_else(|root| {
+        Status {
+            protected: true,
+            spare: false,
+            name: name_of(&root),
+            revision,
+        }
     })
 }
 
@@ -985,7 +991,10 @@ pub fn authorize(state_dir: &Path, path: &Path) -> Result<Authorization, Refused
     authorize_classified(state_dir, classified(path))
 }
 
-fn authorize_classified(state_dir: &Path, classified: Classified) -> Result<Authorization, Refused> {
+fn authorize_classified(
+    state_dir: &Path,
+    classified: Classified,
+) -> Result<Authorization, Refused> {
     match classified {
         Classified::Known(Volume::Ordinary) => Ok(Authorization {
             stick: None,
@@ -1092,7 +1101,11 @@ mod tests {
 
         let asked = std::time::Instant::now();
         let first = classified_through(&lookout, path, budget, never_until(&gate, &looks));
-        assert!(asked.elapsed() < budget * 10, "it took {:?}", asked.elapsed());
+        assert!(
+            asked.elapsed() < budget * 10,
+            "it took {:?}",
+            asked.elapsed()
+        );
         let Classified::NotAnswering { root } = first else {
             panic!("a volume that did not answer was taken for a known one");
         };
@@ -1103,11 +1116,17 @@ mod tests {
         };
         assert_eq!(heard, Volume::Stick { root: root.clone() });
         // ...and a writer is refused, with the reason said.
-        let refused = authorize_classified(state.path(), Classified::NotAnswering { root: root.clone() })
-            .expect_err("nothing may be written");
+        let refused = authorize_classified(
+            state.path(),
+            Classified::NotAnswering { root: root.clone() },
+        )
+        .expect_err("nothing may be written");
         assert_eq!(refused, Refused::NotAnswering { root: root.clone() });
         assert!(refused.to_string().contains("not answering"), "{refused}");
-        assert!(refused.to_string().contains("Nothing was written"), "{refused}");
+        assert!(
+            refused.to_string().contains("Nothing was written"),
+            "{refused}"
+        );
 
         // However often it is asked, the volume holds one thread and every
         // later asker is answered at once.
@@ -1118,7 +1137,11 @@ mod tests {
                 Classified::NotAnswering { .. }
             ));
         }
-        assert!(asked.elapsed() < budget, "200 askers took {:?}", asked.elapsed());
+        assert!(
+            asked.elapsed() < budget,
+            "200 askers took {:?}",
+            asked.elapsed()
+        );
         assert_eq!(looks.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(lookout.out().len(), 1);
 
@@ -1129,7 +1152,8 @@ mod tests {
     #[test]
     fn a_status_not_answered_for_is_protected_and_not_a_spare_stick() {
         let lookout = Lookout::new("test-stick", 8);
-        let gate: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)> = std::sync::Arc::default();
+        let gate: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)> =
+            std::sync::Arc::default();
         let held = std::sync::Arc::clone(&gate);
         let state = tempfile::tempdir().expect("a temporary folder");
         let asked = std::time::Instant::now();
@@ -1144,10 +1168,19 @@ mod tests {
                     open = held.1.wait(open).expect("the gate");
                 }
                 // What a Stick that answered could have said.
-                Status { protected: false, spare: true, name: "STICK".into(), revision: 0 }
+                Status {
+                    protected: false,
+                    spare: true,
+                    name: "STICK".into(),
+                    revision: 0,
+                }
             },
         );
-        assert!(asked.elapsed() < Duration::from_secs(5), "it took {:?}", asked.elapsed());
+        assert!(
+            asked.elapsed() < Duration::from_secs(5),
+            "it took {:?}",
+            asked.elapsed()
+        );
         assert!(status.protected, "not answered for: protected");
         assert!(!status.spare, "and not known to be a Spare stick");
         assert_eq!(status.name, "STICK");
@@ -1162,7 +1195,10 @@ mod tests {
         assert_eq!(device_root(dir.path()), device_root_now(dir.path()));
         assert_eq!(identity(dir.path()), identity_now(dir.path()));
         let state = tempfile::tempdir().expect("a temporary folder");
-        assert_eq!(status(state.path(), dir.path()), status_now(&read_stored(state.path()), dir.path()));
+        assert_eq!(
+            status(state.path(), dir.path()),
+            status_now(&read_stored(state.path()), dir.path())
+        );
     }
 
     #[test]
