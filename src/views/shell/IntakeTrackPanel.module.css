@@ -179,7 +179,7 @@
 /* A light theme (wbx-45.1): mixed with a light ground the green turns pale
    and the ground-coloured label vanishes; the button is the green itself,
    written in black. */
-:global(:root[data-theme-mode="light"]) .markClean:not(:disabled) {
+:global(:root[data-theme-mode="light"]) .markClean:not(:disabled):not([data-choose]) {
   background: var(--c-comment-green);
   color: #000000;
 }
@@ -190,3 +190,5 @@
 .footer { flex: none; padding: var(--s-shell-space-5) var(--s-shell-space-6); border-top: var(--s-shell-border) solid var(--role-hairline); background: var(--role-working); }
 .footer .actions { position: static; margin: 0; padding: 0; border: 0; }
 @container shell (max-width: 800px) { .panel { padding: 0; gap: 0; } }
+
+.markClean[data-choose] { border-color: var(--role-border); background: var(--role-control); color: var(--role-text); font-weight: normal; }

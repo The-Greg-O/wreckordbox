@@ -124,7 +124,7 @@ test("the Prep colour can be any of the DJ's labels", async ({ page }) => {
 /** Ctrl+Z with nothing focused: the window's Undo. */
 async function undo(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
 }
 
 for (const how of ["Mark done and next", "P"] as const) {
@@ -177,7 +177,7 @@ test("Ctrl+Enter marks Clean and next, also straight from the title field after 
   const { id: first } = await choose(page);
 
   await options(page).first().focus();
-  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("ControlOrMeta+Enter");
   await expect.poll(() => prepColourOf(page, first)).toBe(5);
   const second = options(page).first();
   await expect(second).toHaveAttribute("aria-selected", "true");
@@ -186,7 +186,7 @@ test("Ctrl+Enter marks Clean and next, also straight from the title field after 
   // Typing a fix, then Ctrl+Enter in the field: the fix is saved, then marked.
   const field = panel(page).getByRole("textbox", { name: "Title" });
   await field.fill("Typed Then Marked");
-  await field.press("Control+Enter");
+  await field.press("ControlOrMeta+Enter");
   await expect.poll(() => prepColourOf(page, secondId)).toBe(5);
   await expect(loadedTitle(page)).toHaveText(third);
   const writes = await prepWrites(page);
@@ -329,12 +329,12 @@ test("a held Ctrl+Enter in the title field saves once, then marks once, only aft
   await hold(page, "__holdFieldWrites");
 
   await field.fill("Slow Save");
-  await page.keyboard.down("Control");
+  await page.keyboard.down("ControlOrMeta");
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");
-  await page.keyboard.up("Control");
+  await page.keyboard.up("ControlOrMeta");
   await page.waitForTimeout(300);
   expect(await prepWrites(page)).toEqual([]);
 
@@ -350,7 +350,7 @@ test("a save that is refused is not followed by the mark", async ({ page }) => {
   const { id } = await choose(page);
   const field = panel(page).getByRole("textbox", { name: "Title" });
   await field.fill("Refused");
-  await field.press("Control+Enter");
+  await field.press("ControlOrMeta+Enter");
   await expect(panel(page).getByTestId("intake-edit-failed")).toContainText("Library Protection");
   await page.waitForTimeout(300);
   expect(await prepWrites(page)).toEqual([]);
@@ -407,7 +407,7 @@ test("a Ctrl+Enter whose save finishes after the DJ chose another track saves bu
 
   const field = panel(page).getByRole("textbox", { name: "Title" });
   await field.fill("Saved Late");
-  await field.press("Control+Enter");
+  await field.press("ControlOrMeta+Enter");
   await options(page).nth(2).click();
   await expect(loadedTitle(page)).toHaveText(third);
   await hold(page, "__releaseFieldWrites");

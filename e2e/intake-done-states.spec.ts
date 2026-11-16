@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { seedShell } from "./compactPlayer";
 
 test.setTimeout(90_000);
+if (process.env.E2E_STATIC) test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
 
 async function open(page: Page, query = "?noCleanColour&noProblemColour") {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -69,7 +70,7 @@ test("completion controls stay in view above long scrolling tag columns", async 
 
 test("Preferences offers the same shared colour choices", async ({ page }) => {
   await open(page);
-  await page.keyboard.press("Shift+Control+P");
+  await page.getByRole("button", { name: /^Commands/ }).click();
   await page.getByLabel("Search actions").fill("Preferences");
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Preferences" });

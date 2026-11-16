@@ -76,7 +76,7 @@ async function undo(page: Page): Promise<void> {
   // macOS handles Undo in the native menu before the webview sees a key.
   if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
     await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu("undo"));
-  } else await page.keyboard.press("Control+z");
+  } else await page.keyboard.press("ControlOrMeta+z");
 }
 
 test("with no Tag schema the panel is the MyTag categories, all deck-facing; a click sets and clears the MyTag", async ({ page }) => {

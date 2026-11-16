@@ -30,7 +30,7 @@ export function IntakeColourSettings() {
           value={(meaning === "done" ? colours.clean : colours.problem)?.id ?? 0}
           onChange={(e) => { void save(meaning === "done" ? Number(e.target.value) : colours.clean?.id ?? 0,
             meaning === "problem" ? Number(e.target.value) : colours.problem?.id ?? 0); }}>
-          <option value={0}>{t(meaning === "done" ? "Default: label named Clean" : "Default: label named Problem")}</option>
+          <option value={0}>{t((meaning === "done" ? colours.clean : colours.problem) === null ? "Choose a colour…" : meaning === "done" ? "Default: Clean" : "Default: Problem")}</option>
           {colours.labels.map((colour) => <option key={colour.id} value={colour.id}>
             {colour.label === colour.colour ? colour.colour : `${colour.label} (${colour.colour})`}
           </option>)}

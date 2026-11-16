@@ -185,6 +185,7 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
         <button
           type="button"
           className={styles.markClean}
+          data-choose={clean === null || undefined}
           disabled={busy || !colours}
           title={clean === null ? t("Choose a Done colour below to mark this track done.") : `${clean.label} (${clean.colour})`}
           onClick={props.onMarkClean}
