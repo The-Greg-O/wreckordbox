@@ -23,7 +23,7 @@ import { useCallback, useEffect, useRef, useState, type FocusEvent, type Keyboar
 import { useTranslation } from "@/i18n";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
 import { isTyping } from "@/lib/shortcuts";
-import { modalOwnsInput } from "@/views/palette/CommandPalette";
+import { modalOwnsInput } from "@/views/palette/CommandPaletteHost";
 import styles from "./IntakeTrackPanel.module.css";
 
 const PROPOSAL = "[data-suggestion]";

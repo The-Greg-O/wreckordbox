@@ -101,7 +101,7 @@ import {
   beatNudgeFor, beatWait, inPhaseAt, MAX_TEMPO, MIN_TEMPO, syncTo, tempoFor, type Deck as SyncDeck,
 } from "@/lib/sync";
 import { BINDINGS, describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
-import { PALETTE_SURFACE } from "@/lib/palette";
+import { PALETTE_SURFACE } from "@/lib/paletteSurface";
 import { runCommand, type CommandHandler, type CommandHandlers, type CommandInput } from "@/lib/commands";
 import { useCommands } from "@/store/useCommands";
 import { keyMap } from "@/lib/keyPresets";

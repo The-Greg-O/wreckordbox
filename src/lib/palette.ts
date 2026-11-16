@@ -34,6 +34,9 @@ import {
   BINDINGS, chordMatches, type Action, type Binding, type KeyChord, type KeyOverrides, type Platform,
 } from "./shortcuts";
 import { INTAKE_ACTIONS } from "./intakeEdits";
+import { asksToOpenPalette, PALETTE_OPEN_CHORD, PALETTE_SURFACE } from "./paletteSurface";
+
+export { PALETTE_OPEN_CHORD, PALETTE_SURFACE };
 
 /** The items the shell does itself (`SHELL_ITEMS` in `menu.rs`). */
 export type ShellItem = "fullscreen" | "close-window" | "quit";
@@ -98,17 +101,6 @@ export interface PaletteEntry {
 const menu = (id: string): PaletteRun => ({ kind: "menu", id });
 const binding = (id: string, handled: "window" | "palette" = "window"): PaletteKey => ({ from: "binding", id, handled });
 const chord = (value: KeyChord, handled: "window" | "palette"): PaletteKey => ({ from: "chord", chord: value, handled });
-
-/**
- * The attribute on the palette's own surface. A part of the window that
- * gives up the keyboard when the focus or a press goes elsewhere (the
- * compact player's arming) ignores the palette, which is only passing
- * through: closing it gives the keyboard back as it was.
- */
-export const PALETTE_SURFACE = "data-command-palette";
-
-/** The key that opens the palette, on every platform. */
-export const PALETTE_OPEN_CHORD: KeyChord = { key: "p", metaKey: true, shiftKey: true };
 
 /** The Track and Playlist menus' items, in their menus' order (`menu.rs`). */
 const TRACK_ITEMS: readonly [string, string][] = [
@@ -674,7 +666,7 @@ export function paletteKey(
   overrides: KeyOverrides = {},
 ): string | null {
   if (platform.mac ? pressed.ctrlKey === true : pressed.metaKey === true) return null;
-  if (chordMatches(PALETTE_OPEN_CHORD, pressed, platform)) return "open";
+  if (asksToOpenPalette(pressed, platform)) return "open";
   if (platform.mac || platform.linux !== true) return null;
   for (const entry of PALETTE_ENTRIES) {
     const key = entry.key;

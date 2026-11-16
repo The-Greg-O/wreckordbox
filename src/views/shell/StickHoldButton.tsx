@@ -27,7 +27,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { holdMs, IDLE, loadStep, type Holder, type LoadEvent, type LoadMachine } from "@/lib/holdToLoad";
 import { isTyping } from "@/lib/shortcuts";
-import { PALETTE_SURFACE } from "@/lib/palette";
+import { PALETTE_SURFACE } from "@/lib/paletteSurface";
 import styles from "./StickHoldButton.module.css";
 
 /** A dialog or the command palette has the input: `L` is not the view's then. */

@@ -7,11 +7,11 @@
  * list, greyed, with the reason. On Linux there is no native menu row, so
  * this is where the menus' items are.
  *
- * `CommandPaletteHost` is drawn once by the window, in both layouts. It owns
- * the palette's keys: its own opener on every platform, and on Linux the
- * menu's accelerators that no other handler answers (Import Folder, Full
- * screen, Close Window, Quit). `CommandPaletteButton` opens it with the
- * pointer, and `openCommandPalette` from anywhere else.
+ * `LoadedCommandPalette` is drawn once by the window, in both layouts,
+ * through `CommandPaletteHost` (`CommandPaletteHost.tsx`), which loads this
+ * module after the window's first paint. It owns the palette's keys: its own
+ * opener on every platform, and on Linux the menu's accelerators that no
+ * other handler answers (Import Folder, Full screen, Close Window, Quit).
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
@@ -23,71 +23,15 @@ import { hasCommand, runCommand } from "@/lib/commands";
 import { hasEditHistory } from "@/lib/editHistory";
 import { menuBarEnabled, menuBarSide, menuBarState } from "@/lib/menuBar";
 import {
-  PALETTE_ENTRIES, PALETTE_OPEN_CHORD, PALETTE_SURFACE, filterPalette, paletteAvailability, paletteChord, paletteEntry,
+  PALETTE_ENTRIES, PALETTE_SURFACE, filterPalette, paletteAvailability, paletteChord, paletteEntry,
   paletteKey, type PaletteContext, type PaletteEntry,
 } from "@/lib/palette";
 import { describeChord, isTyping, type KeyOverrides, type Platform } from "@/lib/shortcuts";
 import { useEventCallback } from "@/store/useEventCallback";
 import { usePreferencesContext } from "@/store/usePreferences";
 import type { PreferencesTarget } from "@/views/settings/Preferences";
+import { modalOwnsInput, registerPaletteOpener, type CommandPaletteHostProps } from "./CommandPaletteHost";
 import styles from "./CommandPalette.module.css";
-
-const openers = new Set<() => void>();
-
-/** Opens the palette, if the window has drawn it and nothing modal owns the keyboard. */
-export function openCommandPalette(): void {
-  for (const open of [...openers]) open();
-}
-
-/**
- * Whether a modal dialog owns the keyboard: a native `<dialog>` opened with
- * `showModal()` (the browser's top layer, which nothing drawn in the page
- * can sit above or take the focus from), or an ARIA `dialog` /
- * `alertdialog` that says it is modal, or the press itself came from inside
- * any dialog. The palette does not open over one: it would be drawn under
- * it, with its field out of reach.
- */
-export function modalOwnsInput(target: EventTarget | null = null): boolean {
-  if (typeof document === "undefined") return false;
-  if (target instanceof Element && target.closest('dialog, [role="dialog"], [role="alertdialog"]') !== null &&
-      target.closest(`[${PALETTE_SURFACE}]`) === null) {
-    return true;
-  }
-  let nativeModal: boolean;
-  try {
-    nativeModal = document.querySelector("dialog:modal") !== null;
-  } catch {
-    // An engine without `:modal`: any open native dialog counts.
-    nativeModal = document.querySelector("dialog[open]") !== null;
-  }
-  if (nativeModal) return true;
-  for (const element of document.querySelectorAll('[role="alertdialog"], [role="dialog"][aria-modal="true"]')) {
-    if (element.closest(`[${PALETTE_SURFACE}]`) !== null) continue;
-    if (element.getClientRects().length > 0) return true;
-  }
-  return false;
-}
-
-export interface CommandPaletteHostProps {
-  platform: Platform;
-  /** The DJ's own keys, as every key handler reads them. */
-  keyOverrides: KeyOverrides;
-  /** The view shell is drawn, so the old layout's parts are not. */
-  shell: boolean;
-  /** The Library is locked for editing (rekordbox, or Library Protection). */
-  readOnly: boolean;
-  /** Whether the Library's own history has an edit to undo or redo. */
-  history: { undo: boolean; redo: boolean };
-  /** Whether each deck holds a track. */
-  loaded: { a: boolean; b: boolean };
-  /** The window's menu handler: what a native menu item's click ran. */
-  runMenu: (id: string) => void;
-  /** From the view shell: switches to the old layout and shows the part a menu item names. */
-  runOldLayout: (id: string) => void;
-  /** Shows the view shell (true) or the old layout (false). */
-  setShell: (on: boolean) => void;
-  openPreferences: (pane: PreferencesTarget) => void;
-}
 
 /** What had the keyboard when the palette opened, given back whenever it closes. */
 interface Snapshot {
@@ -141,7 +85,7 @@ function restore(before: Snapshot): void {
   setBrowserFocus(before.browser);
 }
 
-export function CommandPaletteHost({
+export function LoadedCommandPalette({
   platform, keyOverrides, shell, readOnly, history, loaded, runMenu, runOldLayout, setShell, openPreferences,
 }: CommandPaletteHostProps) {
   const [opened, setOpened] = useState<Snapshot | null>(null);
@@ -179,12 +123,7 @@ export function CommandPaletteHost({
     if (modalOwnsInput()) return;
     setOpened((current) => current ?? snapshot());
   });
-  useEffect(() => {
-    openers.add(open);
-    return () => {
-      openers.delete(open);
-    };
-  }, [open]);
+  useEffect(() => registerPaletteOpener(open), [open]);
 
   /** Runs an entry: what its menu item, key or button would have done. */
   const run = useEventCallback((entry: PaletteEntry, before: Snapshot | null) => {
@@ -442,28 +381,5 @@ function CommandPalette({ platform, keyOverrides, context, onClose, onRun }: Com
         {shown.length === 0 ? <p className={styles.empty}>{t("No action matches")}</p> : null}
       </div>
     </div>
-  );
-}
-
-/** Opens the palette with the pointer, showing its key. */
-export function CommandPaletteButton({ platform, className }: { platform: Platform; className?: string }) {
-  const t = useTranslation();
-  const key = describeChord(PALETTE_OPEN_CHORD, platform);
-  return (
-    <button
-      type="button"
-      className={className === undefined ? styles.opener : `${styles.opener} ${className}`}
-      aria-label={t("Command palette")}
-      aria-keyshortcuts={key}
-      title={t("Command palette")}
-      onClick={() => openCommandPalette()}
-    >
-      {/* At the shell's narrowest (wbx-45.22) a prompt glyph stands in for the word; the name stays. */}
-      <svg className={styles.openerGlyph} viewBox="0 0 12 10" aria-hidden>
-        <path d="M1 1.5 4.5 5 1 8.5M6 8.5h5" stroke="currentColor" strokeWidth="1.3" fill="none" />
-      </svg>
-      <span className={styles.openerWord}>{t("Commands")}</span>
-      <kbd className={styles.key}>{key}</kbd>
-    </button>
   );
 }
