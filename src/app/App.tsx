@@ -1,3 +1,5 @@
+import { setShellFolderOpen } from "@/lib/shellTreeActions";
+import { useLibraryEnergy } from "@/views/shell/useLibraryEnergy";
 import { noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { removalQuestion } from "@/lib/collectionRemoval";
@@ -1208,6 +1210,7 @@ function AppBody() {
     },
     [writeEdit, showPending, dropPending, refuseLoose],
   );
+  useLibraryEnergy(shellOn && shellView === "library", platform, selectedTracks.map(track => track.id), rateTracks);
   const rateTrack = useCallback((id: string, stars: number) => rateTracks([id], stars), [rateTracks]);
 
   const commentTracks = useCallback(
@@ -1799,6 +1802,19 @@ function AppBody() {
     return backend.confirm(message, { yes: t("OK"), no: t("Cancel") });
   }, [t]);
 
+  const [renameCreatedId, setRenameCreatedId] = useState<string | null>(null);
+  const revealCreated = useCallback(async (backend: Backend, before: readonly TreeNode[], kind: "playlist" | "folder", parent: string) => {
+    if (!shellOn) return;
+    const fresh = await backend.playlistTree();
+    const oldIds = new Set(before.map(node => node.id));
+    const made = childrenOf(fresh, parent).find(node => node.kind === kind && node.name === `New ${kind}` && !oldIds.has(node.id));
+    if (!made) return;
+    setTree(withSources(fresh));
+    setTreeExpansion(current => setShellFolderOpen(current, parent, true));
+    setSelectedNode(made);
+    setRenameCreatedId(made.id);
+  }, [shellOn]);
+
   const createPlaylistIn = useCallback(
     (node: TreeNode) => {
       // rekordbox's own default name, from german.lang. It goes where the menu
@@ -1807,21 +1823,26 @@ function AppBody() {
       const index =
         node.kind === "folder" ? 0 : childrenOf(tree, parent).findIndex((n) => n.id === node.id) + 1;
       write(async (backend) => {
+        const before = await backend.playlistTree();
         await backend.edits.createPlaylist("New playlist", parent, index);
+        await revealCreated(backend, before, "playlist", parent);
         return "Created New playlist.";
       });
     },
-    [write, tree],
+    [write, tree, revealCreated],
   );
 
   const createFolderIn = useCallback(
     (node: TreeNode) => {
       write(async (backend) => {
-        await backend.edits.createFolder("New folder", parentFor(tree, node));
+        const before = await backend.playlistTree();
+        const parent = parentFor(tree, node);
+        await backend.edits.createFolder("New folder", parent);
+        await revealCreated(backend, before, "folder", parent);
         return "Created New folder.";
       });
     },
-    [write, tree],
+    [write, tree, revealCreated],
   );
 
   // The intelligent playlist editor: over a new rule under a node, or over
@@ -2399,8 +2420,10 @@ function AppBody() {
   const removeTracksFromPlaylist = useCallback(
     async (playlist: string, ids: readonly string[]): Promise<boolean> => {
       if (ids.length === 0) return false;
-      const sure = await confirmRemoval(t(
-        "Are you sure you want to remove the selected track(s) from the playlist?\nTrack(s) will be removed from the playlists of all synced devices.",
+      if (readOnly) { explainEditLock(); return false; }
+      const sure = await confirmRemoval(t(shellOn
+        ? "Remove the selected tracks from this playlist? They stay in All Tracks. Undo brings them back."
+        : "Are you sure you want to remove the selected track(s) from the playlist?\nTrack(s) will be removed from the playlists of all synced devices.",
       ));
       if (!sure) return false;
       return writeNow(async (backend) => {
@@ -2408,7 +2431,7 @@ function AppBody() {
         return `Removed ${ids.length} track${ids.length === 1 ? "" : "s"}.`;
       });
     },
-    [confirmRemoval, t, writeNow],
+    [confirmRemoval, t, writeNow, readOnly, explainEditLock, shellOn],
   );
   const removeFromPlaylist = useCallback(
     (ids: readonly string[]): Promise<boolean> => {
@@ -2666,8 +2689,8 @@ function AppBody() {
   ]);
 
   // The command palette (#54): from the view shell, a part only the old
-  // layout draws (the two-deck layout, the Information and Sub-Browser
-  // windows, the tempo slider) switches to that layout and shows it; the
+  // layout draws (the two-deck layout, the Sub-Browser window and tempo
+  // slider) switches to that layout and shows it; the
   // palette's "Use the view shell" comes back.
   const updateView = prefs.update;
   const setShell = useCallback((on: boolean) => updateView("view", { viewShell: on }), [updateView]);
@@ -3576,11 +3599,16 @@ function AppBody() {
   const masterA = useCallback(() => setSyncMaster("a"), [setSyncMaster]);
   const masterB = useCallback(() => setSyncMaster("b"), [setSyncMaster]);
   const exportDeckTrack = useCallback((device: string, id: string) => exportTrackTo(device, [id]), [exportTrackTo]);
-  const showInformation = useCallback((row: RowDto) => { loadRequest.current.a++; setPlayerTrack(row); setInfoOpen(true); setMyTagOpen(false); }, []);
+  const showInformation = useCallback((row: RowDto) => {
+    if (shellOn) setSelectedRow(row);
+    else { loadRequest.current.a++; setPlayerTrack(row); }
+    setInfoOpen(true); setMyTagOpen(false);
+  }, [shellOn]);
   const toggleFilter = useCallback(() => setFilterOpen(was => !was), []);
   const filterBar = useMemo(() => <TrackFilter state={filterState} onChange={setFilterState}
     values={filterValues} masterBpmX100={masterBpmX100} />, [filterState, filterValues, masterBpmX100]);
   const subTree = useMemo(() => ({
+    renameCreatedId,
     dragging: draggedTracks !== null, onDropTracks: addDraggedTo,
     canDropToDevicePlaylists: draggedTracks?.sourceKind !== "device", onDropDeviceTracks: addDraggedToDevice,
     draggingToDevice: draggedTracks !== null && !hasLooseId(draggedTracks.ids), onDropTracksOnDevice: exportDraggedTo,
@@ -3597,7 +3625,7 @@ function AppBody() {
     ejectingDeviceId, deviceBusy: syncing || exportRunning || ejectingDeviceId !== null, readOnly,
   }), [
     draggedTracks, addDraggedTo, addDraggedToDevice, exportDraggedTo, readOnly, importDroppedFilesTo, exportPlaylist, menuDevices, exportPlaylistFile,
-    createPlaylistIn, createFolderIn, deleteNode, renameNode, moveNode, expandNode,
+    createPlaylistIn, createFolderIn, deleteNode, renameNode, moveNode, expandNode, renameCreatedId,
     viewPrefs.playlistCounts, openSyncManager, createSmartPlaylistIn, editSmartPlaylist,
     addPlaylistArtwork, addToShortcut, sortItems, createOnDevice, renameOnDevice, deleteOnDevice,
     importFromDevice, ejectDeviceFromTree, ejectingDeviceId, syncing,
@@ -3778,7 +3806,7 @@ function AppBody() {
   const targetList = useTargetList({
     active: shellOn && shellView === "library" && setPlans.selected === null, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
     onOpen: setSelectedNode, selection: selectedTracks, locked: readOnly, explainLock: explainEditLock, refuse,
-    add: addToPlaylist, reorderEntries: reorderPlaylistEntries, keyOverrides,
+    add: addToPlaylist, remove: removeTracksFromPlaylist, reorderEntries: reorderPlaylistEntries, keyOverrides,
     dragged: draggedTracks, endDrag: () => setDraggedTracks(null),
     keyDisplay: viewPrefs.keyDisplay, loadedKey: trafficKey || null,
   });
@@ -4102,7 +4130,17 @@ function AppBody() {
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
-          library={setPlans.selected === null ? library : <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} onLoad={playPlanTrack} />}
+          library={setPlans.selected === null ? <div className={styles.shellLibrary}>
+            <div className={styles.shellList}>{library}</div>
+            {infoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="">
+              <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => setInfoOpen(false)}>×</button></header>
+              <Suspense fallback={null}><InfoPanel
+                track={infoSelection.length > 1 ? null : selectedRow ?? playerTrack} selection={infoSelection}
+                readOnly={readOnly} libraryGeneration={libraryGeneration} onRate={rateTracks} onComment={commentTracks} onEdit={runEdit}
+                onOpenPlaylist={(id) => { const node = tree.find(n => n.id === id); if (node) setSelectedNode(node); }}
+              /></Suspense>
+            </aside> : null}
+          </div> : <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} onLoad={playPlanTrack} />}
           libraryTarget={setPlans.selected === null ? targetList.pane : null}
           libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
           libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}

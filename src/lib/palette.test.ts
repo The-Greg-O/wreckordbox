@@ -204,9 +204,12 @@ describe("whether an entry is available", () => {
     expect(paletteAvailability(entry("export-xml"), context({ readOnly: true })).available).toBe(true);
   });
 
+  it("opens Information inside the view shell", () => {
+    expect(paletteAvailability(entry("info"), context({ shell: true }))).toEqual({ available: true });
+  });
   it("runs a part of the old layout from the view shell by switching to the old layout", () => {
     expect(paletteAvailability(entry("layout-two"), context())).toEqual({ available: true });
-    for (const id of ["info", "sub", "tempo-slider", "layout-one", "layout-two", "layout-simple", "layout-browser"]) {
+    for (const id of ["sub", "tempo-slider", "layout-one", "layout-two", "layout-simple", "layout-browser"]) {
       expect(paletteAvailability(entry(id), context({ shell: true })), id)
         .toEqual({ available: true, note: "Switches to the old layout" });
     }

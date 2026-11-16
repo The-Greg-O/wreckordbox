@@ -1,3 +1,4 @@
+import { ContextMenu } from "@/components/ContextMenu";
 /**
  * The Library view's second list: the target playlist (wbx-59,
  * `docs/design/screens/library/`). Title, BPM, key and Energy, with the
@@ -50,6 +51,7 @@ export interface TargetListProps {
   selected: string | null;
   onSelect: (entry: string | null) => void;
   /** A new order for the whole target, by entry, and the entry that moved. */
+  onRemove: (entries: readonly string[]) => void;
   onReorder: (order: string[], entry: string) => void;
   /** Tracks are being dragged from the main list. */
   dragging: boolean;
@@ -69,7 +71,7 @@ const ROW_DRAG = "application/x-wreckordbox-target-row";
 const KEPT = new Set(["Enter", " ", "Delete", "Backspace"]);
 
 export function TargetList({
-  candidates, targetId, onChoose, rows, failed, onRetry, selected, onSelect, onReorder, dragging, onDropTracks, notice,
+  candidates, targetId, onChoose, rows, failed, onRetry, selected, onSelect, onReorder, onRemove, dragging, onDropTracks, notice,
   keyDisplay, loadedKey, platform, keyOverrides,
 }: TargetListProps) {
   const t = useTranslation();
@@ -83,6 +85,19 @@ export function TargetList({
   const carrying = useRef<number | null>(null);
   const [dropBefore, setDropBefore] = useState<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const [multiple, setMultiple] = useState<readonly string[] | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: readonly string[] } | null>(null);
+  const entries = multiple !== null ? multiple.filter(id => rows?.some(row => row.entryId === id)) : selected ? [selected] : [];
+  useEffect(() => { setMultiple(null); setMenu(null); }, [targetId]);
+  const select = (id: string, extend = false, toggle = false) => {
+    const at = rows?.findIndex(row => row.entryId === id) ?? -1;
+    if (extend && selectedIndex >= 0 && at >= 0) {
+      setMultiple(rows!.slice(Math.min(at, selectedIndex), Math.max(at, selectedIndex) + 1).map(row => row.entryId));
+    } else if (toggle) {
+      setMultiple(entries.includes(id) ? entries.filter(entry => entry !== id) : [...entries, id]);
+    } else setMultiple(null);
+    onSelect(id);
+  };
 
   const media = useMediaColumns("target");
   const virtual = useMediaRows(count, grid, selectedIndex, 24, 22);
@@ -124,15 +139,21 @@ export function TargetList({
     if (KEPT.has(event.key)) {
       event.stopPropagation();
       if (event.key !== "Enter") event.preventDefault();
+      if ((event.key === "Delete" || event.key === "Backspace") && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) onRemove(entries);
       return;
     }
     const action = dispatch(event.nativeEvent, platform, null, keyOverrides);
     if (action === null) return;
+    if (action === "selectAll") {
+      event.preventDefault(); event.stopPropagation();
+      setMultiple(rows?.map(row => row.entryId) ?? []);
+      return;
+    }
     const next = navigateTarget(action, selectedIndex < 0 ? null : selectedIndex, count, pageRows());
     if (next === undefined) return;
     event.preventDefault();
     event.stopPropagation();
-    if (next !== null && rows !== null) onSelect(rows[next]!.entryId);
+    if (next !== null && rows !== null) select(rows[next]!.entryId, event.shiftKey);
   };
 
   const placeFrom = (event: DragEvent<HTMLElement>, index: number) => {
@@ -251,12 +272,19 @@ export function TargetList({
             id={rowId(entryId)}
             role="row"
             aria-rowindex={index + 2}
-            aria-selected={entryId === selected}
+            aria-selected={entries.includes(entryId)}
             className={styles.row}
             data-entry={entryId}
             data-drop={dropBefore === index ? "before" : dropBefore === index + 1 && index === count - 1 ? "after" : undefined}
             draggable
-            onClick={() => { onSelect(entryId); grid.current?.focus(); }}
+            onClick={(event) => { select(entryId, event.shiftKey, event.ctrlKey || event.metaKey); grid.current?.focus(); }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              const chosen = entries.includes(entryId) ? entries : [entryId];
+              if (!entries.includes(entryId)) select(entryId);
+              grid.current?.focus();
+              setMenu({ x: event.clientX, y: event.clientY, entries: chosen });
+            }}
             onDragStart={(event) => {
               carrying.current = index;
               event.dataTransfer.effectAllowed = "move";
@@ -296,8 +324,11 @@ export function TargetList({
         ); })}
         </div>
       </div>
+      {menu ? <ContextMenu x={menu.x} y={menu.y} label="Target tracks"
+        rows={[{ label: "Remove from Playlist", action: "remove" }]} context={{ inPlaylist: true, hasFile: true, readOnly: false }}
+        onChoose={() => onRemove(menu.entries)} onClose={() => setMenu(null)} /> : null}
       <p className={styles.hint} aria-hidden>
-        <kbd>{keyOf("addToTarget")}</kbd> {t("add selected")} · <kbd>{keyOf("moveTargetUp")}</kbd>/<kbd>{keyOf("moveTargetDown")}</kbd> {t("reorder")}
+        <kbd>{keyOf("addToTarget")}</kbd> {t("add selected")} · <kbd>{keyOf("moveTargetUp")}</kbd>/<kbd>{keyOf("moveTargetDown")}</kbd> {t("reorder")} · <kbd>Delete / Backspace</kbd> {t("remove")}
         {" "}· <kbd>{keyOf("swapTargetLists")}</kbd> {t("swap")} · <kbd>{keyOf("toggleTargetList")}</kbd> {t("hide")}
       </p>
     </section>

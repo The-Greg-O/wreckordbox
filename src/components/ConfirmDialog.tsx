@@ -49,6 +49,11 @@ export function ConfirmHost() {
   return (
     <div className={styles.backdrop} role="presentation">
       <div className={styles.window} role="alertdialog" aria-modal="true" aria-label={title}
+        data-own-activation=""
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") { event.preventDefault(); answer(false); }
+        }}
         aria-describedby="confirm-message">
         <div className={styles.title}>{title}</div>
         <p id="confirm-message" className={styles.message}>{current.message}</p>

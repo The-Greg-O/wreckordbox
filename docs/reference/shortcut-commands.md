@@ -241,3 +241,23 @@ sound apply to an empty deck too.
   (`BrowseBasicView::isActiveCommand` @0x1003153cc passes the question on
   to the list and tree viewers). RBXport's item is always enabled, and with
   nothing selected it does nothing, which is what the key does.
+
+### Everyday Library edits in the view shell
+
+- **Shift+0–5** sets Energy (the rekordbox star rating) on selected Library
+  rows when the list has focus. 0 clears it. Plain 1–4 keep switching views;
+  Shift+digits follows Intake's Energy convention. The row menu offers
+  **Energy (star rating)**, and palette searches for **energy**, **rating** or
+  **stars** find the same edits. Clicking an Energy pip edits that row.
+- **Delete / Backspace** in a playlist or the second list removes the selected
+  tracks from that playlist after confirmation. They remain in All Tracks.
+  The target supports Shift-click, Command/Ctrl-click and Select All.
+  Removal and Energy edits use the existing edit path, honour Library
+  Protection and can be undone.
+- **Command/Ctrl+\** toggles the second list even while the search field has
+  focus. It leaves modal dialogs alone.
+- Creating a playlist or folder opens its inline name field with the default
+  name selected. Enter saves the typed name; Escape keeps the default.
+- **Show information** opens a panel beside the Library list without loading
+  the track. **Adjust BPM/BeatGrid** opens the loaded track's waveform drawer
+  and grid controls. Escape dismisses a context menu before clearing search.

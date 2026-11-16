@@ -1,3 +1,4 @@
+import { withLibraryEnergy } from "@/lib/libraryEnergy";
 /**
  * The track browser.
  *
@@ -2667,10 +2668,10 @@ export const TrackTable = memo(function TrackTable({
         <ContextMenu
           x={trackMenu.x}
           y={trackMenu.y}
-          rows={trackMenu.row.missing === true ? MISSING_TRACK_MENU : trackMenuFor(players, playlists, devices, {
+          rows={withLibraryEnergy(trackMenu.row.missing === true ? MISSING_TRACK_MENU : trackMenuFor(players, playlists, devices, {
             tagList: spec.source.kind === "tagList",
             explorer: spec.source.kind === "folder",
-          })}
+          }), !!look && !!onRate)}
           title={trackMenu.row.missing === true ? MISSING_TRACK_TITLE : undefined}
           label="Track"
           context={{
@@ -2682,6 +2683,11 @@ export const TrackTable = memo(function TrackTable({
           }}
           onChoose={(action) => {
             const ids = [...selection.ids];
+            if (action.startsWith("libraryEnergy")) {
+              if (readOnly) onEditBlocked?.();
+              else runCommand(action as `libraryEnergy${0 | 1 | 2 | 3 | 4 | 5}`);
+              return;
+            }
             if (action.startsWith("addToPlaylist:")) {
               onAddToPlaylist?.(action.slice("addToPlaylist:".length), ids);
               return;

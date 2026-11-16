@@ -200,6 +200,15 @@ export function ShellTree({
     }
   });
 
+  useEffect(() => {
+    const id = actions.renameCreatedId;
+    if (!id) return;
+    // Reveal virtual rows before their inline editor can take focus.
+    moveFocus(id);
+    wantFocus.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one reveal per creation, not on scroll
+  }, [actions.renameCreatedId]);
+
   const toggle = (id: string, open: boolean) => {
     onFolderOpen?.(id, open);
     if (keptCollapsed !== undefined) return;

@@ -1,3 +1,4 @@
+import { LIBRARY_ENERGY } from "./libraryEnergy";
 /**
  * The command palette's registry (ticket #54, ADR 0007).
  *
@@ -182,6 +183,12 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     ...(entry.action === "toggleTargetList" || entry.action === "swapTargetLists" ? {} : { writes: true }),
   })),
 
+  ...LIBRARY_ENERGY.map((entry): PaletteEntry => ({
+    id: `library-energy${entry.level}`, label: entry.label, group: "Library",
+    keywords: ["energy", "rating", "stars"], run: { kind: "command", action: entry.action },
+    key: chord(entry.chord, "window"), writes: true,
+  })),
+
   // The Intake view's actions (wbx-63): live while the view shows.
   ...INTAKE_ACTIONS.map((entry): PaletteEntry => ({
     id: `intake-${entry.action.slice("intake".length).toLowerCase()}`,
@@ -291,7 +298,7 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
   // View.
   {
     id: "info", label: "Information Window", group: "View", run: menu("info"), menu: "info",
-    key: binding("menu.info"), oldLayoutOnly: true,
+    key: binding("menu.info"),
   },
   {
     id: "sub", label: "Sub-Browser Window", group: "View", run: menu("sub"), menu: "sub",

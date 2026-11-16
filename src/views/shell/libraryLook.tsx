@@ -49,7 +49,7 @@ export function EnergyPips({ rating, onRate }: { rating: number; onRate: ((stars
     if (e.key === "Enter" || e.key === " ") e.stopPropagation();
   };
   return (
-    <span className={styles.pips} data-level={level} role="radiogroup" aria-label={label} data-own-activation="">
+    <span className={styles.pips} data-level={level} role="radiogroup" aria-label={label} title="Energy is the rekordbox star rating. Shift+0–5 sets selected tracks; 0 clears it." data-own-activation="">
       {PIPS.map((pip) => (
         <button
           key={pip}

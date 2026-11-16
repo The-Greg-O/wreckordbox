@@ -36,7 +36,12 @@ async function toLibrary(page: Page) {
 }
 
 async function analyseCount(page: Page): Promise<string> {
-  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await palette(page).getByRole("combobox", { name: "Search actions" }).fill("Analyze Track");
+  // The virtual list reports its kept selection again after the view changes.
+  await expect(paletteOption(page, /^Analyze Track/)).not.toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+Shift+A");
   await expect(analysis(page)).toBeVisible();
   const text = await analysis(page).innerText();
   await analysis(page).getByRole("button", { name: "Cancel", exact: true }).click();
@@ -50,13 +55,15 @@ test("away and back, the list keeps its selected rows and where it was scrolled,
   await page.getByRole("treeitem", { name: /All Tracks/ }).click();
   await expect(page.getByTestId("browser-title")).toContainText("All Tracks");
 
+  const beforeScroll = await rows(page).first().getAttribute("style");
   await page.getByTestId("track-scroll").evaluate((el) => { el.scrollTop = 2400; });
+  await expect(rows(page).first()).not.toHaveAttribute("style", beforeScroll ?? "");
   await expect.poll(() => scrollTop(page)).toBeGreaterThan(2000);
   // Rows picked by title: the list is virtual, so their order in the page is not the list's.
   const shown = await rows(page).locator('[role="gridcell"][data-col="title"]').allInnerTexts();
   const picks = [shown[8], shown[9], shown[11], shown[12]].map((title) => title ?? "");
   for (const [n, title] of picks.entries()) {
-    await rows(page).filter({ hasText: title }).first().click(n === 0 ? {} : { modifiers: ["Control"] });
+    await rows(page).filter({ hasText: title }).first().click(n === 0 ? {} : { modifiers: ["ControlOrMeta"] });
   }
   await expect(selectedRows(page)).toHaveCount(4);
   const chosen = await selectedTitles(page);
@@ -89,7 +96,7 @@ test("while another view shows, nothing acts on the hidden list's selection; bac
 
   await toIntake(page);
   // Analyze has nothing to act on.
-  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("ControlOrMeta+Shift+A");
   await page.waitForTimeout(500);
   await expect(analysis(page)).toHaveCount(0);
   // Delete asks nothing and removes nothing.
@@ -100,9 +107,9 @@ test("while another view shows, nothing acts on the hidden list's selection; bac
   // The list's keys move nothing: arrows, select all.
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   // The Track menu's items are not offered for it.
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await expect(palette(page)).toBeVisible();
   await palette(page).getByRole("combobox", { name: "Search actions" }).fill("remove from collection");
   await expect(paletteOption(page, /^Remove from Collection/)).toHaveAttribute("aria-disabled", "true");
@@ -115,7 +122,7 @@ test("while another view shows, nothing acts on the hidden list's selection; bac
   await expect(selectedRows(page)).toHaveCount(2);
   expect(await selectedTitles(page)).toEqual(chosen);
   // Shown again, its selection is the one commands act on.
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await palette(page).getByRole("combobox", { name: "Search actions" }).fill("remove from collection");
   await expect(paletteOption(page, /^Remove from Collection/)).not.toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");

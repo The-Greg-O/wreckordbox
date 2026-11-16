@@ -116,8 +116,7 @@ test.describe("Library playlists and folders", () => {
     expect(await shape(page)).toEqual([...before.slice(0, at + 1), "New playlist@2", ...before.slice(at + 1)]);
     expect(await titlesOf(page, "New playlist")).toEqual([]);
 
-    menu = await menuOn(page, inPlaylists(page, "New playlist"), "Playlist");
-    await menu.getByRole("menuitem", { name: "Rename Playlist" }).click();
+    // Creation starts the name editor immediately.
     const field = tree(page).getByRole("textbox", { name: "Rename New playlist" });
     await field.fill("Opening Set");
     await field.press("Enter");
@@ -315,7 +314,7 @@ test.describe("from the keyboard", () => {
     await expect(menu).toHaveCount(0);
     await expect(vox).toBeFocused();
 
-    // Down to Create New Folder, Enter: made; the keyboard is back on the row.
+    // Down to Create New Folder, Enter: made; its name is ready to edit.
     const before = await shape(page);
     await vox.press("ContextMenu");
     const live = await menu.getByRole("menuitem").evaluateAll((els) =>
@@ -325,7 +324,7 @@ test.describe("from the keyboard", () => {
     await page.keyboard.press("Enter");
     await expect(inPlaylists(page, "New folder")).toBeVisible();
     expect((await shape(page)).length).toBe(before.length + 1);
-    await expect(vox).toBeFocused();
+    await expect(tree(page).getByRole("textbox", { name: "Rename New folder" })).toBeFocused();
   });
 
   test("Up from the first list reaches the Playlists heading, whose menu opens on Enter", async ({ page }) => {
@@ -340,13 +339,13 @@ test.describe("from the keyboard", () => {
     await page.keyboard.press("Enter");
     await expect(inPlaylists(page, "New playlist")).toBeVisible();
     expect(await shape(page)).toContain("New playlist@1");
-    await expect(heading(page)).toBeFocused();
+    await expect(tree(page).getByRole("textbox", { name: "Rename New playlist" })).toBeFocused();
   });
 
   test("Create New Playlist from the palette works with All Tracks chosen in the tree", async ({ page }) => {
     await open(page);
     await allTracks(page).click();
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("combobox", { name: "Search actions" }).fill("Create New Playlist");
     const entry = palette.getByRole("listbox", { name: "Actions" }).getByRole("option").first();
