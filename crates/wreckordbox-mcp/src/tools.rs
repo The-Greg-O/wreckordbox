@@ -1283,6 +1283,8 @@ pub fn catalogue() -> Vec<Tool> {
                 | "read_mytag_tracks"
                 | "read_playlist_tracks"
                 | "read_history_tracks"
+                | "read_intake"
+                | "read_problems"
         ) {
             tool.properties.insert(
                 "fields".into(),

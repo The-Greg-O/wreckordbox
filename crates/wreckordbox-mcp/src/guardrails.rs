@@ -29,11 +29,19 @@ pub fn read(
     }
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
     args.insert("limit".into(), json!(limit));
-    let mut page: Value = if matches!(tool.command, "tracks.list" | "tracks.query") {
+    let mut page: Value = if matches!(
+        tool.command,
+        "tracks.list" | "tracks.query" | "intake.list" | "intake.problems"
+    ) {
         if let Some(filter) = args.remove("filter") {
             args.insert("search".into(), filter);
         }
-        client.call("tracks.query", json!(args))?
+        let command = if tool.command == "tracks.list" {
+            "tracks.query"
+        } else {
+            tool.command
+        };
+        client.call(command, json!(args))?
     } else {
         args.remove("offset");
         args.insert("limit".into(), json!(offset.saturating_add(limit)));

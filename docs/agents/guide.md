@@ -1740,7 +1740,9 @@ to edit tracks is not permission to turn it off.
 MCP track lists and queries default to 20 compact rows (id, title, artist, BPM,
 key, Energy/rating, duration_seconds), with total and next_offset (null at the end).
 Pass offset to continue, fields (an array of TrackRecord field names) for additional
-fields, or full=true for complete records. Limits must be 1..200.
+fields, or full=true for complete records. Limits must be 1..200. Intake and
+Problems use the same compact pages, keeping needs; request grid, suggestions
+or empty_dimensions explicitly for their detail.
 CLI `tracks query --json --compact` opts into the same rows; `--fields genre,album`
 adds fields. Existing CLI JSON defaults, including its 50-row query page, stay unchanged.
 CLI `tracks list` keeps its existing six-field output; use query for compact pages

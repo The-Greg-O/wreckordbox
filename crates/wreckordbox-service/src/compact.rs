@@ -15,6 +15,7 @@ pub fn rows(page: &mut Value, fields: &[String], full: bool) -> Result<(), Servi
         "duration_seconds",
         "entry_id",
         "position",
+        "needs",
     ];
     const EXTRA: &[&str] = &[
         "album",
@@ -32,6 +33,9 @@ pub fn rows(page: &mut Value, fields: &[String], full: bool) -> Result<(), Servi
         "analysed",
         "my_tags",
         "playlists",
+        "empty_dimensions",
+        "grid",
+        "suggestions",
     ];
     for field in fields {
         if !CORE.contains(&field.as_str()) && !EXTRA.contains(&field.as_str()) {

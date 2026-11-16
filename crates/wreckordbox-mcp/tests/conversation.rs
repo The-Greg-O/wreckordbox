@@ -759,7 +759,7 @@ fn compact_pages_fields_and_full_are_explicit() {
     let sandbox = Sandbox::new();
     let mut server = sandbox.server();
     server.start();
-    for tool in ["read_tracks", "read_tracks_query"] {
+    for tool in ["read_tracks", "read_tracks_query", "read_intake"] {
         let first = structured(&server.call(tool, json!({}))).clone();
         assert_eq!(first["limit"], 20);
         assert_eq!(first["tracks"].as_array().unwrap().len(), 20);
