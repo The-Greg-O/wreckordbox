@@ -152,6 +152,8 @@ by **Chris Le** (licensed under GPL-2.0-or-later) and has diverged by more than
 
 ## Build from source
 
+On macOS (Apple silicon), start with [Start here](docs/development/start-here.md) for setup, throwaway Library sandboxing, tests, and pull requests.
+
 ### 1. Toolchain and system prerequisites
 
 Tool versions are pinned in [`mise.toml`](mise.toml) and

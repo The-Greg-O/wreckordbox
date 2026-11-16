@@ -15,7 +15,7 @@ issue first can save you work, but it is not required.
 
 ## Orientation
 
-Start with:
+On macOS (Apple silicon), follow [Start here](docs/development/start-here.md) for toolchain setup, running against a throwaway Library, and tests. Start with:
 
 1. [`CONTEXT.md`](CONTEXT.md): the project glossary. Use its terms (`Library`, `Stick`, `Sidecar`, `Fact`, `Projection`, `Run`, `Ledger`, `Unwind`, `Intake`, `Mutant`, and so on).
 2. [`AGENTS.md`](AGENTS.md) (`CLAUDE.md`): safety rules that bind every human and agent working on the codebase.

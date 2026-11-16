@@ -15,6 +15,7 @@ root unless stated otherwise.
 
 | Guide | Use it when |
 | --- | --- |
+| [Start here (macOS)](development/start-here.md) | Setting up on Apple silicon, running against a throwaway Library, and opening a first PR. |
 | [Getting started](development/getting-started.md) | Setting up `mise`, prerequisites, mock mode, and safe desktop builds. |
 | [Architecture](development/architecture.md) | Finding the owning crate (`wreckordbox*` or `rbl-*`) or tracing an edit. |
 | [Conventions](development/conventions.md) | Following Rust, TypeScript, ADR 0003, token, and privacy rules. |
