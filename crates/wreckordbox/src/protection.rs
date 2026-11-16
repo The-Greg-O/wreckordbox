@@ -35,8 +35,13 @@ pub fn protection(
         });
     };
     let protect_library = matches!(command, ProtectionCommands::On);
-    let set: ProtectionSet =
-        client.call(commands::SET, json!(SetProtection { protect_library }))?;
+    let set: ProtectionSet = client.call(
+        commands::SET,
+        json!(SetProtection {
+            protect_library,
+            dj_asked: false,
+        }),
+    )?;
     if as_json {
         return Ok(json!(set).to_string());
     }

@@ -317,6 +317,10 @@ pub enum GridState {
     Confirmed,
 }
 
+/// The Ledger kind of a change of the Intake colour meanings (review 2.4):
+/// payload `{"before": {"done", "problem"}, "after": {...}}`, not reversible.
+pub const SETTINGS_KIND: &str = "intake_settings";
+
 pub(crate) fn answers(command: &str) -> bool {
     matches!(
         command,
@@ -334,6 +338,7 @@ pub(crate) fn answers(command: &str) -> bool {
 pub(crate) fn answer(
     library: &OpenLibrary,
     stems: &Stems,
+    keeper: &crate::ledger::Keeper,
     request: &Request,
 ) -> Result<(Value, Option<LibraryChanged>), ServiceError> {
     if request.command == commands::TRACKS_SET_PREP_COLOUR {
@@ -351,14 +356,33 @@ pub(crate) fn answer(
                 "Done and Problem need different colour labels.",
             ));
         }
+        let previous = Settings::read(stems.sidecar_dir())?;
         settings.write(stems.sidecar_dir())?;
+        // Which colours mean done and Problem decides how Intake treats
+        // the Library: recorded with the caller's source (review 2.4).
+        let mut warning = None;
+        if (previous.done, previous.problem) != (settings.done, settings.problem) {
+            let payload = serde_json::json!({"before": previous, "after": settings});
+            if let Err(error) =
+                keeper.record_setting(SETTINGS_KIND, "Choose Intake colours", &payload)
+            {
+                warning = Some(format!(
+                    "The Intake colours were saved, but their Ledger entry could not be recorded: {}",
+                    error.message
+                ));
+            }
+        }
         stems.publish(
             crate::stems::events::SIDECAR_CHANGED,
             serde_json::json!({
                 "track_id": "", "kind": "intake_settings", "fact_id": null, "stale": []
             }),
         );
-        return Ok((to_value(&resolved)?, None));
+        let mut answer = to_value(&resolved)?;
+        if let Some(warning) = warning {
+            answer["recording_warning"] = serde_json::json!(warning);
+        }
+        return Ok((answer, None));
     }
     let settings = Settings::read(stems.sidecar_dir())?;
     if request.command == commands::INTAKE_COLOURS {

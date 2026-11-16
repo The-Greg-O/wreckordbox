@@ -260,8 +260,12 @@ fn the_command_says_whether_protection_is_on_and_turns_it_off_and_on() {
         .status
         .success());
 
+    // A turn is recorded, so its last line names its Run (review 1.2).
     let on = sandbox.cli(&["protection", "on"]);
-    assert_eq!(on.stdout, "Library Protection is now on.\n");
+    assert_eq!(
+        common::without_run(&on.stdout),
+        "Library Protection is now on.\n"
+    );
     assert_eq!(
         sandbox.cli(&["protection", "on"]).stdout,
         "Library Protection was already on.\n"
@@ -403,4 +407,70 @@ fn a_refused_edit_leaves_nothing_in_the_ledger_not_even_an_unconfirmed_trace() {
         "{entries:#?}"
     );
     assert_eq!(runs(&sandbox)["total"], 1);
+}
+
+/// Review 1.2: a turn of Library Protection is recorded in the Ledger with
+/// who made it, what it was and what it is now; a turn that changes
+/// nothing, and reading the switch, record nothing.
+#[test]
+fn a_turn_of_library_protection_is_recorded_with_its_source() {
+    let sandbox = Sandbox::untouched();
+    let runs = |sandbox: &Sandbox| -> Vec<serde_json::Value> {
+        sandbox
+            .client()
+            .call::<serde_json::Value>("runs.list", serde_json::json!({}))
+            .unwrap()["runs"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(sandbox.cli(&["--json", "protection"]).status.success());
+    assert!(runs(&sandbox).is_empty(), "reading records nothing");
+
+    let off = sandbox.cli(&["--json", "protection", "--source", "agent:helper", "off"]);
+    assert!(off.status.success(), "{}", off.stderr);
+    let off = off.json();
+    assert_eq!(off["protect_library"], false, "{off}");
+    let run = off["run"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the turn's Run: {off}"));
+    let listed = runs(&sandbox);
+    assert_eq!(listed.len(), 1, "{listed:#?}");
+    assert_eq!(listed[0]["id"], run);
+    assert_eq!(
+        listed[0]["source"],
+        serde_json::json!({"kind": "agent", "name": "helper"})
+    );
+    let shown: serde_json::Value = sandbox
+        .client()
+        .call("runs.show", serde_json::json!({"id": run, "limit": 10}))
+        .unwrap();
+    let entries = shown["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{shown}");
+    assert_eq!(entries[0]["kind"], "library_protection", "{shown}");
+    assert_eq!(entries[0]["label"], "Turn Library Protection off");
+    assert_eq!(entries[0]["reversible"], false);
+    assert_eq!(entries[0]["payload"]["before"], true, "{shown}");
+    assert_eq!(entries[0]["payload"]["after"], false, "{shown}");
+    assert_eq!(
+        entries[0]["source"],
+        serde_json::json!({"kind": "agent", "name": "helper"})
+    );
+
+    // Off already: nothing turned, nothing recorded.
+    let again = sandbox.cli(&["--json", "protection", "off"]);
+    assert!(again.status.success(), "{}", again.stderr);
+    assert!(again.json().get("run").is_none(), "{}", again.stdout);
+    assert_eq!(runs(&sandbox).len(), 1);
+
+    // Without a source it is the command's own, never the DJ's.
+    let on = sandbox.cli(&["--json", "protection", "on"]);
+    assert!(on.status.success(), "{}", on.stderr);
+    let listed = runs(&sandbox);
+    assert_eq!(listed.len(), 2, "{listed:#?}");
+    let by: Vec<&serde_json::Value> = listed.iter().map(|run| &run["source"]).collect();
+    assert!(
+        by.contains(&&serde_json::json!({"kind": "tool", "name": "wreckordbox"})),
+        "{listed:#?}"
+    );
 }

@@ -758,6 +758,10 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || command == crate::review::commands::REVIEW_ACCEPT
         || crate::stick_rebuild::answers(command)
         || command == crate::artwork::TRACKS_ARTWORK_FILL
+        // Settings that decide how the Library is treated: recorded with
+        // their caller's source in a Run (review 1.2, 2.4).
+        || command == crate::protection::commands::SET
+        || command == crate::intake::commands::INTAKE_CONFIGURE
 }
 
 pub(crate) fn answers(command: &str) -> bool {
@@ -1917,6 +1921,76 @@ impl Keeper {
         if let Err(error) = sidecar.capture_mutant_plan(id, &plan) {
             tracing::warn!(%error, "a Mutant plan could not be kept with its intent");
         }
+    }
+
+    /// Records a change to a setting that decides how wreckordbox treats
+    /// the Library (the Intake colour meanings, Library Protection) as a
+    /// Sidecar entry of the command answered on this thread (review 1.2,
+    /// 2.4): in the Run it joined, else a Run of its own under the caller's
+    /// source (answered with the command, as an edit's is), else, for the
+    /// window's own request, the window's Run as the DJ's. `payload` says
+    /// what it was and what it is now; the entry is not reversible: the
+    /// setting is turned back by setting it again.
+    pub(crate) fn record_setting(
+        &self,
+        kind: &str,
+        label: &str,
+        payload: &Value,
+    ) -> Result<i64, ServiceError> {
+        let _ledger = crate::sidecar_stick::ledger_scope();
+        let failed =
+            |why: String| ServiceError::new(crate::stems::codes::SIDECAR_FAILED, why);
+        let sidecar = self.stems.sidecar()?;
+        let mut state = self.state();
+        CURRENT.with(|current| {
+            let mut current = current.borrow_mut();
+            let (run, source) = match current.as_mut().map(|scope| &mut scope.target) {
+                Some(Target::Joined { run, source }) => (*run, source.clone()),
+                Some(Target::Own {
+                    source,
+                    description,
+                    made,
+                }) => {
+                    let run = if let Some(run) = *made {
+                        run
+                    } else {
+                        let run = sidecar
+                            .begin_owned_run(source, description)
+                            .map_err(|e| failed(e.to_string()))?;
+                        *made = Some(run);
+                        run
+                    };
+                    (run, source.clone())
+                }
+                Some(Target::Window) | None => (
+                    self.window_run(&sidecar, &mut state).map_err(failed)?,
+                    Source::new(SourceKind::Dj, "dj"),
+                ),
+            };
+            let command = current.as_ref().map(|scope| scope.command.clone());
+            let id = sidecar
+                .append(&NewEntry {
+                    id: None,
+                    run,
+                    store: Store::Sidecar,
+                    source: &source,
+                    at: None,
+                    action: Action::Edit,
+                    kind,
+                    label,
+                    command: command.as_ref(),
+                    reverses: None,
+                    part_of: None,
+                    reversible: false,
+                    format: 1,
+                    payload: Some(payload),
+                })
+                .map_err(|e| failed(e.to_string()))?;
+            if let Some(scope) = current.as_mut() {
+                scope.entries += 1;
+            }
+            Ok(id)
+        })
     }
 
     /// The window's Run: the one open, or a new one when there is none or

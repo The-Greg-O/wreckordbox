@@ -119,7 +119,13 @@ enum Commands {
     /// It also counts as on while nothing has been recorded, as on a
     /// machine where the window has never run, or while what was recorded
     /// cannot be read. `wreckordbox protection off` turns it off.
+    ///
+    /// A turn is recorded in the Ledger with who made it (`--source`;
+    /// `tool:wreckordbox` without one), so the DJ can see later who turned
+    /// Library Protection off and when.
     Protection {
+        #[command(flatten)]
+        run: ledger::RunOptions,
         #[command(subcommand)]
         command: Option<protection::ProtectionCommands>,
     },
@@ -345,6 +351,15 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     {
         ledger::begin(run, cli.json);
     }
+    // Turning Library Protection is recorded with its source; reading it
+    // takes no Run.
+    if let Commands::Protection {
+        run,
+        command: Some(_),
+    } = &cli.command
+    {
+        ledger::begin(run, cli.json);
+    }
     // A dry run writes nothing, so it takes no Run.
     if let Commands::Library { run, command } = &cli.command {
         if !command.dry_run() {
@@ -445,7 +460,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         Commands::Stick { command } => {
             print(&stick::stick(&config.recovery_dir, cli.json, command)?);
         }
-        Commands::Protection { command } => {
+        Commands::Protection { command, .. } => {
             print(&protection::protection(
                 &mut connect(&config)?,
                 cli.json,
