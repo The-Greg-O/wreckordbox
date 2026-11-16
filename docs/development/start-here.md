@@ -66,7 +66,7 @@ export RBXPORT_LOG_DIR="$SANDBOX/logs" WRECKORDBOX_RUNTIME_DIR=/tmp/wbx-rt
 mise exec -- pnpm dev
 ```
 
-To run against a **copy** of your own Library instead, quit rekordbox and `rekordboxAgent`, copy `~/Library/Pioneer/rekordbox` to `/tmp/wbx-copy/lib`, and write `/tmp/wbx-copy/options.json` with your wrapped `dp` key:
+Just want to try the app on your own music? The released app offers to **work on a copy** of your Library on first start, and changes nothing outside that copy; no setup below is needed. For development against a copy by hand, quit rekordbox and `rekordboxAgent`, copy `~/Library/Pioneer/rekordbox` to `/tmp/wbx-copy/lib`, and write `/tmp/wbx-copy/options.json` with your wrapped `dp` key:
 
 ```sh
 mkdir -p /tmp/wbx-copy && cp -R ~/Library/Pioneer/rekordbox /tmp/wbx-copy/lib
