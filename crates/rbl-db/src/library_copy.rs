@@ -180,11 +180,7 @@ pub fn is_copy(location: &LibraryLocation) -> bool {
 pub fn copy_rules_apply(location: &LibraryLocation) -> bool {
     matches!(
         marker(location),
-        Some(None)
-            | Some(Some(Marker {
-                made_mine: None,
-                ..
-            }))
+        Some(None | Some(Marker { made_mine: None, .. }))
     )
 }
 

@@ -88,7 +88,7 @@ fn protection_is_off_on_a_new_copy_on_for_the_real_library_and_never_carried_bet
     core.set_protection(true).unwrap();
     assert!(!real_core.protection().protect_library);
     assert!(core.protection().protect_library);
-    assert!(protection::read(&state).protect_library == false);
+    assert!(!protection::read(&state).protect_library);
     assert!(protection::read(copy.master_db.parent().unwrap()).protect_library);
 
     // One core moving from the copy to the rekordbox Library follows it,
