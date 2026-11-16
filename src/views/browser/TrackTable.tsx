@@ -830,7 +830,9 @@ const TrackRow = memo(function TrackRow({
                 choices={["0", ...COLORS.map((color) => color.id)]}
                 choiceLabel={(color) => t(color === "0" ? "No Color" : COLORS.find((entry) => entry.id === color)?.name ?? "")}
                 onCommit={(color) => onEditColor(row.id, color)}
-                onClick={clickToEdit && soleSelected}
+                // A colour is picked from a list and changes this row alone, so
+                // it opens on any selected row, several selected or not.
+                onClick={clickToEdit && selected}
                 onEditBlocked={onEditBlocked}
                 tip={undefined}
               />
