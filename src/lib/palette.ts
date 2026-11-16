@@ -348,17 +348,28 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["theme", "colour", "color", "appearance", SKINS[id].roles.mode],
     run: { kind: "skin", to: id },
   })),
+  // The whole-interface scale (round 3 of the user tests: a tester looked
+  // for "scale" and found only the lists' font size). Each entry answers to
+  // the words a DJ tries: scale, zoom, size, bigger, smaller, text size.
   {
-    id: "ui-scale-smaller", label: "Smaller Interface", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-smaller", label: "Interface scale: Smaller", group: "View",
+    keywords: ["scale", "zoom", "zoom out", "size", "smaller", "text size", "font size", "shrink", "interface"],
     run: { kind: "command", action: "uiScaleSmaller" }, key: binding("uiScaleSmaller"),
   },
   {
-    id: "ui-scale-larger", label: "Larger Interface", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-larger", label: "Interface scale: Larger", group: "View",
+    keywords: ["scale", "zoom", "zoom in", "size", "bigger", "larger", "text size", "font size", "enlarge", "interface"],
     run: { kind: "command", action: "uiScaleLarger" }, key: binding("uiScaleLarger"),
   },
   {
-    id: "ui-scale-reset", label: "Reset Interface Size", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-reset", label: "Interface scale: Reset to 100%", group: "View",
+    keywords: ["scale", "zoom", "size", "bigger", "smaller", "text size", "font size", "default", "interface"],
     run: { kind: "command", action: "uiScaleReset" }, key: binding("uiScaleReset"),
+  },
+  {
+    id: "ui-scale-preferences", label: "Interface scale… (Preferences)", group: "View",
+    keywords: ["scale", "zoom", "size", "bigger", "smaller", "text size", "font size", "interface"],
+    run: { kind: "preferences", pane: "view" },
   },
   {
     id: "search", label: "Search", group: "View", keywords: ["find"],

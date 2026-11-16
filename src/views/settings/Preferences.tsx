@@ -164,6 +164,7 @@ export function Preferences({
   }, [initialPane]);
   const [tabs, setTabs] = useState<Tabs>(FIRST_TABS);
   const [query, setQuery] = useState("");
+  const nothingFound = useRef<HTMLParagraphElement>(null);
   const { reset } = usePreferencesContext();
 
   useEffect(() => {
@@ -193,9 +194,14 @@ export function Preferences({
     const host = scroller.current;
     if (!host) return;
     const needle = query.trim().toLowerCase();
+    let shown = 0;
     for (const section of host.querySelectorAll<HTMLElement>("section")) {
       section.hidden = needle !== "" && !(section.textContent ?? "").toLowerCase().includes(needle);
+      if (!section.hidden) shown += 1;
     }
+    // A search that hides everything says so, instead of a blank page. Set
+    // on the element, as the sections are: this runs after every render.
+    if (nothingFound.current) nothingFound.current.hidden = !(needle !== "" && shown === 0);
   });
 
   const tabStrip = <T extends string>(
@@ -293,6 +299,9 @@ export function Preferences({
                       ? tabStrip(ADVANCED_TABS, tabs.advanced, (advanced) => setTabs((t) => ({ ...t, advanced })))
                       : null}
             <div ref={scroller} className={styles.scroller} role="tabpanel">
+              <p ref={nothingFound} hidden className={styles.nothingFound} role="status" data-testid="preferences-nothing-found">
+                Nothing on this page matches “{query.trim()}”. The search looks at the page shown: try another page on the left, or its other tabs.
+              </p>
               <div className={styles.sections}>
                 {pane === "view" ? (
                   <ViewPane tab={tabs.view} onResetColumns={onResetColumns} onResetLayout={onResetLayout} />

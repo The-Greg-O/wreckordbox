@@ -706,3 +706,6 @@ button.keyBadge:hover { background: var(--c-button-hover, var(--c-raised)); }
 .linkKeySort { border: 0; padding: 0; margin: 24px 0; }
 .linkKeySort legend { font-weight: 700; margin-bottom: 10px; }
 .linkKeySort label { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+
+/* A search that matches nothing on the page shown. */
+.nothingFound { margin: 0; padding: 16px var(--s-pref-section-pad-x, 16px); color: var(--c-text-dim); font-size: var(--f-size-pref-small); }

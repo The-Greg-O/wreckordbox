@@ -6,7 +6,9 @@
  * and a radio that cannot be chosen still says the choice exists.
  */
 import { getBackend } from "@/ipc/client";
-import { BROWSE_SCALE_STEPS } from "@/lib/preferences";
+import { BROWSE_SCALE_STEPS, stepUiScale, uiScale, UI_SCALES } from "@/lib/preferences";
+import { keyMap } from "@/lib/keyPresets";
+import { BINDINGS, describeChord, detectPlatform } from "@/lib/shortcuts";
 import { LANGUAGE_CHOICES, useTranslation } from "@/i18n";
 import { useEffectiveWaveform } from "@/lib/waveTheme";
 import { usePreferencesContext } from "@/store/usePreferences";
@@ -187,8 +189,38 @@ export function ViewPane({ tab, onResetColumns, onResetLayout }: ViewPaneProps) 
     );
   }
 
+  // The whole-interface scale's keys as the DJ has them (Keyboard › View).
+  const keys = keyMap(preferences.keyboard);
+  const platform = detectPlatform();
+  const scaleKey = (id: string) => {
+    const chord = keys[id] ?? BINDINGS.find((binding) => binding.id === id)?.chord;
+    return chord === undefined || chord.key === "" ? "no key" : describeChord(chord, platform);
+  };
+  const percent = `${Math.round(uiScale(view.uiScale) * 100)}%`;
+
   return (
     <>
+      {/* Ours: the whole-interface scale, first on the page and worded for
+          the search box (round 3 of the user tests: a tester searched
+          "scale" here and found only the lists' FontSize). */}
+      <Section title="Interface scale">
+        <div className={styles.actions} role="group" aria-label="Interface scale">
+          <Button onClick={() => set({ uiScale: stepUiScale(view.uiScale, "smaller") })} disabled={view.uiScale <= 0}>
+            {t("Smaller")}
+          </Button>
+          <output data-testid="interface-scale-value" aria-label={t("Interface scale")} style={{ minWidth: "5ch", textAlign: "center" }}>{percent}</output>
+          <Button onClick={() => set({ uiScale: stepUiScale(view.uiScale, "larger") })} disabled={view.uiScale >= UI_SCALES.length - 1}>
+            {t("Larger")}
+          </Button>
+          <Button onClick={() => set({ uiScale: stepUiScale(view.uiScale, "reset") })} disabled={uiScale(view.uiScale) === 1}>
+            {t("Reset to 100%")}
+          </Button>
+        </div>
+        <Note>
+          {t("Zooms the whole interface: the text size, lists, players and waveforms of every window get smaller or bigger together.")}
+          {" "}{t("Keys")}: {scaleKey("uiScaleSmaller")} · {scaleKey("uiScaleLarger")} · {scaleKey("uiScaleReset")} ({t("reset")}).
+        </Note>
+      </Section>
       <Section title="Language">
         <Select label="Language" value={view.locale} choices={LANGUAGE_CHOICES}
           preserveChoiceLabels onChange={(locale) => set({ locale })} />
