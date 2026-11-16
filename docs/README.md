@@ -15,7 +15,7 @@ Commands in these guides run from the repository root unless stated otherwise.
 | [Testing](development/testing.md) | Choosing checks and interpreting their results. |
 | [Contributing](../CONTRIBUTING.md) | Reporting an issue or preparing a change for review. |
 | [Debugging](development/debugging.md) | Diagnosing failures and managing local output. |
-| [Releases](development/releases.md) | Understanding versions, CI, and release operations. |
+| [Releases](development/releases.md) | Versions, the release script, signing, and packaging. |
 
 ## Using the app
 

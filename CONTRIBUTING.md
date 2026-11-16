@@ -98,5 +98,5 @@ branch may be force-pushed with `--force-with-lease`, including one with an
 open PR. Never force-push `main` or `dev`, and never move or replace a
 release tag.
 
-Opening or merging a PR does not publish a release. Release operators follow
-[Releases](docs/development/releases.md) from a clean, pushed `dev` checkout.
+Opening or merging a PR does not publish a release. Releases are made from a
+version tag on `main` by the owner; see [Releases](docs/development/releases.md).

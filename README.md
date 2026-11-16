@@ -77,7 +77,7 @@ Read these in order to understand the project and make your first change:
 4. [Testing](docs/development/testing.md): checks, test setup, and what each result proves.
 5. [Contributing](CONTRIBUTING.md): issues, branches, implementation, validation, and review.
 6. [Debugging](docs/development/debugging.md): logs, diagnostics, environment variables, and cleanup.
-7. [Releases](docs/development/releases.md): versions, CI, packaging, and publication.
+7. [Releases](docs/development/releases.md): versions, the release script, signing, and packaging.
 
 The [documentation index](docs/README.md) also links to user guides and detailed
 analysis, USB-format, and hardware references.
