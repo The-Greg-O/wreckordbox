@@ -40,6 +40,9 @@
 
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use wreckordbox_bounded::Lookout;
 
 use serde::{Deserialize, Serialize};
 
@@ -138,13 +141,19 @@ pub enum Refused {
     Replaced { root: PathBuf },
     /// The Stick's execution lock could not be taken.
     Io { root: PathBuf, why: String },
+    /// The volume did not answer in time when asked what it is (wbx-u4v):
+    /// nothing says it is not a protected Stick, so nothing is written.
+    NotAnswering { root: PathBuf },
 }
 
 impl Refused {
     #[must_use]
     pub fn root(&self) -> &Path {
         match self {
-            Self::Protected { root } | Self::Replaced { root } | Self::Io { root, .. } => root,
+            Self::Protected { root }
+            | Self::Replaced { root }
+            | Self::Io { root, .. }
+            | Self::NotAnswering { root } => root,
         }
     }
 }
@@ -164,6 +173,7 @@ impl std::fmt::Display for Refused {
                 "{} could not be reserved for writing, so nothing was written: {why}",
                 name_of(root)
             ),
+            Self::NotAnswering { root } => f.write_str(&not_answering(root)),
         }
     }
 }
@@ -190,6 +200,11 @@ pub fn name_of(root: &Path) -> String {
 /// Whether the Stick carries the Spare stick marker.
 #[must_use]
 pub fn is_spare(root: &Path) -> bool {
+    // A Stick that does not answer is not known to be a Spare stick.
+    bounded(root, VOLUME_BUDGET, is_spare_now).unwrap_or(false)
+}
+
+fn is_spare_now(root: &Path) -> bool {
     root.join(SPARE_MARKER).is_file()
 }
 
@@ -231,8 +246,107 @@ pub fn is_stick(facts: &VolumeFacts) -> bool {
 }
 
 /// Whether `path` is on a Stick, and which: decided from the volume.
+///
+/// A volume that does not answer in time ([`VOLUME_BUDGET`]) is answered
+/// for as a Stick, its mount point the root: nothing has said it is not
+/// one, and as a Stick it is protected (it has no unlock that could be
+/// checked while it stays silent). Never `Ordinary` on a guess.
 #[must_use]
 pub fn classify(path: &Path) -> Volume {
+    match classified(path) {
+        Classified::Known(volume) => volume,
+        Classified::NotAnswering { root } => Volume::Stick { root },
+    }
+}
+
+/// [`classify`], keeping apart a volume that did not answer.
+enum Classified {
+    Known(Volume),
+    NotAnswering { root: PathBuf },
+}
+
+fn classified(path: &Path) -> Classified {
+    classified_through(&LOOKOUT, path, VOLUME_BUDGET, classify_now)
+}
+
+fn classified_through(
+    lookout: &Lookout,
+    path: &Path,
+    budget: Duration,
+    look: impl FnOnce(&Path) -> Volume + Send + 'static,
+) -> Classified {
+    match bounded_through(lookout, path, budget, look) {
+        Ok(volume) => Classified::Known(volume),
+        Err(root) => Classified::NotAnswering { root },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A volume that does not answer (wbx-u4v)
+
+/// How long a volume may take to say what it is (its path resolved, its
+/// root listed for a player export) before the answer is the safe one. A
+/// cloud mount that must list a folder again first takes two or three
+/// seconds on an ordinary day [OBS]; one that has stopped answering never
+/// returns, and whoever asked (a tag write, the device list, a status
+/// line) must not be parked in it for good.
+pub const VOLUME_BUDGET: Duration = Duration::from_secs(5);
+/// How long a Stick may take to say which mount of it this is. Longer,
+/// because a long write asks between its steps, with the Stick busy.
+pub const IDENTITY_BUDGET: Duration = Duration::from_secs(15);
+
+/// Every question this crate puts to a volume that may not answer goes
+/// through here: one thread a mount, and no more than this many mounts
+/// with a question out.
+static LOOKOUT: std::sync::LazyLock<Lookout> =
+    std::sync::LazyLock::new(|| Lookout::new("stick-lookout", 8));
+
+/// `look(path)` asked of the volume `path` is on, for at most `budget`;
+/// `Err` with that volume's mount point (by the path's spelling) when it
+/// did not answer.
+fn bounded<T: Send + 'static>(
+    path: &Path,
+    budget: Duration,
+    look: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Result<T, PathBuf> {
+    bounded_through(&LOOKOUT, path, budget, look)
+}
+
+fn bounded_through<T: Send + 'static>(
+    lookout: &Lookout,
+    path: &Path,
+    budget: Duration,
+    look: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Result<T, PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |dir| dir.join(path))
+    };
+    let mount = wreckordbox_bounded::mount_of(&absolute);
+    let asked = absolute.clone();
+    lookout
+        .ask(&mount, budget, move || look(&asked))
+        .ok_or_else(|| {
+            // The mount point when the path is under one; the path itself
+            // when all that is known is the root volume.
+            if mount == "/" { absolute } else { PathBuf::from(mount) }
+        })
+}
+
+/// What the DJ is told when a write is refused because the volume did not
+/// say what it is.
+#[must_use]
+pub fn not_answering(root: &Path) -> String {
+    format!(
+        "{} is not answering, so it cannot be told whether it is a protected Stick. Nothing was written. \
+         Try again when the disk answers.",
+        name_of(root)
+    )
+}
+
+/// [`classify`] asked straight of the volume: may never return.
+fn classify_now(path: &Path) -> Volume {
     let Some(resolved) = resolve(path) else {
         return Volume::Ordinary;
     };
@@ -419,9 +533,20 @@ pub fn stick_root(path: &Path) -> Option<PathBuf> {
 /// The root of the Stick `path` is on, or of the removable or media volume
 /// it is on: a blank Stick, with no player export yet, is still a device
 /// the Stick-only writes (a library put on it, a format) need unlocked.
+///
+/// A volume that does not answer is answered for as such a device, its
+/// mount point the root (see [`classify`]).
 #[must_use]
 pub fn device_root(path: &Path) -> Option<PathBuf> {
-    stick_root(path).or_else(|| {
+    bounded(path, VOLUME_BUDGET, device_root_now).unwrap_or_else(Some)
+}
+
+fn device_root_now(path: &Path) -> Option<PathBuf> {
+    let stick = match classify_now(path) {
+        Volume::Stick { root } => Some(root),
+        Volume::Ordinary => None,
+    };
+    stick.or_else(|| {
         let facts = facts_of(&resolve(path)?)?;
         (facts.media || facts.removable == Some(true)).then_some(facts.root)
     })
@@ -439,8 +564,14 @@ fn boot_id() -> Option<String> {
 
 /// This mount incarnation of the Stick at `root`; `None` when it cannot be
 /// established (the Stick is then protected).
+///
+/// A Stick that does not answer in time ([`IDENTITY_BUDGET`]) has none.
 #[must_use]
 pub fn identity(root: &Path) -> Option<Identity> {
+    bounded(root, IDENTITY_BUDGET, identity_now).ok().flatten()
+}
+
+fn identity_now(root: &Path) -> Option<Identity> {
     identity_in(root, boot_id())
 }
 
@@ -484,14 +615,37 @@ fn read_stored(state_dir: &Path) -> Stored {
 
 /// Whether the Stick holding `path` is protected now. A path on no Stick
 /// is reported as its own folder, protected (there is nothing to unlock).
+///
+/// A volume that does not answer in time is reported protected, and not a
+/// Spare stick: nothing could be read that says otherwise.
 #[must_use]
 pub fn status(state_dir: &Path, path: &Path) -> Status {
+    status_through(&LOOKOUT, VOLUME_BUDGET, state_dir, path, status_now)
+}
+
+fn status_through(
+    lookout: &Lookout,
+    budget: Duration,
+    state_dir: &Path,
+    path: &Path,
+    look: impl FnOnce(&Stored, &Path) -> Status + Send + 'static,
+) -> Status {
     let stored = read_stored(state_dir);
-    let root = device_root(path).unwrap_or_else(|| path.to_path_buf());
-    let unlocked = identity(&root).is_some_and(|now| stored.unlocked.contains(&now));
+    let revision = stored.revision;
+    bounded_through(lookout, path, budget, move |path| look(&stored, path)).unwrap_or_else(|root| Status {
+        protected: true,
+        spare: false,
+        name: name_of(&root),
+        revision,
+    })
+}
+
+fn status_now(stored: &Stored, path: &Path) -> Status {
+    let root = device_root_now(path).unwrap_or_else(|| path.to_path_buf());
+    let unlocked = identity_now(&root).is_some_and(|now| stored.unlocked.contains(&now));
     Status {
         protected: !unlocked,
-        spare: is_spare(&root),
+        spare: is_spare_now(&root),
         name: name_of(&root),
         revision: stored.revision,
     }
@@ -828,12 +982,18 @@ impl Authorization {
 ///
 /// [`Refused`]: nothing may be written.
 pub fn authorize(state_dir: &Path, path: &Path) -> Result<Authorization, Refused> {
-    match classify(path) {
-        Volume::Ordinary => Ok(Authorization {
+    authorize_classified(state_dir, classified(path))
+}
+
+fn authorize_classified(state_dir: &Path, classified: Classified) -> Result<Authorization, Refused> {
+    match classified {
+        Classified::Known(Volume::Ordinary) => Ok(Authorization {
             stick: None,
             state_dir: state_dir.to_path_buf(),
         }),
-        Volume::Stick { root } => authorize_stick(state_dir, &root),
+        Classified::Known(Volume::Stick { root }) => authorize_stick(state_dir, &root),
+        // Not known to be ordinary: refused, and said why.
+        Classified::NotAnswering { root } => Err(Refused::NotAnswering { root }),
     }
 }
 
@@ -902,6 +1062,107 @@ mod tests {
             !is_stick(&facts(None, Some(false), false)),
             "unreadable fixed disk outside the media folders"
         );
+    }
+
+    /// A volume that answers only when the test lets it.
+    fn never_until(
+        gate: &std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+        looks: &std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) -> impl FnOnce(&Path) -> Volume + Send + 'static {
+        let gate = std::sync::Arc::clone(gate);
+        let looks = std::sync::Arc::clone(looks);
+        move |_| {
+            looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut open = gate.0.lock().expect("the gate");
+            while !*open {
+                open = gate.1.wait(open).expect("the gate");
+            }
+            Volume::Ordinary
+        }
+    }
+
+    #[test]
+    fn a_volume_that_never_answers_is_never_ordinary_and_nothing_is_written_to_it() {
+        let lookout = Lookout::new("test-stick", 8);
+        let gate = std::sync::Arc::default();
+        let looks = std::sync::Arc::default();
+        let budget = Duration::from_millis(150);
+        let state = tempfile::tempdir().expect("a temporary folder");
+        let path = Path::new("/wbx-no-such-mount/DJ/track.mp3");
+
+        let asked = std::time::Instant::now();
+        let first = classified_through(&lookout, path, budget, never_until(&gate, &looks));
+        assert!(asked.elapsed() < budget * 10, "it took {:?}", asked.elapsed());
+        let Classified::NotAnswering { root } = first else {
+            panic!("a volume that did not answer was taken for a known one");
+        };
+        // Whoever only asks what the volume is hears a Stick, never ordinary...
+        let heard = match classified_through(&lookout, path, budget, never_until(&gate, &looks)) {
+            Classified::Known(volume) => volume,
+            Classified::NotAnswering { root } => Volume::Stick { root },
+        };
+        assert_eq!(heard, Volume::Stick { root: root.clone() });
+        // ...and a writer is refused, with the reason said.
+        let refused = authorize_classified(state.path(), Classified::NotAnswering { root: root.clone() })
+            .expect_err("nothing may be written");
+        assert_eq!(refused, Refused::NotAnswering { root: root.clone() });
+        assert!(refused.to_string().contains("not answering"), "{refused}");
+        assert!(refused.to_string().contains("Nothing was written"), "{refused}");
+
+        // However often it is asked, the volume holds one thread and every
+        // later asker is answered at once.
+        let asked = std::time::Instant::now();
+        for _ in 0..200 {
+            assert!(matches!(
+                classified_through(&lookout, path, budget, never_until(&gate, &looks)),
+                Classified::NotAnswering { .. }
+            ));
+        }
+        assert!(asked.elapsed() < budget, "200 askers took {:?}", asked.elapsed());
+        assert_eq!(looks.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(lookout.out().len(), 1);
+
+        *gate.0.lock().expect("the gate") = true;
+        gate.1.notify_all();
+    }
+
+    #[test]
+    fn a_status_not_answered_for_is_protected_and_not_a_spare_stick() {
+        let lookout = Lookout::new("test-stick", 8);
+        let gate: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)> = std::sync::Arc::default();
+        let held = std::sync::Arc::clone(&gate);
+        let state = tempfile::tempdir().expect("a temporary folder");
+        let asked = std::time::Instant::now();
+        let status = status_through(
+            &lookout,
+            Duration::from_millis(100),
+            state.path(),
+            Path::new("/wbx-no-such-mount/STICK"),
+            move |_, _| {
+                let mut open = held.0.lock().expect("the gate");
+                while !*open {
+                    open = held.1.wait(open).expect("the gate");
+                }
+                // What a Stick that answered could have said.
+                Status { protected: false, spare: true, name: "STICK".into(), revision: 0 }
+            },
+        );
+        assert!(asked.elapsed() < Duration::from_secs(5), "it took {:?}", asked.elapsed());
+        assert!(status.protected, "not answered for: protected");
+        assert!(!status.spare, "and not known to be a Spare stick");
+        assert_eq!(status.name, "STICK");
+        *gate.0.lock().expect("the gate") = true;
+        gate.1.notify_all();
+    }
+
+    #[test]
+    fn a_volume_that_answers_is_classified_as_before() {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        assert_eq!(classify(dir.path()), classify_now(dir.path()));
+        assert_eq!(device_root(dir.path()), device_root_now(dir.path()));
+        assert_eq!(identity(dir.path()), identity_now(dir.path()));
+        let state = tempfile::tempdir().expect("a temporary folder");
+        assert_eq!(status(state.path(), dir.path()), status_now(&read_stored(state.path()), dir.path()));
     }
 
     #[test]
