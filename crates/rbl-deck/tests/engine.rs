@@ -1688,11 +1688,28 @@ fn the_limiter_keeps_two_full_decks_under_its_ceiling() {
 #[test]
 fn the_limiter_off_leaves_the_clamp_to_flat_top_the_sum() {
     let h = harness();
-    let out = two_decks_summed(&h);
+    // Independent decoder threads need not start on the same callback. Two
+    // sine waves can therefore cancel instead of overloading the master.
+    // A steady positive signal makes the sum independent of their phase.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("flat.wav");
+    flat(&path, RATE as usize * 4);
+    h.engine.load(Deck::A, &path);
+    h.engine.load(Deck::B, &path);
+    h.wait_for_load(2);
+    h.engine.play(Deck::A);
+    h.engine.play(Deck::B);
+    // Pull at device speed so this tests clipping, not decoder starvation.
+    h.play_until_paced(Deck::A, u64::from(RATE));
+    let out = h.play_until_paced(Deck::A, u64::from(RATE) * 2);
     let flat = out.iter().filter(|s| s.abs() >= 1.0).count();
     assert!(
         flat > 100,
         "only {flat} samples hit the rail: the sum was not clipped"
+    );
+    assert!(
+        out.iter().all(|s| s.abs() <= 1.0),
+        "the clamp let an overload through"
     );
     assert!(
         h.engine.master().reduction_db() < 1e-6,
