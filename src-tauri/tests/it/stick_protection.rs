@@ -456,6 +456,11 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
         undo.to_string().contains("GIGSTICK is protected"),
         "undo_edit: {undo}"
     );
+    // Row Undo cannot traverse an unrelated entry (including a key edit
+    // with audio on this Stick), even with a guessed receipt.
+    call("undo_edit_bound");
+    let bound = run(commands::undo_edit_bound(handle.clone(), rig.app.state(), i64::MAX)).unwrap_err();
+    assert_eq!(bound.kind, rbxport_lib::ErrorKind::Conflict);
     call("analyse_track");
     // Analysis writes the key tag through this, after the Library has it.
     assert!(rbxport_lib::key_tag::write_analysis_key_tag(
