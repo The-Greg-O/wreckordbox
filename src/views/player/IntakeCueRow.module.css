@@ -193,3 +193,15 @@
 .row[data-grid-only] .grid { display: flex; }
 
 .bpm:focus-visible { outline: 2px solid var(--role-accent); outline-offset: 2px; }
+
+/* A pad's key, beside its letter. */
+.padKey {
+  margin-left: var(--s-shell-space-2);
+  padding: 0 3px;
+  border: var(--s-shell-border) solid var(--role-border, var(--c-outline));
+  border-radius: var(--s-shell-radius);
+  color: var(--role-text-dim, var(--c-text-dim));
+  font: inherit;
+  font-size: var(--f-size-shell-label);
+  font-weight: 400;
+}

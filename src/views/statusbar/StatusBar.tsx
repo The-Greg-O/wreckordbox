@@ -35,6 +35,10 @@ export interface StatusBarProps {
   onExplainReadOnly?: (() => void) | undefined;
   onDisableReadOnly?: (() => void) | undefined;
   onOpenProtection?: (() => void) | undefined;
+  /** The view shell's status line: takes the error away (a Library Protection refusal stays until then). */
+  onDismissError?: (() => void) | undefined;
+  /** The view shell's status line: Undo, beside a message that says an edit can be undone. */
+  onUndo?: (() => void) | undefined;
   /** Opens the current application log with the OS default handler. */
   onOpenLog?: (() => void) | undefined;
   /** Opens the Log window; the status and error messages are its way in. */

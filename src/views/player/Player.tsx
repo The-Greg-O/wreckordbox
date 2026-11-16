@@ -17,7 +17,7 @@ import { WAVEFORM_HEIGHT } from "@/lib/shellDimensions";
 import { LibraryWaveformTools } from "./LibraryWaveformTools";
 import { isTyping } from "@/lib/shortcuts";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TimeReadouts } from "./TimeReadouts";
 import { useEventCallback } from "@/store/useEventCallback";
@@ -100,7 +100,7 @@ import { loadDeckQuantize, saveDeckQuantize } from "@/lib/deckQuantize";
 import {
   beatNudgeFor, beatWait, inPhaseAt, MAX_TEMPO, MIN_TEMPO, syncTo, tempoFor, type Deck as SyncDeck,
 } from "@/lib/sync";
-import { describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
+import { BINDINGS, describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
 import { PALETTE_SURFACE } from "@/lib/palette";
 import { runCommand, type CommandHandler, type CommandHandlers, type CommandInput } from "@/lib/commands";
 import { useCommands } from "@/store/useCommands";
@@ -109,7 +109,7 @@ import { WaveformDetail } from "./WaveformDetail";
 import { SimplePlayer } from "./SimplePlayer";
 import { CompactPlayer } from "./CompactPlayer";
 import { DetailPhrases, LARGE_PHRASE_H, LargePlayer, largePlayerStyles } from "./LargePlayer";
-import { IntakeCueRow, useTrackWriteFailures } from "./IntakeCueRow";
+import { useTrackWriteFailures } from "./cueRowShared";
 import { StemsControl } from "./StemsControl";
 import { compactJumpBeats, compactJumpSizeId, type CompactJumpBeats } from "@/lib/compactPlayer";
 import { JumpMenu } from "./JumpMenu";
@@ -664,6 +664,12 @@ const PHASE_SETTLE_MS = 250;
  * drag or a cue moved the head first, and the call is dropped.
  */
 const CALL_DRIFT = 0.15;
+
+/**
+ * The large player's control row (pads, grid), loaded with the first large
+ * player: Intake's, or the Library's waveform drawer. Not start-up code.
+ */
+const IntakeCueRow = lazy(() => import("./IntakeCueRow").then((m) => ({ default: m.IntakeCueRow })));
 
 /** No cues: the loaded track's own have not been read yet. */
 const NO_CUE_LIST: Cue[] = [];
@@ -2211,6 +2217,15 @@ export const Player = memo(function Player({
    * been clicked, which is what turns the playhead red.
    */
   const keyOverrides = keyMap(preferences.keyboard);
+  // Each hot cue pad's key as printed, or null: A to C have 1 to 3 in the
+  // Export preset, the rest none until the DJ gives them one.
+  const padKey = useCallback((letter: string): string | null => {
+    const binding = BINDINGS.find((b) => b.deck === deck && b.action === `hotCue${letter}`);
+    const chord = binding === undefined ? undefined : keyOverrides[binding.id] ?? binding.chord;
+    return chord === undefined || chord.key === "" ? null : describeChord(chord, platform);
+  }, [deck, keyOverrides, platform]);
+  const padKeysSaid = ["A", "B", "C", "D"].map((letter) => [letter, padKey(letter)] as const)
+    .filter(([, key]) => key !== null).map(([letter, key]) => `${letter} ${key}`).join(" · ");
   // The key printed on "First beat": the DJ's own, else the binding's U.
   const firstBeatChord = deck === "a" ? keyOverrides["a.firstBeat"] ?? { key: "u" } : undefined;
   /*
@@ -2444,7 +2459,7 @@ export const Player = memo(function Player({
         <section className={largePlayerStyles.detailSection} id={drawerOpen ? "library-waveform-drawer" : undefined}
           aria-label={drawerOpen ? "Detail waveform" : undefined}
           style={drawerOpen ? { "--lp-wave-h": `min(${preferences.view.libraryWaveformHeight}px, var(--drawer-height-cap, 32vh))` } as React.CSSProperties : undefined}>
-        {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} /> : null}
+        {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} padKeys={padKeysSaid} /> : null}
         <div
           ref={detailRef}
           className={largePlayerStyles.band}
@@ -2497,7 +2512,7 @@ export const Player = memo(function Player({
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
           <span ref={detailHead} className={styles.playhead} data-testid="large-player-head" aria-hidden />
         </div>
-        <IntakeCueRow key={track?.id ?? "empty"}
+        <Suspense fallback={<div style={{ minHeight: 59 }} aria-hidden />}><IntakeCueRow key={track?.id ?? "empty"}
           gridOnly={drawerOpen}
           ready={cuesOwned && !playback.idle}
           at={hot.at}
@@ -2506,6 +2521,7 @@ export const Player = memo(function Player({
           clear={hot.clear}
           canEdit={hot.canEdit}
           editReason={hotCueEditReason}
+          padKey={padKey}
           padStyle={(cue) => cueStyle(undefined, cue, viewPrefs.hotCueColor)}
           grid={{
             ready: gridOwned && !playback.idle,
@@ -2534,7 +2550,7 @@ export const Player = memo(function Player({
             halve: gridEditor.halve,
           }}
           failures={writeFailures}
-        />
+        /></Suspense>
         {drawerOpen ? <ResizeHandle label="Waveform height" axis="y" value={preferences.view.libraryWaveformHeight} bounds={WAVEFORM_HEIGHT}
           onChange={libraryWaveformHeight => updatePreferences("view", { libraryWaveformHeight })} />
           : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}

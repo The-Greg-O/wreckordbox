@@ -42,6 +42,12 @@ export interface TrackFilterBarProps {
   /** "Save as intelligent playlist" (wbx-58): its button for the row, and what goes under it. */
   save?: { control: ReactNode; panel: ReactNode };
   searchRef?: RefObject<HTMLInputElement | null>;
+  /**
+   * Down or Enter in the Text field: the keyboard goes to the list's first
+   * row (round 3 of the user tests: the field swallowed both, so a search
+   * could not be finished without the mouse).
+   */
+  onLeaveToList?: () => void;
 }
 
 /**
@@ -54,7 +60,31 @@ export interface TrackFilterBarProps {
  * the bar owns Space and Enter so they never reach the deck.
  */
 export function TrackFilterBar(props: TrackFilterBarProps) {
-  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save, searchRef } = props;
+  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save, searchRef, onLeaveToList } = props;
+  // The keyboard left the Text field for the list: the next Escape there
+  // comes back to the field (and a second, in the field, clears it).
+  const leftToList = useRef(false);
+  useEffect(() => {
+    const back = (event: globalThis.KeyboardEvent) => {
+      if (!leftToList.current || event.key !== "Escape" || event.defaultPrevented) return;
+      const focus = document.activeElement;
+      if (focus && focus !== document.body && !focus.closest('[data-browser-pane="list"]')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      const field = searchRef?.current;
+      if (!field) return;
+      event.preventDefault();
+      event.stopPropagation();
+      field.focus();
+      field.select();
+    };
+    const forget = () => { leftToList.current = false; };
+    window.addEventListener("keydown", back, true);
+    window.addEventListener("pointerdown", forget, true);
+    return () => {
+      window.removeEventListener("keydown", back, true);
+      window.removeEventListener("pointerdown", forget, true);
+    };
+  }, [searchRef]);
   const [open, setOpen] = useState<Panel | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -154,7 +184,23 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             aria-label="Filter text"
             placeholder="Text"
             value={model.text}
+            title="Filter text. Down or Enter moves to the first track; Escape clears."
             onChange={(event) => onChange({ ...model, text: event.target.value })}
+            onFocus={() => { leftToList.current = false; }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+              if ((event.key === "ArrowDown" || event.key === "Enter") && onLeaveToList) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.blur();
+                onLeaveToList();
+                leftToList.current = true;
+              } else if (event.key === "Escape" && model.text !== "") {
+                event.preventDefault();
+                event.stopPropagation();
+                onChange({ ...model, text: "" });
+              }
+            }}
           />
         </div>
         <div className={styles.actions}>

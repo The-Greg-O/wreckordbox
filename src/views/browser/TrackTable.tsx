@@ -256,6 +256,9 @@ const Stars = memo(function Stars({
  * Escape abandons it, which is the escape hatch that makes committing on blur
  * safe.
  */
+/** The view shell's Energy heading: what the column is, and its keys, where a DJ looks for them. */
+const ENERGY_HEADING_TIP = "Energy is the rekordbox star rating. With the track list focused, Shift+1 to Shift+5 set it on the selected tracks and Shift+0 clears it; Ctrl+Z undoes.";
+
 /** How far a press may travel and still be a click: past it, it is a drag. */
 const DRAG_SLOP_PX = 5;
 
@@ -2382,7 +2385,7 @@ export const TrackTable = memo(function TrackTable({
           }}
           role="columnheader"
           aria-label={look?.heading ? col.label : undefined}
-          title={look?.heading ? col.label : undefined}
+          title={look && col.key === "rating" ? ENERGY_HEADING_TIP : look?.heading ? col.label : undefined}
         >
           {look?.heading?.(col.key) ?? col.label}
           {sortIndicator(col)}

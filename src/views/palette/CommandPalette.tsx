@@ -171,6 +171,7 @@ export function CommandPaletteHost({
       },
       loaded,
       skin,
+      protection: preferences.advanced.protectLibrary,
     };
   };
 
@@ -207,6 +208,27 @@ export function CommandPaletteHost({
       case "skin":
         updatePreference("view", { skin: action.to });
         return;
+      case "protection": {
+        // The backend owns the switch (`useLibraryProtection`): turned
+        // through it, as Preferences turns it. Turning it off with no
+        // backup to fall back on is asked about there, so that goes to
+        // Preferences, on the switch, instead of skipping the question.
+        const on = action.on;
+        void (async () => {
+          try {
+            const backend = await getBackend();
+            if (!on) {
+              const backups = await backend.listBackups().catch(() => null);
+              if (!backups || backups.length === 0) { openPreferences("libraryProtection"); return; }
+            }
+            const now = await backend.setLibraryProtection(on);
+            updatePreference("advanced", { protectLibrary: now.protectLibrary });
+          } catch {
+            openPreferences("libraryProtection");
+          }
+        })();
+        return;
+      }
       case "preferences":
         openPreferences(action.pane as PreferencesTarget);
         return;

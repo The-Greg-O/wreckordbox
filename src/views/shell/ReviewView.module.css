@@ -236,7 +236,20 @@
 
 .filters > button { width: min(45ch, 100%); }
 .filters > [role="status"] { min-width: 23ch; }
-.filters select { min-width: 16ch; }
+/* The Field menu is drawn by us: with native appearance WebKitGTK writes it
+   in the GTK theme's light colours, pale on pale (round 3 of the user tests). */
+.filters select {
+  min-width: 16ch;
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: inherit;
+  padding: 1px 20px 1px var(--s-shell-space-3);
+  background:
+    linear-gradient(45deg, transparent 50%, var(--role-text-dim) 50%) right 9px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--role-text-dim) 50%) right 4px center / 5px 5px no-repeat,
+    var(--role-working);
+}
+.filters select option { background: var(--role-working); color: var(--role-text); }
 @container shell (max-width: 1000px) {
   .bulk { grid-template-columns: minmax(0, 1fr); }
   .bulk > button { text-align: left; }

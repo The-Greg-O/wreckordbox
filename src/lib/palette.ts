@@ -54,6 +54,11 @@ export type PaletteRun =
   | { kind: "layout"; to: "shell" | "old" }
   /** Put the window in a skin, or back to following the desktop theme (`view.skin`). */
   | { kind: "skin"; to: SkinChoice }
+  /**
+   * Library Protection on or off: the DJ's own switch (Preferences ›
+   * Advanced › Browse), from the window's palette only.
+   */
+  | { kind: "protection"; on: boolean }
   /** The Preferences window at a pane (`PreferencesTarget`). */
   | { kind: "preferences"; pane: string }
   /** A text field's own clipboard and selection, as the Edit menu's were. */
@@ -396,6 +401,17 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     id: "library-protection", label: "Library Protection", group: "Preferences", keywords: ["protect", "lock", "unlock", "read-only", "edit"],
     run: { kind: "preferences", pane: "libraryProtection" },
   },
+  // The switch itself, in one step (round 3 of the user tests).
+  {
+    id: "library-protection-on", label: "Library Protection: Turn On", group: "Preferences",
+    keywords: ["protect", "lock", "read-only", "readonly", "edit", "safe"],
+    run: { kind: "protection", on: true },
+  },
+  {
+    id: "library-protection-off", label: "Library Protection: Turn Off", group: "Preferences",
+    keywords: ["protect", "unprotect", "lock", "unlock", "read-only", "readonly", "edit"],
+    run: { kind: "protection", on: false },
+  },
   {
     id: "backups", label: "Backups", group: "Preferences", keywords: ["restore", "archive"],
     run: { kind: "preferences", pane: "backups" },
@@ -579,6 +595,8 @@ export interface PaletteContext {
   loaded: { a: boolean; b: boolean };
   /** The skin in force (`view.skin`); absent where the caller does not know it. */
   skin?: SkinChoice;
+  /** Whether Library Protection is on; absent where the caller does not know it. */
+  protection?: boolean;
 }
 
 /** Whether an entry can run now, and if not, why, in words for the DJ. */
@@ -604,6 +622,11 @@ export function paletteAvailability(entry: PaletteEntry, context: PaletteContext
   }
   if (run.kind === "skin") {
     return context.skin === run.to ? { available: false, why: "Already the skin" } : { available: true };
+  }
+  if (run.kind === "protection") {
+    return context.protection === run.on
+      ? { available: false, why: run.on ? "Library Protection is already on" : "Library Protection is already off" }
+      : { available: true };
   }
   if (entry.writes === true && context.readOnly) {
     return { available: false, why: "The Library is locked for editing" };
