@@ -1,0 +1,11 @@
+{
+  "build": {
+    "beforeBuildCommand": "pnpm build && node scripts/macos/external-bins.mjs"
+  },
+  "bundle": {
+    "externalBin": [
+      "../target/external-bin/wreckordbox",
+      "../target/external-bin/wreckordbox-mcp"
+    ]
+  }
+}

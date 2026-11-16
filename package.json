@@ -11,6 +11,7 @@
     "dev:mock": "cross-env RBL_MOCK=1 vite",
     "build": "tsc --noEmit && vite build",
     "build:mock": "cross-env RBL_MOCK=1 vite build --outDir dist-mock --emptyOutDir",
+    "build:macos": "tauri build --bundles app --config src-tauri/tauri.macos-bundle.conf.json",
     "clean": "node scripts/cleanup.mjs",
     "deploy": "node scripts/deploy.mjs",
     "perf:gate": "cross-env RBXPORT_PERF=1 playwright test e2e/frames.spec.ts --workers=1",
