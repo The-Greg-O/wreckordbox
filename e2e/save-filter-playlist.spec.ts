@@ -131,10 +131,7 @@ test("a filter an intelligent playlist cannot hold is refused with the reason, a
   await pick(page, "Prep colour", "Prep colours", "Red");
   await energy(page, "2", "4");
   await saveAs(page, "Mixed");
-  await expect(form(page).getByRole("alert")).toContainText(
-    "cannot hold 2 Prep colours (Green, Red) together with the rest of this filter",
-  );
-  await form(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(shellPlaylist(page, "Mixed")).toBeVisible();
 
   // On a playlist: an intelligent playlist chooses from the whole Library.
   await shellPlaylist(page, "Melodic Vox").click();
@@ -142,7 +139,7 @@ test("a filter an intelligent playlist cannot hold is refused with the reason, a
   await saveAs(page, "Within");
   await expect(form(page).getByRole("alert")).toContainText("cannot keep this filter to \"Melodic Vox\". Open All Tracks to save it.");
 
-  await expect(tree(page).getByRole("treeitem")).toHaveCount(before);
+  await expect(tree(page).getByRole("treeitem")).toHaveCount(before + 1);
 });
 
 test("with nothing picked there is nothing to save", async ({ page }) => {
@@ -182,10 +179,47 @@ test("the save works from the keyboard, and Space and Enter never reach the deck
   await expect(saveButton(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(nameField(page)).toBeFocused();
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Keyed in");
   await page.keyboard.press("Enter");
   await expect(shellPlaylist(page, "Keyed in")).toBeVisible();
   await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await expect(deck.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
+});
+
+test("compound alternatives and loaded-track matches save with exactly the same matches", async ({ page }) => {
+  await open(page);
+  await rows(page).filter({ hasText: "Bar 08" }).locator('[data-col="title"]').dblclick();
+  await expect(page.getByTestId("compact-player-title")).toHaveText("Bar 08");
+  await pick(page, "Situation", "Situation tags", "Peak");
+  await pick(page, "Situation", "Situation tags", "Warm-up");
+  await bar(page).getByRole("group", { name: "Situation match", exact: true }).getByRole("button", { name: "Any", exact: true }).click();
+  await pick(page, "Components", "Components tags", "Synth");
+  await pick(page, "Components", "Components tags", "Vocal");
+  await bar(page).getByRole("group", { name: "Components match", exact: true }).getByRole("button", { name: "Any", exact: true }).click();
+  await energy(page, "3", "5");
+  await bar(page).getByRole("button", { name: /^Key match/ }).click();
+  await bar(page).getByRole("button", { name: /^BPM ±6%/ }).click();
+  await expect(count(page)).toHaveText("2 of 30 tracks");
+  const before = await titles(page, 2);
+  expect(before).toEqual(bars(8, 20));
+  await saveButton(page).click();
+  await expect(form(page)).toContainText("Frozen for this playlist: keys");
+  await nameField(page).fill("Compound alternatives");
+  await form(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(shellPlaylist(page, "Compound alternatives")).toBeVisible();
+  await bar(page).getByRole("button", { name: "Clear filter" }).click();
+  await expect(count(page)).toHaveText("30 tracks");
+  await rows(page).filter({ hasText: "Bar 29" }).locator('[data-col="title"]').dblclick();
+  await shellPlaylist(page, "Compound alternatives").click();
+  await expect.poll(() => rows(page).locator('[data-col="title"]').allInnerTexts()).toEqual(before);
+});
+
+test("tag selections leave the first row controls in place", async ({ page }) => {
+  await open(page);
+  const control = bar(page).getByRole("button", { name: /^Energy( .*)?$/ });
+  const before = await control.boundingBox();
+  await pick(page, "Situation", "Situation tags", "Peak");
+  await pick(page, "Situation", "Situation tags", "Warm-up");
+  expect(await control.boundingBox()).toEqual(before);
 });

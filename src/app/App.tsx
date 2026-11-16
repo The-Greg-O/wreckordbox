@@ -1774,6 +1774,7 @@ function AppBody() {
   }, [readOnly, advancedPrefs.protectLibrary, afterWrite]);
   const saveShellFilter = useSaveFilterPlaylist({
     filter: shellFilter.model,
+    loaded: shellFilterLoaded,
     within: shellFilterBase.source.kind === "collection" ? null : (listNode?.name ?? "this list"),
     keyName: (identity) => formatKey(identity, viewPrefs.keyDisplay),
     save: saveFilterTo,

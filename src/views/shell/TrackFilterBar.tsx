@@ -67,6 +67,8 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
   useEffect(() => {
     if (open === null) return;
     const away = (event: PointerEvent) => {
+      // Keep the track rows stationary through a double-click to load.
+      if ((event.target as Element).closest?.('[role="grid"]')) return;
       if (!root.current?.contains(event.target as Node)) setOpen(null);
     };
     document.addEventListener("pointerdown", away);
@@ -100,7 +102,7 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         aria-expanded={expanded}
         aria-controls={expanded ? "track-filter-panel" : undefined}
         aria-disabled={unavailable !== undefined || undefined}
-        title={unavailable}
+        title={unavailable ?? (picked === null ? name : `${name}: ${picked}`)}
         onClick={() => { if (unavailable === undefined) setOpen(expanded ? null : panel); }}
       >
         <span className={styles.controlName}>{name}</span>
@@ -166,6 +168,13 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         </button>
         {save?.control}
       </div>
+      <div className={styles.summary} aria-label="Chosen filters">{[
+        ...Object.entries(said.myTags).map(([name, value]) => `${name}: ${value}`),
+        said.energy ? `Energy: ${said.energy}` : null,
+        said.prepColours ? `Prep colour: ${said.prepColours}` : null,
+        said.bpm ? `BPM: ${said.bpm}` : null,
+        said.keys ? `Key: ${said.keys}` : null,
+      ].filter(Boolean).join(" · ")}</div>
       {save?.panel}
       {notOnStick.length > 0 ? <p className={styles.note} role="note">Not on this Stick, left out here: {notOnStick.join(", ")}</p> : null}
       {dropped.length > 0 ? <p className={styles.note} role="note">Left out of the filter, no longer in the Library: {dropped.join(", ")}</p> : null}

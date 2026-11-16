@@ -43,6 +43,7 @@ export function mockSaveRule(
   }
 
   const filter: TrackFilter = {};
+  if (request.match_none) return { filter: { keyIdentities: [] } };
   const fields: { what: string; choices: number }[] = [];
   const keys = request.keys ?? [];
   if (keys.length > 0) {
@@ -74,14 +75,5 @@ export function mockSaveRule(
   }
 
   if (fields.length === 0) return { refusal: "Nothing is picked in the Track Filter, so there is nothing to save." };
-  const several = fields.filter((f) => f.choices > 1);
-  if (several.length > 1 || (several.length === 1 && fields.length > 1)) {
-    const named = several.map((f) => f.what);
-    const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
-    const rest = several.length === fields.length ? "together" : "together with the rest of this filter";
-    return {
-      refusal: `An intelligent playlist joins all its conditions with AND or all with OR, so it cannot hold ${list} ${rest}. Keep one choice in each field, or save that field alone.`,
-    };
-  }
   return { filter };
 }

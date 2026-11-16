@@ -2179,10 +2179,11 @@ export interface EditHistoryState {
 /**
  * The Track Filter bar's filter as `save_filter_playlist` takes it
  * (wbx-58): `tracks.query`'s Track Filter fields (`toServiceSelection`),
- * plus the open list's name when it is not All Tracks and which of Key
- * match (`key`) and BPM ±6% (`bpm`) are on.
+ * plus the open list's name when it is not All Tracks. Relative Key/BPM
+ * matches are resolved to concrete values before saving.
  */
 export interface SaveFilterRequest {
+  match_none?: boolean;
   search?: string;
   within?: string;
   follows?: ("key" | "bpm")[];

@@ -113,17 +113,6 @@ fn request_for(case: &Value) -> Value {
     } else if case["inIntelligent"].as_bool().unwrap_or(false) {
         request["within"] = json!("House");
     }
-    let model = &case["filter"];
-    let mut follows = Vec::new();
-    if model["keyMatch"].as_bool().unwrap_or(false) {
-        follows.push("key");
-    }
-    if model["bpmMatch"].as_bool().unwrap_or(false) {
-        follows.push("bpm");
-    }
-    if !follows.is_empty() {
-        request["follows"] = json!(follows);
-    }
     request
 }
 
@@ -136,18 +125,12 @@ fn outcome(name: &str) -> Result<(), &'static str> {
         | "BPM edges: whole 121 to 122 is 120.50 to 122.49"
         | "BPM open below, up to 120 (up to 120.49)"
         | "All within both categories" => Ok(()),
-        "two keys by identity and two Prep colours" => {
-            Err("2 keys (8A, 11B) and 2 Prep colours (Green, Red)")
-        }
-        "unrated together with Energy 5" => Err("Energy 5 or unrated"),
-        "a key off the wheel exactly, and every spelling of 8A" => Err("2 keys (Mystery, 8A)"),
-        "Any within one category, All across two" => {
-            Err("Situation: any of Warm-up, Tension builder")
-        }
-        "Key match and BPM ±6% against a loaded 9A at 123.00" => {
-            Err("Key match and BPM ±6% follow the loaded track")
-        }
-        "Key match with keys picked: both must hold" => Err("Key match follows the loaded track"),
+        "two keys by identity and two Prep colours"
+        | "unrated together with Energy 5"
+        | "a key off the wheel exactly, and every spelling of 8A"
+        | "Any within one category, All across two"
+        | "Key match and BPM ±6% against a loaded 9A at 123.00"
+        | "Key match with keys picked: both must hold" => Ok(()),
         "within a playlist: a key and a tag" => Err("cannot keep this filter to \"Bar test\""),
         "within an intelligent playlist: Energy and a BPM range" => {
             Err("cannot keep this filter to \"House\"")
@@ -222,7 +205,7 @@ fn every_case_saves_a_playlist_listing_the_filters_tracks_or_is_refused_with_the
             (Err(reason), Ok(_)) => panic!("{name}: saved, but should be refused for {reason:?}"),
         }
     }
-    assert_eq!(saved, 6);
+    assert_eq!(saved, 12);
 }
 
 #[test]
@@ -253,20 +236,20 @@ fn a_field_of_one_choice_alone_is_saved_as_any_of_its_spellings() {
 }
 
 #[test]
-fn a_key_spelled_more_than_one_way_cannot_join_another_field_and_the_reason_names_the_spellings() {
+fn a_key_spelled_more_than_one_way_combines_with_another_field_exactly() {
     let window = window();
-    let error = save(
+    let made = save(
         &window.app,
         "8A Green",
         json!({ "keys": ["8A"], "prep_colours": ["Green"] }),
     )
-    .unwrap_err();
-    assert!(
-        error
-            .message
-            .contains("the key 8A, spelled 3 ways in the Library (8A, Am, 1m)"),
-        "{}",
-        error.message
+    .unwrap();
+    assert_eq!(
+        playlist_tracks(&window.app, &made.id),
+        filtered(
+            &window.app,
+            json!({"keyIdentities": ["8A"], "colors": ["Green"]})
+        )
     );
 }
 
@@ -581,6 +564,18 @@ fn a_bpm_range_is_written_byte_for_byte_in_the_form_rekordbox_writes() {
         rule.to_xml(3_213_900_474),
         r#"<NODE Id="-1081066822" LogicalOperator="1" AutomaticUpdate="0"><CONDITION PropertyName="bpm" Operator="5" ValueUnit="0" ValueLeft="12000" ValueRight="12650"/></NODE>"#
     );
+}
+
+#[test]
+fn an_empty_intersection_stays_empty_after_saving() {
+    let own = own_window();
+    let made = save(
+        &own.app,
+        "Empty intersection",
+        json!({ "match_none": true }),
+    )
+    .unwrap();
+    assert!(playlist_tracks(&own.app, &made.id).is_empty());
 }
 
 #[test]
