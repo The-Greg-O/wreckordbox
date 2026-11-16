@@ -27,6 +27,7 @@ mod intensity;
 mod large_run_backup;
 mod ledger;
 mod ledger_failures;
+mod library_copy;
 mod library_protection;
 mod library_reading;
 mod lookups;
