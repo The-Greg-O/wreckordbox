@@ -1180,7 +1180,14 @@ fn review_remaining_compact_reads_return_pages() {
     let sandbox = Sandbox::new();
     let mut server = sandbox.server();
     server.start();
-    for (tool, args) in [
+    structured(&server.call(
+        "change_mytag_assign",
+        json!({"id":fixture::MY_TAG_PEAK,"tracks":["10001","10002"]}),
+    ));
+    for id in ["10001", "10002"] {
+        structured(&server.call("change_prep_colour", json!({"id":id,"prep_colour":"Red"})));
+    }
+    for (tool, mut args) in [
         (
             "read_mytag_tracks",
             json!({"id":fixture::MY_TAG_PEAK,"limit":1}),
@@ -1191,9 +1198,14 @@ fn review_remaining_compact_reads_return_pages() {
         ),
         ("read_problems", json!({"limit":1,"label":"Red"})),
     ] {
-        let page = structured(&server.call(tool, args)).clone();
+        let page = structured(&server.call(tool, args.clone())).clone();
         assert_eq!(page["limit"], 1, "{page}");
-        assert!(page["tracks"].as_array().unwrap().len() <= 1, "{page}");
+        assert_eq!(page["tracks"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["next_offset"], 1, "{page}");
+        args["offset"] = page["next_offset"].clone();
+        let next = structured(&server.call(tool, args)).clone();
+        assert_ne!(page["tracks"][0]["id"], next["tracks"][0]["id"]);
+        assert_eq!(page["total"], next["total"]);
         for row in page["tracks"].as_array().unwrap() {
             assert!(row.get("duration_seconds").is_some(), "{row}");
             assert!(row.get("location").is_none(), "{row}");
