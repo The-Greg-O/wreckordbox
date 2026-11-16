@@ -30,6 +30,8 @@ import { describeChord, isTyping, type KeyOverrides, type Platform } from "@/lib
 import { useEventCallback } from "@/store/useEventCallback";
 import { usePreferencesContext } from "@/store/usePreferences";
 import type { PreferencesTarget } from "@/views/settings/Preferences";
+import { useLibraryCopy } from "@/store/libraryCopy";
+import { switchLibraryCopy } from "@/lib/libraryCopy";
 import { modalOwnsInput, registerPaletteOpener, type CommandPaletteHostProps } from "./CommandPaletteHost";
 import styles from "./CommandPalette.module.css";
 
@@ -91,6 +93,8 @@ export function LoadedCommandPalette({
   const [opened, setOpened] = useState<Snapshot | null>(null);
   const { preferences, update: updatePreference } = usePreferencesContext();
   const skin = preferences.view.skin;
+  const libraryCopy = useLibraryCopy();
+  const t = useTranslation();
   /** Bumped to redraw the list when an entry turned out unavailable as it was chosen. */
   const [, setChecked] = useState(0);
 
@@ -116,6 +120,7 @@ export function LoadedCommandPalette({
       loaded,
       skin,
       protection: preferences.advanced.protectLibrary,
+      ...(libraryCopy ? { libraryCopy } : {}),
     };
   };
 
@@ -164,6 +169,18 @@ export function LoadedCommandPalette({
             updatePreference("advanced", { protectLibrary: now.protectLibrary });
           } catch {
             openPreferences("libraryProtection");
+          }
+        })();
+        return;
+      }
+      case "libraryCopy": {
+        const toCopy = action.to === "copy";
+        void (async () => {
+          try {
+            await switchLibraryCopy(await getBackend(), toCopy, t);
+          } catch {
+            // The reason is shown where the switch lives.
+            openPreferences("libraryCopy");
           }
         })();
         return;

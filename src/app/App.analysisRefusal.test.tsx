@@ -106,7 +106,7 @@ it("says rekordbox is running when protection is off and the library is read-onl
   await mount({ writable: false, protectLibrary: false });
   act(() => held.analyseOne?.("1", "One"));
   expect(alertText()).toBe(refusal(false));
-  expect(alertText()).toContain("rekordbox is running");
+  expect(alertText()).toContain("rekordboxAgent (rekordbox's helper in the menu bar) is running");
 });
 
 it("opens the settings dialog on a writable, unprotected library", async () => {

@@ -125,7 +125,13 @@ pub struct LimiterDto {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LibraryProblemDto {
     /// No library configured anywhere, and one can be made at `master_db`.
-    Missing { master_db: String },
+    /// `first_run` when the window has never chosen a Library: the welcome
+    /// says there is no rekordbox Library to copy.
+    Missing {
+        master_db: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        first_run: bool,
+    },
     /// A library is configured at `master_db`, not the default folder, and
     /// is not there — most often a drive that is not connected. rekordbox's
     /// "Cannot find Master Database" question: nothing is made in its place,
@@ -133,6 +139,16 @@ pub enum LibraryProblemDto {
     Unavailable { master_db: String, default_master_db: String },
     /// There is a library, or something in its place, and it would not open.
     Failed { message: String },
+    /// The first start (wbx-689): the window has never chosen a Library and
+    /// there is a rekordbox Library at `master_db`. The welcome offers to
+    /// copy it (`size_bytes`, when it could be measured) into `copy_dir` and
+    /// work on that, or to open it protected.
+    Welcome { master_db: String, size_bytes: Option<u64>, copy_dir: String },
+    /// The window chose the copy of the Library (wbx-689) and it is not
+    /// there whole at `copy_dir`. Nothing was opened, the rekordbox Library
+    /// least of all: the window asks whether to open it, protected, or to
+    /// make a new copy. `message` is the reason, as the command line gives it.
+    CopyMissing { copy_dir: String, message: String },
 }
 
 /// One entry of Database management's drive list.

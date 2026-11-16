@@ -1277,6 +1277,11 @@ fn registered() -> BTreeSet<String> {
 /// chooses: a new file-writing command fails the guard until it is guarded
 /// or added here after that check.
 const APP_FILE_WRITERS: &[&str] = &[
+    // The copy of the Library (wbx-689): copied into the app's own data
+    // folder, then loaded as at startup (the Library's caches); the
+    // rekordbox Library is only read.
+    "make_library_copy",
+    "open_real_library",
     // The Library, its analysis files and caches, under Library Protection
     // (and, on a Stick-classified volume, Stick Protection at the Library's
     // own edit boundary); the app's state folder (stick_unlock's record).
@@ -1355,6 +1360,14 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "cli_tool_install",
     "cli_tool_remove",
     "cli_tool_status",
+    // The copy of the Library (wbx-689): the app's own data folder and the
+    // choice in it, read from the rekordbox Library; never a Stick.
+    "cancel_library_copy",
+    "library_copy_state",
+    "make_library_copy",
+    "make_library_copy_mine",
+    "open_real_library",
+    "switch_library_copy",
     "begin_ledger_operation",
     "finish_ledger_operation",
     "add_artwork",

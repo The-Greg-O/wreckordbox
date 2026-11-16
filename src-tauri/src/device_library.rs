@@ -703,6 +703,10 @@ pub async fn device_playlist_import_plan(
 /// [`rbl_export::device_import`]); then the new tracks and the playlist are
 /// written in one transaction. If that write fails, the copies this import
 /// made are removed again.
+/// What copying a stick's tracks into the Music folder is called in a
+/// copy's refusal.
+pub const DEVICE_IMPORT_COPY: &str = "copying the stick's tracks into your Music folder";
+
 #[tauri::command]
 pub async fn device_playlist_import<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -740,8 +744,13 @@ pub async fn device_playlist_import<R: tauri::Runtime>(
         }
         MissingTracks::Copy => {
             let location = state.location()?;
+            // The copies go to the Music folder, outside a copy of the
+            // Library (wbx-689): refused while its rules hold. Importing
+            // only the tracks the Library already has is not.
+            rbl_db::library_copy::refuse_outside(&location, DEVICE_IMPORT_COPY)
+                .map_err(crate::commands::write_error)?;
             if location.is_real_install && rbl_db::is_rekordbox_running() {
-                return Err(AppError::new(ErrorKind::ReadOnly, "rekordbox is running. Quit it before making changes."));
+                return Err(AppError::new(ErrorKind::ReadOnly, rbl_db::REKORDBOX_RUNNING));
             }
             // Nothing is copied for an import the Library would refuse.
             // (The import itself is checked again under the edit gate, and

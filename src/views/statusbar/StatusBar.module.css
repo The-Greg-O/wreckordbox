@@ -35,6 +35,21 @@
   white-space: nowrap;
   cursor: pointer;
 }
+/* The copy of the Library is open (wbx-689): outlined, never filled, so it reads as a place, not a warning. */
+.copy {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--c-raised);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--f-size-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.copy[data-copy-rules="on"] { border-color: var(--c-accent); }
+.copy:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .readOnly:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 /* LINK on, drawn as the read-only pill is: a state of the library, said once. */
 .link {

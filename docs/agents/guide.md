@@ -147,9 +147,16 @@ Partial Unwind is not available yet (wbx-24).
 
 ### Where things are
 
-Which Library: the one rekordbox's own settings name (upstream's
-`RBXPORT_OPTIONS` overrides it). The Sidecar is a folder beside it
-(`WRECKORDBOX_SIDECAR_DIR` overrides). `wreckordbox status` names the Library.
+Which Library: the one the window chose. That is either the rekordbox
+Library rekordbox's own settings name, or wreckordbox's copy of it in the app's
+data folder (the DJ's first-start choice, wbx-689); upstream's
+`RBXPORT_OPTIONS` overrides both. While the copy is open, nothing outside it is
+written (no key goes into audio files, no stick tracks are copied into the
+Music folder). When the window chose the copy and it is gone, every command
+fails with that reason, and the rekordbox Library is never opened instead:
+tell the DJ to open the window and choose. The Sidecar is a folder beside the
+Library (`WRECKORDBOX_SIDECAR_DIR` overrides). `wreckordbox status` names the
+Library.
 
 ## Recipes
 

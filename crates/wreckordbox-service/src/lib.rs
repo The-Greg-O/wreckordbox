@@ -177,7 +177,12 @@ pub fn locate_library_with(recovery_dir: &Path) -> Result<LibraryLocation, Servi
     use rbl_db::locate::{locate, Located, Sources};
     let located = locate().map_err(|e| server::open_error(&e))?;
     let master_db = match &located {
-        Located::Unavailable { master_db, .. } | Located::Absent { master_db } => master_db.clone(),
+        // A copy of the Library (wbx-689) whose `master.db` a restore set
+        // aside is recovered the same way; otherwise it is refused with the
+        // plain reason, and the rekordbox Library is never opened instead.
+        Located::Unavailable { master_db, .. }
+        | Located::Absent { master_db }
+        | Located::CopyMissing { master_db } => master_db.clone(),
         _ => return located.into_location().map_err(|e| server::open_error(&e)),
     };
     let named = std::fs::read(rbl_backup::journal::path(recovery_dir))
@@ -251,6 +256,48 @@ pub fn library_released(master_db: &Path) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Lets go of the Library at `library` before something needs it to stay
+/// still (a copy of it being made, wbx-689): a service running by itself
+/// for it (one the command line or the MCP server started, waiting out its
+/// idle time) is asked to stop, and waited for, up to ten seconds. Refused,
+/// with the reason, when a window hosts it (`STOP_REFUSED`) or it does not
+/// let go in time. Nothing to do when no service has it.
+pub fn release_library(library: &LibraryLocation, config: &Config) -> Result<(), ServiceError> {
+    if library_released(&library.master_db) {
+        return Ok(());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Ok(mut running) = Client::connect(&config.socket_path(library)) {
+            match running.stop() {
+                Err(refused) if refused.code == codes::STOP_REFUSED => return Err(refused),
+                _ => {}
+            }
+        }
+        if library_released(&library.master_db) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(ServiceError::new(
+                codes::SERVICE_ALREADY_RUNNING,
+                "Another wreckordbox has your Library open and did not let go of it.",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Holds the Library's lock shared while something must keep every service
+/// from starting on it (a copy being made): a service takes it exclusive,
+/// so none starts until this is dropped. `None` when no service ever ran
+/// for it (there is no lock file, and none is made in the Library's folder).
+#[must_use]
+pub fn hold_released(master_db: &Path) -> Option<std::fs::File> {
+    let file = std::fs::File::open(lock_path(master_db)).ok()?;
+    file.try_lock_shared().ok()?;
+    Some(file)
 }
 
 mod dj_facts;

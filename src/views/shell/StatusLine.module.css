@@ -15,6 +15,9 @@
 .service { display: flex; align-items: center; gap: var(--s-shell-space-4); min-width: 0; overflow: hidden; }
 .service:empty { display: none; }
 .version { flex: none; }
+/* Which Library is open (wbx-689): always there while a copy is, and quiet. */
+.line .copy { flex: none; color: var(--c-text); border-color: var(--c-raised); }
+.line .copy[data-copy-rules="on"] { border-color: var(--c-accent); }
 .runs { flex: 1 1 auto; color: var(--c-text); }
 .clip, .runs, .selection, .message, .problem {
   min-width: 0;

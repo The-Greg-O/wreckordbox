@@ -26,7 +26,7 @@ import { shiftByGridBeats } from "@/lib/player";
 
 import type { StickWritePlan,
   AppErrorDto, Backend, Backup, BackupProgress, BackupSizes, Cue, DeckEvent, Device, DeviceSettings, Edits, ExplorerRoot, ExportReport,
-  DatabaseDrive, EditHistoryState, FilterValues, GridState, LibraryProblem, LibrarySummary, Limiter, LinkPeerSeen, LinkStatus, RelatedCriterion, RowDto, RowMyTag, SortKey,
+  DatabaseDrive, EditHistoryState, FilterValues, GridState, LibraryCopyProgress, LibraryCopyState, LibraryProblem, LibrarySummary, Limiter, LinkPeerSeen, LinkStatus, RelatedCriterion, RowDto, RowMyTag, SortKey,
   SelectionDetails, SmartRule, SmartRuleRead, StickDefaults, SyncPlaylist, SyncProgress, Tick, TrackDetails, TrackField,
   PreferencesRequest, RelocateSearch, ExportProgress,
   DeckId, LibraryProtection, StickOutline, TrackFilter, TreeNode, ViewHandle, ViewSpec, WaveformKind, LogLine, LogLevel,
@@ -1057,11 +1057,45 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       ? [{ name: "DJ SSD", masterDb: "/Volumes/DJ SSD/PIONEER/Master/master.db", current: false }]
       : []),
   ];
+  /**
+   * `?firstrun` is the first start (wbx-689): the welcome offers to copy the
+   * rekordbox Library; with `?nolibrary` too there is none to copy.
+   * `?librarycopy` opens on the copy; `?copyfails` makes the copy fail
+   * part-way, leaving nothing. `?copymissing`: the chosen copy is gone.
+   */
+  const firstRun = readFlagFromUrl("firstrun");
+  const copyDir = "/Users/you/Library/Application Support/wreckordbox/library-copy";
   let problem: LibraryProblem | null = readFlagFromUrl("libraryunavailable")
     ? { kind: "unavailable", masterDb: "/Volumes/DJ SSD/PIONEER/Master/master.db", defaultMasterDb }
     : readFlagFromUrl("nolibrary")
-      ? { kind: "missing", masterDb: defaultMasterDb }
-      : null;
+      ? { kind: "missing", masterDb: defaultMasterDb, ...(firstRun ? { firstRun: true } : {}) }
+      : firstRun
+        ? { kind: "welcome", masterDb: defaultMasterDb, sizeBytes: 3_486_000_000, copyDir }
+        : readFlagFromUrl("copymissing")
+          ? { kind: "copyMissing", copyDir, message: `wreckordbox is set to work on the copy of your Library in ${copyDir}, and that copy is not there whole, so nothing was opened.` }
+          : null;
+  const libraryCopy: LibraryCopyState = {
+    copyOpen: readFlagFromUrl("librarycopy"),
+    copyRules: readFlagFromUrl("librarycopy"),
+    madeMine: false,
+    copyExists: readFlagFromUrl("librarycopy"),
+    copyDir,
+    canSwitch: true,
+  };
+  const copyListeners = new Set<() => void>();
+  const copyProgressListeners = new Set<(progress: LibraryCopyProgress) => void>();
+  let copyCancelled = false;
+  // Library Protection per Library, as the backend keeps it: the one not
+  // open is kept here, and taken up again when it is switched to. The copy
+  // opens with its own, off until turned on.
+  let otherProtection: boolean | null = null;
+  if (libraryCopy.copyOpen) recordProtection(false);
+  /** Moves to the other Library's protection; `on` overrides what it had. */
+  const switchProtection = (on?: boolean) => {
+    const leaving = protection?.protectLibrary ?? true;
+    recordProtection(on ?? otherProtection ?? false);
+    otherProtection = leaving;
+  };
   let ready =
     problem === null && (typeof location === "undefined" || !new URLSearchParams(location.search).has("slow"));
   const readyListeners = new Set<() => void>();
@@ -3661,6 +3695,59 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       for (const listener of problemListeners) listener({ ...problem });
     },
     databaseDrives: () => wait(databaseDrives.map((drive) => ({ ...drive }))),
+    libraryCopyState: () => wait({ ...libraryCopy }),
+    onLibraryCopyChanged: (listener) => {
+      copyListeners.add(listener);
+      return () => copyListeners.delete(listener);
+    },
+    onLibraryCopyProgress: (listener) => {
+      copyProgressListeners.add(listener);
+      return () => copyProgressListeners.delete(listener);
+    },
+    makeLibraryCopy: async () => {
+      copyCancelled = false;
+      const total = 3_486_000_000;
+      for (let step = 0; step <= 10; step += 1) {
+        if (copyCancelled) throw new Error("The copy was cancelled. Nothing was kept.");
+        if (step === 6 && readFlagFromUrl("copyfails")) {
+          throw new Error("The copy could not be made: No space left on device. Nothing was kept.");
+        }
+        for (const listener of copyProgressListeners) listener({ copiedBytes: (total * step) / 10, totalBytes: total });
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
+      Object.assign(libraryCopy, { copyOpen: true, copyRules: true, copyExists: true });
+      // A new copy opens with Library Protection off.
+      switchProtection(false);
+      libraryFound();
+      for (const listener of copyListeners) listener();
+    },
+    cancelLibraryCopy: async () => {
+      copyCancelled = true;
+      await wait(undefined);
+    },
+    openRealLibrary: async () => {
+      await wait(undefined);
+      recordProtection(true);
+      libraryFound();
+    },
+    switchLibraryCopy: async (toCopy) => {
+      await wait(undefined);
+      if (toCopy && !libraryCopy.copyExists) throw new Error("There is no copy of your Library to switch to.");
+      // The real app starts again on it; the mock marks it open.
+      if (toCopy === libraryCopy.copyOpen) return;
+      Object.assign(libraryCopy, { copyOpen: toCopy, copyRules: toCopy && !libraryCopy.madeMine });
+      // The rekordbox Library always opens protected; the copy keeps its own.
+      switchProtection(toCopy ? undefined : true);
+      for (const listener of copyListeners) listener();
+    },
+    makeLibraryCopyMine: async () => {
+      await wait(undefined);
+      if (!libraryCopy.copyOpen) throw new Error("This Library is not a copy.");
+      Object.assign(libraryCopy, { madeMine: true, copyRules: false });
+      recordProtection(true);
+      for (const listener of copyListeners) listener();
+      return { ...libraryCopy };
+    },
     switchLibrary: async (masterDb) => {
       await wait(undefined);
       if (!databaseDrives.some((drive) => drive.masterDb === masterDb)) {
