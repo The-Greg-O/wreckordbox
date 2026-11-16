@@ -486,15 +486,33 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         const target = targetLoad.current;
         if (target === null || event.loadId !== target.loadId) return;
         if (event.message !== null) {
-          // A deck that could not open the file holds nothing, so the next
-          // mount asks again rather than trusting a load that never landed.
-          held.set(DECK, null);
-          targetLoad.current = null;
+          // Load errors leave no track; playback errors leave a stopped,
+          // loaded deck which Play can retry. Keep its load identity so the
+          // next authoritative tick can correct both waveform and transport.
+          if (readyLoad.current !== target.loadId) {
+            held.set(DECK, null);
+            targetLoad.current = null;
+          }
           loadPending.current = false;
           applyingLoad.current = 0;
           desiredPlaying.current = false;
+          desiredDelay.current = null;
+          awaitingLoadedStart.current = null;
+          transportVersion.current += 1;
+          scrubbing.current = false;
+          landing.current = null;
+          pending.current = null;
+          pendingLoop.current = null;
+          if (flushing.current) cancelAnimationFrame(flushing.current);
+          flushing.current = 0;
+          anchor.current = pinned(anchor.current, positionRef.current, performance.now());
           setPlaying(false);
           setError(event.message.trim() === "" ? FALLBACK : event.message);
+          // Paused seeks need not have a running ticker. Fetch the stopped
+          // state after the error so the last good position is always shown.
+          void backend.deckState().then((state) => {
+            if (live && currentLoad(target)) anchorOn(state);
+          }).catch(() => undefined);
           return;
         }
         setError(null);
@@ -531,7 +549,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
       live = false;
       stop?.();
     };
-  }, [anchorOn, beginLoad, completeLoad, DECK]);
+  }, [anchorOn, beginLoad, completeLoad, currentLoad, DECK]);
 
   // Point the deck at the selected track. Loading does not start playback:
   // choosing a track in the browser should not make noise.
@@ -623,7 +641,16 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
       anchor.current = pinned(anchor.current, positionRef.current, performance.now());
       return;
     }
+    if (wanted && duration > 0 && positionRef.current >= duration) {
+      // Play at the end restarts the engine. Drop a scrub's pending landing
+      // too, or it pins the old end for half a second after audio restarts.
+      landing.current = null;
+      anchor.current = pinned(anchor.current, 0, performance.now());
+      setPosition(0);
+      emit(0);
+    }
     setPlaying(wanted);
+    if (wanted) setError(null);
     anchor.current = { ...anchor.current, playing: wanted, at: performance.now() };
     void (async () => {
       try {
@@ -637,7 +664,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         setError(reasonFrom(failure));
       }
     })();
-  }, [idle, isReady, playing, DECK]);
+  }, [idle, isReady, playing, DECK, duration, emit, setPosition]);
 
   const playAfter = useCallback(
     (delayMs: number) => {
@@ -651,6 +678,13 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         anchor.current = pinned(anchor.current, positionRef.current, performance.now());
         return;
       }
+      if (duration > 0 && positionRef.current >= duration) {
+        landing.current = null;
+        anchor.current = pinned(anchor.current, 0, performance.now());
+        setPosition(0);
+        emit(0);
+      }
+      setError(null);
       setPlaying(true);
       // Anchored in the future: `extrapolate` holds the head still until then.
       anchor.current = { ...anchor.current, playing: true, at: performance.now() + wait };
@@ -666,13 +700,13 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         }
       })();
     },
-    [idle, isReady, playing, DECK],
+    [idle, isReady, playing, DECK, duration, emit, setPosition],
   );
 
   const seek = useCallback(
     (seconds: number) => {
       if (idle || !Number.isFinite(seconds)) return;
-      const at = Math.max(-5, seconds);
+      const at = Math.min(Math.max(0, seconds), duration > 0 ? duration : Infinity);
       // Locally first: the head must move under the pointer, not a tick later.
       anchor.current = {
         ...anchor.current,
@@ -697,7 +731,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         }
       })();
     },
-    [idle, emit, isLoaded, DECK, setPosition],
+    [idle, emit, isLoaded, DECK, setPosition, duration],
   );
 
   const moveBy = useCallback(
@@ -709,24 +743,28 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
       };
       void (async () => {
         try {
-          await (await getBackend()).deckMove(DECK, seconds * 1000);
+          const backend = await getBackend();
+          await backend.deckMove(DECK, seconds * 1000);
+          anchorOn(await backend.deckState());
         } catch (failure) {
           setError(reasonFrom(failure));
         }
       })();
     },
-    [idle, isLoaded, DECK],
+    [idle, isLoaded, DECK, anchorOn],
   );
   const moveByGridBeats = useCallback((gridTimesMs: number[], beats: number) => {
     if (idle || !isLoaded() || gridTimesMs.length < 2 || !Number.isFinite(beats)) return;
     void (async () => {
       try {
-        await (await getBackend()).deckMoveGrid(DECK, gridTimesMs, beats);
+        const backend = await getBackend();
+        await backend.deckMoveGrid(DECK, gridTimesMs, beats);
+        anchorOn(await backend.deckState());
       } catch (failure) {
         setError(reasonFrom(failure));
       }
     })();
-  }, [idle, isLoaded, DECK]);
+  }, [idle, isLoaded, DECK, anchorOn]);
 
   /*
    * A drag's messages, one after another (wbx-52f). Each deck command runs
@@ -783,7 +821,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         seek(seconds);
         return;
       }
-      const at = Math.max(seconds, -5);
+      const at = Math.min(Math.max(seconds, 0), duration > 0 ? duration : Infinity);
       // Pinned, not merely moved: a drag on a playing deck must not carry on
       // running forward between pointer moves, which is what made a steady
       // hand look like a shaking one.
@@ -806,7 +844,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
         inDragOrder((backend) => dragging ? backend.deckScrubTo(DECK, target * 1000) : backend.deckSeek(DECK, target * 1000));
       });
     },
-    [idle, emit, isReady, seek, DECK, setPosition, inDragOrder],
+    [idle, emit, isReady, seek, DECK, setPosition, inDragOrder, duration],
   );
 
   /** Lets go. The playhead stays where the drag left it. */
@@ -903,7 +941,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
       const at = target ?? positionRef.current;
       const snapped = snap(at);
       if (Number.isFinite(snapped) && Math.abs(snapped - at) > 0.001) {
-        target = Math.max(snapped, -5);
+        target = Math.min(Math.max(snapped, 0), duration > 0 ? duration : Infinity);
         anchor.current = pinned(anchor.current, target, performance.now());
         setPosition(target);
         emit(target);
@@ -913,7 +951,7 @@ export function usePlayback(trackId: string | null, DECK: DeckId = DEFAULT_DECK,
       if (target !== null) await backend.deckScrubTo(DECK, Math.round(target * 1000));
       await backend.deckScrubEnd(DECK);
     });
-  }, [DECK, emit, setPosition, inDragOrder]);
+  }, [DECK, emit, setPosition, inDragOrder, duration]);
 
   // A drag that is still pending when the player goes away must not fire.
   useEffect(

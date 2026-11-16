@@ -168,7 +168,12 @@ fn harness() -> Harness {
     // of `LIMITER_TAIL` frames and nothing else; `the_limiter_*` tests turn
     // it back on.
     engine.limiter().set_enabled(false);
-    Harness { engine, sink, events, loaded }
+    Harness {
+        engine,
+        sink,
+        events,
+        loaded,
+    }
 }
 
 impl Harness {
@@ -177,7 +182,11 @@ impl Harness {
     fn wait_for_load(&self, count: u32) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while self.loaded.load(Ordering::SeqCst) < count {
-            assert!(Instant::now() < deadline, "the deck never loaded: {:?}", self.events());
+            assert!(
+                Instant::now() < deadline,
+                "the deck never loaded: {:?}",
+                self.events()
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -278,7 +287,11 @@ fn rapid_loads_leave_only_the_newest_request_installed() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while h.engine.snapshot().a.load_id != 25 {
-        assert!(Instant::now() < deadline, "the newest load never landed: {:?}", h.events());
+        assert!(
+            Instant::now() < deadline,
+            "the newest load never landed: {:?}",
+            h.events()
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
     let newest = h.engine.snapshot().a;
@@ -329,7 +342,10 @@ fn a_start_held_for_the_beat_is_silent_for_exactly_that_long_and_then_sounds() {
     std::thread::sleep(Duration::from_millis(50));
     h.engine.play_after(Deck::A, 1_300);
     assert!(h.sink.running(), "a held start still needs the device");
-    assert!(h.engine.snapshot().a.playing, "the transport is playing, on hold");
+    assert!(
+        h.engine.snapshot().a.playing,
+        "the transport is playing, on hold"
+    );
     assert_eq!(h.engine.snapshot().a.start_in_frames, 1_300);
 
     // Three callbacks of 512: the first two and 276 frames of the third are
@@ -338,8 +354,15 @@ fn a_start_held_for_the_beat_is_silent_for_exactly_that_long_and_then_sounds() {
     for _ in 0..2 {
         out.extend(h.sink.pull(512));
     }
-    assert!(out.iter().all(|s| *s == 0.0), "sound before the wait was over");
-    assert_eq!(h.position(Deck::A), 2_048, "the clock moved during the wait");
+    assert!(
+        out.iter().all(|s| *s == 0.0),
+        "sound before the wait was over"
+    );
+    assert_eq!(
+        h.position(Deck::A),
+        2_048,
+        "the clock moved during the wait"
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut third = h.sink.pull(512);
     let mut retried = false;
@@ -352,7 +375,11 @@ fn a_start_held_for_the_beat_is_silent_for_exactly_that_long_and_then_sounds() {
     }
     assert_eq!(h.engine.snapshot().a.start_in_frames, 0);
     let first_sound = third.chunks_exact(2).position(|f| f[0] != 0.0);
-    assert!(first_sound.is_some(), "no sound after the wait: {:?}", h.events());
+    assert!(
+        first_sound.is_some(),
+        "no sound after the wait: {:?}",
+        h.events()
+    );
     // When the third pull was the one the wait ran out in, the source starts
     // 276 frames into it. The master limiter adds its fixed lookahead before
     // that first audible frame, with a couple of frames for the fade-in.
@@ -364,7 +391,10 @@ fn a_start_held_for_the_beat_is_silent_for_exactly_that_long_and_then_sounds() {
             "the first sound was {at} frames in, not {expected}"
         );
     }
-    assert!(h.position(Deck::A) > 2_048, "the clock did not move once the wait was over");
+    assert!(
+        h.position(Deck::A) > 2_048,
+        "the clock did not move once the wait was over"
+    );
 
     // A pause clears a wait that has not run out.
     h.engine.play_after(Deck::A, 100_000);
@@ -393,8 +423,7 @@ fn pausing_stops_the_clock_and_the_device() {
     let tail = h.sink.pull(2_048);
     let fade = usize::from(FADE_FRAMES);
     assert!(
-        tail
-            .get((fade + STRIP_TAIL + LIMITER_TAIL) * 2..)
+        tail.get((fade + STRIP_TAIL + LIMITER_TAIL) * 2..)
             .is_some_and(|rest| rest.iter().all(|s| s.abs() < INAUDIBLE)),
         "the deck was still sounding after the fade",
     );
@@ -427,12 +456,19 @@ fn a_seek_lands_exactly_rather_than_playing_what_was_already_decoded() {
     assert_eq!(h.position(Deck::A), target);
 
     let audio = h.play_until(Deck::A, target + 2_048);
-    assert!(h.position(Deck::A) >= target, "the deck went backwards after a seek");
+    assert!(
+        h.position(Deck::A) >= target,
+        "the deck went backwards after a seek"
+    );
 
     // Three seconds into a four-second ramp is 0.875, not the 0.5 the ring was
     // holding from the start of the track. Stale blocks would show up here.
     let played: Vec<f32> = audio.into_iter().filter(|s| *s != 0.0).collect();
-    let last = played.iter().rev().take(512).fold(0.0_f32, |a, s| a.max(*s));
+    let last = played
+        .iter()
+        .rev()
+        .take(512)
+        .fold(0.0_f32, |a, s| a.max(*s));
     assert!(last > 0.8, "after seeking to 3 s the audio was at {last}");
 }
 
@@ -459,7 +495,11 @@ fn every_jump_lands_on_the_frame_it_asked_for_wherever_it_came_from() {
     for seconds in [19_u64, 1, 10, 2] {
         let target = u64::from(RATE) * seconds;
         h.engine.seek_frames(Deck::A, target);
-        assert_eq!(h.position(Deck::A), target, "the clock did not take the seek");
+        assert_eq!(
+            h.position(Deck::A),
+            target,
+            "the clock did not take the seek"
+        );
 
         // Pulled with the decode thread given room to refill, because a null
         // sink drained flat out outruns any decoder.
@@ -522,8 +562,15 @@ fn a_track_that_ends_stops_the_deck_rather_than_running_on() {
     while h.engine.snapshot().a.playing && Instant::now() < deadline {
         h.sink.pull(512);
     }
-    assert!(!h.engine.snapshot().a.playing, "the deck never stopped at the end");
-    assert!(h.position(Deck::A) >= 7_500, "it stopped at {}", h.position(Deck::A));
+    assert!(
+        !h.engine.snapshot().a.playing,
+        "the deck never stopped at the end"
+    );
+    assert!(
+        h.position(Deck::A) >= 7_500,
+        "it stopped at {}",
+        h.position(Deck::A)
+    );
     // Told apart from a pause, so the interface can go on to the next track.
     assert!(h.engine.snapshot().a.played_out);
 }
@@ -634,7 +681,10 @@ fn the_device_stops_when_the_last_deck_pauses() {
     // One deck still playing: the device stays up.
     assert!(h.sink.running());
     h.engine.pause(Deck::B);
-    assert!(!h.sink.running(), "an idle app must not keep the device running");
+    assert!(
+        !h.sink.running(),
+        "an idle app must not keep the device running"
+    );
 }
 
 #[test]
@@ -774,8 +824,14 @@ fn master_tempo_holds_the_pitch_and_without_it_the_pitch_moves() {
     let (locked, free) = (heard[0], heard[1]);
     // The fixture's tone is 220 Hz. Locked it stays there; free it goes up by
     // half, which is what a record does.
-    assert!((locked - 220.0).abs() < 12.0, "with master tempo the tone was {locked} Hz");
-    assert!((free - 330.0).abs() < 18.0, "without it the tone was {free} Hz");
+    assert!(
+        (locked - 220.0).abs() < 12.0,
+        "with master tempo the tone was {locked} Hz"
+    );
+    assert!(
+        (free - 330.0).abs() < 18.0,
+        "without it the tone was {free} Hz"
+    );
 }
 
 #[test]
@@ -803,13 +859,20 @@ fn one_deck_going_wrong_leaves_the_other_playing() {
     while !h.events().iter().any(|e| e.contains("Error")) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
-    assert!(h.events().iter().any(|e| e.contains("Error")), "{:?}", h.events());
+    assert!(
+        h.events().iter().any(|e| e.contains("Error")),
+        "{:?}",
+        h.events()
+    );
     h.engine.play(Deck::A);
 
     // Deck B carries on: the device is still running, the playhead is still
     // moving, and there is still audio coming out of it.
     let audio = h.play_until(Deck::B, before + 4_096);
-    assert!(h.sink.running(), "the device stopped when the other deck failed");
+    assert!(
+        h.sink.running(),
+        "the device stopped when the other deck failed"
+    );
     assert!(h.position(Deck::B) > before, "deck B's playhead stopped");
     let peak = audio.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
     assert!(peak > 0.4, "deck B went quiet: {peak}");
@@ -839,7 +902,10 @@ fn a_track_ending_on_one_deck_leaves_the_other_playing() {
 
     let before = h.position(Deck::B);
     let audio = h.play_until(Deck::B, before + 8_192);
-    assert!(h.sink.running(), "the device stopped when the short track ended");
+    assert!(
+        h.sink.running(),
+        "the device stopped when the short track ended"
+    );
     assert!(h.position(Deck::B) > before, "deck B's playhead stopped");
     let peak = audio.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
     assert!(peak > 0.4, "deck B went quiet: {peak}");
@@ -855,12 +921,18 @@ fn the_metronome_clicks_on_the_grid_and_only_while_playing() {
     h.engine.load(Deck::A, &path);
     h.wait_for_load(1);
     // Beats every half second, the first a downbeat.
-    h.engine.set_metronome_grid(Deck::A, &[(0, true), (500, false), (1000, false), (1500, false)]);
+    h.engine.set_metronome_grid(
+        Deck::A,
+        &[(0, true), (500, false), (1000, false), (1500, false)],
+    );
 
     // Off: silence stays silence.
     h.engine.play(Deck::A);
     let quiet = h.play_until(Deck::A, u64::from(RATE) / 4);
-    assert!(quiet.iter().all(|s| s.abs() < 1e-6), "no click with the metronome off");
+    assert!(
+        quiet.iter().all(|s| s.abs() < 1e-6),
+        "no click with the metronome off"
+    );
 
     // On: the beat at 0.5 s is heard, and the silence between beats is silent.
     h.engine.set_metronome(Deck::A, true);
@@ -869,7 +941,10 @@ fn the_metronome_clicks_on_the_grid_and_only_while_playing() {
     let loudest = out.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
     assert!(loudest > 0.05, "the click is heard: {loudest}");
     // The window began at 0.25 s: the first frames, before the beat, are silent.
-    assert!(out[..1000].iter().all(|s| s.abs() < 1e-6), "nothing before the beat");
+    assert!(
+        out[..1000].iter().all(|s| s.abs() < 1e-6),
+        "nothing before the beat"
+    );
 
     // Paused: no clicks, however many beats the grid holds.
     h.engine.pause(Deck::A);
@@ -880,7 +955,10 @@ fn the_metronome_clicks_on_the_grid_and_only_while_playing() {
     }
     // The pause's own fade and the click's tail are over well within 40 pulls.
     let tail = &paused[paused.len() / 2..];
-    assert!(tail.iter().all(|s| s.abs() < 1e-4), "a paused deck does not click");
+    assert!(
+        tail.iter().all(|s| s.abs() < 1e-4),
+        "a paused deck does not click"
+    );
 }
 
 #[test]
@@ -894,7 +972,10 @@ fn the_metronome_clicks_alike_on_all_four_beats_of_a_bar() {
     let h = harness();
     h.engine.load(Deck::A, &path);
     h.wait_for_load(1);
-    h.engine.set_metronome_grid(Deck::A, &[(250, true), (750, false), (1250, false), (1750, false)]);
+    h.engine.set_metronome_grid(
+        Deck::A,
+        &[(250, true), (750, false), (1250, false), (1750, false)],
+    );
     h.engine.set_metronome(Deck::A, true);
     h.engine.play(Deck::A);
     let mut out = h.play_until(Deck::A, u64::from(RATE) * 19 / 10);
@@ -921,8 +1002,16 @@ fn the_metronome_clicks_alike_on_all_four_beats_of_a_bar() {
     let loudest = clicks[0].iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
     assert!(loudest > 0.2, "the click is heard: {loudest}");
     for (n, click) in clicks.iter().enumerate().skip(1) {
-        let worst = click.iter().zip(clicks[0]).map(|(a, b)| (a - b).abs()).fold(0.0_f32, f32::max);
-        assert!(worst < 1e-3, "beat {} is not the downbeat's click: off by {worst}", n + 1);
+        let worst = click
+            .iter()
+            .zip(clicks[0])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            worst < 1e-3,
+            "beat {} is not the downbeat's click: off by {worst}",
+            n + 1
+        );
     }
 }
 
@@ -941,7 +1030,11 @@ fn tone_hz(left: &[f32], rate: u32) -> f32 {
         .map(|(i, _)| i)
         .collect();
     let mut periods: Vec<usize> = rising.windows(2).map(|w| w[1] - w[0]).collect();
-    assert!(periods.len() >= 8, "too few cycles to measure: {}", periods.len());
+    assert!(
+        periods.len() >= 8,
+        "too few cycles to measure: {}",
+        periods.len()
+    );
     periods.sort_unstable();
     rate as f32 / periods[periods.len() / 2] as f32
 }
@@ -959,7 +1052,10 @@ fn tone_hz(left: &[f32], rate: u32) -> f32 {
 /// fade for every gap the deck ran dry into.
 fn deck_frames(out: &[f32]) -> usize {
     let fade = usize::from(TransportEdge::default().frames(RATE));
-    let audible: Vec<bool> = out.chunks_exact(2).map(|f| f[0].abs() > 1e-3 || f[1].abs() > 1e-3).collect();
+    let audible: Vec<bool> = out
+        .chunks_exact(2)
+        .map(|f| f[0].abs() > 1e-3 || f[1].abs() > 1e-3)
+        .collect();
     let frames = audible.iter().filter(|&&on| on).count();
     // Two quiet frames in a row is a gap. The tone itself is never below the
     // threshold for more than one: at 440 Hz it moves by about 0.05 a frame.
@@ -978,7 +1074,10 @@ fn hz_of(out: &[f32], rate: u32) -> f32 {
 }
 
 #[test]
-#[cfg_attr(not(feature = "rubberband"), ignore = "only the Rubber Band backend shifts a key")]
+#[cfg_attr(
+    not(feature = "rubberband"),
+    ignore = "only the Rubber Band backend shifts a key"
+)]
 fn a_key_shift_of_an_octave_doubles_the_pitch_and_keeps_the_tempo() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tone.wav");
@@ -994,7 +1093,10 @@ fn a_key_shift_of_an_octave_doubles_the_pitch_and_keeps_the_tempo() {
     // The deck's own thread takes the shift; the snapshot says when it has.
     let deadline = Instant::now() + Duration::from_secs(2);
     while h.engine.snapshot().a.key_shift != 12 {
-        assert!(Instant::now() < deadline, "the key shift never reached the deck");
+        assert!(
+            Instant::now() < deadline,
+            "the key shift never reached the deck"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
     h.engine.play(Deck::A);
@@ -1002,16 +1104,25 @@ fn a_key_shift_of_an_octave_doubles_the_pitch_and_keeps_the_tempo() {
     // The last part only: what the ring held before the shift reached the
     // deck plays first, at the track's own pitch.
     let hz = hz_of(&out[out.len() * 3 / 4..], RATE);
-    assert!((hz - 440.0).abs() < 8.0, "an octave up from 220 Hz reads {hz} Hz");
+    assert!(
+        (hz - 440.0).abs() < 8.0,
+        "an octave up from 220 Hz reads {hz} Hz"
+    );
     // Two seconds of track took about two seconds of output: the tempo held.
     let frames_out = deck_frames(&out);
-    assert!((frames_out as f32 / RATE as f32 - 2.0).abs() < 0.25, "{frames_out} output frames for two seconds of track");
+    assert!(
+        (frames_out as f32 / RATE as f32 - 2.0).abs() < 0.25,
+        "{frames_out} output frames for two seconds of track"
+    );
 
     // Back to the track's own key, still at its own speed.
     h.engine.set_key_shift(Deck::A, 0);
     let out = h.play_until_paced(Deck::A, u64::from(RATE) * 3);
     let hz = hz_of(&out[out.len() * 3 / 4..], RATE);
-    assert!((hz - 220.0).abs() < 8.0, "the track's own 220 Hz reads {hz} Hz");
+    assert!(
+        (hz - 220.0).abs() < 8.0,
+        "the track's own 220 Hz reads {hz} Hz"
+    );
 }
 
 #[test]
@@ -1078,7 +1189,11 @@ fn a_seek_is_honoured_at_once_even_while_the_decoder_runs_flat_out() {
         // only thing that sent the thread back to its channel.
         let audio = h.sink.pull(RING);
         arrived = audio.iter().any(|sample| *sample > 0.9);
-        stale += audio.iter().filter(|sample| **sample > 0.4 && **sample < 0.9).count() as u64 / 2;
+        stale += audio
+            .iter()
+            .filter(|sample| **sample > 0.4 && **sample < 0.9)
+            .count() as u64
+            / 2;
     }
     assert!(arrived, "audio from the new position never arrived");
     // A ring is 8,192 frames, and the decode thread checks its channel once a
@@ -1086,7 +1201,10 @@ fn a_seek_is_honoured_at_once_even_while_the_decoder_runs_flat_out() {
     // second means the deck decoded its way to the seek point instead of
     // jumping — which is what happened while the decode loop could starve its
     // own command channel.
-    assert!(stale < u64::from(RATE) / 2, "played {stale} frames from the old position");
+    assert!(
+        stale < u64::from(RATE) / 2,
+        "played {stale} frames from the old position"
+    );
 }
 
 // Play, pause, cue, a seek and a beat jump are immediate by default: the DJ's
@@ -1125,21 +1243,34 @@ fn play_is_sample_immediate_and_emits_nothing_before_the_track() {
     let h = harness();
     h.engine.load(Deck::A, &path);
     h.wait_for_load(1);
-    assert!(h.sink.pull(64).iter().all(|s| *s == 0.0), "a stopped deck must be silent");
+    assert!(
+        h.sink.pull(64).iter().all(|s| *s == 0.0),
+        "a stopped deck must be silent"
+    );
 
     h.engine.play(Deck::A);
     let (out, first) = pull_until_heard(&h);
     // Nothing at all before the track: no left-over buffer, no offset.
-    assert!(out[..first * 2].iter().all(|s| *s == 0.0), "samples before the track's own");
+    assert!(
+        out[..first * 2].iter().all(|s| *s == 0.0),
+        "samples before the track's own"
+    );
     // The track enters on the first frame of a callback, delayed only by the
     // output stage's fixed lookahead: no frame of added latency.
-    assert_eq!(first % 512, LIMITER_TAIL, "the first sound was {first} frames into the output");
+    assert_eq!(
+        first % 512,
+        LIMITER_TAIL,
+        "the first sound was {first} frames into the output"
+    );
     // And at the track's level on that very frame, as far as the strip lets
     // it: its crossovers answer a step from silence with 0.34 of it on the
     // first frame (measured), where a two-millisecond fade opens at
     // 0.8 / 88 = 0.009.
     let opened = out[first * 2].abs();
-    assert!(opened > 0.2, "the first frame of the track came out at {opened}, faded in");
+    assert!(
+        opened > 0.2,
+        "the first frame of the track came out at {opened}, faded in"
+    );
 }
 
 #[test]
@@ -1158,17 +1289,29 @@ fn pause_is_sample_immediate_and_plays_nothing_after_it() {
     let at = h.position(Deck::A);
     let tail = h.sink.pull(2_048);
     // Not one frame of the track was played after the press.
-    assert_eq!(h.position(Deck::A), at, "the playhead ran on after the pause");
+    assert_eq!(
+        h.position(Deck::A),
+        at,
+        "the playhead ran on after the pause"
+    );
     // The last frame before the press is at full level, and the first after it
     // is the start of the silence: no fade down between them.
     let before = tail[(LIMITER_TAIL - 1) * 2].abs();
     let after = tail[LIMITER_TAIL * 2].abs();
-    assert!(before > FLAT - 0.05, "the frame before the pause was {before}, faded down");
+    assert!(
+        before > FLAT - 0.05,
+        "the frame before the pause was {before}, faded down"
+    );
     // The strip rings on the step (0.46 measured on the first frame), but the
     // level falls at once: a fade would take it down by 0.009 a frame.
-    assert!(before - after > 0.2, "the first frame after the pause was {after}, still sounding");
     assert!(
-        tail[(LIMITER_TAIL + STRIP_TAIL) * 2..].iter().all(|s| s.abs() < INAUDIBLE),
+        before - after > 0.2,
+        "the first frame after the pause was {after}, still sounding"
+    );
+    assert!(
+        tail[(LIMITER_TAIL + STRIP_TAIL) * 2..]
+            .iter()
+            .all(|s| s.abs() < INAUDIBLE),
         "the deck was still sounding after the pause"
     );
 }
@@ -1195,7 +1338,11 @@ fn edges_at(edge: TransportEdge) -> f32 {
     audio.extend(h.play_until(Deck::A, 8_192));
     h.engine.pause(Deck::A);
     audio.extend(h.sink.pull(2_048));
-    assert_eq!(audio.last().copied(), Some(0.0), "the stream must end at silence");
+    assert_eq!(
+        audio.last().copied(),
+        Some(0.0),
+        "the stream must end at silence"
+    );
     worst_step(&audio)
 }
 
@@ -1212,12 +1359,19 @@ fn a_one_or_two_millisecond_edge_keeps_start_and_stop_under_its_bound() {
         assert_eq!(edge.frames(RATE), frames);
         let worst = edges_at(edge);
         eprintln!("transport edge {edge:?}: worst step {worst:.4}");
-        assert!(worst <= edge_limit(frames), "{edge:?} stepped by {worst}, over {}", edge_limit(frames));
+        assert!(
+            worst <= edge_limit(frames),
+            "{edge:?} stepped by {worst}, over {}",
+            edge_limit(frames)
+        );
     }
     // And immediate is a real step, for the DJ's table: the cut itself.
     let worst = edges_at(TransportEdge::Immediate);
     eprintln!("transport edge Immediate: worst step {worst:.4}");
-    assert!(worst > edge_limit(44), "an immediate edge stepped by only {worst}");
+    assert!(
+        worst > edge_limit(44),
+        "an immediate edge stepped by only {worst}"
+    );
 }
 
 #[test]
@@ -1235,18 +1389,27 @@ fn the_edge_changes_while_a_deck_is_playing() {
     h.engine.set_transport_edge(TransportEdge::TwoMs);
     assert_eq!(h.engine.transport_edge(), TransportEdge::TwoMs);
     let mut audio = h.sink.pull(512);
-    assert!(h.engine.snapshot().a.playing, "changing the edge must not stop the deck");
+    assert!(
+        h.engine.snapshot().a.playing,
+        "changing the edge must not stop the deck"
+    );
     h.engine.pause(Deck::A);
     audio.extend(h.sink.pull(2_048));
     let worst = worst_step(&audio);
-    assert!(worst <= edge_limit(88), "the stop after the change stepped by {worst}");
+    assert!(
+        worst <= edge_limit(88),
+        "the stop after the change stepped by {worst}"
+    );
 
     // And back to immediate, live: the next start is sample-immediate again.
     h.engine.set_transport_edge(TransportEdge::Immediate);
     h.engine.play(Deck::A);
     let (out, first) = pull_until_heard(&h);
     assert_eq!(first % 512, LIMITER_TAIL);
-    assert!(out[first * 2].abs() > 0.2, "faded in after going back to immediate");
+    assert!(
+        out[first * 2].abs() > 0.2,
+        "faded in after going back to immediate"
+    );
 }
 
 #[test]
@@ -1270,11 +1433,25 @@ fn resuming_plays_only_the_new_position_and_nothing_left_from_before() {
     std::thread::sleep(Duration::from_millis(50));
     h.engine.play(Deck::A);
     let (out, first) = pull_until_heard(&h);
-    assert!(out[..first * 2].iter().all(|s| *s == 0.0), "samples before the restart");
-    assert_eq!(first % 512, LIMITER_TAIL, "the restart was {first} frames into the output");
+    assert!(
+        out[..first * 2].iter().all(|s| *s == 0.0),
+        "samples before the restart"
+    );
+    assert_eq!(
+        first % 512,
+        LIMITER_TAIL,
+        "the restart was {first} frames into the output"
+    );
     // Once the strip has settled every frame is from the new position.
-    let stale = out.chunks_exact(2).skip(first + STRIP_TAIL).filter(|f| f[0] < 0.85).count();
-    assert_eq!(stale, 0, "{stale} frames that were not from the new position");
+    let stale = out
+        .chunks_exact(2)
+        .skip(first + STRIP_TAIL)
+        .filter(|f| f[0] < 0.85)
+        .count();
+    assert_eq!(
+        stale, 0,
+        "{stale} frames that were not from the new position"
+    );
 }
 
 #[test]
@@ -1296,8 +1473,14 @@ fn a_seek_while_playing_lands_and_plays_on() {
         let _ = h.sink.pull(256);
     }
     let audio = h.play_until(Deck::A, u64::from(RATE) * 3 + 8_192);
-    let peak = audio.chunks_exact(2).map(|f| f[0].abs()).fold(0.0_f32, f32::max);
-    assert!(peak > FLAT - 0.05, "nothing was heard after the seeks: {peak}");
+    let peak = audio
+        .chunks_exact(2)
+        .map(|f| f[0].abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        peak > FLAT - 0.05,
+        "nothing was heard after the seeks: {peak}"
+    );
     assert!(h.position(Deck::A) >= u64::from(RATE) * 3 + 8_192);
 }
 
@@ -1326,7 +1509,10 @@ const NEIGHBOURHOOD: usize = 96;
 /// Steps that stand out from the music around them.
 fn clicks(out: &[f32]) -> usize {
     let frames: Vec<f32> = out.chunks_exact(2).map(|frame| frame[0]).collect();
-    let steps: Vec<f32> = frames.windows(2).map(|pair| (pair[1] - pair[0]).abs()).collect();
+    let steps: Vec<f32> = frames
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .collect();
     let mut found = 0;
     for i in NEIGHBOURHOOD..steps.len().saturating_sub(NEIGHBOURHOOD) {
         let around: f32 = steps[i - NEIGHBOURHOOD..i]
@@ -1419,9 +1605,15 @@ fn a_drag_sounds_on_a_deck_that_has_only_been_loaded_never_played() {
 
     // Straight from the load: no play, no pause, a hand on the overview.
     let audio = drag(&h, Deck::A, u64::from(RATE), u64::from(RATE) * 2, 40);
-    assert!(h.sink.running() || !audio.is_empty(), "the drag never started the device");
+    assert!(
+        h.sink.running() || !audio.is_empty(),
+        "the drag never started the device"
+    );
     let peak = audio.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
-    assert!(peak > 0.1, "a drag on a loaded deck made no sound: peak {peak}");
+    assert!(
+        peak > 0.1,
+        "a drag on a loaded deck made no sound: peak {peak}"
+    );
     let landed = h.position(Deck::A);
     let target = u64::from(RATE) * 2;
     assert!(
@@ -1475,11 +1667,20 @@ fn the_limiter_keeps_two_full_decks_under_its_ceiling() {
     let out = two_decks_summed(&h);
     let ceiling = 10.0_f32.powf(rbl_deck::DEFAULT_CEILING_DB / 20.0);
     let loudest = out.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
-    assert!(loudest <= ceiling + 1e-5, "{loudest} reached the device, over {ceiling}");
-    assert!(loudest > ceiling * 0.9, "{loudest}: the sum was turned down, not limited");
+    assert!(
+        loudest <= ceiling + 1e-5,
+        "{loudest} reached the device, over {ceiling}"
+    );
+    assert!(
+        loudest > ceiling * 0.9,
+        "{loudest}: the sum was turned down, not limited"
+    );
     // Four dB of input headroom leaves about two dB to catch with both decks.
     let reduction = h.engine.master().reduction_db();
-    assert!((1.2..2.5).contains(&reduction), "the meter read {reduction} dB of reduction");
+    assert!(
+        (1.2..2.5).contains(&reduction),
+        "the meter read {reduction} dB of reduction"
+    );
     // And no flat tops: the sum is a sine, and a sine's steps are smooth.
     assert_eq!(clicks(&out), 0);
 }
@@ -1489,8 +1690,14 @@ fn the_limiter_off_leaves_the_clamp_to_flat_top_the_sum() {
     let h = harness();
     let out = two_decks_summed(&h);
     let flat = out.iter().filter(|s| s.abs() >= 1.0).count();
-    assert!(flat > 100, "only {flat} samples hit the rail: the sum was not clipped");
-    assert!(h.engine.master().reduction_db() < 1e-6, "off, the limiter reported work");
+    assert!(
+        flat > 100,
+        "only {flat} samples hit the rail: the sum was not clipped"
+    );
+    assert!(
+        h.engine.master().reduction_db() < 1e-6,
+        "off, the limiter reported work"
+    );
 }
 
 #[test]
@@ -1507,9 +1714,16 @@ fn a_loop_rounds_at_its_out_point_with_no_gap_and_exit_plays_on() {
     let from = u64::from(RATE);
     let to = u64::from(RATE) + u64::from(RATE) / 2;
     h.engine.set_loop_frames(Deck::A, from, to);
-    assert_eq!(h.position(Deck::A), from, "setting a loop behind the head sends it to the in point");
+    assert_eq!(
+        h.position(Deck::A),
+        from,
+        "setting a loop behind the head sends it to the in point"
+    );
     let snap = h.engine.snapshot().a;
-    assert_eq!((snap.loop_in_frames, snap.loop_out_frames, snap.looping), (from, to, true));
+    assert_eq!(
+        (snap.loop_in_frames, snap.loop_out_frames, snap.looping),
+        (from, to, true)
+    );
 
     h.engine.play(Deck::A);
     // Three passes' worth of audio: the head must never reach the out point.
@@ -1525,23 +1739,38 @@ fn a_loop_rounds_at_its_out_point_with_no_gap_and_exit_plays_on() {
         highest = highest.max(h.position(Deck::A));
         std::thread::sleep(Duration::from_micros(512 * 1_000_000 / u64::from(RATE)));
     }
-    assert!(highest < to + 600, "the head ran past the out point to {highest} (out is {to})");
+    assert!(
+        highest < to + 600,
+        "the head ran past the out point to {highest} (out is {to})"
+    );
     assert!(highest >= from, "the head never reached the loop");
     // Past the fade-in, the audio stayed at the ramp's 0.625..0.6875 band:
     // nothing from outside the loop was heard. The seam is the ramp's own
     // step from 0.6875 back to 0.625, which the output smoother rings on for
     // a hundred frames, and never a silence.
     let played: Vec<f32> = out.into_iter().skip(4096).filter(|s| *s != 0.0).collect();
-    assert!(played.len() > RATE as usize, "not enough audio to judge: {}", played.len());
-    let (lo, hi) = played.iter().fold((1.0_f32, 0.0_f32), |(lo, hi), &s| (lo.min(s), hi.max(s)));
-    assert!(lo > 0.58 && hi < 0.74, "the loop played audio from {lo} to {hi} of the ramp");
+    assert!(
+        played.len() > RATE as usize,
+        "not enough audio to judge: {}",
+        played.len()
+    );
+    let (lo, hi) = played
+        .iter()
+        .fold((1.0_f32, 0.0_f32), |(lo, hi), &s| (lo.min(s), hi.max(s)));
+    assert!(
+        lo > 0.58 && hi < 0.74,
+        "the loop played audio from {lo} to {hi} of the ramp"
+    );
     let silent = played.windows(64).any(|w| w.iter().all(|s| s.abs() < 1e-3));
     assert!(!silent, "a loop seam went silent");
 
     // EXIT: the head carries on past the out point.
     h.engine.set_looping(Deck::A, false);
     h.play_until_paced(Deck::A, to + 4_096);
-    assert!(h.position(Deck::A) > to, "after EXIT the head stayed inside the loop");
+    assert!(
+        h.position(Deck::A) > to,
+        "after EXIT the head stayed inside the loop"
+    );
     assert!(!h.engine.snapshot().a.looping);
     // RELOOP: back to the in point, looping again.
     h.engine.set_looping(Deck::A, true);
@@ -1561,7 +1790,8 @@ fn moving_a_loop_keeps_the_engine_head_and_audio_in_the_new_range() {
     h.wait_for_load(1);
     h.engine.set_loop_ms(Deck::A, 1_000.0, 2_000.0);
     h.engine.seek_ms(Deck::A, 1_375.0);
-    h.engine.move_loop_ms(Deck::A, 3_000.0, 4_000.0, 2_000.0, &[], 0.0);
+    h.engine
+        .move_loop_ms(Deck::A, 3_000.0, 4_000.0, 2_000.0, &[], 0.0);
     let snap = h.engine.snapshot().a;
     assert_eq!(snap.loop_in_frames, u64::from(RATE) * 3);
     assert_eq!(snap.loop_out_frames, u64::from(RATE) * 4);
@@ -1601,13 +1831,18 @@ fn moving_a_loop_maps_the_engine_head_across_a_tempo_change() {
     h.engine.seek_ms(Deck::A, 10_750.0);
     // The supplied time offset comes from an earlier UI reading. The engine
     // must use its own current head and the grid, not that stale offset.
-    h.engine.move_loop_ms(Deck::A, 12_000.0, 13_600.0, 1_800.0, &grid, 4.0);
+    h.engine
+        .move_loop_ms(Deck::A, 12_000.0, 13_600.0, 1_800.0, &grid, 4.0);
     let snap = h.engine.snapshot().a;
     assert_eq!(snap.loop_in_frames, u64::from(RATE) * 12);
     assert_eq!(snap.loop_out_frames, u64::from(RATE) * 68 / 5);
     assert_eq!(snap.position_frames, u64::from(RATE) * 63 / 5);
-    h.engine.move_loop_ms(Deck::A, 10_000.0, 12_000.0, -1_800.0, &grid, -4.0);
-    assert_eq!(h.engine.snapshot().a.position_frames, u64::from(RATE) * 43 / 4);
+    h.engine
+        .move_loop_ms(Deck::A, 10_000.0, 12_000.0, -1_800.0, &grid, -4.0);
+    assert_eq!(
+        h.engine.snapshot().a.position_frames,
+        u64::from(RATE) * 43 / 4
+    );
 }
 
 #[test]
@@ -1621,13 +1856,15 @@ fn rejected_loop_moves_preserve_bounds_active_state_and_head() {
     h.engine.set_loop_ms(Deck::A, 2_000.0, 3_000.0);
     h.engine.seek_ms(Deck::A, 2_375.0);
     let before = h.engine.snapshot().a;
-    h.engine.move_loop_ms(Deck::A, -1_000.0, 0.0, -3_000.0, &[], -6.0);
+    h.engine
+        .move_loop_ms(Deck::A, -1_000.0, 0.0, -3_000.0, &[], -6.0);
     let after_start = h.engine.snapshot().a;
     assert_eq!(after_start.loop_in_frames, before.loop_in_frames);
     assert_eq!(after_start.loop_out_frames, before.loop_out_frames);
     assert_eq!(after_start.looping, before.looping);
     assert_eq!(after_start.position_frames, before.position_frames);
-    h.engine.move_loop_ms(Deck::A, 5_500.0, 6_500.0, 3_500.0, &[], 7.0);
+    h.engine
+        .move_loop_ms(Deck::A, 5_500.0, 6_500.0, 3_500.0, &[], 7.0);
     let after_end = h.engine.snapshot().a;
     assert_eq!(after_end.loop_in_frames, before.loop_in_frames);
     assert_eq!(after_end.loop_out_frames, before.loop_out_frames);
@@ -1644,7 +1881,13 @@ fn grid_move_uses_the_engine_head_across_a_tempo_change() {
     h.engine.load(Deck::A, &path);
     h.wait_for_load(1);
     let grid: Vec<f64> = (0..45)
-        .map(|i| if i <= 24 { f64::from(i) * 500.0 } else { 12_000.0 + f64::from(i - 24) * 400.0 })
+        .map(|i| {
+            if i <= 24 {
+                f64::from(i) * 500.0
+            } else {
+                12_000.0 + f64::from(i - 24) * 400.0
+            }
+        })
         .collect();
     // The UI sampled 10.75 s, but audio advanced before its command arrived.
     h.engine.seek_ms(Deck::A, 11_750.0);
@@ -1661,7 +1904,10 @@ fn the_metronome_keeps_its_volume_when_the_master_is_turned_down() {
     let h = harness();
     h.engine.load(Deck::A, &path);
     h.wait_for_load(1);
-    h.engine.set_metronome_grid(Deck::A, &[(0, true), (500, false), (1000, false), (1500, false)]);
+    h.engine.set_metronome_grid(
+        Deck::A,
+        &[(0, true), (500, false), (1000, false), (1500, false)],
+    );
     h.engine.set_metronome(Deck::A, true);
     h.engine.play(Deck::A);
     let loud = h.play_until(Deck::A, u64::from(RATE) * 3 / 4);
@@ -1673,97 +1919,129 @@ fn the_metronome_keeps_its_volume_when_the_master_is_turned_down() {
     let quiet = h.play_until(Deck::A, u64::from(RATE) * 5 / 4);
     let at_tenth = quiet.iter().map(|s| s.abs()).fold(0.0_f32, f32::max);
     assert!(at_full > 0.05, "the click is heard at full: {at_full}");
-    assert!((at_tenth - at_full).abs() < 0.02, "the click changed with the master: {at_full} then {at_tenth}");
-}
-
-#[test]
-fn a_move_counts_from_the_head_and_keeps_the_pre_roll() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("move.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.seek_ms(Deck::A, 1_000.0);
-    h.engine.move_ms(Deck::A, 250.0);
-    assert_eq!(h.position(Deck::A), u64::from(RATE) * 5 / 4);
-    // Moved back past zero, the head goes into the pre-roll, not to zero.
-    h.engine.seek_ms(Deck::A, -2_000.0);
-    h.engine.move_ms(Deck::A, 500.0);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 3 / 2);
-    assert_eq!(h.position(Deck::A), 0);
-}
-
-#[test]
-fn negative_seek_is_bounded_pauses_and_plays_through_zero() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("lead-in.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.seek_ms(Deck::A, -9000.0);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
-    h.sink.pull(512);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
-    h.engine.seek_ms(Deck::A, -100.0);
-    std::thread::sleep(Duration::from_millis(30));
-    h.engine.play(Deck::A);
-    let silence = h.sink.pull(4410);
-    assert!(silence.iter().all(|sample| sample.abs() < INAUDIBLE));
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 0);
-    assert_eq!(h.position(Deck::A), 0);
-    let audio = h.play_until(Deck::A, 1024);
-    assert!(audio.iter().any(|sample| sample.abs() > 0.1));
     assert!(
-        h.position(Deck::A) < 2048,
-        "lead-in must not consume the song"
+        (at_tenth - at_full).abs() < 0.02,
+        "the click changed with the master: {at_full} then {at_tenth}"
     );
 }
 
 #[test]
-fn negative_scrub_lands_before_zero_and_positive_seek_clears_it() {
+fn seeks_scrubs_and_jumps_before_zero_land_at_zero() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("scrub-lead-in.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.scrub_begin(Deck::A);
-    h.engine.scrub_to_ms(Deck::A, -8000.0);
-    h.engine.scrub_end(Deck::A);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while h.engine.snapshot().a.pre_roll_frames == 0 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
+    let path = dir.path().join("thirty-seconds.wav");
+    ramp(&path, RATE as usize * 30);
+    for playing in [false, true] {
+        for action in 0..4 {
+            let h = harness();
+            h.engine.load(Deck::A, &path);
+            h.wait_for_load(1);
+            h.engine.seek_ms(Deck::A, 1_000.0);
+            if playing {
+                h.engine.play(Deck::A);
+            }
+            match action {
+                0 => h.engine.seek_ms(Deck::A, -9_000.0),
+                1 => h.engine.move_ms(Deck::A, -9_000.0),
+                2 => h
+                    .engine
+                    .move_grid_beats(Deck::A, &[0.0, 500.0, 1000.0], -32.0),
+                _ => {
+                    h.engine.scrub_begin(Deck::A);
+                    h.engine.scrub_to_ms(Deck::A, -9_000.0);
+                    h.engine.scrub_end(Deck::A);
+                }
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while h.position(Deck::A) != 0 {
+                assert!(
+                    Instant::now() < deadline,
+                    "negative action {action} did not reach zero"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            // Let the queued scrub/seek finish before asking the callback
+            // for audio; the public position is optimistic while paused.
+            std::thread::sleep(Duration::from_millis(30));
+            assert_eq!(h.position(Deck::A), 0);
+            assert_eq!(h.engine.snapshot().a.pre_roll_frames, 0);
+            assert_eq!(h.engine.snapshot().a.playing, playing);
+            h.engine.play(Deck::A);
+            let audio = h.play_until(Deck::A, 2048);
+            assert!(audio.iter().any(|sample| sample.abs() > 0.1));
+            assert!(
+                h.events().iter().all(|e| !e.contains("Error")),
+                "{:?}",
+                h.events()
+            );
+        }
     }
-    std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
-    assert_eq!(h.position(Deck::A), 0);
-    assert!(!h.engine.snapshot().a.playing);
-    h.engine.seek_ms(Deck::A, 500.0);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 0);
 }
 
-
+/// F8/F31: exercise the real decoder and callback, never a real audio device.
 #[test]
-fn lead_in_obeys_tempo_and_pause() {
+fn boundary_seeks_and_jumps_leave_a_stopped_retryable_deck() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tempo-lead-in.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.set_tempo(Deck::A, 1.5);
-    h.engine.seek_ms(Deck::A, -1000.0);
-    std::thread::sleep(Duration::from_millis(30));
-    h.engine.play(Deck::A);
-    h.sink.pull(4410);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 6615);
-    h.engine.pause(Deck::A);
-    h.sink.pull(4410);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 6615);
-    h.engine.play(Deck::A);
-    h.sink.pull(4410);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 13230);
+    let wav = dir.path().join("thirty-seconds.wav");
+    ramp(&wav, RATE as usize * 30);
+    let short = dir.path().join("short.wav");
+    ramp(&short, RATE as usize / 4);
+    let mp3 = dir.path().join("noise.mp3");
+    std::fs::write(&mp3, include_bytes!("fixtures/seek-noise.mp3")).unwrap();
+    for path in [&wav, &short, &mp3] {
+        for playing in [false, true] {
+            for action in 0..4 {
+                let h = harness();
+                h.engine.load(Deck::A, path);
+                h.wait_for_load(1);
+                let total = h.engine.snapshot().a.total_frames;
+                if playing {
+                    h.engine.play(Deck::A);
+                    h.play_until(Deck::A, 1024);
+                }
+                match action {
+                    0 => h.engine.seek_frames(Deck::A, total),
+                    1 => h.engine.seek_frames(Deck::A, total + u64::from(RATE) * 30),
+                    2 => h
+                        .engine
+                        .move_grid_beats(Deck::A, &[0.0, 500.0, 1000.0], 128.0),
+                    _ => {
+                        h.engine.scrub_begin(Deck::A);
+                        h.engine.scrub_to_ms(Deck::A, 90_000.0);
+                        h.engine.scrub_end(Deck::A);
+                    }
+                }
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    h.sink.pull(512);
+                    let state = h.engine.snapshot().a;
+                    if state.position_frames == total && !state.playing {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "action {action}, playing {playing}: {state:?}; {:?}",
+                        h.events()
+                    );
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                assert!(
+                    h.events().iter().all(|e| !e.contains("Error")),
+                    "{:?}",
+                    h.events()
+                );
+                assert!(
+                    !h.engine.snapshot().a.played_out,
+                    "a deliberate end seek must not auto-advance"
+                );
+                h.engine.play(Deck::A);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while h.position(Deck::A) >= total || h.position(Deck::A) < 1024 {
+                    h.sink.pull(512);
+                    assert!(Instant::now() < deadline, "action {action}, playing {playing}: Play at the end did not restart: {:?}; {:?}", h.engine.snapshot().a, h.events());
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                assert!(h.engine.snapshot().a.playing);
+            }
+        }
+    }
 }

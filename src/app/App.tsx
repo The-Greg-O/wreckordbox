@@ -1689,7 +1689,9 @@ function AppBody() {
    */
   const continuePlaylist = useEventCallback(async () => {
     const from = continuation.current;
-    if (!from || !continuesFrom(from.position.spec.source, layout)) return;
+    // The view shell is a preparation deck: track end stops it. The legacy
+    // export layout retains its continuous playlist playback.
+    if (viewPrefs.viewShell || !from || !continuesFrom(from.position.spec.source, layout)) return;
     await loadAdjacentRow("next", true);
   });
 
