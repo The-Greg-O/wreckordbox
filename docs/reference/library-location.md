@@ -129,3 +129,49 @@ and on Linux the mounted disks plus the folders in `/media`, `/media/$USER`,
 `/run/media/$USER` and `/mnt`. Both folder names are checked on every
 filesystem, so a drive moved between machines is still found. Discovery only
 checks that the files exist; nothing is opened until a drive is chosen.
+
+## A copy of the Library (wbx-689)
+
+wreckordbox can work on a copy of the rekordbox Library instead of the
+Library itself. The code is `crates/rbl-db/src/library_copy.rs`; the window's
+side is `src-tauri/src/library_copy.rs`.
+
+- **Where.** `<data>/wreckordbox/library-copy/`: `~/Library/Application
+  Support/wreckordbox/` on macOS, `$XDG_DATA_HOME/wreckordbox/` on Linux
+  (`WRECKORDBOX_DATA_DIR` names another folder; under test mode nothing is
+  read from the platform's folder unless it is set). It holds `master.db`
+  with its `-wal`, `share/`, the two playlist files beside the database, the
+  Sidecar (less its `work/` and `auditions/`), and `wreckordbox-copy.json`,
+  which says it is a copy, of what, and whether the DJ made it theirs.
+- **Which Library opens.** The window's choice is `library-choice.json` in
+  the data folder (`{"library": "copy"}` or `"real"`). `locate` reads it
+  first (after `RBXPORT_OPTIONS`, which still overrides everything), so the
+  window, the Library service, the `wreckordbox` command line and the MCP
+  server all open the same Library. `rekordbox3.settings` is never pointed at
+  the copy: rekordbox does not see it. A chosen copy that is gone falls back
+  to the rekordbox Library. Switching a drive in Database management, or
+  rekordbox's "use the default drive", records the rekordbox Library as the
+  choice.
+- **First start.** With no choice recorded and a rekordbox Library found, the
+  window shows a welcome instead of loading: make a copy and work on it, or
+  open the rekordbox Library (protected). With no rekordbox Library, it says
+  so and offers to make one.
+- **Making the copy.** Refused while rekordbox runs or another wreckordbox
+  holds the Library. Copied into `library-copy.partial/`, checked to open
+  with the Library's key, marked, then renamed into place; again (up to three
+  times) if the database's files changed meanwhile. Cancel or any failure
+  removes the partial folder, so a half copy is never opened. A copy already
+  there is opened as it is, never replaced, and there is no refresh.
+- **Library Protection is per Library.** A copy keeps its switch in its own
+  folder (off when made); the rekordbox Library keeps it in the shared state
+  folder, and it is turned on whenever the window switches to it.
+- **The copy's rules.** Until "Make this copy my Library", nothing outside
+  the copy is written: writing a key into audio files (an edit, an analysis,
+  or Undo/Redo of one) is refused by the Library core. That is the only edit
+  that writes outside the Library folder: Relocate and import change only the
+  database, nothing renames or moves audio files, and analysis and artwork
+  resolve under the copy's own `share/`. Backups go to the app's backup folder
+  as for any Library. Stick loads are allowed (Stick Protection unchanged).
+- **Make this copy my Library.** Records the step in the marker (`made_mine`,
+  with its time and `source: "dj"`) and turns the copy's Library Protection
+  on; the rules above no longer apply. It stays in wreckordbox's folder.
