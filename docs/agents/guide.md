@@ -225,7 +225,8 @@ wreckordbox --json intake list --limit 20       # each track's "needs": energy, 
 wreckordbox --json intake tags 10001            # the tag panel: dimensions and what the track has
 wreckordbox --json intake tag 10001 700001 700002 --run 7
 wreckordbox --json tracks rate 10001 3 --run 7
-wreckordbox --json intake colour 10001 Clean --run 7   # a Prep colour takes it out of Intake
+wreckordbox --json intake colours             # read clean.id for the chosen done colour
+wreckordbox --json intake colour 10001 --colour-id 4 --run 7  # use that ID (4 is an example)
 ```
 
 A track with no Prep colour is in Intake; the colour label named *Problem*

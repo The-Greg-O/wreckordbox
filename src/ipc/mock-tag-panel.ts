@@ -102,9 +102,9 @@ export function createMockTagPanel(source: MockTagPanelSource) {
   const which = url.get("tagSchema");
   if (url.has("unusedTags")) source.categories[0]?.tags.push({ id: "unused-starter", name: "Starter tag" });
   let schema: Schema | null = which === "five" ? { ...FIVE, deck: [...FIVE.deck] } : which === "deckTree" ? DECK_TREE(url.get("tagParents") !== "0") : null;
-  if (which === "columns") {
+  if (which === "columns" || which === "longColumns") {
     schema = { tagParents: false, deck: [], dimensions: ["situation", "texture", "rhythm", "mood", "vocals", "era"].map((id) => ({
-      id, tree: false, terms: Array.from({ length: 15 }, (_, i) => ({ id: `${id}-${i}`, name: `${["Warm", "Deep", "Bright", "Late", "Open"][i % 5]} ${Math.floor(i / 5) + 1}` })),
+      id, tree: false, terms: Array.from({ length: which === "longColumns" ? 60 : 15 }, (_, i) => ({ id: `${id}-${i}`, name: `${["Warm", "Deep", "Bright", "Late", "Open"][i % 5]} ${Math.floor(i / 5) + 1}` })),
     })) };
   }
   if (which === "deckTree" && !source.categories.some((c) => c.name === "Sub-genre")) {

@@ -57,12 +57,7 @@ test("native tags without a schema give one truthful status and refresh needs", 
 });
 
 test("completion controls stay in view above long scrolling tag columns", async ({ page }) => {
-  await open(page, "?tagSchema=columns");
-  // Extend fixture columns as a Library with a larger vocabulary would.
-  await page.getByTestId("intake-tags").getByRole("group").first().evaluate((group) => {
-    const rows = group.querySelector('button[data-tag]')!.parentElement!;
-    for (let i = 0; i < 100; i++) rows.appendChild(rows.firstElementChild!.cloneNode(true));
-  });
+  await open(page, "?tagSchema=longColumns");
   const actions = page.getByTestId("intake-actions");
   for (const name of ["Mark done and next", "Mark Problem", "Skip"]) await expect(actions.getByRole("button", { name, exact: true })).toBeInViewport();
   const before = await actions.boundingBox();
@@ -70,4 +65,23 @@ test("completion controls stay in view above long scrolling tag columns", async 
   expect((await actions.boundingBox())!.y).toBe(before!.y);
   for (const name of ["Mark done and next", "Mark Problem", "Skip"]) await expect(actions.getByRole("button", { name, exact: true })).toBeInViewport();
   if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/intake-sticky-footer.png` });
+});
+
+test("Preferences offers the same shared colour choices", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("Shift+Control+P");
+  await page.getByLabel("Search actions").fill("Preferences");
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Preferences" });
+  await dialog.getByRole("tab", { name: "Advanced", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Browse", exact: true }).click();
+  const settings = dialog.getByTestId("intake-colour-settings");
+  await settings.getByLabel("Done colour", { exact: true }).selectOption("6");
+  await expect(settings.getByLabel("Done colour", { exact: true })).toHaveValue("6");
+  await settings.getByLabel("Problem colour", { exact: true }).selectOption("8");
+  await expect(settings.getByLabel("Problem colour", { exact: true })).toHaveValue("8");
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/preferences-intake.png` });
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("intake-colour-settings")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mark done and next", exact: true })).toHaveAttribute("title", "Aqua (Aqua)");
 });
