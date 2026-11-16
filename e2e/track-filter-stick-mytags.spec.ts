@@ -83,12 +83,14 @@ test("a Stick playlist is narrowed by its MyTags: All or Any within a category, 
   await pick(page, "Vibe", "Dark");
   await shows(page, [SPECTRUM, LOST], 4);
   await pick(page, "Vibe", "Uplifting");
+  await panelGroup(page, "Vibe match").getByRole("button", { name: "All", exact: true }).click();
   await shows(page, [SPECTRUM], 4);
   await matchAny(page, "Vibe");
   await shows(page, [B2ME, SPECTRUM, LOST], 4);
   await pick(page, "Situation", "Peak");
   await shows(page, [B2ME, SPECTRUM], 4);
   await pick(page, "Situation", "Warm-up");
+  await panelGroup(page, "Situation match").getByRole("button", { name: "All", exact: true }).click();
   await shows(page, [], 4);
   await matchAny(page, "Situation");
   await shows(page, [B2ME, SPECTRUM, LOST], 4);

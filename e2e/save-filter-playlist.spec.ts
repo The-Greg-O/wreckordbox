@@ -58,10 +58,9 @@ async function pick(page: Page, controlName: string, groupName: string, choice: 
 }
 
 async function energy(page: Page, from: string, to: string) {
-  const control = bar(page).getByRole("button", { name: /^Energy( .*)?$/ });
-  if (await control.getAttribute("aria-expanded") !== "true") await control.click();
-  await bar(page).getByRole("combobox", { name: "Energy from" }).selectOption(from);
-  await bar(page).getByRole("combobox", { name: "Energy to" }).selectOption(to);
+  const group = bar(page).getByRole("group", { name: "Energy filter", exact: true });
+  await group.getByRole("button", { name: `Energy ${from}`, exact: true }).click();
+  await group.getByRole("button", { name: `Energy ${to}`, exact: true }).click();
 }
 
 /** Situation Peak, Energy 3 to 5: Bar 06, 08, 10, 18, 20, 22. */
@@ -217,7 +216,7 @@ test("compound alternatives and loaded-track matches save with exactly the same 
 
 test("tag selections leave the first row controls in place", async ({ page }) => {
   await open(page);
-  const control = bar(page).getByRole("button", { name: /^Energy( .*)?$/ });
+  const control = bar(page).getByRole("group", { name: "Energy filter", exact: true });
   const before = await control.boundingBox();
   await pick(page, "Situation", "Situation tags", "Peak");
   await pick(page, "Situation", "Situation tags", "Warm-up");

@@ -1051,6 +1051,9 @@ export interface TrackTableProps {
   onToggleFilter?: () => void;
   /** The bar itself, drawn between the header and the column header. */
   filterBar?: React.ReactNode;
+  hideSearch?: boolean;
+  headEnd?: React.ReactNode;
+  listNotice?: React.ReactNode;
   /**
    * The view shell's Track Filter (wbx-57), opt-in: whenever the list's rows
    * change (a filter, a search, an edit), selected tracks it no longer shows
@@ -1187,7 +1190,7 @@ export const TrackTable = memo(function TrackTable({
   onRemoveFromCollection, onAutoRelocate, onRelocate, onConvertMemoryCues, readOnly = false,
   onImportToCollection, onAnalysisLock, onAddToPlaylist, onAddToTagList, onRemoveFromTagList, onExportTrack, onReloadTag,
   playlists = [], devices = [], deviceMenu,
-  players = 0, onLoadTrack, onSelectedRow, filterOpen = false, onToggleFilter, filterBar, onHiddenSelectionDropped,
+  players = 0, onLoadTrack, onSelectedRow, filterOpen = false, onToggleFilter, filterBar, onHiddenSelectionDropped, hideSearch = false, headEnd, listNotice,
   trafficLight, onTrafficLight, trafficKey = null, artworkMode = "partial", onArtworkMode, look, inert = false,
 }: TrackTableProps) {
   // Browse › FontSize and Line Space scale the measured tokens; the
@@ -1211,9 +1214,10 @@ export const TrackTable = memo(function TrackTable({
   const theme = useSyncExternalStore(subscribeShownTheme, shownTheme);
   const columnFloor = look?.columnFloor;
   const chosenColumns = useMemo(
-    () => scaledColumns(columnsForArtworkMode(layoutColumns, artworkMode, rowH), columnScale, columnFloor),
+    () => scaledColumns(columnsForArtworkMode(layoutColumns, artworkMode, rowH), columnScale, columnFloor)
+      .map((column) => look?.fullHeightArtwork && column.key === "artwork" ? { ...column, width: rowH } : column),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `theme` changes what the floor measures
-    [layoutColumns, artworkMode, rowH, columnScale, columnFloor, theme],
+    [layoutColumns, artworkMode, rowH, columnScale, columnFloor, theme, look?.fullHeightArtwork],
   );
   // The list's own width, for a look that fits its columns to it (wbx-60).
   const [available, setAvailable] = useState(0);
@@ -1222,7 +1226,7 @@ export const TrackTable = memo(function TrackTable({
     () => (fit && available > 0 ? fit(chosenColumns, available) : { columns: chosenColumns, fill: undefined }),
     [fit, available, chosenColumns],
   );
-  const band = previewBand(rowH);
+  const band = look?.fullHeightArtwork ? { top: 0, height: rowH } : previewBand(rowH);
   const extraColumns = useMemo(() => {
     const shown = columns.map((column) => column.key);
     return look ? look.fetch(shown) : EXTRA_COLUMNS.filter((key) => shown.includes(key));
@@ -2472,7 +2476,7 @@ export const TrackTable = memo(function TrackTable({
             previous view's, and pairing it with the new title showed a
             playlist's name beside the whole collection's count.
           */}
-          {view.loading ? title : `${title} (${view.count} Tracks)`}
+          {view.loading ? title : `${title} (${view.count} ${view.count === 1 ? "Track" : "Tracks"})`}
         </span>
         {!look?.keyCell && trafficLight && onTrafficLight ? (
           <div ref={trafficBox} className={styles.trafficBox}>
@@ -2556,12 +2560,13 @@ export const TrackTable = memo(function TrackTable({
             <FilterIcon className={styles.filterGlyph} />
           </button>
         ) : null}
-        <SearchField className={styles.search} value={query} onChange={onQueryChange}
+        {headEnd}
+        {!hideSearch ? <SearchField className={styles.search} value={query} onChange={onQueryChange}
           scope={searchField} onScopeChange={onSearchFieldChange ?? (() => undefined)} options={TRACK_SEARCH_OPTIONS}
-          label="Search within this track list" scopeLabel="Track search scope" inputRef={searchRef} />
+          label="Search within this track list" scopeLabel="Track search scope" inputRef={searchRef} /> : null}
       </div>
 
-      {filterOpen ? filterBar : null}
+      {filterOpen ? <div className={styles.filterArea}>{filterBar}{listNotice}</div> : listNotice}
       {/* A list that could not be read says so, rather than standing on rows
           and a count from before (wbx-w41). */}
       {view.error ? <div role="alert" className={styles.listError} data-testid="list-error">This list could not be read: {view.error}</div> : null}

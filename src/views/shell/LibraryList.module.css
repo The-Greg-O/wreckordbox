@@ -106,3 +106,5 @@ button.pip:focus-visible {
 
 /* The sleeve column stays 28px even when the text size grows. */
 .artworkHeading { width: 11px; height: 11px; flex: none; }
+
+.list [data-track-artwork] { width: 100%; height: 100%; }

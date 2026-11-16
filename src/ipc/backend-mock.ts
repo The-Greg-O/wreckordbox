@@ -824,6 +824,15 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     { id: "3", name: "Situation", tags: [{ id: "t-peak", name: "Peak" }, { id: "t-warm", name: "Warm-up" }] },
     { id: "2", name: "Components", tags: [{ id: "t-synth", name: "Synth" }, { id: "t-vocal", name: "Vocal" }] },
   ];
+  if (readFlagFromUrl("filterPolish")) {
+    for (const [index, row] of all.entries()) {
+      row.title = `Evening Signal ${String(index + 1).padStart(2, "0")} (Extended Mix)`;
+      row.artist = "Sample Artist & Guest Performer";
+    }
+    for (const [index, name] of ["Mood/Emotion", "Sound Elements", "Sub-genre", "Era"].entries()) {
+      myTagCategories.push({ id: `polish-${index}`, name, tags: [{ id: `polish-tag-${index}`, name: "Example" }] });
+    }
+  }
   let nextMyTag = 0;
 
   /**

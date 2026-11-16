@@ -117,6 +117,8 @@ import { autoAnalysisOffer, takeRemainingPages } from "@/lib/autoAnalysis";
 import type { LibraryQuestion } from "@/views/library/NewLibraryDialog";
 import type { QueueItem } from "@/lib/queue";
 import { TrackFilter } from "@/views/browser/TrackFilter";
+import { EMPTY_SHELL_FILTER } from "@/lib/shellTrackFilter";
+import { FilterImpact, LibraryRows } from "@/views/shell/LibraryListControls";
 import { TrackFilterBar } from "@/views/shell/TrackFilterBar";
 import { useShellTrackFilter } from "@/views/shell/useShellTrackFilter";
 import { useSaveFilterPlaylist } from "@/views/shell/SaveFilterPlaylist";
@@ -1007,8 +1009,8 @@ function AppBody() {
   const listNode = shellOpensNode(selectedNode, stickGate.refusal);
   // The view shell's Track Filter bar (wbx-57): always shown above the list,
   // its text is the list's search. Of the node the list may open, as the list.
-  const shellFilterBase: ViewSpec = useMemo(() => ({ ...specForNode(listNode, "", null, "classic", "alphabetical", relatedTo, deviceLibraries.revision), searchField }),
-    [listNode, relatedTo, deviceLibraries.revision, searchField]);
+  const shellFilterBase: ViewSpec = useMemo(() => ({ ...specForNode(listNode, "", null, "classic", "alphabetical", relatedTo, deviceLibraries.revision), searchField: "all" }),
+    [listNode, relatedTo, deviceLibraries.revision]);
   // Key match and BPM ±6% follow the track the key lights follow (wbx-57).
   const shellFilterLoaded = useMemo(() => ({ key: trafficKey || null, bpmX100: trafficTrack?.bpmX100 ?? null }), [trafficKey, trafficTrack?.bpmX100]);
   const shellFilter = useShellTrackFilter({ enabled: shellOn, base: shellFilterBase, query, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
@@ -1021,7 +1023,7 @@ function AppBody() {
     shellFilterChange(next);
   }, [shellFilterChange]);
   const spec: ViewSpec = useMemo(() => {
-    const base = { ...specForNode(listNode, query, sortState, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision), searchField };
+    const base = { ...specForNode(listNode, query, sortState, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision), searchField: shellOn ? "all" as const : searchField };
     // Only while the bar is showing: hiding it puts the whole list back,
     // so a closed bar can never be silently narrowing the library.
     const filter = shellOn ? shellFilter.viewFilter : filterOpen ? toSpecFilter(filterState, masterBpmX100) : undefined;
@@ -3774,7 +3776,7 @@ function AppBody() {
   });
   // The Library's columns at the shell's width, and beside the second list (wbx-60).
   const shellWidth = useShellWidth();
-  const libraryLook = libraryLookFor(libraryWidthOf(shellWidth), targetList.shown);
+  const libraryLook = libraryLookFor(libraryWidthOf(shellWidth), targetList.shown, viewPrefs.libraryRows);
   const planDrafts = useRef(new Map<number, PlanDraft>());
   const selectPlan = setPlans.select;
   const openPlan = useCallback((id: string | null) => {
@@ -3877,12 +3879,16 @@ function AppBody() {
           onSearchFieldChange={setSearchField}
           onQueryChange={setQuery}
           searchRef={searchRef}
+          hideSearch={shellOn}
+          headEnd={shellOn ? <LibraryRows /> : undefined}
+          listNotice={shellOn ? <FilterImpact count={shellFilter.count} filtering={shellFilter.filtering}
+            playlist={spec.source.kind === "playlist"} onClear={() => onShellFilterChange(EMPTY_SHELL_FILTER)} /> : undefined}
           seed={seed}
           onFirstRows={onFirstRows}
           filterOpen={shellOn || filterOpen}
           {...(shellOn ? { onHiddenSelectionDropped: setFilterDeselected } : { onToggleFilter: toggleFilter })}
           filterBar={shellOn ? (
-            <TrackFilterBar model={shellFilter.model} onChange={onShellFilterChange} values={shellFilter.values}
+            <TrackFilterBar searchRef={searchRef} model={shellFilter.model} onChange={onShellFilterChange} values={shellFilter.values}
               valuesError={shellFilter.valuesError} categories={shellFilter.categories} dropped={shellFilter.dropped}
               deselected={filterDeselected} onStick={shellFilter.onStick} count={shellFilter.count} filtering={shellFilter.filtering} loaded={shellFilterLoaded}
               keyDisplay={viewPrefs.keyDisplay} keySort={viewPrefs.keySort} save={saveShellFilter} />

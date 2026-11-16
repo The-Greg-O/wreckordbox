@@ -89,8 +89,7 @@ async function expectLaidOut(scope: Locator, selector: string, left: number, rig
 
 /** The list does not scroll sideways: what it draws fits its width. */
 async function expectNoSidewaysScroll(page: Page): Promise<void> {
-  const [scrollWidth, clientWidth] = await scroller(page).evaluate((el) => [el.scrollWidth, el.clientWidth]);
-  expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+  await expect.poll(() => scroller(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 }
 
 /** The window's width as the layout sees it: the interface scale counts. */
@@ -160,8 +159,10 @@ for (const { width, scale } of [{ width: 1280, scale: SCALES[1]! }, { width: 128
     await allTracks(page, width);
     const before = await drawn(page);
     await rows(page).first().click();
-    await page.keyboard.press("Control+Backslash");
+    await page.keyboard.press("ControlOrMeta+Backslash");
     await expect(target(page)).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await expect(rows(page).first().locator('[data-col="title"]')).toBeVisible();
     const columns = await drawn(page);
     expect(columns).not.toContain("dateAdded");
     for (const key of ["title", "bpm", "key", "rating"]) expect(columns).toContain(key);
@@ -177,7 +178,7 @@ for (const { width, scale } of [{ width: 1280, scale: SCALES[1]! }, { width: 128
     expect(second.x + second.width).toBeLessThanOrEqual(width + 0.5);
     await expectLaidOut(target(page), "select, button, [role='row'] [data-cell]", second.x, second.x + second.width);
     // Hidden again, the main list has its columns back.
-    await page.keyboard.press("Control+Backslash");
+    await page.keyboard.press("ControlOrMeta+Backslash");
     await expect(target(page)).toBeHidden();
     await expect.poll(() => drawn(page)).toEqual(before);
   });
@@ -187,7 +188,7 @@ test("at 125% a 1000px window is 800 wide: the second list gives way with the tr
   await open(page, 1000, 6, "?writable=1&filterFixture=1");
   await allTracks(page, 1000);
   await rows(page).first().click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(tree(page)).toBeHidden();
   await expect(target(page)).toBeHidden();
   await expect.poll(() => drawn(page)).toEqual(["title", "bpm", "key", "rating", "duration"]);

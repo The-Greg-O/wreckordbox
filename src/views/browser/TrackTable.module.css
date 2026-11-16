@@ -556,3 +556,6 @@
   outline: 1px solid var(--c-accent);
   outline-offset: -1px;
 }
+
+/* Keep the filter and its explanation in the same auto-sized grid row. */
+.filterArea { min-width: 0; }

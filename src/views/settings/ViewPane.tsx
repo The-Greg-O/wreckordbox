@@ -196,6 +196,11 @@ export function ViewPane({ tab, onResetColumns, onResetLayout }: ViewPaneProps) 
       <Section title="Tooltips">
         <Toggle label="Show Tooltips" checked={view.tooltips} onChange={(tooltips) => set({ tooltips })} />
       </Section>
+      {view.viewShell ? <Section title="Library rows">
+        <Select label="Rows" value={view.libraryRows}
+          choices={[{ value: "compact", label: "Compact" }, { value: "comfortable", label: "Comfortable" }]}
+          onChange={(libraryRows) => set({ libraryRows })} />
+      </Section> : null}
       <Section title="Browse">
         <Sub>FontSize</Sub>
         <Slider

@@ -34,14 +34,7 @@
 
 /* The controls wrap when the window is narrow (wbx-60); the count and
    Clear follow them, on the last line. */
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-shell-space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
+.controls { display: contents; }
 
 .control,
 .choice,
@@ -89,7 +82,7 @@
 }
 
 .text {
-  flex: 0 1 140px;
+  flex: 0 0 14ch;
   min-width: 80px;
   font: inherit;
   color: var(--c-text);
@@ -200,7 +193,7 @@
 }
 
 /* Picks never change a control's footprint. Full values have their own line. */
-.control { width: 15ch; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.control { width: max-content; text-align: left; }
 .summary {
   height: 2.6em;
   overflow: auto;
@@ -208,4 +201,8 @@
   color: var(--role-text-dim);
   line-height: 1.3;
 }
-.count { width: 17ch; text-align: right; }
+.count { width: 22ch; text-align: right; }
+.actions { display: flex; align-items: center; gap: var(--s-shell-space-2); margin-left: auto; flex: none; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+.energy { display: flex; align-items: center; gap: var(--s-shell-space-2); flex: none; color: var(--role-text); }
+.energy .choice { padding-inline: 0.4em; }
+.energy .choice[aria-pressed="true"] { background: var(--role-accent); color: var(--role-on-accent); border-color: var(--role-accent); }

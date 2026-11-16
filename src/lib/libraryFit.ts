@@ -83,6 +83,12 @@ export function fitLibraryColumns(drawn: readonly ColumnSpec[], available: numbe
     if (needs(columns) <= available) break;
     columns = columns.filter((column) => column.key !== key);
   }
+  // Share only unused room, preserving saved widths as the baseline.
+  const spare = Math.max(0, available - columns.reduce((sum, column) => sum + column.width, 0));
+  const hasArtist = columns.some((column) => column.key === "artist");
+  columns = columns.map((column) => column.key === "title" || column.key === "artist"
+    ? { ...column, width: column.width + spare * (hasArtist ? (column.key === "title" ? 2 / 3 : 1 / 3) : 1) }
+    : column);
   return { columns, fill: { key: "title", min: TITLE_MIN_PX, grow: options.width !== "full" } };
 }
 
