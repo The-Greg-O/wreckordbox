@@ -67,7 +67,10 @@ impl Active {
                         )
                         .map_err(|e| e.to_string())
                 })
-                .inspect(|run| admission.run = Some(*run))
+                .inspect(|run| {
+                    admission.run = Some(*run);
+                    self.session.answer_with(*run);
+                })
         };
         (
             run,
@@ -359,6 +362,13 @@ pub(super) fn make(keeper: &Keeper, kind: Kind) -> Arc<dyn Recorder> {
     })))
 }
 impl Session {
+    /// An import made for a command (a rebuild from a Stick) answers with
+    /// the Run its writes are recorded in (review 3.4).
+    fn answer_with(&self, run: RunId) {
+        if self.kind == "import" {
+            super::note_bulk_run(run);
+        }
+    }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state
             .lock()
@@ -514,6 +524,7 @@ impl Session {
                 };
                 admission.run = Some(run);
                 manifest.run = Some(run);
+                self.answer_with(run);
             }
             state.manifest = Some(manifest.clone());
             spill::bind_run(&self.spill, &manifest)?;

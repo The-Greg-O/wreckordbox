@@ -780,6 +780,17 @@ pub(crate) fn name_tracks(tracks: &[String]) {
     });
 }
 
+/// Notes the Run an import operation made for the writes of the command
+/// answered on this thread, so the command answers with it (review 3.4).
+/// Nothing when no command is answered here (the window's own import).
+pub(crate) fn note_bulk_run(run: RunId) {
+    CURRENT.with(|current| {
+        if let Some(scope) = current.borrow_mut().as_mut() {
+            scope.bulk_run = Some(run);
+        }
+    });
+}
+
 /// The Run the command answered on this thread joined (named on its
 /// request), or `None` for a command that is a Run of its own, the
 /// window's, or none (wbx-25: a large Run is counted whole).
@@ -1058,6 +1069,10 @@ struct Scope {
     entries: usize,
     /// The Keeper's Sidecar (wbx-25: [`joined_sidecar`]).
     stems: Arc<Stems>,
+    /// The Run an import operation made for this command's writes (a
+    /// rebuild from a Stick): the Run answered with the command, which the
+    /// operation itself ends (review 3.4).
+    bulk_run: Option<RunId>,
 }
 
 thread_local! {
@@ -1370,6 +1385,7 @@ impl Keeper {
             name: request.command.clone(),
             entries: 0,
             stems: Arc::clone(&self.stems),
+            bulk_run: None,
         };
         CURRENT.with(|current| *current.borrow_mut() = Some(scope));
         drop(ledger);
@@ -1398,7 +1414,8 @@ impl Keeper {
                         tracing::warn!(%error, run = run.0, "could not end a command's Run");
                     }
                 }
-                made
+                // Else the Run its import operation made, and ended.
+                made.or(scope.bulk_run)
             }
         };
         let run = run.and_then(|run| self.stems.sidecar().ok()?.run(run).ok()?);
@@ -1425,6 +1442,15 @@ impl Keeper {
             return Err(ServiceError::new(
                 service_codes::BAD_REQUEST,
                 "An Unwind is a Run of its own; do not join an existing Run.",
+            ));
+        }
+        // A rebuild is recorded by an import operation in a Run that
+        // operation makes: joined to another Run, its changes would be in
+        // one Run and its answer name another (review 3.4).
+        if crate::stick_rebuild::answers(&request.command) && named.id.is_some() {
+            return Err(ServiceError::new(
+                service_codes::BAD_REQUEST,
+                "A rebuild from a Stick is an import Run of its own; do not join an existing Run.",
             ));
         }
         let source = named

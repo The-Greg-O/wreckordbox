@@ -1685,7 +1685,10 @@ fn apply_track(
                     |r| r.get(0),
                 )
                 .map_err(|e| e.to_string())?;
-            if current.is_none_or(|p| p.is_empty()) {
+            // A sleeve the track has by now is kept, and not reported as
+            // carried (review 2.3).
+            let empty = current.is_none_or(|p| p.is_empty());
+            if empty {
                 use std::io::Write as _;
                 let mut copy = tempfile::Builder::new()
                     .suffix(&format!(".{extension}"))
@@ -1696,10 +1699,11 @@ fn apply_track(
                     .set_artwork(&id, Some(copy.path()))
                     .map_err(|e| e.to_string())?;
             }
-            Ok(())
+            Ok(empty)
         });
         match result {
-            Ok(()) => changed.push(json!({"field": "artwork", "carried": true})),
+            Ok(true) => changed.push(json!({"field": "artwork", "carried": true})),
+            Ok(false) => {}
             Err(e) => {
                 let reason = e;
                 applied
@@ -1869,7 +1873,15 @@ pub(crate) fn answer(
     let shown_backup = backup.to_string_lossy().into_owned();
     // One import Run under the caller's source, one edit.
     let operation = library.import_operation();
-    let capacity = 1 + plan.tags.len() + plan.tracks.len() + plan.nodes.len() + plan.renames.len();
+    // One Ledger id reserved for every record the apply can make: the
+    // backup's line, a renamed category, a created tag, a category put in
+    // the Stick's order (review 2.3), a track and a playlist or folder.
+    let capacity = 1
+        + plan.renames.len()
+        + plan.tags.len()
+        + plan.answer.my_tags.len()
+        + plan.tracks.len()
+        + plan.nodes.len();
     let result = operation.run_many(
         json!({"operation": "rebuild_from_stick", "stick": request.stick, "music": music}),
         capacity,

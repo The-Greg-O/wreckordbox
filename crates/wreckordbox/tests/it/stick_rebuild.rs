@@ -1306,6 +1306,39 @@ fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
     );
 }
 
+/// Review 2.3: a rebuild that also puts a category's tags in the Stick's
+/// order (the Library had a tag of its own there) records every result at
+/// the Ledger id reserved when it was written: none is stamped
+/// `order_unavailable` with an id assigned later, and there is no warning.
+#[test]
+fn a_rebuild_that_reorders_a_category_records_every_result_in_order() {
+    let rig = Rig::with_library(|writer, _| {
+        let categories = rbl_db::export_info::my_tags(writer.library().connection()).unwrap();
+        for category in categories.iter().filter(|row| row.attribute == 1) {
+            let tag = writer.create_my_tag(&category.id).unwrap();
+            writer
+                .rename_my_tag(&tag.id, &format!("Starter {}", category.id))
+                .unwrap();
+        }
+    });
+    let rebuilt = rig.rebuilt(&[]);
+    assert_eq!(rebuilt["complete"], true, "{rebuilt}");
+    assert!(
+        rebuilt["recording_warning"].is_null(),
+        "{}",
+        rebuilt["recording_warning"]
+    );
+    let runs = rig.runs();
+    assert_eq!(runs.len(), 1, "{runs:#?}");
+    let shown = rig.call("runs.show", json!({"id": runs[0]["id"], "limit": 500}));
+    let text = shown.to_string();
+    assert!(
+        text.contains("my_tag_category") && text.contains("\"order\""),
+        "the rebuild reordered a category: {text}"
+    );
+    assert!(!text.contains("order_unavailable"), "{text}");
+}
+
 #[test]
 fn review_rebuild_ceiling_counts_matches_not_unrelated_library_tracks() {
     let rig = Rig::with_library(|writer, music| {
