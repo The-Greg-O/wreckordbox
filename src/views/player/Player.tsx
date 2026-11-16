@@ -12,6 +12,11 @@
  * than an unfinished panel. Controls with nothing behind them yet are drawn
  * the same way, for the same reason.
  */
+import { ResizeHandle } from "@/views/shared/ResizeHandle";
+import { WAVEFORM_HEIGHT } from "@/lib/shellDimensions";
+import { LibraryWaveformTools } from "./LibraryWaveformTools";
+import { isTyping } from "@/lib/shortcuts";
+
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TimeReadouts } from "./TimeReadouts";
@@ -154,6 +159,8 @@ export interface PlayerProps {
    * and the loaded track survive the view switch that turns it on and off.
    */
   large?: boolean;
+  /** Library-only, remembered detail drawer; shares this deck with Intake. */
+  libraryDrawer?: boolean;
   /**
    * Take the track out of the deck.
    *
@@ -907,14 +914,36 @@ export const Player = memo(function Player({
   track, onEject, onError, onAnalyse, onDropTrack, onLoadSelected, onSkipTrack, selectedTrackId = null,
   onExportTrack, devices = [], onExportLoop,
   dragging = false, deck = "a",
-  simple: simpleLayout = false, compact = false, large: largeFace = false, transportSlot, flipped = false, dual = false, publishZoom, onWheelZoom,
+  simple: simpleLayout = false, compact = false, large: largeFace = false, libraryDrawer = false, transportSlot, flipped = false, dual = false, publishZoom, onWheelZoom,
   bars: linkedBars, onBars, jumpSize: linkedJump, onJumpSize,
   publishSync, peerSync, isMaster = false, onMaster, synced = false, syncOn = synced, onSyncToggle, onStartPlaying,
   leaderBpmX100 = null, onPlayingBpm, onKeyShift, onGridNudge, publishGridFollow, readOnly = false,
   drawing = false,
 }: PlayerProps) {
   const simple = simpleLayout || compact;
-  const large = compact && largeFace;
+  const { preferences, update: updatePreferences } = usePreferencesContext();
+  const drawerOpen = compact && libraryDrawer && preferences.view.libraryWaveformOpen;
+  const large = compact && (largeFace || drawerOpen);
+  const drawerKey = useEventCallback((event: KeyboardEvent) => {
+    if (!compact || !libraryDrawer || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (isTyping(target) || target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog')) return;
+    const toggle = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && (event.code === "KeyW" || event.key.toLowerCase() === "w");
+    const close = event.key === "Escape" && drawerOpen;
+    if (!toggle && !close) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    updatePreferences("view", { libraryWaveformOpen: toggle ? !drawerOpen : false });
+    if (close && target?.closest('#library-waveform-drawer')) {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-waveform-toggle]')?.focus());
+    }
+  });
+  useEffect(() => {
+    globalThis.addEventListener("keydown", drawerKey, true);
+    return () => globalThis.removeEventListener("keydown", drawerKey, true);
+  }, [drawerKey]);
   // In the large face the deck's element is the large player around the
   // strip; the strip's own element is then just a part of it.
   const stripShell = useRef<HTMLElement>(null);
@@ -1021,7 +1050,6 @@ export const Player = memo(function Player({
   const [quantize, setQuantize] = useState(() => loadDeckQuantize(deck));
   useEffect(() => saveDeckQuantize(deck, quantize), [deck, quantize]);
   const toggleQuantize = useCallback(() => setQuantize((on) => !on), []);
-  const { preferences, update: updatePreferences } = usePreferencesContext();
   const [metronomeMenu, setMetronomeMenu] = useState<{x: number; y: number} | null>(null);
   const [metronome, setMetronome] = useState(false);
   const [metronomeBusy, setMetronomeBusy] = useState(false);
@@ -1997,7 +2025,10 @@ export const Player = memo(function Player({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (click) clickDetail();
+    if (click && drawerOpen && held) {
+      const box = event.currentTarget.getBoundingClientRect();
+      if (box.width > 0) seek(held.at + ((event.clientX - box.left) / box.width - headPercent() / 100) * span * total);
+    } else if (click) clickDetail();
   };
 
   // A beat's length, for phrases whose time the grid did not resolve.
@@ -2367,11 +2398,16 @@ export const Player = memo(function Player({
         jumpBeats={compactJump}
         onJumpBeats={setCompactJump}
         onJump={jump}
+        drawer={libraryDrawer ? { open: drawerOpen, toggle: () => updatePreferences("view", { libraryWaveformOpen: !drawerOpen }) } : undefined}
       />
     );
     if (!large) return strip;
     return (
       <LargePlayer shell={shell} armed={armed} empty={!track} strip={strip}>
+        <section className={largePlayerStyles.detailSection} id={drawerOpen ? "library-waveform-drawer" : undefined}
+          aria-label={drawerOpen ? "Detail waveform" : undefined}
+          style={drawerOpen ? { "--lp-wave-h": `min(${preferences.view.libraryWaveformHeight}px, var(--drawer-height-cap, 32vh))` } as React.CSSProperties : undefined}>
+        {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} /> : null}
         <div
           ref={detailRef}
           className={largePlayerStyles.band}
@@ -2425,6 +2461,7 @@ export const Player = memo(function Player({
           <span ref={detailHead} className={styles.playhead} data-testid="large-player-head" aria-hidden />
         </div>
         <IntakeCueRow
+          gridOnly={drawerOpen}
           ready={cuesOwned && !playback.idle}
           at={hot.at}
           pending={hot.pending}
@@ -2452,7 +2489,10 @@ export const Player = memo(function Player({
           }}
           failures={writeFailures}
         />
-        <StemsControl track={track ? { id: track.id, title: track.title } : null} />
+        {drawerOpen ? <ResizeHandle label="Waveform height" axis="y" value={preferences.view.libraryWaveformHeight} bounds={WAVEFORM_HEIGHT}
+          onChange={libraryWaveformHeight => updatePreferences("view", { libraryWaveformHeight })} />
+          : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}
+        </section>
       </LargePlayer>
     );
   }
