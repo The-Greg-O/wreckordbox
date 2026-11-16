@@ -229,10 +229,19 @@ fn not_answering() -> AppError {
         .with_detail("the missing-file probe is still inside an earlier look")
 }
 
-/// Whether a file the library points at is gone.
-pub fn is_missing_path(path: &Path) -> bool {
-    // perf-ok: one `stat`, as rekordbox's own load does before it opens.
-    !path.as_os_str().is_empty() && !path.exists()
+/// Whether the file about to be loaded or shown is gone, asked through the
+/// probe: the disk has [`LOAD_BUDGET`] to say, and a disk that does not is
+/// an error said to the DJ, where a plain `stat` would have parked the
+/// thread that asked (an async runtime worker, for a load) for as long as
+/// the mount stayed silent (wbx-u4v).
+pub fn missing_for_load(path: &Path) -> AppResult<bool> {
+    if path.as_os_str().is_empty() {
+        return Ok(false);
+    }
+    match probe().ask(vec![path.to_string_lossy().into_owned()], LOAD_BUDGET).first() {
+        Some(Some(missing)) => Ok(*missing),
+        _ => Err(not_answering()),
+    }
 }
 
 /// Whether a track's file is gone, looked at now; `None` for an id the
@@ -1472,6 +1481,71 @@ mod tests {
 
     /// A page that gave up waiting while the mount was busy with the page
     /// before is not looked at when the mount wakes: nobody wants it.
+    /// The launch scan for Auto Analysis and a load to the deck, on a mount
+    /// that never answers (wbx-u4v): each is told so within its budget, and
+    /// both together begin no look besides the one already inside the mount.
+    #[test]
+    fn the_launch_scan_and_a_load_do_not_wait_for_a_mount_that_never_answers() {
+        use rbl_index::testing::{library_from, TestTrack};
+        let (answer, held) = mpsc::channel::<()>();
+        let started = Arc::new(AtomicUsize::new(0));
+        let begun = Arc::clone(&started);
+        let probe = MissingProbe::new(move |_| {
+            begun.fetch_add(1, Ordering::SeqCst);
+            let _ = held.recv();
+            false
+        });
+        let tracks: Vec<TestTrack> = (1..=200_u32)
+            .map(|id| TestTrack { id: u64::from(id), title: "Unanalysed", path: "/mount/a.mp3", ..TestTrack::default() })
+            .collect();
+        let mut library = library_from(&tracks);
+        library.analysed.iter_mut().for_each(|analysed| *analysed = 0);
+        assert_eq!(library.unanalysed_rows(0).count(), 200);
+        let budget = Duration::from_millis(100);
+
+        let asked = Instant::now();
+        let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| probe.ask(paths, budget));
+        assert!(page.tracks.is_empty(), "no file was answered for, so none is offered for analysis");
+        assert_eq!(page.next, None, "and the scan ends there");
+        assert!(asked.elapsed() < budget * 10, "the scan took {:?}", asked.elapsed());
+
+        // Every later scan, and every load, is told at once.
+        let asked = Instant::now();
+        for _ in 0..50 {
+            assert!(crate::commands::unanalysed_page(&library, 0, 128, |paths| probe.ask(paths, budget)).tracks.is_empty());
+            assert!(track_missing_in(&probe, &library, "1", budget).is_err());
+        }
+        assert!(asked.elapsed() < budget * 5, "50 scans and loads took {:?}", asked.elapsed());
+        assert_eq!(started.load(Ordering::SeqCst), 1, "one look is inside the mount and no other was begun");
+
+        // The mount answers: the scan finds the files.
+        drop(answer);
+        idle(&probe);
+        let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| probe.ask(paths, Duration::from_secs(30)));
+        assert_eq!(page.tracks.len(), 128);
+        assert_eq!(page.next, Some(128));
+        let rest = crate::commands::unanalysed_page(&library, 128, 128, |paths| probe.ask(paths, Duration::from_secs(30)));
+        assert_eq!((rest.tracks.len(), rest.next), (72, None));
+    }
+
+    #[test]
+    fn the_launch_scan_offers_only_tracks_whose_file_is_there() {
+        use rbl_index::testing::{library_from, TestTrack};
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("there.mp3");
+        touch(&there);
+        // A test track's path is a `&'static str`.
+        let path = |name: &str| -> &'static str { Box::leak(dir.path().join(name).to_string_lossy().into_owned().into_boxed_str()) };
+        let mut library = library_from(&[
+            TestTrack { id: 1, title: "There", path: path("there.mp3"), ..TestTrack::default() },
+            TestTrack { id: 2, title: "Gone", path: path("gone.mp3"), ..TestTrack::default() },
+        ]);
+        library.analysed.iter_mut().for_each(|analysed| *analysed = 0);
+        let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| missing_within(paths, Duration::from_secs(30)));
+        assert_eq!(page.tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["There"]);
+        assert_eq!(page.next, None);
+    }
+
     #[test]
     fn a_page_nobody_waits_for_any_more_is_not_looked_at_when_the_mount_wakes() {
         let (answer, held) = mpsc::channel::<()>();
@@ -1549,7 +1623,7 @@ mod tests {
         }]);
         assert_eq!(missing_now(&library, "1"), Some(true));
         let resolved = library.audio_path_of("1").unwrap();
-        assert!(is_missing_path(Path::new(&resolved)));
+        assert!(missing_for_load(Path::new(&resolved)).unwrap());
 
         // A short, valid empty PCM WAV; the test never touches a real library.
         let mut wav = b"RIFF".to_vec();
@@ -1566,14 +1640,14 @@ mod tests {
         wav.extend_from_slice(&0_u32.to_le_bytes());
         std::fs::write(&file, wav).unwrap();
         assert_eq!(missing_now(&library, "1"), Some(false));
-        assert!(!is_missing_path(Path::new(&resolved)));
+        assert!(!missing_for_load(Path::new(&resolved)).unwrap());
         assert!(std::fs::File::open(&file).is_ok());
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-            assert!(!is_missing_path(Path::new(&resolved)), "unreadable is not missing");
+            assert!(!missing_for_load(Path::new(&resolved)).unwrap(), "unreadable is not missing");
             if let Err(error) = std::fs::File::open(&file) {
                 assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
             }

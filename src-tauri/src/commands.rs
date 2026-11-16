@@ -2290,7 +2290,11 @@ pub async fn deck_load<R: tauri::Runtime>(
     // @0x101abadc4 opens a track only when its file is there; otherwise the
     // status bar says `kPlayerOperateErrorLoadMissingFile` (@0x101abb0f4)
     // and the deck is left as it was.
-    if crate::relocate::is_missing_path(&path) {
+    // Asked through the probe, off this runtime worker: a mount that does
+    // not answer refuses the load in a few seconds and holds no thread
+    // here (wbx-u4v).
+    let asked = path.clone();
+    if blocking("deck_load", move || crate::relocate::missing_for_load(&asked)).await? {
         return Err(AppError::new(ErrorKind::NotFound, crate::relocate::LOAD_MISSING_FILE)
             .with_detail(format!("track {track}: {}", path.display())));
     }
@@ -2819,7 +2823,8 @@ pub async fn reveal_track<R: tauri::Runtime>(
             .with_detail(format!("track {track}")));
     };
     let path = crate::device_library::openable(&state, &track, path);
-    if !path.exists() {
+    let asked = path.clone();
+    if blocking("reveal_track", move || crate::relocate::missing_for_load(&asked)).await? {
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(path.display().to_string()));
     }
@@ -3110,26 +3115,58 @@ pub async fn unanalysed_tracks(
     }
     let library = state.library()?;
     blocking("unanalysed_tracks", move || {
-        let wanted = limit as usize;
-        let mut tracks = Vec::with_capacity(wanted);
-        let mut next = None;
-        for row in library.unanalysed_rows(from) {
-            if tracks.len() == wanted {
-                next = Some(row);
-                break;
-            }
-            let index = row as usize;
-            if !std::path::Path::new(library.folder_path.get(index)).exists() {
-                continue;
-            }
-            tracks.push(UnanalysedTrackDto {
-                id: library.ids.get(index).copied().unwrap_or(0).to_string(),
-                title: library.title.get(index).to_owned(),
-            });
-        }
-        Ok(UnanalysedTracksDto { tracks, next })
+        Ok(unanalysed_page(&library, from, limit as usize, |paths| {
+            crate::relocate::missing_within(paths, UNANALYSED_BUDGET)
+        }))
     })
     .await
+}
+
+/// How long the disk has to say which of a batch of unanalysed tracks have
+/// their file. Nobody is watching this scan, so it can wait longer than a
+/// page of rows does, but not for good: it ran at every launch on a thread
+/// of the shared pool, which a mount that never answered then kept
+/// (wbx-u4v).
+const UNANALYSED_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+/// How many files are asked about at once.
+const UNANALYSED_BATCH: usize = 64;
+
+/// [`unanalysed_tracks`], with the look at the disk passed in: `missing`
+/// answers, for each path, whether its file is gone, or `None` when the
+/// disk did not say in time. The scan ends at the first file not answered
+/// for: Auto Analysis cannot read a file on a disk that is not answering,
+/// and is offered again at the next launch.
+pub(crate) fn unanalysed_page(
+    library: &Library,
+    from: u32,
+    wanted: usize,
+    missing: impl Fn(Vec<String>) -> Vec<Option<bool>>,
+) -> UnanalysedTracksDto {
+    let mut tracks = Vec::with_capacity(wanted);
+    let mut rows = library.unanalysed_rows(from).peekable();
+    while rows.peek().is_some() {
+        let batch: Vec<u32> = rows.by_ref().take(UNANALYSED_BATCH).collect();
+        let paths = batch.iter().map(|row| library.folder_path.get(*row as usize).to_owned()).collect();
+        let answers = missing(paths);
+        for (at, row) in batch.iter().enumerate() {
+            if tracks.len() == wanted {
+                return UnanalysedTracksDto { tracks, next: Some(*row) };
+            }
+            let index = *row as usize;
+            match answers.get(at).copied().flatten() {
+                // The disk is not answering: stop asking.
+                None => return UnanalysedTracksDto { tracks, next: None },
+                Some(true) => {}
+                // A track with no path has no file to analyse.
+                Some(false) if library.folder_path.get(index).is_empty() => {}
+                Some(false) => tracks.push(UnanalysedTrackDto {
+                    id: library.ids.get(index).copied().unwrap_or(0).to_string(),
+                    title: library.title.get(index).to_owned(),
+                }),
+            }
+        }
+    }
+    UnanalysedTracksDto { tracks, next: None }
 }
 
 /// How deep a chosen folder is walked. A music library is a handful of levels
@@ -4239,14 +4276,20 @@ pub fn cancel_backup(state: State<'_, Arc<AppState>>) {
 }
 
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value, reason = "Tauri's State extractor is injected by value")]
-pub fn start_backup(state: State<'_, Arc<AppState>>) -> AppResult<()> {
-    // A backup folder on a Stick is a Stick write (wbx-45.11): refused at
-    // once on a protected Stick, so the DJ is told now; nothing else is held
-    // here. The worker authorizes itself again against the folder and holds
-    // that for the whole backup (`backups::create_with_progress`).
-    drop(crate::stick_guard::enter(state.backup_dir(), &state.backup_destination())?);
-    crate::backups::start(Arc::clone(&state))
+pub async fn start_backup(state: State<'_, Arc<AppState>>) -> AppResult<()> {
+    // Off the window's main thread, where a command that is not `async`
+    // runs: the check below asks the backup folder's volume what it is,
+    // and a volume in trouble answers late (wbx-u4v).
+    let state = Arc::clone(&state);
+    blocking("start_backup", move || {
+        // A backup folder on a Stick is a Stick write (wbx-45.11): refused at
+        // once on a protected Stick, so the DJ is told now; nothing else is held
+        // here. The worker authorizes itself again against the folder and holds
+        // that for the whole backup (`backups::create_with_progress`).
+        drop(crate::stick_guard::enter(state.backup_dir(), &state.backup_destination())?);
+        crate::backups::start(Arc::clone(&state))
+    })
+    .await
 }
 
 /// Explicit backups, newest first.
