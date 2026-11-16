@@ -7,7 +7,12 @@
 //! The machine is laid out under the sandbox's temporary folder: a home
 //! with a rekordbox Library in its standard place, and wreckordbox's data
 //! folder named by `WRECKORDBOX_DATA_DIR`. Nothing outside it is read.
-#![allow(clippy::pedantic, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -32,7 +37,9 @@ fn library_seen(sandbox: &Sandbox, home: &Path, data: &Path) -> PathBuf {
     assert!(run.status.success(), "{}", run.stderr);
     let status = run.json();
     let pid = status["pid"].as_u64().unwrap();
-    let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
+    let _ = std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while crate::common::alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -46,12 +53,26 @@ fn the_command_line_opens_the_library_the_window_chose_both_ways() {
     let home = sandbox.path().join("machine");
     let real_dir = home.join("Library/Pioneer/rekordbox");
     std::fs::create_dir_all(&real_dir).unwrap();
-    let real = fixture::build(&real_dir, Shape { tracks: 7, ..Shape::default() }).unwrap();
-    let options = home.join("Library/Application Support/Pioneer/rekordboxAgent/storage/options.json");
+    let real = fixture::build(
+        &real_dir,
+        Shape {
+            tracks: 7,
+            ..Shape::default()
+        },
+    )
+    .unwrap();
+    let options =
+        home.join("Library/Application Support/Pioneer/rekordboxAgent/storage/options.json");
     std::fs::create_dir_all(options.parent().unwrap()).unwrap();
-    fixture::write_options_json(&options, real.master_db.to_str().unwrap(), FIXTURE_PASSPHRASE).unwrap();
+    fixture::write_options_json(
+        &options,
+        real.master_db.to_str().unwrap(),
+        FIXTURE_PASSPHRASE,
+    )
+    .unwrap();
     let data = sandbox.path().join("app-data");
-    let same = |a: &Path, b: &Path| assert_eq!(a.canonicalize().unwrap(), b.canonicalize().unwrap());
+    let same =
+        |a: &Path, b: &Path| assert_eq!(a.canonicalize().unwrap(), b.canonicalize().unwrap());
 
     // Nothing chosen yet: the rekordbox Library, as before.
     same(&library_seen(&sandbox, &home, &data), &real.master_db);

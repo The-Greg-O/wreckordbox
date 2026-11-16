@@ -78,7 +78,11 @@ fn data_dir(sources: &rbl_db::locate::Sources) -> Option<PathBuf> {
 
 fn sources() -> AppResult<rbl_db::locate::Sources> {
     rbl_db::locate::Sources::installed().map_err(|e| {
-        AppError::new(ErrorKind::NotFound, "Could not read the library's location.").with_detail(e.to_string())
+        AppError::new(
+            ErrorKind::NotFound,
+            "Could not read the library's location.",
+        )
+        .with_detail(e.to_string())
     })
 }
 
@@ -91,7 +95,8 @@ pub(crate) fn first_run() -> Option<LibraryProblemDto> {
     if library_copy::read_choice(&data).is_some() {
         return None;
     }
-    let rbl_db::locate::Located::Found { location } = rbl_db::locate::locate_with(&sources).ok()? else {
+    let rbl_db::locate::Located::Found { location } = rbl_db::locate::locate_with(&sources).ok()?
+    else {
         return None;
     };
     Some(LibraryProblemDto::Welcome {
@@ -115,7 +120,11 @@ pub(crate) fn never_chosen() -> bool {
 /// Records that the window uses the rekordbox Library from now on (after
 /// making a new one, or on the welcome's "Open my real Library instead").
 pub(crate) fn choose_real() {
-    if let Some(data) = rbl_db::locate::Sources::installed().ok().as_ref().and_then(data_dir) {
+    if let Some(data) = rbl_db::locate::Sources::installed()
+        .ok()
+        .as_ref()
+        .and_then(data_dir)
+    {
         if let Err(error) = library_copy::record_choice(&data, Which::Real) {
             tracing::warn!(%error, "could not record the choice of the rekordbox Library");
         }
@@ -124,13 +133,24 @@ pub(crate) fn choose_real() {
 
 /// Which Library is open, and whether the window can switch.
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value, reason = "Tauri's State extractor is injected by value")]
-pub async fn library_copy_state(state: tauri::State<'_, Arc<AppState>>) -> AppResult<LibraryCopyDto> {
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "Tauri's State extractor is injected by value"
+)]
+pub async fn library_copy_state(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> AppResult<LibraryCopyDto> {
     let location = state.location().ok();
-    blocking("library_copy_state", move || Ok(describe(location.as_ref(), &sources()?))).await
+    blocking("library_copy_state", move || {
+        Ok(describe(location.as_ref(), &sources()?))
+    })
+    .await
 }
 
-fn describe(location: Option<&rbl_db::LibraryLocation>, sources: &rbl_db::locate::Sources) -> LibraryCopyDto {
+fn describe(
+    location: Option<&rbl_db::LibraryLocation>,
+    sources: &rbl_db::locate::Sources,
+) -> LibraryCopyDto {
     let data = data_dir(sources);
     let open = location.and_then(library_copy::marker);
     let existing = data.as_deref().and_then(library_copy::existing_copy);
@@ -148,9 +168,17 @@ fn describe(location: Option<&rbl_db::LibraryLocation>, sources: &rbl_db::locate
     LibraryCopyDto {
         copy_open: open.is_some(),
         copy_rules: location.is_some_and(library_copy::copy_rules_apply),
-        made_mine: matches!(marker, Some(Some(library_copy::Marker { made_mine: Some(_), .. }))),
+        made_mine: matches!(
+            marker,
+            Some(Some(library_copy::Marker {
+                made_mine: Some(_),
+                ..
+            }))
+        ),
         copy_exists: existing.is_some(),
-        copy_dir: data.as_deref().map(|data| library_copy::copy_dir(data).display().to_string()),
+        copy_dir: data
+            .as_deref()
+            .map(|data| library_copy::copy_dir(data).display().to_string()),
         can_switch: data.is_some(),
     }
 }
@@ -164,15 +192,22 @@ fn describe(location: Option<&rbl_db::LibraryLocation>, sources: &rbl_db::locate
 pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
     blocking("make_library_copy", move || {
         let sources = sources()?;
-        let data = data_dir(&sources)
-            .ok_or_else(|| AppError::new(ErrorKind::Internal, "There is no folder to make the copy in."))?;
+        let data = data_dir(&sources).ok_or_else(|| {
+            AppError::new(
+                ErrorKind::Internal,
+                "There is no folder to make the copy in.",
+            )
+        })?;
         let source = match library_copy::existing_copy(&data) {
             // Made earlier and kept: opened as it is, never replaced.
             Some(_) => None,
             None => Some(
                 rbl_db::locate::locate_with(&sources)
                     .and_then(rbl_db::locate::Located::into_location)
-                    .map_err(|e| AppError::new(ErrorKind::NotFound, "There is no Library to copy.").with_detail(e.to_string()))?,
+                    .map_err(|e| {
+                        AppError::new(ErrorKind::NotFound, "There is no Library to copy.")
+                            .with_detail(e.to_string())
+                    })?,
             ),
         };
         if let Some(source) = &source {
@@ -183,7 +218,9 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
                 ));
             }
             let flag = Arc::new(AtomicBool::new(false));
-            *cancel_flag().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&flag));
+            *cancel_flag()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&flag));
             let mut last = std::time::Instant::now();
             let made = library_copy::make_copy(
                 source,
@@ -196,24 +233,37 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
                         let _ = tauri::Emitter::emit(
                             &app,
                             PROGRESS_EVENT,
-                            CopyProgressDto { copied_bytes: progress.copied, total_bytes: progress.total },
+                            CopyProgressDto {
+                                copied_bytes: progress.copied,
+                                total_bytes: progress.total,
+                            },
                         );
                     }
                 },
                 |folder| record_protection(folder, false),
             );
-            *cancel_flag().lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            *cancel_flag()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             match made {
-                Ok(copy) => tracing::info!(path = %copy.master_db.display(), "made a copy of the Library"),
+                Ok(copy) => {
+                    tracing::info!(path = %copy.master_db.display(), "made a copy of the Library")
+                }
                 Err(CopyError::Cancelled) => {
-                    return Err(AppError::new(ErrorKind::Cancelled, "The copy was cancelled. Nothing was kept."))
+                    return Err(AppError::new(
+                        ErrorKind::Cancelled,
+                        "The copy was cancelled. Nothing was kept.",
+                    ))
                 }
                 Err(CopyError::Failed(why)) => return Err(AppError::new(ErrorKind::Internal, why)),
             }
         }
         library_copy::record_choice(&data, Which::Copy).map_err(|e| {
-            AppError::new(ErrorKind::Internal, "The copy is made, but the choice to open it could not be saved.")
-                .with_detail(e.to_string())
+            AppError::new(
+                ErrorKind::Internal,
+                "The copy is made, but the choice to open it could not be saved.",
+            )
+            .with_detail(e.to_string())
         })?;
         app.state::<Arc<AppState>>().set_library_problem(None);
         crate::spawn_library_load(app.clone());
@@ -226,7 +276,11 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
 /// Stops the copy being made; it leaves nothing.
 #[tauri::command]
 pub fn cancel_library_copy() {
-    if let Some(flag) = cancel_flag().lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+    if let Some(flag) = cancel_flag()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+    {
         flag.store(true, Ordering::SeqCst);
     }
 }
@@ -253,8 +307,14 @@ pub async fn open_real_library(app: tauri::AppHandle) -> AppResult<()> {
 pub async fn switch_library_copy(app: tauri::AppHandle, to_copy: bool) -> AppResult<()> {
     let state = Arc::clone(app.state::<Arc<AppState>>().inner());
     blocking("switch_library_copy", move || {
-        choose(if to_copy { Which::Copy } else { Which::Real }, state.backup_dir())?;
-        tracing::info!(to_copy, "switched between the copy and the rekordbox Library; restarting");
+        choose(
+            if to_copy { Which::Copy } else { Which::Real },
+            state.backup_dir(),
+        )?;
+        tracing::info!(
+            to_copy,
+            "switched between the copy and the rekordbox Library; restarting"
+        );
         crate::shutdown::drain_then(&state, || app.restart())
     })
     .await
@@ -263,24 +323,37 @@ pub async fn switch_library_copy(app: tauri::AppHandle, to_copy: bool) -> AppRes
 fn choose(which: Which, state_dir: &Path) -> AppResult<()> {
     let sources = sources()?;
     let data = data_dir(&sources).ok_or_else(|| {
-        AppError::new(ErrorKind::ReadOnly, "The Library is chosen by the test harness here, so it is not switched.")
+        AppError::new(
+            ErrorKind::ReadOnly,
+            "The Library is chosen by the test harness here, so it is not switched.",
+        )
     })?;
     if which == Which::Copy && library_copy::existing_copy(&data).is_none() {
-        return Err(AppError::new(ErrorKind::NotFound, "There is no copy of your Library to switch to."));
+        return Err(AppError::new(
+            ErrorKind::NotFound,
+            "There is no copy of your Library to switch to.",
+        ));
     }
     if which == Which::Real {
         // Per Library, never carried from the copy: on, until the DJ turns it off.
         record_protection(state_dir, true).map_err(|e| {
-            AppError::new(ErrorKind::Internal, "Library Protection could not be turned on, so the Library was not switched.")
-                .with_detail(e.to_string())
+            AppError::new(
+                ErrorKind::Internal,
+                "Library Protection could not be turned on, so the Library was not switched.",
+            )
+            .with_detail(e.to_string())
         })?;
     }
-    library_copy::record_choice(&data, which)
-        .map_err(|e| AppError::new(ErrorKind::Internal, "The choice could not be saved.").with_detail(e.to_string()))
+    library_copy::record_choice(&data, which).map_err(|e| {
+        AppError::new(ErrorKind::Internal, "The choice could not be saved.")
+            .with_detail(e.to_string())
+    })
 }
 
 fn record_protection(dir: &Path, on: bool) -> rbl_db::Result<()> {
-    rbl_library::protection::store(dir, on).map(drop).map_err(rbl_db::DbError::from)
+    rbl_library::protection::store(dir, on)
+        .map(drop)
+        .map_err(rbl_db::DbError::from)
 }
 
 /// "Make this copy my Library", once the DJ confirmed it: records the step
