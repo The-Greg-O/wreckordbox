@@ -1279,6 +1279,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "track_playlists",
     "track_vocals",
     "track_waveform",
+    "tracks_missing",
     "unanalysed_tracks",
     "use_default_library",
     "validate_export_files",

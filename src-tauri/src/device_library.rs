@@ -1599,6 +1599,7 @@ fn row_dto(row: &DeviceRow) -> RowDto {
         // A stick's own row: its file is on the stick, not a collection
         // file that rekordbox could mark missing.
         missing: false,
+        missing_unchecked: false,
     }
 }
 

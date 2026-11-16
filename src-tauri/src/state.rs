@@ -856,10 +856,30 @@ fn memory_cue_colours(library: &Library, row: rbl_index::Row) -> Vec<u8> {
 /// Builds the wire rows for a window. `position` is the row's 1-based place in
 /// the view, which is what the `#` column shows.
 pub fn rows_to_dto(library: &Library, rows: &[rbl_index::Row], first_position: usize) -> Vec<RowDto> {
+    // The one thing a row needs from the disk, and the disk may be a cloud
+    // mount that takes its time: asked with a budget, so the rows never wait
+    // on it for longer (wbx-oeb).
+    let missing = crate::relocate::missing_within(
+        rows.iter().map(|&row| library.folder_path.get(row as usize).to_owned()).collect(),
+        crate::relocate::MISSING_BUDGET,
+    );
+    rows_with_missing(library, rows, first_position, &missing)
+}
+
+/// [`rows_to_dto`] given what the disk said of each row's file: `Some` is
+/// its answer, `None` a file it had not answered for in time. Such a row is
+/// sent unmarked and flagged unchecked; it is never sent as missing.
+fn rows_with_missing(
+    library: &Library,
+    rows: &[rbl_index::Row],
+    first_position: usize,
+    missing: &[Option<bool>],
+) -> Vec<RowDto> {
     rows.iter()
         .enumerate()
         .map(|(offset, &row)| {
             let index = row as usize;
+            let missing = missing.get(offset).copied().flatten();
             RowDto {
                 id: library.ids.get(index).copied().unwrap_or(0).to_string(),
                 track_no: u32::try_from(first_position + offset + 1).unwrap_or(u32::MAX),
@@ -886,7 +906,8 @@ pub fn rows_to_dto(library: &Library, rows: &[rbl_index::Row], first_position: u
                 )
                 .unwrap_or(0),
                 file_name: library.file_name.get(index).to_owned(),
-                missing: crate::relocate::is_missing(library.folder_path.get(index)),
+                missing: missing == Some(true),
+                missing_unchecked: missing.is_none(),
                 extra: None,
             }
         })
@@ -924,6 +945,28 @@ mod tests {
         let json = serde_json::to_value(&rows_to_dto(&library, &[0], 0)[0]).unwrap();
         assert_eq!(json["memoryCues"], serde_json::json!([25_804, 60_023, 93_773]));
         assert_eq!(json["memoryCueColours"], serde_json::json!([6, 255, 0]));
+    }
+
+    /// wbx-oeb: a file the disk had not answered for is not a missing file.
+    /// Its row goes out unmarked and flagged, so the list asks again; were
+    /// it sent as missing, every row on a cold mount would flash a `[!]`.
+    #[test]
+    fn a_row_whose_file_was_not_answered_for_is_sent_unchecked_and_never_as_missing() {
+        let library = library_from(&[
+            TestTrack { id: 1, ..TestTrack::default() },
+            TestTrack { id: 2, ..TestTrack::default() },
+            TestTrack { id: 3, ..TestTrack::default() },
+        ]);
+        let rows = super::rows_with_missing(&library, &[0, 1, 2], 0, &[None, Some(true), Some(false)]);
+        let json = serde_json::to_value(&rows).unwrap();
+        let fields = |at: usize| (json[at].get("missing").cloned(), json[at].get("missingUnchecked").cloned());
+        assert_eq!(fields(0), (None, Some(serde_json::json!(true))), "not answered for");
+        assert_eq!(fields(1), (Some(serde_json::json!(true)), None), "gone");
+        assert_eq!(fields(2), (None, None), "there");
+        // A short answer (it never is) leaves the rest unchecked, not missing.
+        let short = serde_json::to_value(super::rows_with_missing(&library, &[0, 1], 0, &[Some(false)])).unwrap();
+        assert_eq!(short[1].get("missing"), None);
+        assert_eq!(short[1]["missingUnchecked"], serde_json::json!(true));
     }
 
     #[test]

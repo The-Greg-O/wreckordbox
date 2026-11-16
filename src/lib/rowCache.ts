@@ -94,15 +94,31 @@ export class RowCache<T> {
     return false;
   }
 
+  /** Up to `max` of the rows fetched under `token` that a predicate picks. */
+  collect(token: CacheToken, pick: (row: T) => boolean, max: number): T[] {
+    const out: T[] = [];
+    for (const entry of this.#pages.values()) {
+      if (entry.token !== token) continue;
+      for (const row of entry.rows) {
+        if (out.length >= max) return out;
+        if (pick(row)) out.push(row);
+      }
+    }
+    return out;
+  }
+
   /**
    * Rewrites the cached rows a predicate picks, in place, and says whether
    * any were. For a change the backend made to one row without a reload —
    * a cue edit — where dropping every page to pick up one field would
    * blank the table. A scan of at most `maxPages` pages, once per edit.
+   * With a `token`, only rows fetched under it.
    */
-  patch(pick: (row: T) => boolean, change: (row: T) => T): boolean {
+  patch(pick: (row: T) => boolean, change: (row: T) => T, token?: CacheToken): boolean {
     let touched = false;
     for (const [page, entry] of this.#pages) {
+      // An answer for one view of the data is not written over another's rows.
+      if (token !== undefined && entry.token !== token) continue;
       let rows: T[] | null = null;
       entry.rows.forEach((row, i) => {
         if (!pick(row)) return;

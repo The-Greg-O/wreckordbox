@@ -54,6 +54,12 @@ export interface RowDto {
    * Attribute column. Sent only when true.
    */
   missing?: boolean;
+  /**
+   * The backend sent the row before the disk had said whether the file is
+   * there (a cloud mount that is slow to answer): `missing` is not an answer
+   * yet. The list asks again once the page is drawn. Sent only when true.
+   */
+  missingUnchecked?: boolean;
   /** Extra database fields requested for visible browser columns. */
   extra?: Record<string, string | number | boolean | null>;
   /**
@@ -987,6 +993,13 @@ export interface Backend {
    * are looked at per call.
    */
   relocationTargets(tracks: string[]): Promise<MissingTrack[]>;
+  /**
+   * Those of the named tracks whose file is not there, for rows that came
+   * `missingUnchecked`. It answers when the disk does, which on a mount
+   * that has stopped answering is never: put one question at a time, through
+   * `settleMissingSoon` (`@/lib/missingSettle`), not directly.
+   */
+  tracksMissing(tracks: string[]): Promise<string[]>;
   /**
    * Relocate's "find other missing file using the location of this track":
    * each named missing track found where it would be had it moved from
