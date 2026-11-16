@@ -1321,7 +1321,8 @@ fn rebuild_carries_stick_artwork_into_the_library_share_tree_and_keeps_it_on_rep
             .any(|v| v["value"] == "artwork" && v["outcome"] == "set")));
     rig.rebuilt(&[]);
     let image = || {
-        let db = rbl_db::Library::open(rig.sandbox.location().clone()).unwrap();
+        let db = rbl_db::Library::open(rig.sandbox.location().clone(), rbl_db::OpenMode::ReadOnly)
+            .unwrap();
         db.connection()
             .query_row(
                 "SELECT ImagePath FROM djmdContent WHERE Title = 'Low Sun'",
@@ -1368,7 +1369,8 @@ fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() 
         id = w.import_file(&audio).unwrap();
     });
     let image = || {
-        let db = rbl_db::Library::open(sandbox.location().clone()).unwrap();
+        let db =
+            rbl_db::Library::open(sandbox.location().clone(), rbl_db::OpenMode::ReadOnly).unwrap();
         db.connection()
             .query_row(
                 "SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1",
@@ -1401,7 +1403,7 @@ fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() 
     assert!(done.status.success(), "{}", done.stderr);
     assert_eq!(done.json()["filled"], 1);
     assert!(watcher
-        .next_event_timeout(Duration::from_secs(2))
+        .next_event(Duration::from_secs(2))
         .unwrap()
         .is_some());
     let path = image();
