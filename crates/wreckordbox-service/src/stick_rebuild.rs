@@ -1670,7 +1670,7 @@ fn apply_track(
                     [&id],
                     |r| r.get(0),
                 )
-                .map_err(db)?;
+                .map_err(|e| e.to_string())?;
             if current.is_none_or(|p| p.is_empty()) {
                 use std::io::Write as _;
                 let mut copy = tempfile::Builder::new()
@@ -1678,7 +1678,9 @@ fn apply_track(
                     .tempfile()
                     .map_err(|e| e.to_string())?;
                 copy.write_all(&bytes).map_err(|e| e.to_string())?;
-                writer.set_artwork(&id, Some(copy.path())).map_err(db)?;
+                writer
+                    .set_artwork(&id, Some(copy.path()))
+                    .map_err(|e| e.to_string())?;
             }
             Ok(())
         });
