@@ -14,8 +14,7 @@
   border-radius: 6px;
   background: var(--role-panel);
   color: var(--role-text);
-  font: 14px / 1.5 var(--role-font);
-  font-size: calc(14px * var(--role-font-scale, 1));
+  font: calc(13px * var(--role-font-scale, 1)) / 1.55 var(--f-shell, var(--role-font));
 }
 .dialog::backdrop { background: var(--c-modal-scrim); }
 .title {
@@ -47,7 +46,8 @@
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .points {
   margin: 0 0 20px;
-  padding-left: 1.2em;
+  padding-left: 1.4em;
+  list-style: disc;
   color: var(--role-text);
 }
 .points li { margin: 0 0 4px; }

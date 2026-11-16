@@ -155,7 +155,7 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
       </ul>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       <div className={styles.actions}>
-        <button type="button" className={styles.primary} disabled={busy || !backend} autoFocus onClick={copy}>
+        <button type="button" className={styles.primary} disabled={busy} autoFocus onClick={copy}>
           {t("Make a copy of my Library and start")}
         </button>
         <button type="button" className={styles.quiet} disabled={busy}
