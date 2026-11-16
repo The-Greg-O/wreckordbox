@@ -48,11 +48,11 @@ protected. They are not suggestions.
 - When something fails, tell the DJ the error's `message`; do not retry the
   same change in another way to get round a refusal.
 
-### Commands that are the DJ's own decision (CLI only)
+### Commands that are the DJ's own decision
 
-These are deliberately **not** tools of the MCP server. An agent may run them
-from the CLI only when the DJ has asked, in so many words, for that exact
-decision:
+An agent may run these only when the DJ has asked, in so many words, for that
+exact decision. Only Library Protection off is also available as an MCP tool;
+the other decisions remain CLI only:
 
 | Command | What it decides |
 |---|---|
@@ -65,9 +65,9 @@ decision:
 | `wreckordbox backup restore <BACKUP> --yes` | that the Library and Sidecar are replaced (also not a tool: no service) |
 | `wreckordbox protection off` | that the Library may be changed at all |
 
-The last two are not the DJ's *judgement* about content, but they are as
-destructive, so the MCP server leaves them out too. `protection on` and
-reading protection are tools.
+Backup restore remains CLI only. `read_protection`, `change_protection_on` and
+`change_protection_off` expose the switch; the last still requires the DJ's
+explicit request to turn Library Protection off.
 
 ## How the command works
 
@@ -689,8 +689,8 @@ refused, here and in the window, until it is turned off. Always safe to run.
 ### `wreckordbox protection off`
 
 Changes the protection switch: lets the Library be changed. **Only when the
-DJ asks.** Unlike the window, it does not ask whether a backup exists. Not an
-MCP tool.
+DJ asks for exactly that.** Unlike the window, it does not ask whether a backup
+exists. MCP: `change_protection_off`, with the same explicit DJ-request rule.
 
 ### `wreckordbox stick`
 
@@ -1680,7 +1680,8 @@ name (or `RBXPORT_OPTIONS`), `WRECKORDBOX_RUNTIME_DIR`,
   at every level before anything reaches the service: an argument it does not
   advertise, at the top or nested (such as a `source` inside one Fact), or a
   value of the wrong type, is refused with `bad_request` naming its path
-  (`facts[0].source`). What passes is sent to the service as it is.
+  (`facts[0].source`). Presentation options stay in MCP; bulk selections resolve
+  to explicit identifiers before the service receives the command.
 - A result is the service's JSON, in `structuredContent` and as text, with a
   `run` key when the call's changes are in a Run, as the CLI's `--json`. A
   refusal is a tool result with `isError: true` and the text

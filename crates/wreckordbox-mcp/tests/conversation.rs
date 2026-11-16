@@ -252,6 +252,9 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         "change_track_rating",
         "change_run_start",
         "change_record_facts",
+        "read_protection",
+        "change_protection_on",
+        "change_protection_off",
     ] {
         assert!(
             names.iter().any(|n| n == wanted),
@@ -849,5 +852,40 @@ fn bulk_selection_requires_all_and_checks_ceiling_before_any_write() {
     assert_eq!(
         refused(&server.call("change_lyrics_import_embedded", json!({"tracks":[]})))["code"],
         "whole_library_refused"
+    );
+}
+
+#[test]
+fn playlist_compact_pages_preserve_entry_identity_and_position() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let made = structured(&server.call(
+        "change_playlist_create",
+        json!({"name":"Page test", "tracks":["10003","10004","10005"]}),
+    ))
+    .clone();
+    let playlist = made["playlist"].clone();
+    let first =
+        structured(&server.call("read_playlist_tracks", json!({"id":playlist,"limit":1}))).clone();
+    let second = structured(&server.call(
+        "read_playlist_tracks",
+        json!({"id":playlist,"limit":1,"offset":first["next_offset"]}),
+    ))
+    .clone();
+    assert_eq!(first["total"], 3);
+    assert_eq!(second["tracks"][0]["position"], 2);
+    assert_eq!(second["tracks"][0]["id"], "10004");
+    assert!(second["tracks"][0]["entry_id"].is_string());
+    assert_eq!(
+        refused(&server.call("change_playlist_copy", json!({"playlist":playlist,"max":2})))["code"],
+        "max_exceeded"
+    );
+    assert_eq!(
+        structured(&server.call(
+            "change_playlist_copy",
+            json!({"playlist":playlist,"max":3,"dry_run":true})
+        ))["affected_count"],
+        3
     );
 }

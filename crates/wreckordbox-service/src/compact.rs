@@ -14,6 +14,7 @@ pub fn rows(page: &mut Value, fields: &[String], full: bool) -> Result<(), Servi
         "rating",
         "duration_seconds",
         "entry_id",
+        "position",
     ];
     const EXTRA: &[&str] = &[
         "album",

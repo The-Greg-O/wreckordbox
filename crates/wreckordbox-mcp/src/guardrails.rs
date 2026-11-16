@@ -47,8 +47,10 @@ pub fn read(
                 .skip(usize::try_from(offset).unwrap_or(usize::MAX))
             {
                 let mut record: Value = client.call("tracks.get", json!({"id": track["id"]}))?;
-                if let Some(entry) = track.get("entry_id") {
-                    record["entry_id"] = entry.clone();
+                for field in ["entry_id", "position"] {
+                    if let Some(value) = track.get(field) {
+                        record[field] = value.clone();
+                    }
                 }
                 rows.push(record);
             }
