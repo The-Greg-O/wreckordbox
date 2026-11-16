@@ -211,7 +211,7 @@ for (const width of [640, 436]) {
   });
 }
 
-test("at half width the grid tools are behind the palette, and its Shift Beatgrid still moves the grid", async ({ page }) => {
+test("at half width the grid tools stay visible, and palette Shift Beatgrid still moves the grid", async ({ page }) => {
   await openIntake(page, 1280);
   // A queued track whose grid can be edited, chosen at full width where the
   // grid tools say so; then the window narrows.
@@ -227,7 +227,8 @@ test("at half width the grid tools are behind the palette, and its Shift Beatgri
   expect(id).not.toBeNull();
   await page.setViewportSize({ width: 640, height: 800 });
   await expect(pads(page)).toBeVisible();
-  await expect(grid(page)).toBeHidden();
+  await expect(grid(page)).toBeVisible();
+  await expectLaidOut(grid(page), "button, input", 640);
   const before = (await gridOf(page, id!))!.beatMs;
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await page.keyboard.press("ControlOrMeta+Shift+P");
