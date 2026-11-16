@@ -1852,7 +1852,10 @@ impl Window {
         tag.save_to_path(&file, WriteOptions::default()).unwrap();
         let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadWrite).unwrap();
         db.connection()
-            .execute("UPDATE djmdContent SET FolderPath = ?1, ImagePath = '' WHERE ID = ?2", [file.to_str().unwrap().to_owned(), id.to_owned()])
+            .execute(
+                "UPDATE djmdContent SET FolderPath = ?1, ImagePath = '' WHERE ID = ?2",
+                [file.to_str().unwrap().to_owned(), id.to_owned()],
+            )
             .unwrap();
         drop(db);
         self.load();
@@ -1861,7 +1864,11 @@ impl Window {
     fn image_path(&self, id: &str) -> String {
         let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
         db.connection()
-            .query_row("SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1", [id], |r| r.get::<_, String>(0))
+            .query_row(
+                "SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
             .unwrap()
     }
 }
@@ -1875,7 +1882,9 @@ fn an_artwork_fill_from_the_command_is_one_undo_in_the_window() {
     window.give_embedded_cover(&id);
     window.host().unwrap();
 
-    let filled = window.cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"]).json();
+    let filled = window
+        .cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"])
+        .json();
     assert_eq!(filled["filled"], 1, "{filled}");
     let path = window.image_path(&id);
     assert!(path.starts_with("/PIONEER/Artwork/"), "{path}");

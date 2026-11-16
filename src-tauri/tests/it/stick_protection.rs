@@ -642,7 +642,11 @@ fn row_undo_with_a_real_receipt_is_refused_on_a_library_on_a_protected_stick() {
         entry,
     ))
     .unwrap_err();
-    assert_ne!(refused.kind, rbxport_lib::ErrorKind::Conflict, "{refused:?}");
+    assert_ne!(
+        refused.kind,
+        rbxport_lib::ErrorKind::Conflict,
+        "{refused:?}"
+    );
     assert!(
         refused.message.contains("GIGSTICK is protected") && refused.message.contains("unlock"),
         "{refused:?}"

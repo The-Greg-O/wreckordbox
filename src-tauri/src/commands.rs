@@ -15,12 +15,13 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::link::LinkStatusDto;
 use crate::dto::{
-    cue_colour_css, AudioDeviceDto, AudioDevicesDto, CueDto, DeviceDto, DeviceExportDto, ExportReportDto,
-    EditHistoryDto, FolderPlaylistDto, ImportReportDto, LibrarySummaryDto, LimiterDto, PhraseDto, RowDto, UnanalysedTrackDto, UnanalysedTracksDto,
-    TreeNodeDto, ViewHandleDto, ViewSpecDto,
-    BackupDto, CountedDto, DeviceSyncStateDto, DuplicateGroupDto, DuplicateTrackDto, DuplicatesDto,
-    ExportProgressDto, FilterValuesDto, ItunesLibraryDto, MissingExportFileDto, SmartConditionDto, SmartItemDto, SmartRuleDto, SmartRuleReadDto, SyncDeviceReportDto, SyncPlaylistDto, SyncProgressDto, TagCategoryDto,
-    XmlImportReportDto,
+    cue_colour_css, AudioDeviceDto, AudioDevicesDto, BackupDto, CountedDto, CueDto, DeviceDto,
+    DeviceExportDto, DeviceSyncStateDto, DuplicateGroupDto, DuplicateTrackDto, DuplicatesDto,
+    EditHistoryDto, ExportProgressDto, ExportReportDto, FilterValuesDto, FolderPlaylistDto,
+    ImportReportDto, ItunesLibraryDto, LibrarySummaryDto, LimiterDto, MissingExportFileDto,
+    PhraseDto, RowDto, SmartConditionDto, SmartItemDto, SmartRuleDto, SmartRuleReadDto,
+    SyncDeviceReportDto, SyncPlaylistDto, SyncProgressDto, TagCategoryDto, TreeNodeDto,
+    UnanalysedTrackDto, UnanalysedTracksDto, ViewHandleDto, ViewSpecDto, XmlImportReportDto,
 };
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::state::{rows_to_dto, spec_from_wire, AppState, EditHistory, LibraryEdit};
@@ -3379,7 +3380,10 @@ pub async fn create_playlist<R: tauri::Runtime>(
 /// the list. A rule that nests groups is read whole, with what rekordbox
 /// reads of it (`SmartRuleReadDto`); the editor does not open one.
 #[tauri::command]
-pub async fn smart_rule(state: State<'_, Arc<AppState>>, playlist: String) -> AppResult<SmartRuleReadDto> {
+pub async fn smart_rule(
+    state: State<'_, Arc<AppState>>,
+    playlist: String,
+) -> AppResult<SmartRuleReadDto> {
     let library = state.library()?;
     blocking("smart_rule", move || {
         let playlists = library.playlists();
@@ -3389,7 +3393,11 @@ pub async fn smart_rule(state: State<'_, Arc<AppState>>, playlist: String) -> Ap
         let Some(rule) = playlists.smart_rule(index) else {
             // A new intelligent playlist, or one whose rule does not parse,
             // starts from an empty "all of the following".
-            return Ok(SmartRuleReadDto { logic: "all".to_owned(), conditions: Vec::new(), nested: None });
+            return Ok(SmartRuleReadDto {
+                logic: "all".to_owned(),
+                conditions: Vec::new(),
+                nested: None,
+            });
         };
         Ok(rule_to_dto(&rule))
     })
@@ -3408,7 +3416,13 @@ fn logic_name(logic: rbl_index::smart::Logic) -> String {
 /// `SmartList` holds.
 fn condition_to_dto(c: &rbl_index::smart::Condition) -> SmartConditionDto {
     let (left, right, unit) = c.editor_values();
-    SmartConditionDto { property: c.property.name().to_owned(), operator: c.operator.code().to_owned(), left, right, unit }
+    SmartConditionDto {
+        property: c.property.name().to_owned(),
+        operator: c.operator.code().to_owned(),
+        left,
+        right,
+        unit,
+    }
 }
 
 /// The rule for the window. `conditions` are the conditions directly in the
@@ -3422,7 +3436,10 @@ fn rule_to_dto(rule: &rbl_index::SmartRule) -> SmartRuleReadDto {
             .iter()
             .map(|item| match item {
                 Item::Condition(c) => SmartItemDto::Condition(condition_to_dto(c)),
-                Item::Group(g) => SmartItemDto::Group { logic: logic_name(g.logic), items: items(g) },
+                Item::Group(g) => SmartItemDto::Group {
+                    logic: logic_name(g.logic),
+                    items: items(g),
+                },
             })
             .collect()
     }
@@ -3435,8 +3452,16 @@ fn rule_to_dto(rule: &rbl_index::SmartRule) -> SmartRuleReadDto {
             Item::Group(_) => None,
         })
         .collect();
-    let nests = rule.root.items.iter().any(|item| matches!(item, Item::Group(_)));
-    SmartRuleReadDto { logic: logic_name(rule.root.logic), conditions, nested: nests.then(|| items(&rule.root)) }
+    let nests = rule
+        .root
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Group(_)));
+    SmartRuleReadDto {
+        logic: logic_name(rule.root.logic),
+        conditions,
+        nested: nests.then(|| items(&rule.root)),
+    }
 }
 
 fn rule_from_dto(dto: &SmartRuleDto) -> AppResult<rbl_index::SmartRule> {

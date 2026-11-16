@@ -1964,8 +1964,7 @@ impl Keeper {
         payload: &Value,
     ) -> Result<i64, ServiceError> {
         let _ledger = crate::sidecar_stick::ledger_scope();
-        let failed =
-            |why: String| ServiceError::new(crate::stems::codes::SIDECAR_FAILED, why);
+        let failed = |why: String| ServiceError::new(crate::stems::codes::SIDECAR_FAILED, why);
         let sidecar = self.stems.sidecar()?;
         let mut state = self.state();
         CURRENT.with(|current| {
