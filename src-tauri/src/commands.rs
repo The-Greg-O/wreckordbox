@@ -3133,9 +3133,11 @@ const UNANALYSED_BATCH: usize = 64;
 
 /// [`unanalysed_tracks`], with the look at the disk passed in: `missing`
 /// answers, for each path, whether its file is gone, or `None` when the
-/// disk did not say in time. The scan ends at the first file not answered
-/// for: Auto Analysis cannot read a file on a disk that is not answering,
-/// and is offered again at the next launch.
+/// disk did not say in time. A file not answered for is left out: Auto
+/// Analysis cannot read a file on a disk that is not answering, and it is
+/// offered again at the next launch. The scan goes on past it, to the
+/// tracks on disks that do answer; a mount that stays silent is told so
+/// at once after its first batch, so the rest of its tracks cost nothing.
 pub(crate) fn unanalysed_page(
     library: &Library,
     from: u32,
@@ -3154,9 +3156,8 @@ pub(crate) fn unanalysed_page(
             }
             let index = *row as usize;
             match answers.get(at).copied().flatten() {
-                // The disk is not answering: stop asking.
-                None => return UnanalysedTracksDto { tracks, next: None },
-                Some(true) => {}
+                // Gone, or on a disk that is not answering.
+                None | Some(true) => {}
                 // A track with no path has no file to analyse.
                 Some(false) if library.folder_path.get(index).is_empty() => {}
                 Some(false) => tracks.push(UnanalysedTrackDto {

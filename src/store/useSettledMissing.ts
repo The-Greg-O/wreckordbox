@@ -22,18 +22,18 @@ export function useSettledMissing(rows: readonly RowDto[]): (row: RowDto) => boo
   const [, redraw] = useState(0);
   const asker = useRef<MissingAsker | null>(null);
   asker.current ??= {
-    next: (max) => {
+    next: (max, skip) => {
       const asked = epoch.current;
       const ids = shown.current
-        .filter((row) => row.missingUnchecked === true && !answers.current.has(row.id))
+        .filter((row) => row.missingUnchecked === true && !answers.current.has(row.id) && !skip.has(row.id))
         .slice(0, max)
         .map((row) => row.id);
       if (ids.length === 0) return null;
       return {
         ids,
-        settle: (gone) => {
+        settle: (gone, unanswered) => {
           if (epoch.current !== asked) return;
-          for (const id of ids) answers.current.set(id, gone.has(id));
+          for (const id of ids) if (!unanswered.has(id)) answers.current.set(id, gone.has(id));
           redraw((n) => n + 1);
         },
       };

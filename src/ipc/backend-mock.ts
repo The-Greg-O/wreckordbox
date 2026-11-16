@@ -4137,10 +4137,13 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       if (row?.missing === true) await recordRelocation([row]);
       return true;
     },
-    tracksMissing: (tracks) => wait(tracks.slice(0, 128).filter((id) => {
-      const row = all.find((r) => r.id === id);
-      return row !== undefined && (fileMissing.get(id) ?? row.missing) === true;
-    })),
+    tracksMissing: (tracks) => wait({
+      gone: tracks.slice(0, 128).filter((id) => {
+        const row = all.find((r) => r.id === id);
+        return row !== undefined && (fileMissing.get(id) ?? row.missing) === true;
+      }),
+      unanswered: [],
+    }),
     relocationTargets: (tracks) => {
       const wanted = tracks.slice(0, 128);
       return wait(wanted

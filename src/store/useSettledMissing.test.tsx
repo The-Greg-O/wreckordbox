@@ -21,6 +21,8 @@ let setBackend: typeof import("@/ipc/client").__setBackend;
 let asked: string[][];
 let held: Array<() => void>;
 let gone: Set<string>;
+/** Tracks on a mount that does not answer. */
+let dead: Set<string>;
 let ready: Set<() => void>;
 let rows: RowDto[];
 let shown: Record<string, boolean>;
@@ -56,12 +58,13 @@ beforeEach(async () => {
   asked = [];
   held = [];
   gone = new Set();
+  dead = new Set();
   ready = new Set();
   ({ __setBackend: setBackend } = await import("@/ipc/client"));
   setBackend({
     tracksMissing: (tracks: string[]) => {
       asked.push(tracks);
-      const found = tracks.filter((id) => gone.has(id));
+      const found = { gone: tracks.filter((id) => gone.has(id)), unanswered: tracks.filter((id) => dead.has(id)) };
       return new Promise((resolve) => { held.push(() => resolve(found)); });
     },
     onLibraryReady: (listener: () => void) => { ready.add(listener); return () => ready.delete(listener); },
@@ -119,4 +122,35 @@ it("drops an answer asked of the Library before a reload", async () => {
   expect(asked).toEqual([["2"], ["2"]]);
   await answer();
   expect(shown["2"]).toBe(false);
+});
+
+it("with one mount dead, settles the rows on the disks that answer and does not ask about the dead ones in a loop", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { SETTLE_RETRY_MS } = await import("@/lib/missingSettle");
+    rows = [row("1", { missingUnchecked: true }), row("2", { missingUnchecked: true }), row("3", { missingUnchecked: true })];
+    gone = new Set(["2"]);
+    dead = new Set(["3"]);
+    await draw();
+    expect(asked).toEqual([["1", "2", "3"]]);
+    await answer();
+    // The local rows have their answer; the dead mount's row has none.
+    expect(shown).toEqual({ "1": false, "2": true, "3": false });
+    // The queue is read again: nothing is asked while the mount is known to be out.
+    rows = rows.map((r) => ({ ...r }));
+    await draw();
+    await answer();
+    expect(asked).toHaveLength(1);
+
+    // Later it is tried again, the dead row alone; and the mount is back, the file gone.
+    dead = new Set();
+    gone = new Set(["2", "3"]);
+    act(() => { vi.advanceTimersByTime(SETTLE_RETRY_MS); });
+    await settle();
+    expect(asked).toEqual([["1", "2", "3"], ["3"]]);
+    await answer();
+    expect(shown).toEqual({ "1": false, "2": true, "3": true });
+  } finally {
+    vi.useRealTimers();
+  }
 });
