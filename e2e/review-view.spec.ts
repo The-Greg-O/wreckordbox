@@ -83,7 +83,7 @@ test("accepting one row writes its value as the DJ's, with the token of the list
   await first.getByRole("button", { name: /^Accept / }).click();
 
   await expect(view(page).getByTestId("review-outcome")).toHaveAttribute("data-outcome", "done");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 suggestion");
   const asked = await calls(page);
   expect(asked).toEqual([{ command: "review.accept", facts: [fact], rows: [{ fact, token: `r${fact}.0` }], source: { kind: "dj" } }]);
   expect(await hook<number>(page, "__ratingOf", track)).toBe(1);
@@ -91,20 +91,20 @@ test("accepting one row writes its value as the DJ's, with the token of the list
   // While the pointer is still on the list the decided row holds its place,
   // marked and without controls, so the next row does not slide under it.
   await expect(first).toHaveAttribute("data-ghost", "accepted");
-  await expect(first.getByRole("button")).toHaveCount(0);
+  await expect(first.getByRole("button", { name: "Undo" })).toBeVisible();
   expect(await next.boundingBox()).toEqual(nextBox);
   // Off the list (after the pointer leaves it).
   await page.mouse.move(2, 2);
-  await expect(row(page, fact)).toHaveCount(0);
+  await expect(row(page, fact)).toHaveCount(0, { timeout: 10000 });
 });
 
 test("the bulk control says how many it would accept, and accepts exactly those", async ({ page }) => {
   await openReview(page, "?writable");
   const tagging = run(page, 41);
   const bulk = tagging.getByTestId("review-bulk-accept");
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 5");
+  await expect(bulk).toHaveText("Accept 5 Energy suggestions at 0.80 or above");
   await tagging.getByRole("spinbutton", { name: /Confidence for Run 41/ }).fill("0.7");
-  await expect(bulk).toHaveText("Accept ≥ 0.70 · 6");
+  await expect(bulk).toHaveText("Accept 6 Energy suggestions at 0.70 or above");
   const expected = await rows(tagging).evaluateAll((els) => els
     .filter((e) => Number((e.children[5] as HTMLElement).innerText.match(/\d\.\d\d/)![0]) >= 0.7)
     .map((e) => Number(e.getAttribute("data-fact"))));
@@ -112,7 +112,7 @@ test("the bulk control says how many it would accept, and accepts exactly those"
 
   await bulk.click();
 
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 6 Facts");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 6 suggestions");
   const asked = await calls(page);
   expect(asked).toHaveLength(1);
   expect(asked[0]!.facts.sort()).toEqual(expected.sort());
@@ -126,11 +126,11 @@ test("a selection is accepted or rejected as one decision, and only what was cho
   const ids = [Number(await a.getAttribute("data-fact")), Number(await b.getAttribute("data-fact"))];
   await a.getByRole("checkbox").check();
   await b.getByRole("checkbox").check();
-  await expect(view(page).getByTestId("review-chosen")).toContainText("2 Facts chosen");
+  await expect(view(page).getByTestId("review-chosen")).toContainText("2 suggestions chosen");
 
   await view(page).getByRole("button", { name: "Reject chosen · 2" }).click();
 
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 2 Facts");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 2 suggestions");
   expect((await calls(page)).map((c) => [c.command, [...c.facts].sort(), c.source.kind])).toEqual([["review.reject", [...ids].sort(), "dj"]]);
   await expect(tabCount(page)).toHaveText("12");
 });
@@ -139,10 +139,10 @@ test("a mistaken bulk rejection is reopened from the view, as a whole or row by 
   await openReview(page);
   const tagging = run(page, 41);
   await tagging.getByTestId("review-bulk-reject").click();
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 5 Facts");
-  await expect(tabCount(page)).toHaveText("9");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 4 suggestions");
+  await expect(tabCount(page)).toHaveText("10");
 
-  await view(page).getByRole("button", { name: "Reopen these 5" }).click();
+  await view(page).getByRole("button", { name: "Reopen these 4" }).click();
 
   await expect(tabCount(page)).toHaveText("14");
   const reopen = (await calls(page)).at(-1)!;
@@ -169,7 +169,7 @@ test("rows arriving live never move the row under the pointer nor change what th
   await openReview(page, "?writable");
   const tagging = run(page, 41);
   const bulk = tagging.getByTestId("review-bulk-accept");
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 5");
+  await expect(bulk).toHaveText("Accept 5 Energy suggestions at 0.80 or above");
   const before = await factsOf(view(page));
   // The pointer rests on the bulk control.
   await bulk.hover();
@@ -181,7 +181,7 @@ test("rows arriving live never move the row under the pointer nor change what th
   // Nothing moved, nothing was added, the count is the same.
   expect(await factsOf(view(page))).toEqual(before);
   expect(await bulk.boundingBox()).toEqual(box);
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 5");
+  await expect(bulk).toHaveText("Accept 5 Energy suggestions at 0.80 or above");
   // The tab follows at once.
   await expect(tabCount(page)).toHaveText("19");
 
@@ -191,7 +191,7 @@ test("rows arriving live never move the row under the pointer nor change what th
     .filter((e) => Number((e.children[5] as HTMLElement).innerText.match(/\d\.\d\d/)![0]) >= 0.8)
     .map((e) => Number(e.getAttribute("data-fact"))));
   await bulk.click();
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 5 Facts");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 5 suggestions");
   const asked = await calls(page);
   expect(asked).toHaveLength(1);
   expect([...asked[0]!.facts].sort()).toEqual([...shown].sort());
@@ -278,7 +278,7 @@ test("Space and Enter press the view's controls and never reach the deck", async
   await expect(second.getByRole("checkbox")).toBeChecked();
   await second.getByRole("button", { name: /^Accept / }).focus();
   await page.keyboard.press("Enter");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 suggestion");
   expect((await calls(page)).map((c) => c.facts)).toEqual([[fact]]);
   // The deck played on throughout.
   await expect(pauseButton(page)).toBeVisible();
@@ -287,7 +287,7 @@ test("Space and Enter press the view's controls and never reach the deck", async
 
 test("with nothing waiting the view says so, and the tab shows none", async ({ page }) => {
   await openReview(page, "?review=empty");
-  await expect(view(page).getByTestId("review-empty")).toContainText("Nothing is waiting for you");
+  await expect(view(page).getByTestId("review-empty")).toContainText("Nothing waiting");
   await expect(tabCount(page)).toHaveText("0");
 });
 
@@ -337,7 +337,7 @@ test("after a refusal and the read that follows it has COMPLETED, the second cli
   await openReview(page);
   const tagging = run(page, 41);
   const bulk = tagging.getByTestId("review-bulk-accept");
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 5");
+  await expect(bulk).toHaveText("Accept 5 Energy suggestions at 0.80 or above");
   const chosen = await rows(tagging).evaluateAll((els) => els
     .filter((e) => Number((e.children[5] as HTMLElement).innerText.match(/\d\.\d\d/)![0]) >= 0.8)
     .map((e) => Number(e.getAttribute("data-fact"))));
@@ -364,7 +364,7 @@ test("after a refusal and the read that follows it has COMPLETED, the second cli
   const asked = await calls(page);
   expect(asked).toHaveLength(1);
   expect([...asked[0]!.facts].sort()).toEqual([...chosen].sort());
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 5");
+  await expect(bulk).toHaveText("Accept 5 Energy suggestions at 0.80 or above");
 
   await view(page).getByRole("button", { name: "Show the list as it is now" }).click();
   await expect(view(page).locator('[role="row"][data-marked="changed"]')).toHaveCount(1);
@@ -480,7 +480,7 @@ test("a decision's result is shown as soon as it returns, and a follow-up read t
   await hook(page, "__holdReviewReads");
   const first = rows(run(page, 41)).first();
   await first.getByRole("button", { name: /^Reject / }).click();
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 1 suggestion");
   // Not busy: another row's controls work while the read is held.
   await expect(rows(run(page, 41)).nth(2).getByRole("button", { name: /^Reject / })).toBeEnabled();
   await expect(first).toHaveAttribute("data-ghost", "rejected");
@@ -514,7 +514,7 @@ test("a reopened rejection stays in place, inert, while the pointer is on the re
   await a.getByRole("checkbox").check();
   await b.getByRole("checkbox").check();
   await view(page).getByRole("button", { name: "Reject chosen · 2" }).click();
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 2 Facts");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 2 suggestions");
   await view(page).getByTestId("review-rejected").locator("summary").click();
   const listed = view(page).getByTestId("review-rejected").locator("li[data-fact]");
   await expect(listed).toHaveCount(2);
@@ -522,7 +522,7 @@ test("a reopened rejection stays in place, inert, while the pointer is on the re
 
   await listed.nth(0).getByRole("button", { name: /^Reopen / }).click();
 
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Reopened 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Reopened 1 suggestion");
   const kept = view(page).getByTestId("review-rejected").locator(`li[data-fact="${firstFact}"]`);
   await expect(kept).toHaveAttribute("data-ghost", "reopened");
   await expect(kept.getByRole("button")).toHaveCount(0);

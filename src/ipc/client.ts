@@ -683,6 +683,7 @@ async function realBackend(): Promise<Backend> {
     reviewAccept: async (rows, skipChanged = false) => outcomeOf(await invoke<unknown>("review_accept", { rows, skipChanged })),
     reviewReject: async (facts, rows) => outcomeOf(await invoke<unknown>("review_reject", { facts, rows })),
     reviewRejected: async () => fromServiceRejected(await invoke<unknown>("review_rejected")),
+    reviewUndo: (entry) => invoke<EditHistoryState>("undo_edit_bound", { entry }),
     reviewReopen: async (facts, rejection) => outcomeOf(await invoke<unknown>("review_reopen", { facts, rejection })),
     onReviewChanged: (listener) => subscribe("review:changed", () => listener()),
     onSidecarChanged: (listener) => subscribe("sidecar:changed", (payload) => listener(payload as { trackId: string; kind: string })),

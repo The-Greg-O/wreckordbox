@@ -48,7 +48,7 @@
  * term ids. `__reviewProposeTag(track, dimension, terms, label, dimensionLabel)`
  * records one more. Accepting it sets the tags through the tag panel.
  */
-import type { RowDto } from "./types";
+import type { EditHistoryState, RowDto } from "./types";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
 import {
   fromServiceListing, fromServiceRejected, outcomeOf,
@@ -57,6 +57,7 @@ import {
 
 export interface MockReviewSource {
   all: readonly RowDto[];
+  captureUndo: () => () => Promise<EditHistoryState>;
   wait: <T>(value: T) => Promise<T>;
   ready: () => boolean;
   /** The mock's own Energy write (the edit path; Undo, `library:changed`). */
@@ -128,6 +129,7 @@ export function createMockReview(source: MockReviewSource) {
   let nextEntry = 500;
   let version = 1;
   const calls: Call[] = [];
+  const undos = new Map<number, { held: Held; undo: () => Promise<EditHistoryState> }>();
   let refuseNext: string | null = null;
   const reads = { waiting: 0, done: 0 };
   let stallNext = false;
@@ -173,6 +175,12 @@ export function createMockReview(source: MockReviewSource) {
     [5, 2].forEach((colour, i) => {
       add({ track: track(14 + i).id, field: "prep_colour", after: { id: colour, ...COLOURS[colour] }, source: runs[1]!.source, confidence: 0.8 + i * 0.1, reason: "waits_for_dj", run: 40 });
     });
+  }
+
+  if (url.has("reviewLong")) {
+    const long = track(0);
+    long.title = "A Long Journey Through The Stars (Northern Observatory Radio Instrumental Remix)";
+    add({ track: long.id, field: "title", after: "A Long Journey Through The Stars (Northern Observatory Extended Instrumental Remix)", source: runs[2]!.source, confidence: 0.9, reason: "waits_for_dj", run: 41 });
   }
 
   if (url.has("proposals")) {
@@ -259,7 +267,9 @@ export function createMockReview(source: MockReviewSource) {
         },
       });
     }
-    return outcomeOf({ ok: true, ...(skipChanged ? { skipped: stale.map(r => r.fact) } : {}), count: apply.length, decided: (apply as Held[]).map((h) => ({ fact: h.fact })) });
+    const undoEntry = apply.length === 1 ? nextEntry++ : undefined;
+    if (undoEntry !== undefined) undos.set(undoEntry, { held: apply[0]!, undo: source.captureUndo() });
+    return outcomeOf({ ok: true, undo_entry: undoEntry, ...(skipChanged ? { skipped: stale.map(r => r.fact) } : {}), count: apply.length, decided: (apply as Held[]).map((h) => ({ fact: h.fact })) });
   };
 
   const reject = async (facts: number[], by = "dj"): Promise<DecisionOutcome> => {
@@ -397,6 +407,16 @@ export function createMockReview(source: MockReviewSource) {
           source: r.held.source, confidence: r.held.confidence, rejection: { entry: r.entry, run: 900 + r.entry, at: 0 },
         })),
       })),
+    reviewUndo: async (entry: number) => {
+      if (source.protectedNow()) throw new Error("Library Protection is on.");
+      const receipt = undos.get(entry);
+      if (!receipt) throw new Error("This acceptance is no longer first in Undo.");
+      const history = await receipt.undo();
+      undos.delete(entry);
+      waiting.push(receipt.held);
+      changed();
+      return history;
+    },
     reviewReopen: reopen,
     onReviewChanged: (listener: () => void) => {
       listeners.add(listener);

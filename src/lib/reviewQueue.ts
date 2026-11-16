@@ -146,6 +146,26 @@ export function atOrAbove(facts: readonly WaitingFact[], threshold: number): num
   return facts.filter((f) => f.confidence >= threshold - 1e-9).map((f) => f.fact);
 }
 
+/** The listed rows at or below the rejection ceiling. */
+export function atOrBelow(facts: readonly WaitingFact[], threshold: number): number[] {
+  return facts.filter(f => f.confidence <= threshold + 1e-9).map(f => f.fact);
+}
+
+/** A compact text diff: common ends stay quiet, the changed span is marked. */
+export function changedText(value: string, other: string): [string, string, string] {
+  const a = Array.from(value), b = Array.from(other);
+  let start = 0, end = 0;
+  while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
+  while (end < Math.min(a.length, b.length) - start && a[a.length - end - 1] === b[b.length - end - 1]) end++;
+  return [a.slice(0, start).join(""), a.slice(start, a.length - end).join(""), end ? a.slice(-end).join("") : ""];
+}
+
+/** Names the fields actually included, not fields excluded by bulk acceptance. */
+export function bulkLabel(verb: "accept" | "reject", facts: readonly WaitingFact[], ids: readonly number[], threshold: number): string {
+  const fields = [...new Set(facts.filter(f => ids.includes(f.fact)).map(f => fieldText(f.field)))];
+  return `${verb === "accept" ? "Accept" : "Reject"} ${ids.length} ${fields.length ? fields.join(" / ") + " " : ""}suggestion${ids.length === 1 ? "" : "s"} at ${threshold.toFixed(2)} or ${verb === "accept" ? "above" : "below"}`;
+}
+
 /**
  * What a confidence-based bulk accept takes: the Facts at or above the
  * threshold, but never a proposed title or artist (wbx-66 review), which
@@ -316,16 +336,19 @@ export function afterDecision(board: Board, listing: ReviewListing, facts: reado
   if (board.held) return { ...board, latest: listing };
   if (!board.shown || !board.pinned) return show(board, listing, null);
   const c = listingChanges(board.shown, listing);
-  const ours = new Set(facts);
+  const ours = new Map([...board.deciding, ...facts.map(id => [id, verb] as const)]);
   if (c.added.length > 0 || c.changed.length > 0 || !c.gone.every((id) => ours.has(id))) {
-    return { ...board, latest: listing };
+    return { ...decidedNow(board, facts, verb), latest: listing };
   }
   const ghosts = new Map(board.ghosts);
   for (const id of c.gone) {
     const fact = board.shown.facts.find((f) => f.fact === id);
-    if (fact) ghosts.set(id, { fact, run: board.shown.runs.find((r) => r.facts.includes(id)) ?? null, verb });
+    if (fact) ghosts.set(id, { fact, run: board.shown.runs.find((r) => r.facts.includes(id)) ?? null, verb: ours.get(id) ?? verb });
   }
-  return show({ ...board, ghosts }, listing, null);
+  const next = show({ ...board, ghosts }, listing, null);
+  // A slower read can predate another confirmed decision. Keep that receipt
+  // until a read actually observes its removal.
+  return { ...next, deciding: new Map([...ours].filter(([id]) => listing.facts.some(f => f.fact === id))) };
 }
 
 /** The DJ's decision on `facts` came back applied: drawn inert at once, before any read. */
@@ -386,6 +409,7 @@ export function shownGroups(board: Board): ShownGroup[] {
 export function pendingChanges(board: Board): ListingChanges | null {
   if (!board.shown || !board.latest || board.latest === board.shown) return null;
   const changes = listingChanges(board.shown, board.latest);
+  changes.gone = changes.gone.filter(id => !board.deciding.has(id));
   return nothing(changes) ? null : changes;
 }
 
@@ -411,7 +435,7 @@ export function clearSelected(board: Board): Board {
 
 /** What a decision came to. */
 export type DecisionOutcome =
-  | { kind: "done"; skipped?: number[]; count: number; facts: number[]; rejection: number | null }
+  | { kind: "done"; undoEntry?: number; skipped?: number[]; count: number; facts: number[]; rejection: number | null }
   | { kind: "refused"; code: string; message: string }
   | { kind: "partial"; message: string; applied: number[] | null; notApplied: number[] | null };
 
@@ -425,7 +449,7 @@ export function outcomeOf(answer: unknown): DecisionOutcome {
       return num(row.fact ?? obj(row.offered).fact);
     });
     const rejection = obj(a.rejection).entry;
-    return { kind: "done", ...(Array.isArray(a.skipped) ? { skipped: ids(a.skipped) ?? [] } : {}), count: num(a.count, decided.length), facts: decided, rejection: typeof rejection === "number" ? rejection : null };
+    return { kind: "done", ...(typeof a.undo_entry === "number" ? { undoEntry: a.undo_entry } : {}), ...(Array.isArray(a.skipped) ? { skipped: ids(a.skipped) ?? [] } : {}), count: num(a.count, decided.length), facts: decided, rejection: typeof rejection === "number" ? rejection : null };
   }
   const error = obj(a.error);
   const code = str(error.code) || "failed";
@@ -468,4 +492,23 @@ export function fromServiceRejected(answer: unknown): RejectedFact[] {
       entry: num(obj(row.rejection).entry),
     };
   });
+}
+
+/** Restore only the row the DJ undid; unrelated arrivals remain held. */
+export function restoredRow(board: Board, listing: ReviewListing, fact: number): Board {
+  if (!board.shown || !board.pinned) return show(board, listing, null);
+  const ghosts = new Map(board.ghosts), deciding = new Map(board.deciding);
+  ghosts.delete(fact); deciding.delete(fact);
+  const restored = listing.facts.filter(f => f.fact === fact);
+  const runs = board.shown.runs.map(run => ({ ...run, facts: [...run.facts] }));
+  const origin = listing.runs.find(run => run.facts.includes(fact));
+  if (origin) {
+    const existing = runs.find(run => run.id === origin.id);
+    if (existing && !existing.facts.includes(fact)) existing.facts.push(fact);
+    else if (!existing) runs.push({ ...origin, facts: [fact] });
+  }
+  const shown = { ...board.shown, facts: [...board.shown.facts.filter(f => f.fact !== fact), ...restored],
+    rowTokens: { ...board.shown.rowTokens, [fact]: listing.rowTokens[fact] ?? "" },
+    runs, decks: { ...board.shown.decks, ...listing.decks } };
+  return { ...board, shown, latest: listing, ghosts, deciding };
 }

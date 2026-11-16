@@ -2581,6 +2581,13 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   // The Review queue (wbx-74): `mock-review.ts`.
   const setPlans = createMockSetPlan(all);
   const review = createMockReview({
+    captureUndo: () => {
+      const entry = editUndo.at(-1);
+      return async () => {
+        if (!entry || editUndo.at(-1) !== entry) throw new Error("A newer edit is now first in Undo. Nothing was undone.");
+        return edits.undoEdit();
+      };
+    },
     all, wait, ready: () => ready,
     rate: (id, stars) => edits.setTrackRating([id], stars),
     protectedNow: () => protection?.protectLibrary ?? false,
@@ -2641,6 +2648,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     reviewAccept: review.reviewAccept,
     reviewReject: review.reviewReject,
     reviewRejected: review.reviewRejected,
+    reviewUndo: review.reviewUndo,
     reviewReopen: review.reviewReopen,
     onReviewChanged: review.onReviewChanged,
     intakeCounts: intake.intakeCounts,
