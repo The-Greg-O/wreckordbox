@@ -101,12 +101,23 @@ fn the_command_line_refuses_when_the_chosen_copy_is_gone_and_never_opens_the_rea
     let home = sandbox.path().join("machine");
     let real_dir = home.join("Library/Pioneer/rekordbox");
     std::fs::create_dir_all(&real_dir).unwrap();
-    let real = fixture::build(&real_dir, Shape { tracks: 3, ..Shape::default() }).unwrap();
+    let real = fixture::build(
+        &real_dir,
+        Shape {
+            tracks: 3,
+            ..Shape::default()
+        },
+    )
+    .unwrap();
     let options =
         home.join("Library/Application Support/Pioneer/rekordboxAgent/storage/options.json");
     std::fs::create_dir_all(options.parent().unwrap()).unwrap();
-    fixture::write_options_json(&options, real.master_db.to_str().unwrap(), FIXTURE_PASSPHRASE)
-        .unwrap();
+    fixture::write_options_json(
+        &options,
+        real.master_db.to_str().unwrap(),
+        FIXTURE_PASSPHRASE,
+    )
+    .unwrap();
     let data = sandbox.path().join("app-data");
     let copy = make_copy(&real, &data, &AtomicBool::new(false), |_| {}, |_| Ok(())).unwrap();
     record_choice(&data, Which::Copy).unwrap();
@@ -115,7 +126,10 @@ fn the_command_line_refuses_when_the_chosen_copy_is_gone_and_never_opens_the_rea
     let run = status(&sandbox, &home, &data);
     assert!(!run.status.success(), "{}", run.stdout);
     let said = format!("{}{}", run.stdout, run.stderr);
-    assert!(said.contains("copy of your Library") && said.contains("real Library is not opened"), "{said}");
+    assert!(
+        said.contains("copy of your Library") && said.contains("real Library is not opened"),
+        "{said}"
+    );
     assert!(
         !real_dir.join(".wreckordbox-service.lock").exists(),
         "no service was started on the rekordbox Library"

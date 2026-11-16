@@ -257,7 +257,12 @@ fn now() -> u64 {
 /// The database's own files beside `master.db`: copied through SQLite's
 /// online backup (`master.db` with what is still in its `-wal`), never as
 /// files.
-const DATABASE_FILES: [&str; 4] = ["master.db", "master.db-wal", "master.db-shm", "master.db-journal"];
+const DATABASE_FILES: [&str; 4] = [
+    "master.db",
+    "master.db-wal",
+    "master.db-shm",
+    "master.db-journal",
+];
 
 /// The Sidecar's database files that are never copied: SQLite remakes its
 /// shared-memory index.
@@ -278,7 +283,10 @@ fn plan(master_db: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
     walk(dir, Path::new("share"), &[], &mut files)?;
     walk(dir, Path::new(SIDECAR_FOLDER), &SIDECAR_SKIPPED, &mut files)?;
     files.retain(|(_, relative)| {
-        let name = relative.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let name = relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
         let in_sidecar = relative.starts_with(SIDECAR_FOLDER);
         !(in_sidecar && (name.starts_with('.') || SIDECAR_UNCOPIED.contains(&name)))
     });
@@ -357,7 +365,9 @@ impl From<std::io::Error> for CopyError {
 
 impl From<rusqlite::Error> for CopyError {
     fn from(error: rusqlite::Error) -> Self {
-        Self::Failed(format!("Your Library's database could not be copied: {error}"))
+        Self::Failed(format!(
+            "Your Library's database could not be copied: {error}"
+        ))
     }
 }
 
@@ -374,7 +384,8 @@ pub struct Progress {
 /// copy (the database is copied as one consistent snapshot even while
 /// another program has it open), and is named so the DJ does not quit a
 /// helper for nothing.
-pub const QUIT_REKORDBOX_TO_COPY: &str = "Quit rekordbox first, so the copy is taken while nothing is changing your Library. \
+pub const QUIT_REKORDBOX_TO_COPY: &str =
+    "Quit rekordbox first, so the copy is taken while nothing is changing your Library. \
      rekordboxAgent, rekordbox's helper in the menu bar, can stay open.";
 
 /// Why a copy of `source` must wait, given whether the rekordbox
@@ -497,7 +508,11 @@ fn set_aside_dir(data_dir: &Path) -> PathBuf {
     let stamp = now();
     (0..u32::MAX)
         .map(|n| {
-            let suffix = if n == 0 { String::new() } else { format!("-{n}") };
+            let suffix = if n == 0 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
             data_dir.join(format!("{COPY_FOLDER}.set-aside-{stamp}{suffix}"))
         })
         .find(|dir| !dir.exists())
@@ -525,12 +540,21 @@ fn copy_into(
                 .sum::<u64>();
         progress(Progress { copied: 0, total });
         rbl_core::durable::create_dir_all(partial)?;
-        back_up_database(source, &partial.join("master.db"), cancel, &mut |fraction| {
-            // Whole bytes of the database's estimate: the fraction is at most one.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-            let copied = (database as f64 * fraction) as u64;
-            progress(Progress { copied, total });
-        })?;
+        back_up_database(
+            source,
+            &partial.join("master.db"),
+            cancel,
+            &mut |fraction| {
+                // Whole bytes of the database's estimate: the fraction is at most one.
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    clippy::cast_precision_loss
+                )]
+                let copied = (database as f64 * fraction) as u64;
+                progress(Progress { copied, total });
+            },
+        )?;
         let mut copied = database;
         progress(Progress { copied, total });
         for (from, relative) in &files {
@@ -593,14 +617,18 @@ fn back_up_database(
         return Err(match error {
             // A rollback journal left by a program that stopped mid-change:
             // reading it would mean writing the rekordbox Library.
-            rusqlite::Error::SqliteFailure(failure, _) if matches!(failure.extended_code, 264 | 776) => {
+            rusqlite::Error::SqliteFailure(failure, _)
+                if matches!(failure.extended_code, 264 | 776) =>
+            {
                 CopyError::Failed(
                     "Your Library was left part-way through a change by a program that stopped. \
                      Open rekordbox once and quit it, then make the copy."
                         .into(),
                 )
             }
-            other => CopyError::Failed(format!("Your Library's database could not be read: {other}")),
+            other => CopyError::Failed(format!(
+                "Your Library's database could not be read: {other}"
+            )),
         });
     }
     let mut into = Connection::open(to)?;

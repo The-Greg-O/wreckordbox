@@ -20,7 +20,14 @@ fn rekordboxagent_alone_never_stops_a_copy_and_rekordbox_itself_does_with_a_plai
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("real");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut source = fixture::build(&dir, Shape { tracks: 3, ..Shape::default() }).unwrap();
+    let mut source = fixture::build(
+        &dir,
+        Shape {
+            tracks: 3,
+            ..Shape::default()
+        },
+    )
+    .unwrap();
     // Taken as rekordbox's own Library, the one the rule is for.
     source.is_real_install = true;
 
@@ -37,7 +44,9 @@ fn rekordboxagent_alone_never_stops_a_copy_and_rekordbox_itself_does_with_a_plai
     std::env::set_var(rbl_db::TEST_PROCESSES_ENV, "rekordbox,rekordboxAgent");
     let data = root.path().join("data-app");
     let refused = make_copy(&source, &data, &AtomicBool::new(false), |_| {}, |_| Ok(()));
-    let Err(CopyError::Failed(why)) = refused else { panic!("expected a refusal, got {refused:?}") };
+    let Err(CopyError::Failed(why)) = refused else {
+        panic!("expected a refusal, got {refused:?}")
+    };
     assert!(why.starts_with("Quit rekordbox first"), "{why}");
     assert!(why.contains("rekordboxAgent"), "{why}");
     assert!(!data.join(PARTIAL_FOLDER).exists());
@@ -45,7 +54,10 @@ fn rekordboxagent_alone_never_stops_a_copy_and_rekordbox_itself_does_with_a_plai
 
     // The read-only lock of a loaded Library: rekordbox's Library only.
     assert!(rbl_db::rekordbox_locks(&source));
-    assert!(!rbl_db::rekordbox_locks(&copy), "rekordbox never sees the copy");
+    assert!(
+        !rbl_db::rekordbox_locks(&copy),
+        "rekordbox never sees the copy"
+    );
     std::env::remove_var(rbl_db::TEST_PROCESSES_ENV);
     assert!(!rbl_db::rekordbox_locks(&source));
 }

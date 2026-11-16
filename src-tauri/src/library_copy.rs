@@ -435,7 +435,10 @@ fn make_mine_protected<Gate>(
     gate: impl FnOnce() -> Gate,
 ) -> AppResult<()> {
     if !library_copy::is_copy(location) {
-        return Err(AppError::new(ErrorKind::Internal, "This Library is not a copy."));
+        return Err(AppError::new(
+            ErrorKind::Internal,
+            "This Library is not a copy.",
+        ));
     }
     turn_on().map_err(|why| {
         AppError::new(
@@ -446,7 +449,11 @@ fn make_mine_protected<Gate>(
     })?;
     let held = gate();
     library_copy::make_mine(location, MADE_MINE_BY).map_err(|e| {
-        AppError::new(ErrorKind::Internal, "The copy could not be made your Library.").with_detail(e.to_string())
+        AppError::new(
+            ErrorKind::Internal,
+            "The copy could not be made your Library.",
+        )
+        .with_detail(e.to_string())
     })?;
     drop(held);
     Ok(())
@@ -469,10 +476,17 @@ mod tests {
     }
 
     /// A machine under `root` with a rekordbox Library and a copy of it.
-    fn machine(root: &Path) -> (rbl_db::locate::Sources, rbl_db::LibraryLocation, rbl_db::LibraryLocation) {
+    fn machine(
+        root: &Path,
+    ) -> (
+        rbl_db::locate::Sources,
+        rbl_db::LibraryLocation,
+        rbl_db::LibraryLocation,
+    ) {
         let sources = rbl_db::locate::Sources::under(root);
         std::fs::create_dir_all(&sources.default_dir).unwrap();
-        let real = rbl_db::fixture::build(&sources.default_dir, rbl_db::fixture::Shape::default()).unwrap();
+        let real = rbl_db::fixture::build(&sources.default_dir, rbl_db::fixture::Shape::default())
+            .unwrap();
         let copy = library_copy::make_copy(
             &real,
             sources.app_data.as_deref().unwrap(),
@@ -497,11 +511,17 @@ mod tests {
 
         choose_with(&sources, Which::Copy, &state).unwrap();
         assert_eq!(library_copy::read_choice(&data), Some(Which::Copy));
-        assert!(!rbl_library::protection::read(&state).protect_library, "the switch to the copy leaves it");
+        assert!(
+            !rbl_library::protection::read(&state).protect_library,
+            "the switch to the copy leaves it"
+        );
 
         choose_with(&sources, Which::Real, &state).unwrap();
         assert_eq!(library_copy::read_choice(&data), Some(Which::Real));
-        assert!(rbl_library::protection::read(&state).protect_library, "on after the switch to it");
+        assert!(
+            rbl_library::protection::read(&state).protect_library,
+            "on after the switch to it"
+        );
         assert!(
             !rbl_library::protection::read(copy.master_db.parent().unwrap()).protect_library,
             "the copy keeps its own"
@@ -532,7 +552,10 @@ mod tests {
         let (_sources, _real, copy) = machine(root.path());
         let refused = make_mine_protected(&copy, || Err("not the writer".into()), || ());
         assert!(refused.is_err());
-        assert!(library_copy::copy_rules_apply(&copy), "the rules still hold");
+        assert!(
+            library_copy::copy_rules_apply(&copy),
+            "the rules still hold"
+        );
 
         let folder = copy.master_db.parent().unwrap().to_path_buf();
         let mut turned_with_rules = None;
@@ -545,7 +568,11 @@ mod tests {
             || (),
         )
         .unwrap();
-        assert_eq!(turned_with_rules, Some(true), "protection turned while the rules held");
+        assert_eq!(
+            turned_with_rules,
+            Some(true),
+            "protection turned while the rules held"
+        );
         assert!(!library_copy::copy_rules_apply(&copy));
         assert!(rbl_library::protection::read(&folder).protect_library);
     }
@@ -556,7 +583,8 @@ mod tests {
     fn database_management_never_lists_the_copy() {
         let root = tempfile::tempdir().unwrap();
         let (sources, real, copy) = machine(root.path());
-        let listed = crate::new_library::drive_list(&sources, Some(copy.master_db.clone()), Vec::new());
+        let listed =
+            crate::new_library::drive_list(&sources, Some(copy.master_db.clone()), Vec::new());
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].master_db, real.master_db.display().to_string());
         assert!(!listed[0].current);
