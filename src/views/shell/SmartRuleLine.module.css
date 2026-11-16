@@ -20,6 +20,15 @@
   text-transform: uppercase;
 }
 .rule { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What rekordbox reads of a rule with groups: said in full, never cut short. */
+.line:has(.warning) { flex-wrap: wrap; }
+.line:has(.warning) .rule { white-space: normal; }
+.warning {
+  flex: 1 1 100%;
+  padding-left: var(--s-shell-space-3);
+  border-left: calc(var(--s-shell-border) * 2) solid var(--role-accent);
+  color: var(--role-text-bright);
+}
 .edit {
   flex: none;
   margin-left: auto;

@@ -26,7 +26,7 @@ import { shiftByGridBeats } from "@/lib/player";
 import type { StickWritePlan,
   AppErrorDto, Backend, Backup, BackupProgress, BackupSizes, Cue, DeckEvent, Device, DeviceSettings, Edits, ExplorerRoot, ExportReport,
   DatabaseDrive, EditHistoryState, FilterValues, GridState, LibraryProblem, LibrarySummary, Limiter, LinkPeerSeen, LinkStatus, RelatedCriterion, RowDto, RowMyTag, SortKey,
-  SelectionDetails, SmartRule, StickDefaults, SyncPlaylist, SyncProgress, Tick, TrackDetails, TrackField,
+  SelectionDetails, SmartRule, SmartRuleRead, StickDefaults, SyncPlaylist, SyncProgress, Tick, TrackDetails, TrackField,
   PreferencesRequest, RelocateSearch, ExportProgress,
   DeckId, LibraryProtection, StickOutline, TrackFilter, TreeNode, ViewHandle, ViewSpec, WaveformKind, LogLine, LogLevel,
 } from "./types";
@@ -3178,7 +3178,12 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       };
     })),
     validateExportFiles: () => wait([]),
-    smartRule: (playlist) => wait(smartRules.get(playlist) ?? { logic: "all", conditions: [] }),
+    // A spec can set a rule as the backend would read it (one that nests
+    // groups, say) with `window.__mockSmartRules`, by playlist id.
+    smartRule: (playlist) => wait(
+      (window as unknown as { __mockSmartRules?: Record<string, SmartRuleRead> }).__mockSmartRules?.[playlist]
+        ?? smartRules.get(playlist) ?? { logic: "all", conditions: [] },
+    ),
     importUsb: () => Promise.resolve({ tracks: 0, histories: 0, settings: 0, ratings: 0, skipped: 0, unchanged: 0 }),
     ejectDevice: async (path) => {
       const failure = stickLoad.ejectFailure(path);

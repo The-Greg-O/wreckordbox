@@ -13,9 +13,22 @@ export interface SaveFilterPlaylistOptions {
   keyName: (identity: string) => string;
   /** Saves; answers `null` when saved, or why it was not. */
   save: (name: string, request: SaveFilterRequest) => Promise<string | null>;
+  /** Saves the tracks the filter shows now as an ordinary playlist; `null` when saved, or why not. */
+  saveTracks?: (name: string) => Promise<string | null>;
+  /** How many tracks the filter shows now, when known. */
+  shown?: number | null;
 }
 
-type Said = { kind: "saved"; name: string } | { kind: "refused"; message: string } | null;
+type Said = { kind: "saved"; name: string; tracks?: boolean } | { kind: "refused"; message: string } | null;
+
+/**
+ * How the backend's refusal ends when the filter needs a rule with groups
+ * (OR choices together with another field), which rekordbox would read as
+ * another rule (`filter_playlist.rs`, `nested_refusal`; the mock says the
+ * same). The form then offers the tracks shown as an ordinary playlist,
+ * which both programs read the same way.
+ */
+export const OFFERS_ORDINARY_PLAYLIST = "as an ordinary playlist";
 
 /**
  * "Save as intelligent playlist" in the Track Filter bar (wbx-58): a button
@@ -25,7 +38,7 @@ type Said = { kind: "saved"; name: string } | { kind: "refused"; message: string
  * change the filter and save again. Every control owns its activation, so
  * Space and Enter never reach the deck; Escape closes the form.
  */
-export function useSaveFilterPlaylist({ filter, loaded, within, keyName, save }: SaveFilterPlaylistOptions): { control: ReactNode; panel: ReactNode } {
+export function useSaveFilterPlaylist({ filter, loaded, within, keyName, save, saveTracks, shown }: SaveFilterPlaylistOptions): { control: ReactNode; panel: ReactNode } {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,6 +90,27 @@ export function useSaveFilterPlaylist({ filter, loaded, within, keyName, save }:
       },
     );
   };
+  const submitTracks = () => {
+    const wanted = name.trim();
+    if (busy || !saveTracks || wanted === "") return;
+    setBusy(true);
+    void saveTracks(wanted).then(
+      (refusal) => {
+        setBusy(false);
+        if (refusal === null) {
+          setSaid({ kind: "saved", name: wanted, tracks: true });
+          close();
+        } else {
+          setSaid({ kind: "refused", message: refusal });
+        }
+      },
+      (error: unknown) => {
+        setBusy(false);
+        setSaid({ kind: "refused", message: error instanceof Error ? error.message : String(error) });
+      },
+    );
+  };
+  const offerTracks = said?.kind === "refused" && saveTracks !== undefined && said.message.includes(OFFERS_ORDINARY_PLAYLIST);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -120,7 +154,7 @@ export function useSaveFilterPlaylist({ filter, loaded, within, keyName, save }:
           {...{ [OWN_ACTIVATION]: "" }}
         >
           {(filter.keyMatch || filter.bpmMatch) ? <p className={styles.note}>Frozen for this playlist: {frozen}. It will not follow the next loaded track.</p> : null}
-          <p className={styles.note}>Compound rules update in Wreckordbox; rekordbox does not support nested rules.</p>
+          <p className={styles.note}>Saved as rekordbox reads it: one list of conditions. A filter with several choices in one field and another field picked cannot be an intelligent playlist.</p>
           <label className={styles.field}>
             Name
             <input ref={field} type="text" aria-label="Intelligent playlist name" value={name}
@@ -129,10 +163,17 @@ export function useSaveFilterPlaylist({ filter, loaded, within, keyName, save }:
           <button type="submit" className={styles.save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
           <button type="button" className={styles.cancel} onClick={close}>Cancel</button>
           {said?.kind === "refused" ? <p className={styles.problem} role="alert">Not saved: {said.message}</p> : null}
+          {offerTracks ? (
+            <button type="button" className={styles.save} disabled={busy} onClick={submitTracks}>
+              {typeof shown === "number" ? `Save the ${shown} ${shown === 1 ? "track" : "tracks"} shown as a playlist` : "Save the tracks shown as a playlist"}
+            </button>
+          ) : null}
         </form>
       ) : null}
       {!open && said?.kind === "saved" ? (
-        <p className={styles.note} role="status">Saved “{said.name}” as an intelligent playlist.</p>
+        <p className={styles.note} role="status">
+          {said.tracks ? `Saved “${said.name}” as a playlist of the tracks shown. It does not update itself.` : `Saved “${said.name}” as an intelligent playlist.`}
+        </p>
       ) : null}
     </>
   );

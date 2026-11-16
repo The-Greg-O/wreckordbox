@@ -125,12 +125,32 @@ test("a filter an intelligent playlist cannot hold is refused with the reason, a
   await form(page).getByRole("button", { name: "Cancel" }).click();
   await bar(page).getByRole("button", { name: "Clear filter" }).click();
 
-  // Two Prep colours (an OR) beside Energy (an AND).
+  // Two Prep colours (an OR) beside Energy (an AND): a rule with a group,
+  // which rekordbox would read as another rule. Refused in those words, and
+  // the tracks shown are offered as an ordinary playlist instead.
   await pick(page, "Prep colour", "Prep colours", "Green");
   await pick(page, "Prep colour", "Prep colours", "Red");
   await energy(page, "2", "4");
+  const mixed = await rows(page).locator('[data-col="title"]').allInnerTexts();
+  expect(mixed.length).toBeGreaterThan(0);
   await saveAs(page, "Mixed");
+  await expect(form(page).getByRole("alert")).toHaveText(
+    "Not saved: rekordbox's intelligent playlists hold one list of conditions that must all match, or any one of them. This filter needs (Prep colour is Green or Prep colour is Red) and Energy 2 to 4, which rekordbox would read differently, so it is not saved as an intelligent playlist. Save the tracks it shows now as an ordinary playlist instead, or keep one choice in each field to save it as an intelligent playlist.",
+  );
+  await expect(shellPlaylist(page, "Mixed")).toHaveCount(0);
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/save-filter-nested-refusal.png` });
+  await form(page).getByRole("button", { name: /^Save the \d+ tracks? shown as a playlist$/ }).click();
+  await expect(form(page)).toHaveCount(0);
+  await expect(bar(page).getByRole("status").filter({ hasText: "Saved “Mixed” as a playlist of the tracks shown. It does not update itself." })).toBeVisible();
   await expect(shellPlaylist(page, "Mixed")).toBeVisible();
+  // An ordinary playlist of exactly those tracks, with no rule above it.
+  await bar(page).getByRole("button", { name: "Clear filter" }).click();
+  await shellPlaylist(page, "Mixed").click();
+  await expect(page.getByTestId("browser-title")).toContainText("Mixed");
+  await expect.poll(async () => (await rows(page).locator('[data-col="title"]').allInnerTexts()).sort()).toEqual([...mixed].sort());
+  await expect(page.getByTestId("smart-rule")).toHaveCount(0);
+  await allTracks(page);
+  await pick(page, "Prep colour", "Prep colours", "Green");
 
   // On a playlist: an intelligent playlist chooses from the whole Library.
   await shellPlaylist(page, "Melodic Vox").click();
@@ -186,7 +206,7 @@ test("the save works from the keyboard, and Space and Enter never reach the deck
   await expect(deck.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
 });
 
-test("compound alternatives and loaded-track matches save with exactly the same matches", async ({ page }) => {
+test("compound alternatives and loaded-track matches are not saved as a rule rekordbox would misread; the tracks shown are", async ({ page }) => {
   await open(page);
   await rows(page).filter({ hasText: "Bar 08" }).locator('[data-col="title"]').dblclick();
   await expect(page.getByTestId("compact-player-title")).toHaveText("Bar 08");
@@ -206,6 +226,10 @@ test("compound alternatives and loaded-track matches save with exactly the same 
   await expect(form(page)).toContainText("Frozen for this playlist: keys");
   await nameField(page).fill("Compound alternatives");
   await form(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form(page).getByRole("alert")).toContainText("which rekordbox would read differently, so it is not saved as an intelligent playlist");
+  await expect(form(page).getByRole("alert")).toContainText("(Situation: Peak or Situation: Warm-up)");
+  await expect(shellPlaylist(page, "Compound alternatives")).toHaveCount(0);
+  await form(page).getByRole("button", { name: "Save the 2 tracks shown as a playlist" }).click();
   await expect(shellPlaylist(page, "Compound alternatives")).toBeVisible();
   await bar(page).getByRole("button", { name: "Clear filter" }).click();
   await expect(count(page)).toHaveText("30 tracks");

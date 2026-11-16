@@ -1121,10 +1121,12 @@ export interface Backend {
   importUsb(path: string, cues: boolean, history: boolean, settings: boolean, ratings: boolean): Promise<{ tracks: number; histories: number; settings: number; ratings: number; skipped: number; unchanged?: number; warnings?: string[] }>;
 
   /**
-   * An intelligent playlist's rule, for the editor; an empty "all" for a
-   * rule that does not parse. Rejects a rule that nests groups.
+   * An intelligent playlist's rule, for the editor and the rule line; an
+   * empty "all" for a rule that does not parse. A rule that nests groups
+   * comes whole in `nested`, with what rekordbox reads of it as
+   * `conditions` (see `SmartRuleRead`).
    */
-  smartRule(playlist: string): Promise<SmartRule>;
+  smartRule(playlist: string): Promise<SmartRuleRead>;
 
   /**
    * Each stick as a sync reaches it and leaves it, so a run over several
@@ -2176,6 +2178,22 @@ export interface SmartRule {
   conditions: SmartCondition[];
 }
 
+/**
+ * A rule as `smartRule` reads it. A flat rule is exactly a `SmartRule`. A
+ * rule that nests groups (Wreckordbox's `WreckordboxCompound` extension,
+ * which an earlier build saved from a compound Track Filter) also carries
+ * `nested`, the whole rule; `logic` and `conditions` are then what
+ * rekordbox reads of it: only the conditions directly in the rule, none of
+ * a group. The editor does not open such a rule, and the backend refuses
+ * one sent back with `nested`.
+ */
+export interface SmartRuleRead extends SmartRule {
+  nested?: SmartRuleItem[];
+}
+
+/** One item of a rule that nests groups: a condition, or a group of items. */
+export type SmartRuleItem = ({ kind: "condition" } & SmartCondition) | { kind: "group"; logic: "all" | "any"; items: SmartRuleItem[] };
+
 /** One line of a rule: rekordbox's internal property name (`artist`, `name` for the title, `stockDate` for the date added…) and operator number (1 is … 11 ends with). */
 export interface SmartCondition {
   property: string;
@@ -2228,7 +2246,9 @@ export interface Edits {
   /**
    * Saves the Track Filter bar's filter as an intelligent playlist at the
    * top level of the tree (wbx-58). Refused, with the reason, when an
-   * intelligent playlist cannot hold the filter.
+   * intelligent playlist cannot hold the filter, or when it needs OR
+   * alternatives together with another field: rekordbox reads only one flat
+   * list of conditions, so it would read such a rule differently.
    */
   saveFilterPlaylist(name: string, filter: SaveFilterRequest): Promise<SavedFilterPlaylist>;
   createFolder(name: string, parent: string): Promise<number>;

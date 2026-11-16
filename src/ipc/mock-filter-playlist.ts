@@ -20,8 +20,16 @@ function energyLevels(texts: readonly string[]): number[] {
   return [...levels].sort((a, b) => a - b);
 }
 
-function runs(levels: readonly number[]): number {
-  return levels.filter((level, i) => i === 0 || levels[i - 1] !== level - 1).length;
+/** Each run of adjacent levels as the backend says it (`energy` in `filter_playlist.rs`). */
+function runs(levels: readonly number[]): string[] {
+  const found: [number, number][] = [];
+  for (const level of levels) {
+    const last = found[found.length - 1];
+    if (last && last[1] === level - 1) last[1] = level;
+    else found.push([level, level]);
+  }
+  return found.map(([low, high]) =>
+    low === 0 && high === 0 ? "unrated" : low === high ? `Energy ${low}` : low === 0 ? `unrated or Energy 1 to ${high}` : `Energy ${low} to ${high}`);
 }
 
 export function mockSaveRule(
@@ -44,36 +52,44 @@ export function mockSaveRule(
 
   const filter: TrackFilter = {};
   if (request.match_none) return { filter: { keyIdentities: [] } };
-  const fields: { what: string; choices: number }[] = [];
+  // Each field's choices as the backend would say them: any one admits a track.
+  const fields: string[][] = [];
   const keys = request.keys ?? [];
   if (keys.length > 0) {
     filter.keyIdentities = [...keys];
-    fields.push({ what: `${keys.length} keys (${keys.join(", ")})`, choices: keys.length });
+    fields.push(keys.map((key) => `Key is ${key}`));
   }
   const colours = request.prep_colours ?? [];
   if (colours.length > 0) {
     filter.colors = [...colours];
-    const shown = colours.map((c) => (c === "none" ? "None" : COLOURS.find((k) => k.toLowerCase() === c.toLowerCase()) ?? c));
-    fields.push({ what: `${colours.length} Prep colours (${shown.join(", ")})`, choices: colours.length });
+    fields.push(colours.map((c) => (c === "none" ? "no Prep colour" : `Prep colour is ${COLOURS.find((k) => k.toLowerCase() === c.toLowerCase()) ?? c}`)));
   }
   const levels = energyLevels(request.energies ?? []);
   if (levels.length > 0) {
     filter.ratings = levels;
-    fields.push({ what: "Energy", choices: runs(levels) });
+    fields.push(runs(levels));
   }
   for (const text of request.bpm_ranges ?? []) {
     const [low, high] = text.split("..").map((part) => Math.round(Number(part) * 100));
     filter.bpm = { values: [], tolerancePct: 0, masterBpmX100: null, rangesX100: [[low!, high!]] };
-    fields.push({ what: `BPM ${text}`, choices: 1 });
+    fields.push([`BPM ${(low! / 100).toFixed(2)} to ${(high! / 100).toFixed(2)}`]);
   }
   for (const pick of request.my_tag_picks ?? []) {
     const at = categories.indexOf(pick.category);
     if (at < 0) return { refusal: `The MyTag category ${pick.category} is no longer in the Library, so this filter cannot be saved.` };
     (filter.tags ??= []).push({ category: at, any: pick.any, tags: [...pick.tags] });
-    if (pick.any && pick.tags.length > 1) fields.push({ what: `${pick.category}: any of ${pick.tags.join(", ")}`, choices: pick.tags.length });
-    else for (const tag of pick.tags) fields.push({ what: `${pick.category}: ${tag}`, choices: 1 });
+    if (pick.any && pick.tags.length > 1) fields.push(pick.tags.map((tag) => `${pick.category}: ${tag}`));
+    else for (const tag of pick.tags) fields.push([`${pick.category}: ${tag}`]);
   }
 
   if (fields.length === 0) return { refusal: "Nothing is picked in the Track Filter, so there is nothing to save." };
+  // OR choices together with another field need a rule with groups, which
+  // rekordbox would read as another rule: refused, as the backend does.
+  if (fields.length > 1 && fields.some((said) => said.length > 1)) {
+    const needs = fields.map((said) => (said.length > 1 ? `(${said.join(" or ")})` : said[0])).join(" and ");
+    return {
+      refusal: `rekordbox's intelligent playlists hold one list of conditions that must all match, or any one of them. This filter needs ${needs}, which rekordbox would read differently, so it is not saved as an intelligent playlist. Save the tracks it shows now as an ordinary playlist instead, or keep one choice in each field to save it as an intelligent playlist.`,
+    };
+  }
   return { filter };
 }

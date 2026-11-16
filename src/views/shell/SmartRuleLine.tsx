@@ -6,15 +6,21 @@
  * tree's menu opens.
  *
  * Loaded on demand with the editor, whose vocabulary it shares.
+ *
+ * A rule that nests groups of conditions (an earlier build saved such rules
+ * from a compound Track Filter) is said whole, each group in brackets, with
+ * a plain warning of what rekordbox reads of it: rekordbox skips the groups
+ * (review 3.2, ADR 0001). The flat editor would drop the groups, so no
+ * "Edit rule" is offered for one.
  */
 import { useEffect, useState } from "react";
 
 import { getBackend } from "@/ipc/client";
-import type { SmartRule, TrackLookups } from "@/ipc/types";
-import { describeRule } from "@/views/tree/SmartPlaylistEditor";
+import type { SmartRuleRead, TrackLookups } from "@/ipc/types";
+import { describeRekordboxReading, describeRule } from "@/views/tree/SmartPlaylistEditor";
 import styles from "./SmartRuleLine.module.css";
 
-type Read = { state: "reading" } | { state: "read"; rule: SmartRule; tags: TrackLookups["myTagCategories"] } | { state: "failed"; why: string };
+type Read = { state: "reading" } | { state: "read"; rule: SmartRuleRead; tags: TrackLookups["myTagCategories"] } | { state: "failed"; why: string };
 
 export function SmartRuleLine({ playlist, generation, onEdit }: {
   playlist: string;
@@ -37,6 +43,9 @@ export function SmartRuleLine({ playlist, generation, onEdit }: {
     })();
     return () => { live = false; };
   }, [playlist, generation]);
+  // `undefined` for a flat rule; else what rekordbox lists: the conditions
+  // outside any group, or nothing (`null`) when there are none.
+  const rekordbox = read.state === "read" ? describeRekordboxReading(read.rule, read.tags) : undefined;
   return (
     <p className={styles.line} data-testid="smart-rule" role="note">
       <span className={styles.label}>Intelligent playlist</span>
@@ -45,7 +54,12 @@ export function SmartRuleLine({ playlist, generation, onEdit }: {
           : read.state === "failed" ? `Its rule cannot be shown here: ${read.why}`
             : `Rule: ${describeRule(read.rule, read.tags)}`}
       </span>
-      {read.state === "read" && onEdit ? <button type="button" className={styles.edit} onClick={onEdit}>Edit rule</button> : null}
+      {rekordbox !== undefined ? (
+        <span className={styles.warning} role="alert">
+          rekordbox reads this rule differently: it skips the bracketed groups, so there it lists {rekordbox ?? "no tracks"}. The rule editor cannot change a rule with groups.
+        </span>
+      ) : null}
+      {read.state === "read" && rekordbox === undefined && onEdit ? <button type="button" className={styles.edit} onClick={onEdit}>Edit rule</button> : null}
     </p>
   );
 }
