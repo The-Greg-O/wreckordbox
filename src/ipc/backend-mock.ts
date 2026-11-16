@@ -232,8 +232,8 @@ function makeRows(count: number): RowDto[] {
       hotCues: cueSet.map(([letter, at, colour]) =>
         [letter, Math.round(durationSec * 1000 * at), defaultCueColours ? null : colour]),
       artworkHue: Math.floor(rnd() * 360),
-      // The mock has no files to serve, so every row falls back to the tint.
-      hasArtwork: false,
+      // Synthetic sleeves only in the visual-media fixture.
+      hasArtwork: readFlagFromUrl("rowMedia") && i % 3 !== 0,
       fileName: `${String(i + 1).padStart(2, "0")} ${artist} - track.mp3`,
       extra: {
         size: 8_000_000 + i * 1000,
@@ -2814,6 +2814,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     },
 
     trackWaveform: (trackId: string, kind: WaveformKind, window) => {
+      const probe = globalThis as unknown as { __waveformReads?: number };
+      probe.__waveformReads = (probe.__waveformReads ?? 0) + 1;
       if (failWaveformReads) return Promise.reject(new Error("The analysis file could not be read."));
       // Three bytes a column — low, mid, high band energy — which is what the
       // real backend serves from `PWV6` and `PWV7`. Synthesising the old
@@ -2836,11 +2838,12 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       const out = new Uint8Array(columns * stride);
       // A drawing has the columns it has decoded and silence after them.
       const heard = reached === undefined ? columns : Math.floor(reached * columns);
+      const shape = readFlagFromUrl("rowMedia") ? 3 + index % 8 : 5;
       for (let i = 0; i < heard; i++) {
         const at = i / columns;
         // A shape with quiet intros and outros, so the overview reads as a
         // track rather than a block.
-        const envelope = Math.min(1, Math.min(at, 1 - at) * 6) * (0.55 + 0.45 * Math.abs(Math.sin(at * Math.PI * 5)));
+        const envelope = Math.min(1, Math.min(at, 1 - at) * 6) * (0.55 + 0.45 * Math.abs(Math.sin(at * Math.PI * shape)));
         const jitter = 0.75 + rnd() * 0.25;
         const low = Math.round(envelope * jitter * 110);
         const mid = Math.round(envelope * jitter * 70);

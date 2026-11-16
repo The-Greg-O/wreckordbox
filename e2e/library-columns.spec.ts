@@ -29,7 +29,7 @@ async function open(page: Page) {
   await expect(rows(page).first()).toBeVisible();
 }
 
-const DEFAULTS = ["#", "title", "artist", "bpm", "key", "energy", "mytags", "time", "date added"];
+const DEFAULTS = ["#", "artwork", "title", "artist", "preview waveform", "bpm", "key", "energy", "mytags", "time", "date added"];
 
 /** A colour as the browser computes it, for comparing with a token. */
 async function background(locator: Locator): Promise<string> {
@@ -219,7 +219,7 @@ test("the optional columns are offered off, and turning one on shows it in its p
   await headings(page).filter({ hasText: /^artist/i }).click({ button: "right" });
   const menu = columnMenu(page);
   await expect(menu).toBeVisible();
-  for (const name of ["Artwork", "Album", "Label", "Bitrate", "Preview"]) {
+  for (const name of ["Album", "Label", "Bitrate"]) {
     await expect(menu.getByRole("menuitemcheckbox", { name })).toHaveAttribute("aria-checked", "false");
   }
   // Only what the Library view offers: no upstream catalogue.
@@ -227,7 +227,7 @@ test("the optional columns are offered off, and turning one on shows it in its p
 
   await menu.getByRole("menuitemcheckbox", { name: "Album" }).click();
   await page.keyboard.press("Escape");
-  const withAlbum = ["#", "title", "artist", "album", "bpm", "key", "energy", "mytags", "time", "date added"];
+  const withAlbum = ["#", "artwork", "title", "artist", "preview waveform", "album", "bpm", "key", "energy", "mytags", "time", "date added"];
   expect(await headingNames(page)).toEqual(withAlbum);
   await expect(working(page).locator('[role="gridcell"][data-col="album"]').filter({ hasText: /\S/ }).first()).toBeVisible();
 

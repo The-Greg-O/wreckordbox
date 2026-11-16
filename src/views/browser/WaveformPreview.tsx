@@ -180,6 +180,8 @@ export interface WaveformPreviewProps {
   durationSec: number;
   /** Separates cold-start placeholder media from the live library rendering. */
   startupCache?: boolean;
+  /** A scrolling shell list draws cached previews but defers new reads. */
+  defer?: boolean;
 }
 
 const serverPixelRatio = () => 1;
@@ -193,6 +195,7 @@ export const WaveformPreview = memo(function WaveformPreview({
   memoryCueColours,
   durationSec,
   startupCache = false,
+  defer = false,
 }: WaveformPreviewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   // View › Color › Waveform color: the row follows the deck's palette, and a
@@ -219,7 +222,7 @@ export const WaveformPreview = memo(function WaveformPreview({
     let cancelled = false;
     // Each Theme band legible on the row behind this preview.
     const colours = waveColoursFrom(palette, theme, wellOf(ref.current));
-    const key = `${startupCache ? "startup" : "live"}:${palette}:${waveColoursKey(colours)}:${half ? "half" : "full"}:${WaveformCache.key(trackId, width, dpr)}`;
+    const key = `${startupCache ? "startup" : "live"}:${palette}:${waveColoursKey(colours)}:${half ? "half" : "full"}:${height}:${WaveformCache.key(trackId, width, dpr)}`;
 
     const paint = (entry: { bitmap: CanvasImageSource }) => {
       const canvas = ref.current;
@@ -246,6 +249,8 @@ export const WaveformPreview = memo(function WaveformPreview({
       return;
     }
 
+    if (defer) return;
+
     // Nothing is asked for until the row has settled. A row a flick goes past
     // is unmounted before this fires, and the request is never made. A row
     // whose bytes are already here (a theme change) costs no read and waits
@@ -269,7 +274,7 @@ export const WaveformPreview = memo(function WaveformPreview({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trackId, width, boxWidth, boxHeight, hotCues, memoryCues, memoryCueColours, durationSec, palette, theme, half, hotCueColor, startupCache, dpr]);
+  }, [trackId, width, height, boxWidth, boxHeight, hotCues, memoryCues, memoryCueColours, durationSec, palette, theme, half, hotCueColor, startupCache, defer, dpr]);
 
   return (
     <span className={styles.previewWave} style={{ width: `${width}px`, height: `${height}px` }}>

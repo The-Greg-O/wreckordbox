@@ -9,12 +9,13 @@
  * Outside Tauri — `pnpm dev:mock` and the Playwright suite — there is no such
  * scheme, so this returns nothing and the tint stands in.
  */
+import { mockArtworkUrl } from "./mock-artwork";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export function artworkUrl(trackId: string): string | undefined {
-  if (!isTauri) return undefined;
+  if (!isTauri) return typeof __RBL_MOCK_BACKEND__ !== "undefined" && __RBL_MOCK_BACKEND__ ? mockArtworkUrl(trackId) : undefined;
   // The scheme's root as this platform's webview spells it: `rbl://localhost/`
   // on macOS and Linux, `http://rbl.localhost/` on Windows, where WebView2
   // does not load custom schemes and `rbl://` fails as an unknown scheme.
