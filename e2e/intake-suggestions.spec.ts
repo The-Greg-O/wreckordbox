@@ -264,7 +264,7 @@ test("Review's confidence bulk accept never takes a proposed title or artist; it
   const bulk = tagging.getByTestId("review-bulk-accept");
   // The Run's Energy rows at or above 0.80 (5); "A Better Title" (0.82) is not counted.
   await expect(tagging.getByRole("button", { name: /^Accept Title A Better Title/ })).toBeVisible();
-  await expect(bulk).toHaveText("Accept ≥ 0.80 · 5");
+  await expect(bulk).toHaveText("Accept 5 Energy suggestions at 0.80 or above");
   await bulk.click();
   await expect.poll(async () => (await accepts(page)).length).toBe(1);
   const [call] = await accepts(page);

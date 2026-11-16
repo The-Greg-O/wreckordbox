@@ -251,7 +251,10 @@ test("the palette opens Preferences at Library Protection, and turning it off sa
   await page.keyboard.press("Control+Shift+P");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox").fill("library protection");
-  await palette.getByRole("option", { name: /^Library Protection/ }).click();
+  // Three entries now: the pane, and the switch itself each way. On is already so; Off is offered.
+  await expect(palette.locator('[data-entry="library-protection-on"]')).toHaveAttribute("aria-disabled", "true");
+  await expect(palette.locator('[data-entry="library-protection-off"]')).not.toHaveAttribute("aria-disabled", "true");
+  await palette.locator('[data-entry="library-protection"]').click();
 
   const preferences = page.getByRole("dialog", { name: "Preferences" });
   await expect(preferences.getByRole("tab", { name: "Browse", exact: true })).toHaveAttribute("aria-selected", "true");

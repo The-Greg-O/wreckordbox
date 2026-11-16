@@ -184,7 +184,7 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             aria-label="Filter text"
             placeholder="Text"
             value={model.text}
-            title="Filter text. Down or Enter moves to the first track; Escape clears."
+            title="Filter text. Down or Enter moves to the first track; Escape closes an open panel, then clears the text."
             onChange={(event) => onChange({ ...model, text: event.target.value })}
             onFocus={() => { leftToList.current = false; }}
             onKeyDown={(event) => {
@@ -195,11 +195,9 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
                 event.currentTarget.blur();
                 onLeaveToList();
                 leftToList.current = true;
-              } else if (event.key === "Escape" && model.text !== "") {
-                event.preventDefault();
-                event.stopPropagation();
-                onChange({ ...model, text: "" });
               }
+              // Escape is left alone here: the bar closes its open panel
+              // first, and the window's Clear Search then clears the text.
             }}
           />
         </div>

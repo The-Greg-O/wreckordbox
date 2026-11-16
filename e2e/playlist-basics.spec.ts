@@ -28,11 +28,17 @@ async function undo(page: Page) {
   await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu('undo'));
   await expect(status(page)).toContainText('Edit undone.');
 }
-async function answerRemovalDialog(page: Page, by: 'key' | 'click' = 'click') {
-  const ok = page.getByRole('alertdialog').getByRole('button', { name: 'OK', exact: true });
-  if (by === 'key') { await ok.focus(); await page.keyboard.press('Enter'); }
-  else await ok.click();
+/**
+ * A removal from a playlist is not asked about in the view shell: it is
+ * made at once, and the status line says how many went, that they stay in
+ * All Tracks, and that Undo brings them back, with an Undo button.
+ */
+async function removedWithoutAsking(page: Page, count: number) {
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  const said = count === 1 ? 'Removed 1 track from this playlist; it stays in All Tracks' : `Removed ${count} tracks from this playlist; they stay in All Tracks`;
+  await expect(status(page)).toContainText(said);
+  await expect(status(page)).toContainText(/(Ctrl|Cmd)\+Z undoes it\./);
+  await expect(status(page).getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
 }
 
 test('F33: the advertised second-list shortcut also works while search has focus', async ({ page }) => {
@@ -52,7 +58,7 @@ for (const how of ['Delete', 'Backspace', 'menu']) {
       await row.click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Remove from Playlist', exact: true }).click();
     } else await page.keyboard.press(how);
-    await answerRemovalDialog(page);
+    await removedWithoutAsking(page, 1);
     await expect(targetRows(page)).toHaveCount(17);
     await expect(rows(page)).toHaveCount(30);
     await undo(page);
@@ -63,7 +69,7 @@ test('main playlist Delete and Backspace preserve All Tracks and can be undone',
   await open(page); await playlist(page, 'Melodic Vox').click();
   for (const key of ['Delete', 'Backspace']) {
     await rows(page).first().locator('[data-col="title"]').click();
-    await page.keyboard.press(key); await answerRemovalDialog(page);
+    await page.keyboard.press(key); await removedWithoutAsking(page, 1);
     await expect(rows(page)).toHaveCount(17); await undo(page);
     await expect(rows(page)).toHaveCount(18);
   }
@@ -146,7 +152,10 @@ test('F34: focused OK confirms folder deletion with Enter', async ({ page }) => 
   await rows(page).first().locator('[data-col="title"]').dblclick();
   await playlist(page, 'CURRENT').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete Folder', exact: true }).click();
-  await answerRemovalDialog(page, 'key');
+  // Deleting a folder is still asked about: OK given the keyboard, then Enter.
+  const ok = page.getByRole('alertdialog').getByRole('button', { name: 'OK', exact: true });
+  await ok.focus(); await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(playlist(page, 'CURRENT')).toHaveCount(0);
 });
 test('F36: Escape closes the track menu before it clears the search', async ({ page }) => {
@@ -165,8 +174,10 @@ test('selected target rows remove together, and Library Protection refuses remov
   await targetRows(page).nth(0).click();
   await targetRows(page).nth(2).click({ modifiers: ['Shift'] });
   await expect(target(page).locator('[aria-selected="true"]')).toHaveCount(3);
-  await page.keyboard.press('Delete'); await answerRemovalDialog(page);
+  await page.keyboard.press('Delete'); await removedWithoutAsking(page, 3);
   await expect(targetRows(page)).toHaveCount(15);
+  // Nothing left the collection: All Tracks still lists every track.
+  await expect(rows(page)).toHaveCount(30);
   await undo(page); await expect(targetRows(page)).toHaveCount(18);
   await page.evaluate(() => (window as unknown as { __turnLibraryProtection: (on: boolean) => void }).__turnLibraryProtection(true));
   await targetRows(page).first().click();
