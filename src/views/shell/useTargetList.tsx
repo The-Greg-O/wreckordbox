@@ -242,7 +242,11 @@ export function useTargetList(input: TargetListInput): { pane: ReactNode; target
     if (targetId === null || entries.length === 0 || removing.current) return;
     if (failed !== null) { refused("The target could not be read: try again before removing tracks."); return; }
     if (locked) { explainLock(); return; }
-    const ids = [...new Set(rows?.filter(row => entries.includes(row.entryId)).map(row => row.row.id))];
+    const byEntry = new Map(rows?.map(row => [row.entryId, row.row.id]));
+    const ids = [...new Set(entries.flatMap(entry => {
+      const id = byEntry.get(entry);
+      return id === undefined ? [] : [id];
+    }))];
     if (ids.length === 0) return;
     removing.current = true;
     void input.remove(targetId, ids).finally(() => { removing.current = false; retry(); });

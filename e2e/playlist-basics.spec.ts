@@ -28,7 +28,7 @@ async function undo(page: Page) {
   await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu('undo'));
   await expect(status(page)).toContainText('Edit undone.');
 }
-async function confirm(page: Page, by: 'key' | 'click' = 'click') {
+async function answerRemovalDialog(page: Page, by: 'key' | 'click' = 'click') {
   const ok = page.getByRole('alertdialog').getByRole('button', { name: 'OK', exact: true });
   if (by === 'key') { await ok.focus(); await page.keyboard.press('Enter'); }
   else await ok.click();
@@ -52,7 +52,7 @@ for (const how of ['Delete', 'Backspace', 'menu']) {
       await row.click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Remove from Playlist', exact: true }).click();
     } else await page.keyboard.press(how);
-    await confirm(page);
+    await answerRemovalDialog(page);
     await expect(targetRows(page)).toHaveCount(17);
     await expect(rows(page)).toHaveCount(30);
     await undo(page);
@@ -63,7 +63,7 @@ test('main playlist Delete and Backspace preserve All Tracks and can be undone',
   await open(page); await playlist(page, 'Melodic Vox').click();
   for (const key of ['Delete', 'Backspace']) {
     await rows(page).first().locator('[data-col="title"]').click();
-    await page.keyboard.press(key); await confirm(page);
+    await page.keyboard.press(key); await answerRemovalDialog(page);
     await expect(rows(page)).toHaveCount(17); await undo(page);
     await expect(rows(page)).toHaveCount(18);
   }
@@ -146,7 +146,7 @@ test('F34: focused OK confirms folder deletion with Enter', async ({ page }) => 
   await rows(page).first().locator('[data-col="title"]').dblclick();
   await playlist(page, 'CURRENT').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete Folder', exact: true }).click();
-  await confirm(page, 'key');
+  await answerRemovalDialog(page, 'key');
   await expect(playlist(page, 'CURRENT')).toHaveCount(0);
 });
 test('F36: Escape closes the track menu before it clears the search', async ({ page }) => {
@@ -165,7 +165,7 @@ test('selected target rows remove together, and Library Protection refuses remov
   await targetRows(page).nth(0).click();
   await targetRows(page).nth(2).click({ modifiers: ['Shift'] });
   await expect(target(page).locator('[aria-selected="true"]')).toHaveCount(3);
-  await page.keyboard.press('Delete'); await confirm(page);
+  await page.keyboard.press('Delete'); await answerRemovalDialog(page);
   await expect(targetRows(page)).toHaveCount(15);
   await undo(page); await expect(targetRows(page)).toHaveCount(18);
   await page.evaluate(() => (window as unknown as { __turnLibraryProtection: (on: boolean) => void }).__turnLibraryProtection(true));
@@ -188,6 +188,11 @@ test('selected target rows remove together, and Library Protection refuses remov
   await page.keyboard.press('Delete');
   await expect(status(page)).toContainText('Library Protection');
   await expect(rows(page)).toHaveCount(18);
+  await rows(page).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove from Playlist', exact: true }).click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(status(page)).toContainText('Library Protection');
+  await expect(rows(page)).toHaveCount(18);
 });
 
 test('Energy keys leave text fields and view switching alone; info does not load the deck', async ({ page }) => {
@@ -205,4 +210,15 @@ test('Energy keys leave text fields and view switching alone; info does not load
   await rows(page).first().locator('[data-col="title"]').click();
   await page.keyboard.press('2');
   await expect(page.getByRole('tab', { name: /^Intake/ })).toHaveAttribute('aria-selected', 'true');
+});
+
+
+test('creating inside a collapsed folder reveals the selected name editor', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Collapse CURRENT', exact: true }).click();
+  await playlist(page, 'CURRENT').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Create New Playlist', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Rename New playlist' })).toBeFocused();
+  await page.getByRole('textbox', { name: 'Rename New playlist' }).press('Escape');
+  await expect(playlist(page, 'New playlist')).toBeFocused();
 });

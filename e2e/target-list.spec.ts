@@ -457,6 +457,8 @@ test("with the target focused, the list's keys move only the target, also when i
   await mainRow(page, "Bar 00").locator('[data-col="title"]').click();
   const selectedInMain = () => mainRows(page).and(page.locator('[aria-selected="true"]')).count();
   await targetRows(page).nth(0).click();
+  // Delete now removes from the target; cancel its confirmation in this navigation test.
+  await page.evaluate(() => { (window as unknown as { __confirmAnswer: boolean }).__confirmAnswer = false; });
   for (const key of ["PageDown", "End", "ControlOrMeta+a", "Home", "ArrowDown", "PageUp", "Delete"]) {
     await page.keyboard.press(key);
     expect(await selectedInMain()).toBe(1);

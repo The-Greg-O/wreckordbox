@@ -2687,8 +2687,8 @@ function AppBody() {
   ]);
 
   // The command palette (#54): from the view shell, a part only the old
-  // layout draws (the two-deck layout, the Information and Sub-Browser
-  // windows, the tempo slider) switches to that layout and shows it; the
+  // layout draws (the two-deck layout, the Sub-Browser window and tempo
+  // slider) switches to that layout and shows it; the
   // palette's "Use the view shell" comes back.
   const updateView = prefs.update;
   const setShell = useCallback((on: boolean) => updateView("view", { viewShell: on }), [updateView]);
