@@ -54,14 +54,14 @@ test("Y accepts the focused row and N rejects the focused row, each with that ro
   const fact = await factOf(first);
   await tabInto(page, first);
   await page.keyboard.press("y");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 suggestion");
   expect(await calls(page)).toEqual([{ command: "review.accept", facts: [fact], rows: [{ fact, token: `r${fact}.0` }], source: { kind: "dj" } }]);
 
   const other = rows(run(page, 38)).first();
   const rejected = await factOf(other);
   await tabInto(page, other);
   await page.keyboard.press("n");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 1 suggestion");
   const asked = await calls(page);
   expect(asked).toHaveLength(2);
   expect(asked[1]).toMatchObject({ command: "review.reject", facts: [rejected], source: { kind: "dj" } });
@@ -72,12 +72,12 @@ test("Y on a row that is part of a selection decides that row only, never the se
   const tagging = rows(run(page, 41));
   await tagging.nth(1).getByRole("checkbox").check();
   await tagging.nth(2).getByRole("checkbox").check();
-  await expect(view(page).getByTestId("review-chosen")).toContainText("2 Facts chosen");
+  await expect(view(page).getByTestId("review-chosen")).toContainText("2 suggestions chosen");
   const focused = tagging.nth(1);
   const fact = await factOf(focused);
   await tabInto(page, focused);
   await page.keyboard.press("y");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 suggestion");
   expect((await calls(page)).map((c) => c.facts)).toEqual([[fact]]);
 });
 
@@ -88,7 +88,7 @@ test("a held Y decides once; its repeats do nothing", async ({ page }) => {
   await page.keyboard.down("y");
   for (let i = 0; i < 5; i += 1) await page.keyboard.down("y");
   await page.keyboard.up("y");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 suggestion");
   await nothingAsked(page, 1);
 });
 
@@ -132,7 +132,7 @@ test("a held Y whose repeats the engine does not mark still decides once", async
   await openReview(page);
   await tabInto(page, rows(run(page, 41)).first());
   for (let i = 0; i < 5; i += 1) await unmarkedDown(page, "y");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Accepted 1 suggestion");
   await nothingAsked(page, 1);
   await unmarkedUp(page, "y");
 });
@@ -209,7 +209,7 @@ test("Y and N do nothing from the threshold field or the command palette", async
   await nothingAsked(page);
   // The palette opened over a focused row: the keys are typed into it.
   await tabInto(page, rows(tagging).first());
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await expect(palette).toBeVisible();
   await page.keyboard.press("y");
@@ -245,7 +245,7 @@ test("N on a row never reaches the deck (it is the deck's Next memory cue)", asy
   await page.keyboard.press("Tab");
   await expect(target.getByRole("button", { name: /^Listen to / })).toBeFocused();
   await page.keyboard.press("n");
-  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 1 Fact");
+  await expect(view(page).getByTestId("review-outcome")).toContainText("Rejected 1 suggestion");
   await page.waitForTimeout(300);
   expect(await elapsedSeconds(page)).toBe(at);
 });

@@ -64,17 +64,18 @@ for (const verb of ["accept", "reject"] as const) test(`Review filters ${verb} b
   await page.goto("/?writable");
   await page.getByRole("tab", { name: /Review/ }).click();
   await page.getByRole("combobox", { name: "Review field" }).selectOption("energy");
-  await page.getByRole("spinbutton", { name: "Minimum confidence" }).fill("0.85");
+  await page.getByRole("spinbutton", { name: "Minimum confidence" }).fill(verb === "accept" ? "0.85" : "0");
+  if (verb === "reject") await page.getByRole("spinbutton", { name: "Reject ceiling" }).fill("1");
   const rows = page.getByTestId("review-view").locator('[role="row"][data-fact]');
   const facts = await rows.evaluateAll(els => els.map(el => Number(el.getAttribute("data-fact"))));
   expect(facts.length).toBeGreaterThan(0);
   for (const row of await rows.all()) await expect(row.getByRole("cell").nth(2)).toHaveText("Energy");
-  await page.getByRole("button", { name: new RegExp(`^${verb === "accept" ? "Accept" : "Reject"} filtered`) }).click();
+  await page.getByTestId("review-view").locator("[data-testid=review-filters]").getByRole("button", { name: new RegExp(`^${verb === "accept" ? "Accept" : "Reject"} \\d+ Energy suggestion`) }).click();
   const dialog = page.getByRole("alertdialog", { name: "Confirm Review decision" });
-  await expect(dialog).toContainText(`${verb === "accept" ? "Accept" : "Reject"} ${facts.length} Facts`);
+  await expect(dialog).toContainText(`${verb === "accept" ? "Accept" : "Reject"} ${facts.length} Energy suggestions`);
   await page.evaluate(fact => (window as unknown as { __reviewChange: (id: number, value: number) => void }).__reviewChange(fact, 5), facts[0]!);
   await dialog.getByRole("button", { name: `Confirm ${verb}` }).click();
-  await expect(page.getByTestId("review-outcome")).toContainText(`${verb === "accept" ? "Accepted" : "Rejected"} ${facts.length - 1} Fact`);
+  await expect(page.getByTestId("review-outcome")).toContainText(`${verb === "accept" ? "Accepted" : "Rejected"} ${facts.length - 1} suggestion`);
   await expect(page.getByTestId("review-outcome")).toContainText("Skipped 1");
 });
 

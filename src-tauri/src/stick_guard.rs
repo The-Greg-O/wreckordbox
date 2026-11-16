@@ -288,6 +288,7 @@ pub const STICK_WRITERS: &[&str] = &[
     // Audio tags of tracks whose file is on a Stick.
     "set_track_field",
     "undo_edit",
+    "undo_edit_bound",
     "redo_edit",
     "analyse_track",
 ];

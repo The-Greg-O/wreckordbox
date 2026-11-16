@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  atOrAbove,
+  atOrAbove, atOrBelow, changedText, bulkLabel,
   bulkAcceptable,
   fieldText,
   emptyBoard,
@@ -170,7 +170,7 @@ describe("after the DJ's own decision", () => {
     let board = pinBoard(received(emptyBoard(), three), true);
     board = afterDecision(board, other, [2], "accepted");
     expect(board.shown?.token).toBe("t1");
-    expect(pendingChanges(board)).toEqual({ added: [4], gone: [2], changed: [] });
+    expect(pendingChanges(board)).toEqual({ added: [4], gone: [], changed: [] });
   });
 });
 
@@ -263,3 +263,34 @@ describe("a proposed tag in Review (wbx-45.26)", () => {
     expect(bulkAcceptable(facts, 0.8)).toEqual([1, 4]);
   });
 });
+
+describe("overlapping reads after the DJ's decisions", () => {
+  const first = listing([held(1, "a", 0.9), held(2, "b", 0.5), held(3, "c", 0.7)], [{ id: 1, facts: [1, 2, 3] }]);
+  it("accounts for all confirmed decisions, even when their refreshes overlap", () => {
+    let board = pinBoard(received(emptyBoard(), first), true);
+    board = decidedNow(board, [1], "accepted");
+    board = decidedNow(board, [2], "rejected");
+    const fresh = listing([held(3, "c", 0.7)], [{ id: 1, facts: [3] }], "t2");
+    board = afterDecision(board, fresh, [2], "rejected");
+    expect(pendingChanges(board)).toBeNull();
+    expect(shownGroups(board)[0]!.rows.map(r => r.ghost)).toEqual(["accepted", "rejected", null]);
+  });
+  it("still reports an outside removal while suppressing the DJ's own removal", () => {
+    let board = decidedNow(pinBoard(received(emptyBoard(), first), true), [1], "accepted");
+    board = received(board, listing([held(3, "c", 0.7)], [{ id: 1, facts: [3] }], "t2"));
+    expect(pendingChanges(board)).toEqual({ added: [], changed: [], gone: [2] });
+  });
+});
+
+ it("rejects below the ceiling inclusively and describes the actual fields", () => {
+   const facts = listing([held(1, "a", 0.59), held(2, "b", 0.6), held(3, "c", 0.9)], []).facts;
+   expect(atOrBelow(facts, 0.6)).toEqual([1, 2]);
+   expect(bulkLabel("reject", facts, [1, 2], 0.6)).toBe("Reject 2 Energy suggestions at 0.60 or below");
+ });
+ it("highlights additions, deletions, casing, and Unicode without losing characters", () => {
+   expect(changedText("Track (Extended Mix)", "Track (Radio Mix)")).toEqual(["Track (", "Extended", " Mix)"]);
+   expect(changedText("Track", "Track (Dub)")).toEqual(["Track", "", ""]);
+   expect(changedText("Track (Dub)", "Track")).toEqual(["Track", " (Dub)", ""]);
+   expect(changedText("🌅 Mix", "🌃 Mix")).toEqual(["", "🌅", " Mix"]);
+   expect(changedText("TRACK", "Track")).toEqual(["T", "RACK", ""]);
+ });

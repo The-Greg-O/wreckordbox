@@ -267,3 +267,46 @@ fn the_window_is_told_when_the_queue_changes_coalesced() {
     let once = settle(&told);
     assert_eq!(once, 1, "one watcher");
 }
+
+#[test]
+fn row_undo_is_bound_to_the_acceptance_and_keeps_newer_edits_and_protection() {
+    let window = hosting_window();
+    window.protect(false);
+    let state = window.state();
+    let fact = window.propose(1, 4, 0.9);
+    let shown = review_view::waiting(&state).unwrap().listing;
+    let accepted = review_view::accept(&state, &[row(&shown, fact)]).unwrap();
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    let entry = accepted["undo_entry"]
+        .as_i64()
+        .expect("single-row Undo receipt");
+    let undo = || {
+        tauri::async_runtime::block_on(rbxport_lib::commands::undo_edit_bound(
+            window.app.handle().clone(),
+            window.app.state(),
+            entry,
+        ))
+    };
+    window.protect(true);
+    assert!(undo().is_err());
+    assert_eq!(window.rating(1), 4);
+    window.protect(false);
+    undo().unwrap();
+    assert_eq!(window.rating(1), 0);
+    assert!(undo().is_err(), "a receipt cannot undo an older edit");
+
+    let shown = review_view::waiting(&state).unwrap().listing;
+    let accepted = review_view::accept(&state, &[row(&shown, fact)]).unwrap();
+    let old = accepted["undo_entry"].as_i64().unwrap();
+    let other = window.propose(2, 3, 0.9);
+    let shown = review_view::waiting(&state).unwrap().listing;
+    review_view::accept(&state, &[row(&shown, other)]).unwrap();
+    let refused = tauri::async_runtime::block_on(rbxport_lib::commands::undo_edit_bound(
+        window.app.handle().clone(),
+        window.app.state(),
+        old,
+    ));
+    assert!(refused.is_err());
+    assert_eq!(window.rating(1), 4);
+    assert_eq!(window.rating(2), 3);
+}

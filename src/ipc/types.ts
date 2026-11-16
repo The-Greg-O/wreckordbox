@@ -1239,6 +1239,8 @@ export interface Backend {
   /** The suggestions standing rejected (`review.rejected`). A read. */
   reviewRejected(): Promise<import("@/lib/reviewQueue").RejectedFact[]>;
   /** The DJ's reopening of rejected `facts`, or of one rejection (its Ledger entry) as a whole (`review.reopen`). */
+  /** Undo the exact single-row acceptance receipt; refuse a newer history entry. */
+  reviewUndo(entry: number): Promise<EditHistoryState>;
   reviewReopen(facts: number[], rejection: number | null): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The queue may have changed (any client; coalesced): read it again. */
   onReviewChanged(listener: () => void): () => void;

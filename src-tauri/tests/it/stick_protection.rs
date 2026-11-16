@@ -456,6 +456,11 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
         undo.to_string().contains("GIGSTICK is protected"),
         "undo_edit: {undo}"
     );
+    // Row Undo cannot traverse an unrelated entry (including a key edit
+    // with audio on this Stick), even with a guessed receipt.
+    call("undo_edit_bound");
+    let bound = run(commands::undo_edit_bound(handle.clone(), rig.app.state(), i64::MAX)).unwrap_err();
+    assert_eq!(bound.kind, rbxport_lib::ErrorKind::Conflict);
     call("analyse_track");
     // Analysis writes the key tag through this, after the Library has it.
     assert!(rbxport_lib::key_tag::write_analysis_key_tag(
@@ -1035,6 +1040,7 @@ const APP_FILE_WRITERS: &[&str] = &[
     "set_track_rating",
     "stick_unlock",
     "undo_edit",
+    "undo_edit_bound",
     "use_default_library",
     // Stick load reports kept in the app's state folder (wbx-71), never on a Stick.
     "stick_load_report_dismiss",
@@ -1353,6 +1359,7 @@ fn every_registered_command_is_classified_and_every_stick_writer_passes_the_guar
         let indirect = [
             "set_track_field",
             "undo_edit",
+            "undo_edit_bound",
             "redo_edit",
             "analyse_track",
             "back_up_library",
