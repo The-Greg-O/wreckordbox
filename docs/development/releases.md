@@ -72,7 +72,7 @@ nothing.
    ```
 
 4. **Dry run**, from a clean checkout (any branch; the script builds the tag,
-   not the checkout):
+   not the checkout; to set one up on a Mac, see [Start here](start-here.md)):
 
    ```sh
    node scripts/release/release.mjs v0.1.0 --dry-run --notes ~/notes-0.1.0.md
@@ -97,7 +97,10 @@ nothing.
 
 The artifacts stay in `target/releases/<tag>/` (`--out` changes it):
 `wreckordbox-<version>-macos-arm64.zip`, `wreckordbox-<version>-linux-aarch64.tar.gz`,
-`SHA256SUMS`, `release-notes.md`, `check-bundle.log` and `linux-contents.txt`.
+`SHA256SUMS`, `release-notes.md`, `check-bundle.log` (and `check-bundle-signed.log`
+after signing), `macos-contents.txt` and `linux-contents.txt`. Do not pass a dry
+run's `release-notes.md` back as `--notes`: the script refuses it (it carries the
+"Dry run" banner).
 
 ## What the script checks and does
 
@@ -105,14 +108,26 @@ Before building, it refuses when:
 
 - the checkout it runs from has uncommitted or untracked files;
 - the tag is not on the remote (it never creates, moves or pushes a tag), the
-  tag is not on the remote's `main`, or a local tag of that name points
-  elsewhere;
+  tag is not on the remote's `main`, a local tag of that name points
+  elsewhere, or the tag's tree has no `crates/wreckordbox` (one of upstream's
+  tags);
 - the shell is set up for tests or mocks: `RBXPORT_TEST` (or any
-  `RBXPORT_TEST_*`), `RBL_MOCK`, `RBXPORT_PERF`, `RBX_REAL_USB`,
-  `RBX_USB_STICK`, `WRECKORDBOX_TEST*`, or release-profile overrides of debug
-  assertions or overflow checks. It refuses rather than unsetting them;
+  `RBXPORT_TEST_*`), upstream's `RB_LITE_TEST`, `RBL_MOCK`, `RBXPORT_PERF`,
+  `RBX_REAL_USB`, `RBX_USB_STICK`, `WRECKORDBOX_TEST*`, or release-profile
+  overrides of debug assertions or overflow checks. It refuses rather than
+  unsetting them;
+- the `--notes` file is a dry run's generated notes;
+- `--previous` names a tag that is not below this one on the remote, or one of
+  upstream's tags;
 - (unless `--dry-run`) no notes file, no signing settings, or no Linux build
-  hook is given (`--skip-linux` publishes without Linux on purpose).
+  hook is given (`--skip-linux` publishes without Linux on purpose); or the
+  signing keychain is missing or unreadable, or does not hold the identity
+  (`sign-macos.sh --preflight`, after `WBX_KEYCHAIN_UNLOCK`), so a keychain
+  the session cannot read stops it before the long build;
+- (unless `--dry-run`) `gh release list` fails, so the previous release
+  cannot be known. Later, `gh pr list` failing, or `bd` failing in a
+  `--beads-dir` that was given, stops a real release too; a dry run warns and
+  carries on.
 
 Then, in a temporary `git worktree` at the tag (removed at the end;
 `--keep-worktree` keeps it):
@@ -136,12 +151,20 @@ Then, in a temporary `git worktree` at the tag (removed at the end;
    signed with the hardened runtime, then the app with
    `src-tauri/entitlements.plist`; a strict deep verify; notarisation (waits
    for Apple; refuses unless accepted); stapling; and `spctl --assess` must
-   report a notarised Developer ID app. Then the app is zipped with `ditto`.
-   A dry run zips the unsigned app (the output folder holds a `DRY-RUN` file).
+   report a notarised Developer ID app (each tool's output is printed in full
+   when it fails). The signed app is then checked again: its `Info.plist`,
+   the bundled `wreckordbox --version` and `check-bundle.sh`, so the hardened
+   runtime is known not to stop the programs. Then a folder
+   `wreckordbox-<version>-macos-arm64/` holding the app, `LICENSE`,
+   `LICENSING.md` and Rubber Band's `COPYING` (the GPL text) is zipped with
+   `ditto`. A dry run zips the unsigned app (the output folder holds a
+   `DRY-RUN` file).
 4. **Linux.** A source archive of the tag goes to the Linux build hook, which
    builds `wreckordbox`, `wreckordbox-mcp` and `wreckordbox-desktop` in the
-   release profile. They must be aarch64 ELF programs; they are packed with a
-   `README.md` (how to run them, what they were built on) and the licence.
+   release profile. They must be aarch64 ELF programs, and the hook's
+   `version.txt` must say the tag's version; they are packed with a
+   `README.md` (how to run them, what they were built on), `LICENSE`,
+   `LICENSING.md` and `COPYING`.
 5. **Notes and checksums.** `SHA256SUMS` for the artifacts, and
    `release-notes.md`: the notes file, how to install on macOS and Linux
    (Applications first, the first-start copy of the Library, Library
@@ -149,8 +172,10 @@ Then, in a temporary `git worktree` at the tag (removed at the end;
    release (`gh pr list`), the closed beads named in the commits since then
    (`--beads-dir`: a folder where `bd` finds the beads, read with
    `--readonly`), and the checksums. The previous release is the newest lower
-   version tag on `main` that has a GitHub release here, so upstream's own
-   `v1.x` tags never count; `--previous` overrides it.
+   version tag on `main` whose tree has `crates/wreckordbox` and that has a
+   GitHub release here (in a dry run against a remote that is not on GitHub,
+   any such tag), so upstream's own tags never count; `--previous` overrides
+   it, and `--previous none` covers everything up to the tag.
 6. **Publish** (not in a dry run): `gh release create <tag> --verify-tag
    --prerelease --title ... --notes-file release-notes.md <artifacts>
    SHA256SUMS`. `--verify-tag` makes `gh` stop rather than create a missing
@@ -174,12 +199,23 @@ sources before a release:
 Over SSH the login keychain is not readable on macOS; run the release from a
 desktop session or one that can read it.
 
+`scripts/release/sign-macos.sh --preflight` checks these settings, the
+keychain and the identity without signing anything.
+
+## Changing the script
+
+`node --test scripts/release/*.test.mjs` (CI runs every `scripts/**/*.test.mjs`):
+`lib.test.mjs` checks the logic; `release.test.mjs` runs `release.mjs` and
+`sign-macos.sh` against a throwaway local remote and clone and checks every
+refusal that happens before a build. Neither needs the network, a build or a
+keychain. A refusal you add belongs in `release.test.mjs`.
+
 ## The Linux build hook
 
 `--linux-hook <program>` or `WBX_LINUX_BUILD_HOOK` names a program called as
 `<hook> <source.tar.gz> <out-dir>`. It must leave the three release programs
-in `<out-dir>`, and should leave `version.txt` (what `wreckordbox --version`
-prints) and `build-env.txt` (distribution, glibc, webkit2gtk-4.1 and gtk3
+in `<out-dir>` with `version.txt` (what `wreckordbox --version` prints; the
+release refuses without it), and should leave `build-env.txt` (distribution, glibc, webkit2gtk-4.1 and gtk3
 versions, copied into the tarball's README). It exits 3 when no Linux build
 environment is available: a dry run then skips Linux with a message, a real
 release refuses. The Linux build should match the distribution the programs
@@ -191,7 +227,9 @@ the build sees it>`, shared read-write), `WBX_LIMA_BUILD_DIR` (a writable
 folder in the build environment; the unpacked source and its `target/` are
 removed afterwards), optionally `WBX_LIMA_RUN` (a command prefix that enters
 the build environment inside the VM) and `WBX_LIMA_TARGET_DIR` (a cargo target
-folder kept between releases). It refuses to build with under 20 GB free.
+folder kept between releases). It refuses to build with under 20 GB free, and
+unsets test and release-profile override variables inside the build
+environment.
 
 ## Building for yourself
 
