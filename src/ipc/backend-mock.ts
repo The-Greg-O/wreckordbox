@@ -1,3 +1,4 @@
+import { confirmHandler } from "./confirmHost";
 import { createMockSetPlan } from "./mock-set-plan";
 import { lockAnalysisSelection } from "./mock-analysis-lock";
 import { createMockBulkLedger } from "./mock-bulk-ledger";
@@ -3258,6 +3259,10 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       (page.__confirmed ??= []).push(message);
       (page.__confirmTitles ??= []).push(labels?.title ?? null);
       (page.__confirmLabels ??= []).push(labels ? `${labels.yes}/${labels.no}` : null);
+      if (new URLSearchParams(location.search).has("realConfirm")) {
+        const ask = confirmHandler();
+        if (ask) return ask(message, labels);
+      }
       const queued = page.__confirmAnswers?.shift();
       return Promise.resolve(queued ?? page.__confirmAnswer ?? true);
     },
