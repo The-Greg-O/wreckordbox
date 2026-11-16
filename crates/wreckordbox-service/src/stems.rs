@@ -281,6 +281,9 @@ pub(crate) struct Stems {
     /// The Intensity measuring on this Sidecar, and whether the service has
     /// closed it.
     pub(crate) intensity: crate::intensity::Lifecycle,
+    /// What is known of each track's audio without reading it, and the
+    /// background reads that find out the rest (wbx-2ce).
+    pub(crate) audio: crate::audio_check::AudioCheck,
 }
 
 struct Job {
@@ -319,6 +322,7 @@ impl Stems {
             sidecar: Mutex::new(None),
             closed: AtomicBool::new(false),
             running: Mutex::new(None),
+            audio: crate::audio_check::AudioCheck::new(state_dir, events.clone()),
             events: Mutex::new(events),
             intensity: crate::intensity::Lifecycle::default(),
         })
@@ -419,6 +423,7 @@ impl Stems {
     /// not when the last of the service's threads ends, and is not opened
     /// again. A command still holding it closes it when that command ends.
     pub(crate) fn close(&self) {
+        self.audio.close();
         let mut sidecar = lock(&self.sidecar);
         self.closed.store(true, Ordering::Release);
         drop(sidecar.take());
@@ -489,7 +494,7 @@ impl Stems {
             &self.sidecar_dir,
             "Stem separation",
         )?;
-        let fingerprint = fingerprint(found.parent(), found.path())?;
+        let fingerprint = self.fingerprint(found.parent(), found.path())?;
         let (_, marked_stale) = self.before_record(&found, Some(&fingerprint), None)?;
         let parent = found.parent().clone();
         let job = {
@@ -651,8 +656,39 @@ impl Stems {
     }
 }
 
+impl Stems {
+    /// As [`fingerprint`], read now on this thread, and kept as evidence of
+    /// what the file holds, so showing the track later needs no read
+    /// (`audio_check`). For commands the DJ starts, with nothing held.
+    pub(crate) fn fingerprint(
+        &self,
+        parent: &Parent,
+        path: &Path,
+    ) -> Result<Fingerprint, ServiceError> {
+        fingerprint_with(parent, path, |path| self.audio.read_now(path))
+    }
+
+    /// The fingerprint for a question, not a recording: the one kept while
+    /// the file has the size and time it had when read, else read now.
+    pub(crate) fn fingerprint_or_known(
+        &self,
+        parent: &Parent,
+        path: &Path,
+    ) -> Result<Fingerprint, ServiceError> {
+        fingerprint_with(parent, path, |path| self.audio.current(path))
+    }
+}
+
 /// The fingerprint of a track's audio, or why its file cannot be read.
 pub(crate) fn fingerprint(parent: &Parent, path: &Path) -> Result<Fingerprint, ServiceError> {
+    fingerprint_with(parent, path, wreckordbox_sidecar::fingerprint_file)
+}
+
+fn fingerprint_with(
+    parent: &Parent,
+    path: &Path,
+    read: impl FnOnce(&Path) -> Result<Fingerprint, SidecarError>,
+) -> Result<Fingerprint, ServiceError> {
     if !path.is_file() {
         return Err(ServiceError::new(
             codes::TRACK_FILE_MISSING,
@@ -664,7 +700,7 @@ pub(crate) fn fingerprint(parent: &Parent, path: &Path) -> Result<Fingerprint, S
             ),
         ));
     }
-    wreckordbox_sidecar::fingerprint_file(path).map_err(|e| {
+    read(path).map_err(|e| {
         ServiceError::new(
             codes::TRACK_FILE_MISSING,
             format!(

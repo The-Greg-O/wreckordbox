@@ -39,6 +39,13 @@ pub enum IntensityCommands {
         /// The track's identifier: the ID column of `tracks list`.
         #[arg(value_name = "TRACK_ID")]
         id: String,
+        /// How long to wait, in milliseconds, for the Intensity to be
+        /// compared with the audio file when that takes a read of it (the
+        /// file changed, or was never read by this build). Past it the
+        /// answer says `audio: unchecked` and the read goes on in the
+        /// background. Default: 30 seconds.
+        #[arg(long, value_name = "MILLISECONDS")]
+        wait_ms: Option<u64>,
     },
     /// Stop the measuring in progress. Tracks already measured are kept;
     /// measuring again later carries on with the rest.
@@ -161,9 +168,12 @@ pub fn run(
                 measured_text(&measured)
             })
         }
-        IntensityCommands::Show { id } => {
-            let shown: TrackIntensity =
-                client.call(commands::INTENSITY_SHOW, json!(TrackId { id: id.clone() }))?;
+        IntensityCommands::Show { id, wait_ms } => {
+            let mut args = json!(TrackId { id: id.clone() });
+            if let Some(wait_ms) = wait_ms {
+                args["wait_ms"] = json!(wait_ms);
+            }
+            let shown: TrackIntensity = client.call(commands::INTENSITY_SHOW, args)?;
             Ok(if as_json {
                 json!(shown).to_string()
             } else {
@@ -320,6 +330,9 @@ fn shown_text(shown: &TrackIntensity) -> String {
             track.id, track.title
         ),
     };
+    if let Some(note) = &shown.audio_note {
+        let _ = write!(text, "\nNot checked against the audio yet: {note}.");
+    }
     for earlier in &shown.previous {
         let why = match (earlier.stale, earlier.superseded) {
             (true, true) => "stale and replaced",

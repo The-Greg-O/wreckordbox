@@ -82,15 +82,46 @@ pub(crate) fn answer(
         .any(|fact| fact.nature == Nature::Measurement && fact.is_live())
     {
         // Failure is visible; an old successful check never substitutes for
-        // audio that is missing or unreadable now. This only reads the file.
-        let fingerprint = stems::fingerprint(found.parent(), found.path())?;
-        for fact in &mut stored {
-            if fact.nature == Nature::Measurement {
-                fact.stale_at = (!fact
-                    .fingerprint
-                    .as_ref()
-                    .is_some_and(|stored| fingerprint.matches_stored(stored)))
-                .then_some(0);
+        // audio that is missing or unreadable now. The audio is not read by
+        // this command (wbx-2ce): while it is unchecked, each Measurement
+        // stands as last recorded.
+        use crate::audio_check::{Audio, Patience};
+        let parent = found.parent();
+        let judged = stems
+            .audio
+            .judge(&parent.id, found.path(), Patience::of(&request.args));
+        match judged {
+            Audio::Known(fingerprint) => {
+                for fact in &mut stored {
+                    if fact.nature == Nature::Measurement {
+                        fact.stale_at = (!fact
+                            .fingerprint
+                            .as_ref()
+                            .is_some_and(|stored| fingerprint.matches_stored(stored)))
+                        .then_some(0);
+                    }
+                }
+            }
+            Audio::Unchecked(_) => {}
+            Audio::Missing => {
+                return Err(ServiceError::new(
+                    stems::codes::TRACK_FILE_MISSING,
+                    format!(
+                        "the audio file of track {} \"{}\" is missing: there is no {}",
+                        parent.id,
+                        parent.title,
+                        found.path().display()
+                    ),
+                ));
+            }
+            Audio::Unreadable(why) => {
+                return Err(ServiceError::new(
+                    stems::codes::TRACK_FILE_MISSING,
+                    format!(
+                        "the audio file of track {} \"{}\" cannot be read: {why}",
+                        parent.id, parent.title
+                    ),
+                ));
             }
         }
     }

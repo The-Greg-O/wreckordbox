@@ -71,6 +71,7 @@ other suites, and some deliberately leave overrides set until process exit.
 | `dj_edit_cost` | The ignored latency benchmark changes the Sidecar path; remains isolated when explicitly enabled. |
 | `dj_undo_recovery` | Changes the Sidecar path and re-executes an exact-named test with an abort fault. |
 | `intensity_hosted` | Changes the Sidecar path, Intensity pause hook and test-mode environment. |
+| `audio_check_hosted` | Changes the Sidecar path, the audio-disk block and test-mode environment (wbx-2ce). |
 | `ledger_hosted` | Changes the Sidecar path and window Run pause environment. |
 | `projection_hosted` | Changes the Sidecar path and the Projection pause environment. |
 | `mytag_projection_hosted` | Changes the Sidecar path (wbx-29: the window's MyTag projection, Undo/Redo, an Undo's absence). |

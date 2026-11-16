@@ -90,7 +90,8 @@ pub mod commands {
     /// answers a [`Measured`](super::Measured) when all are done.
     pub const INTENSITY_MEASURE: &str = "intensity.measure";
     /// The Intensity the Sidecar holds for one track, in full. Takes a
-    /// [`TrackId`](crate::stems::TrackId), answers a
+    /// [`TrackId`](crate::stems::TrackId) and optionally `wait_ms` (how
+    /// long to wait for the audio to be compared), answers a
     /// [`TrackIntensity`](super::TrackIntensity).
     pub const INTENSITY_SHOW: &str = "intensity.show";
     /// Stops the measuring in progress after the tracks it has finished.
@@ -253,6 +254,17 @@ pub struct TrackIntensity {
     pub intensity: Option<Measurement>,
     /// Earlier ones that went stale or were replaced, newest first.
     pub previous: Vec<Measurement>,
+    /// Whether `intensity` was compared with the audio the file holds now.
+    /// `unchecked`: the disk has not answered, or the file is being read in
+    /// the background ([`AUDIO_CHECKED`](crate::audio_check::events::AUDIO_CHECKED)
+    /// says when); `intensity` is then the Measurement as last recorded,
+    /// neither confirmed nor stale. `missing`: there is no audio file, and
+    /// `intensity` is `null`.
+    #[serde(default)]
+    pub audio: crate::audio_check::AudioState,
+    /// In words, why the audio is unchecked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_note: Option<String>,
 }
 
 /// What `intensity.cancel` answers.
@@ -368,7 +380,8 @@ pub(crate) fn answer(
                     "there is no such track in the Library",
                 ));
             };
-            serde_json::to_value(show(stems, target)?)
+            let patience = crate::audio_check::Patience::of(&request.args);
+            serde_json::to_value(show(stems, target, patience)?)
         }
         _ => serde_json::to_value(Cancelled {
             cancelled: cancel(stems),
@@ -633,7 +646,7 @@ impl Measuring<'_> {
         // A file that changes while it is measured is measured again from
         // what it holds now, a few times at most.
         for _ in 0..ATTEMPTS {
-            let fingerprint = match stems::fingerprint(parent, path) {
+            let fingerprint = match self.stems.fingerprint(parent, path) {
                 Ok(fingerprint) => fingerprint,
                 Err(error) => return TrackOutcome::failed(parent, None, marked, error),
             };
@@ -689,7 +702,7 @@ impl Measuring<'_> {
             // Recorded only against the audio that was decoded: the file
             // is fingerprinted again, and if it is not what it was, the
             // track is measured afresh.
-            match stems::fingerprint(parent, path) {
+            match self.stems.fingerprint(parent, path) {
                 Ok(after) if after == fingerprint => {}
                 Ok(_) => continue,
                 Err(error) => return failed(marked, error),
@@ -895,15 +908,37 @@ impl TrackOutcome {
     }
 }
 
-fn show(stems: &Stems, target: Target) -> Result<TrackIntensity, ServiceError> {
+/// Shows without reading the audio on this thread (wbx-2ce): what the file
+/// holds is asked of `audio_check`, which answers from the evidence a
+/// measuring left, or reads in the background and says "unchecked" until
+/// that is done. An unchecked Measurement is shown as last recorded: the
+/// disk not answering makes nothing stale.
+fn show(
+    stems: &Stems,
+    target: Target,
+    patience: crate::audio_check::Patience,
+) -> Result<TrackIntensity, ServiceError> {
+    use crate::audio_check::Audio;
     let Target { found, analysis } = target;
-    let _activity = stems.intensity.begin(false)?;
     let parent = found.parent().clone();
-    let audio = if found.path().is_file() {
-        Some(stems::fingerprint(&parent, found.path())?)
-    } else {
-        None
+    // Before the activity is begun: a service that stops waits for those,
+    // and must not wait for a disk.
+    let judged = stems.audio.judge(&parent.id, found.path(), patience);
+    if let Audio::Unreadable(why) = &judged {
+        return Err(ServiceError::new(
+            stems::codes::TRACK_FILE_MISSING,
+            format!(
+                "the audio file of track {} \"{}\" cannot be read: {why}",
+                parent.id, parent.title
+            ),
+        ));
+    }
+    let _activity = stems.intensity.begin(false)?;
+    let audio = match &judged {
+        Audio::Known(fingerprint) => Some(fingerprint),
+        _ => None,
     };
+    let missing = judged == Audio::Missing;
     let facts =
         crate::mutant_reads::inspect(stems, |store| store.facts(&parent.id, INTENSITY.name))?;
     let bars = bar_starts(analysis.as_deref());
@@ -912,13 +947,13 @@ fn show(stems: &Stems, target: Target) -> Result<TrackIntensity, ServiceError> {
     for fact in facts.into_iter().filter(is_ours) {
         let aligned = valid(&fact);
         let mut measurement = Measurement::from(fact);
-        if let Some(audio) = &audio {
+        if let Some(audio) = audio {
             measurement.stale = !measurement
                 .fingerprint
                 .as_ref()
                 .is_some_and(|stored| audio.matches_stored(stored));
         }
-        if audio.is_some() && !measurement.superseded && !measurement.stale {
+        if !missing && !measurement.superseded && !measurement.stale {
             // Alignment is an answer, not a new Fact. measure still records
             // aligned reuse under its Fact hold; reads retain provenance.
             if let Some(value) = aligned {
@@ -937,6 +972,8 @@ fn show(stems: &Stems, target: Target) -> Result<TrackIntensity, ServiceError> {
         track: parent,
         intensity: current,
         previous,
+        audio: judged.state(),
+        audio_note: judged.note(),
     })
 }
 

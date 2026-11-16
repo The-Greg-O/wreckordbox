@@ -1321,11 +1321,28 @@ Measurements unless `--force`. One Run. Reads audio; slow on many tracks.
 
 ### `wreckordbox intensity show`
 
-Reads a track's Intensity. Argument: `<TRACK_ID>`.
+Reads a track's Intensity. Argument: `<TRACK_ID>`. Option: `--wait-ms N`.
 
 ```json
-{"track": {"id": "10001", "title": "..."}, "intensity": null, "previous": []}
+{"track": {"id": "10001", "title": "..."}, "intensity": null, "previous": [], "audio": "checked"}
 ```
+
+Does not read the audio file when it has the size and modification time it
+had when the service last fingerprinted it (`intensity measure` leaves that
+evidence). Otherwise the file is read in the background, one file at a time,
+and this command waits for it up to `--wait-ms` (default 30000). `audio` says
+how the answer stands to the file:
+
+- `checked`: compared with the audio the file holds now; a stale Measurement
+  is in `previous`.
+- `unchecked`: not compared yet (the read is still going, or the disk is not
+  answering; `audio_note` says which). `intensity` is then the Measurement as
+  last recorded: not confirmed and not stale. Ask again later; the service
+  sends an `audio_checked` event when a background read is done.
+- `missing`: there is no audio file; `intensity` is `null`.
+
+On a slow network mount, pass a small `--wait-ms` to get what is known at
+once instead of waiting for a read.
 
 ### `wreckordbox intensity cancel`
 
