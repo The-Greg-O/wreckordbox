@@ -146,6 +146,20 @@ test("under a light theme the device panel's image buttons are drawn as buttons,
   }
 });
 
+/**
+ * Whether a colour is the theme's accent as the shell fills and writes with
+ * it under a light theme: the same hue, darkened until it can be read (the
+ * measure the focus ring is held to below). The Track Filter's lit Energy
+ * choice is filled with it.
+ */
+function accentInk(colour: string): boolean {
+  const [r, g, b] = (/^rgb\((\d+), (\d+), (\d+)\)$/.exec(colour) ?? []).slice(1).map(Number);
+  if (r === undefined || g === undefined || b === undefined) return false;
+  const accent = [1, 3, 5].map((at) => Number.parseInt(LATTE.accent.slice(at, at + 2), 16));
+  const factor = b / accent[2]!;
+  return factor > 0.5 && factor <= 1 && Math.abs(r - accent[0]! * factor) <= 2 && Math.abs(g - accent[1]! * factor) <= 2;
+}
+
 test("under a light theme every view is drawn on the theme's own grounds, with its text, selection and accent", async ({ page }) => {
   await openShell(page);
   await announce(page, { roles: LATTE, font: null });
@@ -156,7 +170,7 @@ test("under a light theme every view is drawn on the theme's own grounds, with i
   ])).concat([rgb("#9ece6a"), rgb("#e0af68")])); // the key lights' fixed fills (LibraryKey.module.css)
   const allowed = (s: Seen) => s.well || s.meaningGround || themeGrounds.has(s.ground) || meaning.has(s.ground)
     // An accent-filled control, or a lit one drawn in the text colour with the ground's colour on it.
-    || s.ground === rgb(LATTE.accent) || s.ground === rgb(LATTE.text);
+    || s.ground === rgb(LATTE.accent) || accentInk(s.ground) || s.ground === rgb(LATTE.text);
 
   // The regions of the frame: no dark panel left behind.
   for (const region of ["shell-top-bar", "shell-tree", "shell-working", "shell-status", "shell-player"]) {
