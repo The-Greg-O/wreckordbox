@@ -44,7 +44,7 @@ async function show(assistant: AssistantBackend, options: { protectLibrary?: boo
   __setAssistant(assistant);
   __setBackend(backendWith(options.protectLibrary ?? true));
   const initial = { ...DEFAULT_PREFERENCES, assistant: { ...DEFAULT_PREFERENCES.assistant, ...options.prefs } };
-  await act(async () => root.render(<Harness initial={initial} />));
+  act(() => root.render(<Harness initial={initial} />));
   await settle();
 }
 
@@ -78,7 +78,7 @@ it("finds Claude Code, sets the folder up after showing what it writes, then ope
   expect(button("Open in terminal")?.disabled).toBe(true);
   expect(byTest("assistant-open-blocked")?.textContent).toBe("Set up the folder first.");
 
-  await act(async () => button("Set up folder")?.click());
+  act(() => button("Set up folder")?.click());
   await settle();
   const review = host.querySelector('[aria-label="What Set up will do"]');
   expect([...review!.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
@@ -86,13 +86,13 @@ it("finds Claude Code, sets the folder up after showing what it writes, then ope
   ]);
   expect(review?.textContent).toContain("It is not a change to the Library.");
 
-  await act(async () => button("Write these files")?.click());
+  act(() => button("Write these files")?.click());
   await settle();
   expect(host.textContent).toContain("Set up: wrote .mcp.json, AGENTS.md, CLAUDE.md.");
   expect(byTest("assistant-set-up")?.textContent).toBe("Set up for Claude Code.");
   expect(button("Open in terminal")?.disabled).toBe(false);
 
-  await act(async () => button("Open in terminal")?.click());
+  act(() => button("Open in terminal")?.click());
   await settle();
   expect(byTest("assistant-launched")?.textContent).toBe("Opened a terminal running Claude Code in ~/wreckordbox-assistant.");
   expect(assistant.launched[0]?.argv.slice(0, 3)).toEqual(["/usr/bin/open", "-a", "Terminal"]);
@@ -104,7 +104,7 @@ it("says plainly how to install an agent that is not found, and opens its instal
   await show(assistant, { prefs: { agent: "codex" } });
   expect(byTest("assistant-agent-found")?.textContent).toContain("Codex is not installed.");
   expect(openPage).not.toHaveBeenCalled();
-  await act(async () => button("Install page")?.click());
+  act(() => button("Install page")?.click());
   expect(openPage).toHaveBeenCalledWith("https://github.com/openai/codex");
 });
 
@@ -147,7 +147,7 @@ it("shows the change before merging into an existing .mcp.json, and keeps existi
     { name: "CLAUDE.md", action: "unchanged", before: "@AGENTS.md\n", after: "@AGENTS.md\n" },
   ]);
   await show(assistant);
-  await act(async () => button("Set up folder")?.click());
+  act(() => button("Set up folder")?.click());
   await settle();
   const review = host.querySelector('[aria-label="What Set up will do"]');
   expect(review?.textContent).toContain(".mcp.json is already there: the wreckordbox server will be added to it, everything else in it kept");
@@ -155,7 +155,7 @@ it("shows the change before merging into an existing .mcp.json, and keeps existi
   expect(review?.querySelector("details summary")?.textContent).toBe("Show the change");
   expect(review?.querySelector("pre")?.textContent).toBe('{"mcpServers":{"other":{}}}');
   expect(button("Merge and write")).toBeDefined();
-  await act(async () => button("Cancel")?.click());
+  act(() => button("Cancel")?.click());
   expect(host.querySelector('[aria-label="What Set up will do"]')).toBeNull();
   merged.mockRestore();
 });
@@ -164,17 +164,19 @@ it("remembers the agent, the custom command and an edited prompt, and goes back 
   await show(createMockAssistant());
   const prompt = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Starter prompt"]')!;
   expect(prompt.value).toBe(DEFAULT_STARTER_PROMPT);
-  await act(async () => {
+  act(() => {
+    // React's own value setter, so the change is seen as typed.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     setter.call(prompt, "Say \"hi\"\nthen wait");
     prompt.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(current.assistant.prompt).toBe("Say \"hi\"\nthen wait");
-  await act(async () => button("Use the default prompt")?.click());
+  act(() => button("Use the default prompt")?.click());
   expect(current.assistant.prompt).toBeNull();
 
   const custom = host.querySelector<HTMLInputElement>('input[type="radio"][value="custom"]')!;
-  await act(async () => custom.click());
+  act(() => custom.click());
   // A typed command is looked up once the typing stops.
   await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
   await settle();
