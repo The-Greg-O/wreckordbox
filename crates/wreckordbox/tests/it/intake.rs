@@ -417,3 +417,38 @@ fn intake_colour_takes_the_colour_labels_number_when_names_overlap() {
     let neither = sandbox.cli(&["intake", "colour", &id]);
     assert!(!neither.status.success(), "one of them is needed");
 }
+
+#[test]
+fn chosen_colours_are_shared_without_renaming_library_labels() {
+    let sandbox = Sandbox::new();
+    let before = ok(&sandbox, &["intake", "colours"]);
+    assert!(before["clean"].is_null());
+    assert!(before["problem"].is_null());
+    let set = ok(
+        &sandbox,
+        &["intake", "configure", "--done", "4", "--problem", "8"],
+    );
+    assert_eq!(set["clean"]["id"], 4);
+    assert_eq!(set["problem"]["id"], 8);
+    assert_eq!(set["colours"], before["colours"]);
+    let file = sandbox.sidecar_dir().join("intake.toml");
+    assert!(file.exists());
+    ok(&sandbox, &["intake", "colour", "10000", "--colour-id", "8"]);
+    assert_eq!(ids(&ok(&sandbox, &["intake", "problems"])), ["10000"]);
+    assert_eq!(ok(&sandbox, &["intake", "count"])["problems"], 1);
+    ok(&sandbox, &["intake", "colour", "10000", "--colour-id", "4"]);
+    assert_eq!(ok(&sandbox, &["intake", "count"])["problems"], 0);
+    let saved = std::fs::read_to_string(&file).unwrap();
+    let bad = sandbox.cli(&["intake", "configure", "--done", "4", "--problem", "4"]);
+    assert!(!bad.status.success());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+    // The file is read on every request, including edits made outside the window.
+    std::fs::write(
+        sandbox.sidecar_dir().join("intake.toml"),
+        "done = 3\nproblem = 6\n",
+    )
+    .unwrap();
+    let read = ok(&sandbox, &["intake", "colours"]);
+    assert_eq!(read["clean"]["id"], 3);
+    assert_eq!(read["problem"]["id"], 6);
+}

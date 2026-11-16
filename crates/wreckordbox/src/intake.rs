@@ -44,6 +44,14 @@ pub enum IntakeCommands {
     /// Problem: the Prep colours `colour` takes.
     #[command(visible_alias = "colors")]
     Colours,
+    /// Choose which existing labels mean done and Problem. Stored beside the
+    /// Tag schema; no colour labels or tracks are renamed. Zero restores defaults.
+    Configure {
+        #[arg(long)]
+        done: u8,
+        #[arg(long)]
+        problem: u8,
+    },
     /// Set a track's Prep colour and report what it was and what it is
     /// now.
     ///
@@ -166,6 +174,17 @@ pub fn run(
                 json!(counts).to_string()
             } else {
                 counts_text(&counts)
+            })
+        }
+        IntakeCommands::Configure { done, problem } => {
+            let colours: Colours = client.call(
+                commands::INTAKE_CONFIGURE,
+                json!({"done": done, "problem": problem}),
+            )?;
+            Ok(if as_json {
+                json!(colours).to_string()
+            } else {
+                colours_text(&colours)
             })
         }
         IntakeCommands::Colours => {
@@ -333,7 +352,7 @@ fn counts_text(counts: &Counts) -> String {
 fn colours_text(colours: &Colours) -> String {
     let means = |colour: &PrepColour| {
         if colours.clean.as_ref() == Some(colour) {
-            "Clean"
+            "Done"
         } else if colours.problem.as_ref() == Some(colour) {
             "Problem"
         } else {

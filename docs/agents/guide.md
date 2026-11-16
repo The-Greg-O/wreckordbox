@@ -1201,7 +1201,7 @@ Arguments: `[MUTANT_ID]` or `--entry`.
 ### `wreckordbox intake`
 
 The group for Intake (tracks with no Prep colour) and Problems (tracks whose
-Prep colour is the label named Problem). Takes the Run options.
+Prep colour is the chosen Problem label). Takes the Run options.
 
 ### `wreckordbox intake list`
 
@@ -1218,8 +1218,8 @@ Reads the Intake queue, each track with what it still needs. `--limit` (50),
 ### `wreckordbox intake problems`
 
 Reads the Problems queue. `--limit`, `--offset`, `--label NAME` (the label
-that means Problem, when it is not called Problem). Fails with
-`problem_colour_not_found` when no colour label is named Problem.
+that means Problem, overriding the saved choice for this query). Fails with
+`problem_colour_not_found` when no Problem colour is chosen and none is named Problem.
 
 ### `wreckordbox intake count`
 
@@ -1232,12 +1232,37 @@ Reads how many tracks wait in each queue. `--label NAME`.
 
 ### `wreckordbox intake colours`
 
-Reads the eight colour labels with the DJ's names, and which mean Clean and
-Problem.
+Reads the eight colour labels with the DJ's names, and which mean done (`clean`
+in JSON, retained for compatibility) and Problem.
 
 ```json
 {"colours": [{"id": 1, "colour": "Pink", "label": "Pink"}, ...], "clean": null, "problem": null, "problem_unavailable": {...}}
 ```
+
+### `wreckordbox intake configure`
+
+**Changes the intent file beside the Sidecar**, not the Library:
+`--done N --problem N` selects existing colour IDs (1–8). Both are required
+and must be different; 0 restores discovery by the labels named Clean and
+Problem. Use `intake colours` to read IDs before choosing. For example:
+
+```sh
+wreckordbox intake configure --done 4 --problem 8
+```
+
+Stored atomically in `intake.toml` beside `tag-schema.toml`, shared by the
+window, CLI and MCP (`change_intake_colours`). No label is renamed. The file
+is plain text (`done = 4`, `problem = 8`); each request reads it again.
+Intake and Preferences → Advanced → Browse offer the same choice. A service
+change announces `sidecar_changed` with kind `intake_settings`; it does not
+change the Library generation. Library Protection does not prevent this
+setting; a Library hosted on a Stick refuses it.
+
+Without a file, unique labels named Clean and Problem are used automatically.
+The saved Problem choice takes precedence over the legacy service environment
+variable `WRECKORDBOX_PROBLEM_LABEL`; an explicit query `--label` overrides it.
+Any Prep colour removes a track from Intake; the chosen Problem colour puts
+it into Problems. Setting the done colour removes it from either queue.
 
 ### `wreckordbox intake colour`
 
@@ -1276,6 +1301,11 @@ wreckordbox --json intake tag 10003 700001 700002 --run 1
 ```json
 {"changed": true, "facts_not_recorded": [], "panel": { /* as intake tags */ }, "run": {...}}
 ```
+
+MyTags save without a Tag schema. If their separate Fact cannot be recorded,
+`facts_not_recorded` explains why while the returned panel reflects the saved
+Library tags. The window reports that partial outcome once in its status line;
+`intake list` computes missing tag dimensions from the Library, not Facts.
 
 ### `wreckordbox intensity`
 

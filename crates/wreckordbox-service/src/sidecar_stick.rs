@@ -33,6 +33,7 @@ pub(crate) const RECORDS: &[&str] = &[
     "decisions.decide",
     "facts.record",
     "intensity.measure",
+    "intake.configure",
     "lookup.check",
     "lyrics.import_embedded",
     "lyrics.set",

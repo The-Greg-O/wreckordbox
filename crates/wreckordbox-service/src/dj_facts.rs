@@ -119,7 +119,11 @@ impl TagMapping {
     fn load(location: &LibraryLocation, stems: &Stems) -> Result<Self, String> {
         let path = stems.sidecar_dir().join(TAG_SCHEMA_FILE);
         let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("Tag schema unavailable: {e}"))?;
+            std::fs::read_to_string(&path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "Tag schema unavailable: no Tag schema is set up, so these MyTags cannot also be kept as Facts".to_owned()
+                } else { format!("Tag schema unavailable: {e}") }
+            })?;
         let schema = TagSchema::parse(&text).map_err(|e| format!("invalid Tag schema: {e:?}"))?;
         let kinds = Kinds::load_declared(stems.sidecar_dir())
             .map_err(|e| e.to_string())?
