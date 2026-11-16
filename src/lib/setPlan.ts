@@ -11,6 +11,8 @@ export interface PlanTrack {
   id: string; title: string; position: number; at: number; bpm: number | null; key: string;
   intensity: number | null; target_intensity: number | null; situations: string[]; genres: string[];
   measuredMean?: number;
+  /** The Intensity shown has not been compared with the audio file yet (slow or silent disk). */
+  unchecked?: boolean;
   row?: RowDto; duration?: number; curve?: number[]; curveOffset?: number; curveStep?: number; problem?: string;
 }
 export interface PlanTransition {
@@ -32,6 +34,8 @@ export function moveTrack<T>(tracks: readonly T[], from: number, to: number): T[
   next.splice(to, 0, item!);
   return next;
 }
+/** The tracks whose Intensity has not been compared with the audio file yet. */
+export const uncheckedTracks = (tracks: readonly PlanTrack[]) => tracks.filter(track => track.unchecked);
 export const movedCount = (before: readonly PlanTrack[], after: readonly PlanTrack[]) => after.filter((t, i) => t.id !== before[i]?.id).length;
 
 /** Matches the service's directed Camelot costs (sequence::Scorer); never calls -2 a boost. */

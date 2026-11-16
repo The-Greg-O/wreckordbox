@@ -152,6 +152,9 @@ fn texts(description: &str) -> Value {
 
 const TRACK_ID: &str = "The track's identifier: `id` in `read_tracks` or `read_tracks_query`.";
 const LIMIT: &str = "The most rows to answer.";
+const WAIT_MS: &str = "How long to wait, in milliseconds, for the comparison with the audio file when it \
+     takes a read of the file (default 30000). Past it the answer says `audio: \"unchecked\"` and the \
+     read goes on in the background: ask again for the result.";
 /// Not a service command: the set planning guide, answered by this server
 /// from the document built into it, with no service and no Library.
 pub const SET_PLANNING_GUIDE: &str = "(the set planning guide, built in)";
@@ -482,8 +485,14 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_standing_fact",
         "facts.standing",
-        "Which Fact stands for a track and kind, why, and what it superseded (`wreckordbox facts standing`).",
-        vec![("id", text(TRACK_ID)), ("kind", text("The kind of Fact."))],
+        "Which Fact stands for a track and kind, why, and what it superseded (`wreckordbox facts standing`). \
+         `audio` says whether Measurements were compared with the audio file: `unchecked` means as last \
+         recorded, not confirmed current.",
+        vec![
+            ("id", text(TRACK_ID)),
+            ("kind", text("The kind of Fact.")),
+            ("wait_ms", integer(WAIT_MS)),
+        ],
         vec!["id", "kind"],
     );
     b.read(
@@ -665,8 +674,9 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_intensity",
         "intensity.show",
-        "The Intensity the Sidecar holds for one track (`wreckordbox intensity show`).",
-        vec![("id", text(TRACK_ID))],
+        "The Intensity the Sidecar holds for one track (`wreckordbox intensity show`). `audio` says \
+         whether it was compared with the audio file: `unchecked` means as last recorded, not confirmed.",
+        vec![("id", text(TRACK_ID)), ("wait_ms", integer(WAIT_MS))],
         vec!["id"],
     );
     b.read(

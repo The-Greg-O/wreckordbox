@@ -88,12 +88,20 @@ pub enum FactCommands {
     /// file this command names.
     Kinds,
     /// Show which Fact stands for a question, why, and the superseded answers.
-    /// Reads current audio for Measurements; never changes either store.
+    /// Compares Measurements with the current audio; never changes either
+    /// store. When the audio could not be compared in time the answer says
+    /// `audio: unchecked` and the Measurement is as last recorded.
     Standing {
         #[arg(value_name = "TRACK_ID")]
         track: String,
         #[arg(value_name = "KIND")]
         kind: String,
+        /// How long to wait, in milliseconds, for a Measurement to be
+        /// compared with the audio file when that takes a read of it. Past
+        /// it the answer says `audio: unchecked` and the read goes on in
+        /// the background. Default: 30 seconds.
+        #[arg(long, value_name = "MILLISECONDS")]
+        wait_ms: Option<u64>,
     },
 }
 
@@ -254,9 +262,11 @@ pub fn facts(
                 shown_text(&shown)
             })
         }
-        FactCommands::Standing { track, kind } => {
-            crate::standing::show(client, as_json, track, kind)
-        }
+        FactCommands::Standing {
+            track,
+            kind,
+            wait_ms,
+        } => crate::standing::show(client, as_json, track, kind, *wait_ms),
         FactCommands::Kinds => {
             let kinds: DeclaredKinds = client.call(commands::FACTS_KINDS, json!({}))?;
             Ok(if as_json {

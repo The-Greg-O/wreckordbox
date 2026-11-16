@@ -34,8 +34,10 @@ export function useSetPlans(enabled: boolean) {
 export async function measured(backend: Backend, track: PlanTrack, row?: RowDto): Promise<PlanTrack> {
   const result: PlanTrack = { ...track, ...(row ? { row, duration: row.durationSec } : { problem: "Track no longer in the Library" }) };
   try {
-    const shown = await backend.setPlanRead("intensity.show", { id: track.id }) as { intensity: { value: TrackMeasurement; stale: boolean; superseded: boolean } | null };
+    const shown = await backend.setPlanRead("intensity.show", { id: track.id }) as { intensity: { value: TrackMeasurement; stale: boolean; superseded: boolean } | null; audio?: string };
     const held = shown.intensity;
+    // Shown as last recorded while the service has not compared it with the audio file.
+    if (shown.audio === "unchecked" && held) result.unchecked = true;
     if (held && !held.stale && !held.superseded && Number.isFinite(held.value.summary?.intensity)) {
       result.measuredMean = held.value.summary!.intensity;
     }
@@ -47,13 +49,32 @@ export async function measured(backend: Backend, track: PlanTrack, row?: RowDto)
   return result;
 }
 
+/** The track asked about again, for one whose Intensity was not checked against the audio yet. */
+export function recheck(backend: Backend, track: PlanTrack): Promise<PlanTrack> {
+  const again = { ...track };
+  delete again.measuredMean; delete again.curve; delete again.curveOffset; delete again.curveStep; delete again.unchecked; delete again.problem;
+  return measured(backend, again, track.row);
+}
+
+/** `tracks` with the measurements of `settled` (by id), order and everything else kept. */
+export function withSettled(tracks: readonly PlanTrack[], settled: ReadonlyMap<string, PlanTrack>): PlanTrack[] {
+  return tracks.map(track => {
+    const now = settled.get(track.id);
+    if (!now) return track;
+    const next = { ...track };
+    delete next.measuredMean; delete next.curve; delete next.curveOffset; delete next.curveStep; delete next.unchecked; delete next.problem;
+    return { ...next, ...(now.measuredMean === undefined ? {} : { measuredMean: now.measuredMean }), ...(now.curve ? { curve: now.curve, curveOffset: now.curveOffset, curveStep: now.curveStep } : {}), ...(now.problem ? { problem: now.problem } : {}) };
+  });
+}
+
 export async function readSetPlan(id: number): Promise<SetPlanData> {
   const backend = await getBackend();
   const stored = await backend.setPlanRead("setplans.show", { id }) as SetPlan;
   const checked = await backend.setPlanRead("setplans.check", { recipe: stored.recipe }) as { valid: boolean; recipe: Recipe; problems: { message: string }[] };
   if (!checked.valid) throw new Error(`Recipe cannot be checked: ${checked.problems.map(p => p.message).join("; ")}`);
   const pool = await backend.setPlanRows([...new Set([...stored.pool, ...stored.plan.tracks.map(t => t.id)])]);
-  // Keep at most four fingerprint reads in flight; no measuring or writing.
+  // Four questions at a time; the service answers each without reading audio
+  // (a track it has yet to compare with its file comes back `unchecked`).
   const tracks: PlanTrack[] = [];
   for (let i = 0; i < stored.plan.tracks.length; i += 4) {
     tracks.push(...await Promise.all(stored.plan.tracks.slice(i, i + 4).map(t => measured(backend, t, pool.find(r => r.id === t.id)))));

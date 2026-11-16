@@ -14,8 +14,9 @@
 //!   "none".
 //! - **Intensity** is `summary.intensity` of the track's current Intensity:
 //!   a live Fact from `wreckordbox-intensity`, valid for this method
-//!   version, of the audio the file holds now (each such track's file is
-//!   fingerprinted once; nothing is recorded or marked).
+//!   version, of the audio the file holds now (by the evidence a measuring
+//!   left of the file's size and time, `audio_check`; a file that has
+//!   changed since is fingerprinted once; nothing is recorded or marked).
 //!
 //! Only `setplans.build` writes, and only the Sidecar: one Run and one
 //! `set_plan` row, in one transaction. It never touches the Library (no
@@ -472,7 +473,7 @@ fn candidates(
             .map(|fact| terms(&fact.value))
             .or_else(|| (!track.genre.trim().is_empty()).then(|| vec![track.genre.clone()]));
         let intensity = if wants_intensity {
-            match current_intensity(track, &intensities) {
+            match current_intensity(stems, track, &intensities) {
                 Ok(value) => Some(value),
                 Err(reason) => {
                     why.insert(track.id.clone(), reason);
@@ -510,7 +511,7 @@ fn terms(value: &Value) -> Vec<String> {
 }
 
 /// The track's current Intensity summary, or why it has none.
-fn current_intensity(track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
+fn current_intensity(stems: &Stems, track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
     let ours: Vec<&Fact> = facts
         .iter()
         .filter(|fact| crate::intensity::is_ours(fact) && fact.is_live())
@@ -527,7 +528,11 @@ fn current_intensity(track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
             track.path.display()
         ));
     }
-    let audio = wreckordbox_sidecar::fingerprint_file(&track.path)
+    // From the evidence a measuring left while the file is as it was then;
+    // read only when it is not (wbx-2ce). A build holds nothing meanwhile.
+    let audio = stems
+        .audio
+        .current(&track.path)
         .map_err(|e| format!("its audio file cannot be read: {e}"))?;
     let current: Vec<&Fact> = ours
         .into_iter()

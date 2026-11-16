@@ -15,12 +15,14 @@
 //!   that write (`stems.separate`, every Fact producer, `stems.write`).
 
 use crate::protocol::ServiceError;
-use crate::stems::{fingerprint, Fingerprint, ParentAudio, StemSet, Stems, TrackStems};
+use crate::stems::{Fingerprint, ParentAudio, StemSet, Stems, TrackStems};
 
 /// Answers `stems.show` for a track found in the Library. Writes nothing.
 pub(crate) fn show(stems: &Stems, found: &ParentAudio) -> Result<TrackStems, ServiceError> {
     // Missing audio: the sets cannot be told current, so none is.
-    let audio = fingerprint(found.parent(), found.path()).ok();
+    // From kept evidence while the file is as it was, else read now: this
+    // is the CLI's question, asked with nothing held (wbx-2ce).
+    let audio = stems.audio.current(found.path()).ok();
     let dir = stems.sidecar_dir().to_path_buf();
     let facts = crate::mutant_reads::inspect(stems, |store| store.stem_facts(&found.parent().id))?;
     let (current, previous): (Vec<StemSet>, Vec<StemSet>) = facts

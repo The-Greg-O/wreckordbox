@@ -480,6 +480,8 @@ impl Shared {
             Err(error) => return (Err(error), None),
         };
         let request = &guarded;
+        // The host's commands never wait long on the audio disk (wbx-2ce).
+        let _whose = crate::audio_check::host_scope(connection.is_none());
         // A projection names the policy it is made under, so its Run and
         // Ledger entry record which one was in force.
         // A Library hosted on a Stick records nothing in its Sidecar
@@ -692,7 +694,10 @@ impl Shared {
                 })
             }
             lookups if crate::lookups::answers(lookups) => {
-                let _facts = crate::review::exclude(&self.stems);
+                // Describing reads the file's tags and no Fact: it must not
+                // keep Fact commands waiting on the audio disk (wbx-2ce).
+                let _facts = (lookups != crate::lookups::commands::LOOKUP_DESCRIBE)
+                    .then(|| crate::review::exclude(&self.stems));
                 // Reads the Library, writes only the Sidecar (ADR 0005:
                 // nothing here reaches the network).
                 crate::lookups::answer(

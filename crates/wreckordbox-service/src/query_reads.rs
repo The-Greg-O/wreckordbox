@@ -5,7 +5,7 @@ use crate::{
     facts::{self, DeclaredKinds, Fact, FactsOfTrack, TrackFacts},
     mutant_reads::{inspect, Store},
     protocol::{Request, ServiceError},
-    stems::{self, ParentAudio, Stems},
+    stems::{ParentAudio, Stems},
 };
 use serde_json::Value;
 use wreckordbox_sidecar::{Kinds, Nature, SidecarError};
@@ -32,7 +32,8 @@ pub(crate) fn facts(
         }
     }
     let audio = if wanted.check_audio {
-        Some(stems::fingerprint(found.parent(), found.path())?)
+        // From kept evidence while the file is as it was, else read now.
+        Some(stems.fingerprint_or_known(found.parent(), found.path())?)
     } else {
         None
     };

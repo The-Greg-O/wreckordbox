@@ -12,6 +12,7 @@
 
 pub mod artwork;
 mod attachments;
+pub mod audio_check;
 pub mod backup;
 mod client;
 pub mod compact;

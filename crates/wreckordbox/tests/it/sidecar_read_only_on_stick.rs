@@ -240,6 +240,27 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+/// The audio evidence file in the state folder (`audio_check`).
+fn audio_evidence(sandbox: &Sandbox) -> PathBuf {
+    sandbox.state_dir().join("audio-evidence.jsonl")
+}
+
+/// Stops the service and removes the audio evidence it kept while the
+/// Library was still on this computer, so the next service (started
+/// here) knows nothing of the track's audio: a read that asks
+/// about it then has to find out, and would note what it found.
+fn forget_audio_evidence(sandbox: &Sandbox) {
+    let mut client = sandbox.client();
+    let pid = client.status().unwrap().pid;
+    let _ = client.stop();
+    let gone = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while common::alive(u64::from(pid)) && std::time::Instant::now() < gone {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_file(audio_evidence(sandbox));
+    ok(sandbox, &["status"]);
+}
+
 /// A short 16-bit stereo 44.1 kHz WAV file of silence.
 fn write_audio(path: &Path) {
     let frames: u32 = 44_100;
@@ -276,6 +297,14 @@ fn with_facts() -> (Sandbox, String) {
     let audio = sandbox.path().join("audio/Long Track.wav");
     std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
     write_audio(&audio);
+    // In the DJ's music folder for a while (evidence of a file written
+    // this second is not kept anywhere; see `audio_check`).
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&audio)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
     let mut id = String::new();
     sandbox.edit(|writer| id = writer.import_file(&audio).unwrap());
     // Below this threshold an agent's Energy waits in Review.
@@ -428,6 +457,8 @@ fn every_sidecar_record_is_refused_on_an_unlocked_stick_and_every_read_still_ans
     );
 
     let sidecar = sandbox.sidecar_dir();
+    // A fresh service (its start may bring the Ledger up to date).
+    forget_audio_evidence(&sandbox);
     let before = snapshot(&sidecar);
     for (command, args) in reads(&track) {
         match sandbox.client().call::<Value>(command, args) {
@@ -439,6 +470,13 @@ fn every_sidecar_record_is_refused_on_an_unlocked_stick_and_every_read_still_ans
         }
     }
     assert_eq!(snapshot(&sidecar), before, "reading wrote nothing");
+    // Nor is anything of the Stick's audio noted on this computer by a
+    // read (wbx-2ce): the audio evidence file is for a Library that is
+    // not hosted on a Stick.
+    assert!(
+        !audio_evidence(&sandbox).exists(),
+        "no read noted audio evidence for a Library hosted on a Stick"
+    );
 
     // What was recorded before is still read: the Facts and the waiting one.
     let shown = ok(&sandbox, &["facts", "show", &track]);
@@ -480,6 +518,28 @@ fn a_library_on_a_stick_with_its_sidecar_elsewhere_records_nothing_either() {
     for command in ["facts.record", "review.reject", "projection.apply"] {
         assert_refused(&sandbox, command, &track);
     }
+    // Reads that ask about the audio note nothing on this computer.
+    forget_audio_evidence(&sandbox);
+    for (command, args) in reads(&track) {
+        if matches!(
+            command,
+            "intensity.show" | "stems.status" | "stems.show" | "facts.standing" | "facts.of_track"
+        ) {
+            sandbox
+                .client()
+                .call::<Value>(command, args)
+                .expect(command);
+        }
+    }
+    let checked: Value = sandbox
+        .client()
+        .call(
+            "facts.of_track",
+            json!({ "id": track, "check_audio": true }),
+        )
+        .unwrap();
+    assert!(checked["facts"].is_array(), "{checked}");
+    assert!(!audio_evidence(&sandbox).exists());
     // An ordinary edit of that Library is still made.
     ok(&sandbox, &["tracks", "rate", &track, "4"]);
     let shown = ok(&sandbox, &["tracks", "show", &track]);
