@@ -397,3 +397,28 @@ fn or_dash(text: &str) -> String {
         text.to_owned()
     }
 }
+
+/// Local artwork repair. Without --apply this only reports a plan.
+#[derive(clap::Subcommand)]
+pub enum ArtworkCommands {
+    /// Read embedded covers for tracks with no Library artwork.
+    Fill {
+        /// Track IDs; omit to consider the whole Library.
+        ids: Vec<String>,
+        /// Report the plan without writing (the default).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Apply the fill as one Run, respecting Library Protection.
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+pub fn artwork(client: &mut Client, command: &ArtworkCommands) -> Result<String, ServiceError> {
+    let ArtworkCommands::Fill { ids, apply, .. } = command;
+    let result: serde_json::Value = client.call(
+        wreckordbox_service::artwork::TRACKS_ARTWORK_FILL,
+        json!({"ids": ids, "dry_run": !apply}),
+    )?;
+    Ok(result.to_string())
+}

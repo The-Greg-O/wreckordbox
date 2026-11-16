@@ -579,6 +579,14 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::artwork::TRACKS_ARTWORK_FILL => {
+                let (result, changed) =
+                    self.with_library(|library| crate::artwork::answer(library, &request.args))??;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
             crate::tracks::TRACKS_GET | crate::tracks::TRACKS_QUERY => {
                 self.with_library(|library| crate::tracks::answer(library, request))?
             }

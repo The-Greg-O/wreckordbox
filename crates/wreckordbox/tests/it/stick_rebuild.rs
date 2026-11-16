@@ -290,6 +290,13 @@ impl Rig {
                 ..rbl_export::SourceTrack::default()
             });
         }
+        let cover = source.join("sleeve.jpg");
+        std::fs::write(
+            &cover,
+            include_bytes!("../../../rbl-db/examples/e2e_fixture_artwork.jpg"),
+        )
+        .unwrap();
+        tracks[0].artwork = Some(cover);
         // Analysed on the other computer: "Low Sun" with a grid, a hot cue
         // and a memory loop (`.DAT` and `.EXT`), "Echo" with a `.DAT` only.
         analysed(&mut tracks[0], &LOW_SUN_ANALYSIS, true);
@@ -1297,4 +1304,112 @@ fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
             .unwrap()["unused"],
         false
     );
+}
+
+#[test]
+fn rebuild_carries_stick_artwork_into_the_library_share_tree_and_keeps_it_on_repeat() {
+    let rig = Rig::new();
+    let dry = rig.rebuilt(&["--dry-run"]);
+    assert!(dry["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["value"] == "artwork" && v["outcome"] == "set")));
+    rig.rebuilt(&[]);
+    let image = || {
+        let db = rbl_db::Library::open(rig.sandbox.location().clone()).unwrap();
+        db.connection()
+            .query_row(
+                "SELECT ImagePath FROM djmdContent WHERE Title = 'Low Sun'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let relative = image();
+    assert!(relative.starts_with("/PIONEER/Artwork/"));
+    let file = rbl_anlz::resolve(&rig.sandbox.location().share_root, &relative);
+    assert!(file.is_file());
+    assert!(file.with_file_name("artwork_s.jpg").is_file());
+    rig.rebuilt(&[]);
+    assert_eq!(
+        image(),
+        relative,
+        "repeat rebuild preserves existing artwork"
+    );
+}
+
+#[test]
+fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() {
+    use lofty::{
+        config::WriteOptions,
+        picture::{MimeType, Picture, PictureType},
+        prelude::TagExt,
+        tag::{Tag, TagType},
+    };
+    let sandbox = Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let audio = dir.path().join("embedded.wav");
+    write_wav(&audio, 10);
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.push_picture(Picture::new_unchecked(
+        PictureType::CoverFront,
+        Some(MimeType::Jpeg),
+        None,
+        include_bytes!("../../../rbl-db/examples/e2e_fixture_artwork.jpg").to_vec(),
+    ));
+    tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+    let mut id = String::new();
+    sandbox.edit(|w| {
+        id = w.import_file(&audio).unwrap();
+    });
+    let image = || {
+        let db = rbl_db::Library::open(sandbox.location().clone()).unwrap();
+        db.connection()
+            .query_row(
+                "SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1",
+                [&id],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let dry = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id]);
+    assert!(dry.status.success(), "{}", dry.stderr);
+    assert_eq!(dry.json()["tracks"][0]["outcome"], "would_fill");
+    assert!(image().is_empty());
+    sandbox.protect(true);
+    let refused = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"]);
+    assert!(!refused.status.success());
+    assert!(image().is_empty());
+    sandbox.protect(false);
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+    let done = sandbox.cli(&[
+        "--json",
+        "tracks",
+        "--source",
+        "agent:cover-test",
+        "artwork",
+        "fill",
+        &id,
+        "--apply",
+    ]);
+    assert!(done.status.success(), "{}", done.stderr);
+    assert_eq!(done.json()["filled"], 1);
+    assert!(watcher
+        .next_event_timeout(Duration::from_secs(2))
+        .unwrap()
+        .is_some());
+    let path = image();
+    assert!(rbl_anlz::resolve(&sandbox.location().share_root, &path).is_file());
+    let repeated = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"]);
+    assert!(repeated.status.success());
+    assert_eq!(repeated.json()["tracks"][0]["outcome"], "kept");
+    assert_eq!(image(), path);
+    let runs: Value = sandbox.client().call("runs.list", json!({})).unwrap();
+    assert!(runs.to_string().contains("cover-test"), "{runs}");
 }

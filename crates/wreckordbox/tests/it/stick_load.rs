@@ -1252,7 +1252,10 @@ fn a_stick_with_a_hidden_export_is_listed_protected_and_loaded_once_unlocked_by_
     assert_eq!(sticks[0]["name"], "FRIDAY");
     assert_eq!(sticks[0]["kind"], "gig");
     assert_eq!(sticks[0]["protected"], true, "protected by default");
-    assert_eq!(sticks[0]["tracks"], 2, "its hidden export is read: {listed}");
+    assert_eq!(
+        sticks[0]["tracks"], 2,
+        "its hidden export is read: {listed}"
+    );
 
     // Protected: a load is refused and nothing is written.
     let dry = rig.dry_run(0, &[&rig.set, &rig.other]);
