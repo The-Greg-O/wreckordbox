@@ -7,8 +7,9 @@
 //! with such a thread left behind stayed as a husk (a zombie holding its
 //! memory and its sockets) for as long as the mount stayed silent.
 //!
-//! So the two questions that reach a mount in ordinary use, "is this file
-//! there" and "how big is this mount", are asked by a helper: the app's own
+//! So the questions that reach a mount in ordinary use ("is this file
+//! there", "when was it created", "how big is this mount") are asked by a
+//! helper: the app's own
 //! program started again with [`ENV`] set, which does nothing but answer
 //! them over a pipe. The app's thread waits on the pipe, which a kill or
 //! an exit does release; a mount that never answers holds one small helper
@@ -17,8 +18,13 @@
 //!
 //! Off unless the program opts in ([`enable`], after [`serve_if_asked`] at
 //! the very top of its `main`): the CLI, the tests and every other program
-//! ask in-process, as before. A helper that cannot be started, or one too
-//! many, is also answered for in-process, never worse than before.
+//! ask in-process, as before. A question no helper took (none could be
+//! started, or every one is held by a mount) is also asked in-process,
+//! never worse than before; an answer a helper gave is never asked again.
+//!
+//! A helper starts in the root folder and closes whatever was handed down
+//! to it besides its three standard streams, so it keeps no folder busy
+//! and holds none of the app's files, sockets or devices open.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -57,6 +63,8 @@ impl Helper {
         let mut child = Command::new(program)
             .args(args)
             .env(ENV, "1")
+            // Not the app's folder, which may be on a disk to eject.
+            .current_dir("/")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -191,19 +199,43 @@ fn remote(question: &str) -> Option<String> {
     Some(answer)
 }
 
+/// What a helper said to `question`; `None` when no helper took it.
+fn asked(kind: char, path: &Path) -> Option<String> {
+    remote(&format!("{kind}{}", escape(path.to_str()?)))
+}
+
 /// Whether something is at `path` (`Path::exists`).
+///
+/// Asked in-process only when no helper took the question. What a helper
+/// answered stands: `0` is "nothing there", and anything else is not that
+/// (a file is never called gone on an answer that did not say so).
 #[must_use]
 pub fn exists(path: &Path) -> bool {
-    match path
-        .to_str()
-        .and_then(|text| remote(&format!("E{}", escape(text))))
-        .as_deref()
-    {
-        Some("1") => true,
-        Some("0") => false,
+    match asked('E', path) {
+        Some(answer) => answer != "0",
         // perf-ok: the same one `stat` the helper would have made.
-        _ => path.exists(),
+        None => path.exists(),
     }
+}
+
+/// Seconds since the Unix epoch at which the file at `path` was created;
+/// `None` when there is no such file or its file system keeps no creation
+/// time. Asked in-process only when no helper took the question.
+#[must_use]
+pub fn created(path: &Path) -> Option<i64> {
+    match asked('C', path) {
+        Some(answer) => answer.parse().ok(),
+        None => created_here(path),
+    }
+}
+
+fn created_here(path: &Path) -> Option<i64> {
+    // perf-ok: this is the look itself, in a helper or a bounded lookout.
+    let created = std::fs::metadata(path).ok()?.created().ok()?;
+    Some(match created.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => i64::try_from(before.duration().as_secs()).map_or(i64::MIN, |secs| -secs),
+    })
 }
 
 /// The size of the mount at `point` (`statvfs`), and its root's device.
@@ -276,7 +308,40 @@ pub fn serve_if_asked() {
     }
 }
 
+/// Closes every descriptor handed down to this process besides its three
+/// standard streams: whatever the app had open without close-on-exec when
+/// it started this helper (a device, a socket, a file of the Library).
+/// Called first thing in a helper, before it has opened anything itself.
+#[cfg(target_os = "linux")]
+#[allow(
+    unsafe_code,
+    reason = "taking ownership of an inherited descriptor is the only way to close it"
+)]
+fn close_inherited() {
+    use std::os::fd::{FromRawFd as _, OwnedFd, RawFd};
+    let Ok(open) = std::fs::read_dir("/proc/self/fd") else {
+        return;
+    };
+    let inherited: Vec<RawFd> = open
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|&fd| fd > 2)
+        .collect();
+    for fd in inherited {
+        // The listing's own descriptor is in the list and gone by now.
+        if std::fs::read_link(format!("/proc/self/fd/{fd}")).is_err() {
+            continue;
+        }
+        // SAFETY: the descriptor is open (checked above), was inherited,
+        // and nothing in this process, which has only just started and
+        // runs this one thread, owns or uses it.
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+}
+
 fn serve() {
+    #[cfg(target_os = "linux")]
+    close_inherited();
     let input = std::io::stdin();
     let mut output = std::io::stdout().lock();
     if writeln!(output, "{READY}")
@@ -305,6 +370,7 @@ fn answer(question: &str) -> String {
     match kind {
         // perf-ok: this is the look itself.
         "E" => if path.exists() { "1" } else { "0" }.to_owned(),
+        "C" => created_here(&path).map_or_else(|| "-".to_owned(), |secs| secs.to_string()),
         #[cfg(target_os = "linux")]
         "S" => space_here(&path).map_or_else(
             || "-".to_owned(),
@@ -382,9 +448,40 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        // What the helper itself said, not what a fallback made of it.
+        let said = |kind: char, path: &Path| asked(kind, path);
+        assert_eq!(said('E', &there).as_deref(), Some("1"));
+        assert_eq!(said('E', &gone).as_deref(), Some("0"));
+        assert_eq!(said('C', &gone).as_deref(), Some("-"));
+        assert_eq!(
+            said('C', &there).and_then(|secs| secs.parse::<i64>().ok()),
+            created_here(&there),
+            "the creation time, where this file system keeps one"
+        );
+        assert_eq!(created(&there), created_here(&there));
         assert!(exists(&there));
         assert!(!exists(&gone));
+        // An answer that does not say "nothing there" stands as it is: the
+        // question is not put again in-process behind the helper's back.
+        assert_eq!(remote("X/what").as_deref(), Some("?"));
         assert_eq!(alive(), 1, "one helper serves every question in turn");
+        // It was started in the root folder and holds nothing handed down.
+        #[cfg(target_os = "linux")]
+        {
+            let pid = pool().idle[0].child.id();
+            assert_eq!(
+                std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap(),
+                Path::new("/")
+            );
+            let open: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert!(
+                open.iter().all(|fd| ["0", "1", "2"].contains(&fd.as_str())),
+                "the helper holds {open:?}"
+            );
+        }
         #[cfg(target_os = "linux")]
         {
             let asked = space(dir.path()).unwrap();

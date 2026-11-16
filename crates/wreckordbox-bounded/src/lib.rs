@@ -25,9 +25,13 @@
 //! a volume whose kind was not answered for is never treated as ordinary.
 
 pub mod helper;
+mod mounts;
+
+pub use mounts::{Mount, Mounts};
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -39,10 +43,17 @@ type Job = Box<dyn FnOnce() + Send>;
 /// second covers two mounts asked about together.
 const KEPT_IDLE: usize = 2;
 
+/// One question that is out.
+struct Out {
+    began: Instant,
+    /// An asker was told "not answering" while this was out.
+    given_up: bool,
+}
+
 #[derive(Default)]
 struct State {
     /// The keys with a question out, and when it went out.
-    out: BTreeMap<String, Instant>,
+    out: BTreeMap<String, Out>,
     /// Threads with nothing to do.
     idle: Vec<mpsc::Sender<Job>>,
 }
@@ -53,6 +64,8 @@ struct Shared {
     state: Mutex<State>,
     /// A key came back.
     freed: Condvar,
+    /// See [`Lookout::late_answers`].
+    late: AtomicU64,
 }
 
 impl Shared {
@@ -77,6 +90,7 @@ impl Lookout {
                 cap,
                 state: Mutex::default(),
                 freed: Condvar::new(),
+                late: AtomicU64::new(0),
             }),
         }
     }
@@ -94,9 +108,12 @@ impl Lookout {
         let deadline = Instant::now() + budget;
         let mut state = self.shared.state();
         // One question a key: wait for the one out, as long as it is young.
-        while let Some(began) = state.out.get(key) {
+        while let Some(out) = state.out.get_mut(key) {
             let now = Instant::now();
-            if began.elapsed() >= budget || now >= deadline {
+            if out.began.elapsed() >= budget || now >= deadline {
+                // Whoever asked is told "not answering" about a question
+                // that may yet be answered: that answer will be a late one.
+                out.given_up = true;
                 return None;
             }
             state = self
@@ -115,23 +132,30 @@ impl Lookout {
         let mut job: Job = Box::new(move || {
             // A panic in `look` must still give the key back.
             let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(look));
-            shared.state().out.remove(&owned_key);
+            let was = shared.state().out.remove(&owned_key);
+            if was.is_some_and(|out| out.given_up) {
+                shared.late.fetch_add(1, Ordering::SeqCst);
+            }
             shared.freed.notify_all();
             if let Ok(found) = found {
                 // Nobody may be listening any more.
                 let _ = answer.send(found);
             }
         });
-        state.out.insert(key.to_owned(), Instant::now());
+        state.out.insert(
+            key.to_owned(),
+            Out {
+                began: Instant::now(),
+                given_up: false,
+            },
+        );
         // An idle thread whose channel is closed has gone: try the next.
         loop {
             let Some(idle) = state.idle.pop() else { break };
             match idle.send(job) {
                 Ok(()) => {
                     drop(state);
-                    return heard
-                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                        .ok();
+                    return self.heard(key, &heard, deadline);
                 }
                 Err(mpsc::SendError(back)) => job = back,
             }
@@ -143,9 +167,45 @@ impl Lookout {
             return None;
         }
         drop(state);
-        heard
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok()
+        self.heard(key, &heard, deadline)
+    }
+
+    /// The answer, if it comes by `deadline`. When it does not, the asker
+    /// is about to be told "not answering", and the question is marked so
+    /// that its answer, whenever it comes, is counted as a late one.
+    fn heard<T>(&self, key: &str, heard: &mpsc::Receiver<T>, deadline: Instant) -> Option<T> {
+        match heard.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(answer) => Some(answer),
+            // The look panicked: there is no answer to come.
+            Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let mut state = self.shared.state();
+                if let Ok(answer) = heard.try_recv() {
+                    return Some(answer);
+                }
+                match state.out.get_mut(key) {
+                    Some(out) => out.given_up = true,
+                    // It came back in this very moment, too late for this
+                    // asker. (If another question has taken the key since,
+                    // that one is marked instead: one count too many at
+                    // worst, never one too few.)
+                    None => {
+                        self.shared.late.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// How many questions have been answered after an asker had been told
+    /// "not answering" about them: whoever acted on that (left a disk out
+    /// of a list) should look again when this moves. Counted whatever made
+    /// the asker give up: its own look running long, or the time it spent
+    /// behind an earlier question on the same key.
+    #[must_use]
+    pub fn late_answers(&self) -> u64 {
+        self.shared.late.load(Ordering::SeqCst)
     }
 
     fn spawn(shared: &Arc<Shared>, first: Job) -> bool {
@@ -189,69 +249,68 @@ impl Lookout {
             .state()
             .out
             .iter()
-            .map(|(key, began)| (key.clone(), began.elapsed()))
+            .map(|(key, out)| (key.clone(), out.began.elapsed()))
             .collect()
     }
 }
 
-/// The mount `path` sits under, by its spelling alone (no question is put
-/// to any disk): the key to ask a [`Lookout`] under.
-///
-/// On Linux, the longest mount point in the mount table that is a prefix of
-/// `path`. Elsewhere, a volume under `/Volumes`, or `/`. A symbolic link on
-/// the way may lead to another mount; the key only decides which questions
-/// wait for each other, never what the answer is.
+/// The mount `path` is on: the key to ask a [`Lookout`] under. See
+/// [`Mounts::key`]; this reads the mount table for the one path.
 #[must_use]
 pub fn mount_of(path: &Path) -> String {
-    #[cfg(target_os = "linux")]
-    if let Ok(table) = std::fs::read_to_string("/proc/self/mountinfo") {
-        return mount_in(&table, path);
-    }
-    let mut parts = path.components();
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(_), Some(volumes), Some(name)) if volumes.as_os_str() == "Volumes" => {
-            format!("/Volumes/{}", name.as_os_str().to_string_lossy())
-        }
-        _ => "/".to_owned(),
-    }
+    Mounts::read().key(path)
 }
 
-/// [`mount_of`] in a mount table of `/proc/self/mountinfo`'s shape.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn mount_in(table: &str, path: &Path) -> String {
-    let mut best = String::from("/");
-    for line in table.lines() {
-        let Some(point) = line.split(' ').nth(4) else {
-            continue;
-        };
-        let point = unescape(point);
-        if point.len() > best.len() && path.starts_with(&point) {
-            best = point;
-        }
+/// Asks `look` about each of `paths`, the paths of one mount (`keys`, one
+/// for each path, from [`Mounts::key`]) as one question under that mount's
+/// key, each mount for at most `budget`. `None` for a path not answered for
+/// in time: a mount that does not answer leaves its own paths unanswered
+/// and no other mount's.
+///
+/// A mount's paths are looked at in order, and what was answered before
+/// the budget ran out is kept. Once nobody is waiting the rest is left
+/// unlooked at. Mounts with a question already out are asked last, so a
+/// silent one delays no mount that answers.
+pub fn each<A, F>(
+    lookout: &Lookout,
+    keys: &[String],
+    paths: Vec<String>,
+    budget: Duration,
+    look: &Arc<F>,
+) -> Vec<Option<A>>
+where
+    A: Send + 'static,
+    F: Fn(&str) -> A + Send + Sync + 'static + ?Sized,
+{
+    let mut known: Vec<Option<A>> = paths.iter().map(|_| None).collect();
+    let mut groups: BTreeMap<&str, Vec<(usize, String)>> = BTreeMap::new();
+    for (index, path) in paths.into_iter().enumerate() {
+        let key = keys.get(index).map_or("/", String::as_str);
+        groups.entry(key).or_default().push((index, path));
     }
-    best
-}
-
-/// The mount table's octal escapes (`\040` for a space).
-fn unescape(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'\\' && at + 3 < bytes.len() {
-            if let Some(code) = std::str::from_utf8(&bytes[at + 1..at + 4])
-                .ok()
-                .and_then(|digits| u8::from_str_radix(digits, 8).ok())
-            {
-                out.push(code);
-                at += 4;
-                continue;
+    let out: Vec<String> = lookout.out().into_iter().map(|(key, _)| key).collect();
+    let mut order: Vec<_> = groups.into_iter().collect();
+    order.sort_by_key(|(key, _)| out.iter().any(|silent| silent == key));
+    for (key, group) in order {
+        let (answers, heard) = mpsc::channel();
+        let look = Arc::clone(look);
+        let deadline = Instant::now() + budget;
+        // Whether it finished is told by what came down the channel.
+        let _ = lookout.ask(key, budget, move || {
+            for (index, path) in group {
+                let answer = look(&path);
+                if answers.send((index, answer)).is_err() || Instant::now() >= deadline {
+                    break;
+                }
+            }
+        });
+        for (index, answer) in heard.try_iter() {
+            if let Some(slot) = known.get_mut(index) {
+                *slot = Some(answer);
             }
         }
-        out.push(bytes[at]);
-        at += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    known
 }
 
 #[cfg(test)]
@@ -416,24 +475,147 @@ mod tests {
         assert_eq!(lookout.ask("/", Duration::from_secs(30), || 5), Some(5));
     }
 
+    /// The review's timeline: a second asker waits behind the first on a
+    /// card reader that is waking, is told "not answering" at its own
+    /// deadline while its own look is still short of the budget, and the
+    /// look then completes. That is a late answer.
     #[test]
-    fn the_key_is_the_longest_mount_point_the_path_is_under() {
-        let table = "\
-22 1 0:21 / / rw - ext4 /dev/root rw\n\
-30 22 0:40 / /home/dj/GoogleDrive rw - fuse.rclone gdrive: rw\n\
-31 22 8:17 / /run/media/dj/GIG\\040STICK rw - exfat /dev/sdb1 rw\n";
-        assert_eq!(
-            mount_in(table, Path::new("/home/dj/GoogleDrive/DJ/a.mp3")),
-            "/home/dj/GoogleDrive"
+    fn an_answer_that_comes_after_its_asker_gave_up_is_counted_however_the_time_went() {
+        let lookout = Arc::new(Lookout::new("test-lookout", 4));
+        let budget = Duration::from_millis(400);
+        let first = {
+            let lookout = Arc::clone(&lookout);
+            std::thread::spawn(move || {
+                lookout.ask("/stick", budget, || {
+                    std::thread::sleep(Duration::from_millis(250));
+                    1
+                })
+            })
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        // Waits 150 ms behind the first, then looks for 350 ms: 500 ms
+        // after it asked, with a 400 ms budget, and its own look within it.
+        let second = lookout.ask("/stick", budget, || {
+            std::thread::sleep(Duration::from_millis(350));
+            2
+        });
+        assert_eq!(first.join().unwrap(), Some(1));
+        assert_eq!(second, None);
+        assert_eq!(lookout.late_answers(), 0, "not answered yet");
+        idle(&lookout);
+        assert_eq!(lookout.late_answers(), 1);
+
+        // An answer in time is not a late one.
+        assert_eq!(lookout.ask("/stick", budget, || 3), Some(3));
+        idle(&lookout);
+        assert_eq!(lookout.late_answers(), 1);
+    }
+
+    /// An asker turned away at once, because the question out is older
+    /// than its budget, has given up on that question too.
+    #[test]
+    fn an_answer_after_an_asker_was_turned_away_at_once_is_a_late_one() {
+        let lookout = Lookout::new("test-lookout", 4);
+        let mount = DeadMount::new();
+        let budget = Duration::from_millis(50);
+        assert_eq!(lookout.ask("/mnt/dead", budget, mount.look()), None);
+        mount.answer();
+        idle(&lookout);
+        assert_eq!(lookout.late_answers(), 1);
+    }
+
+    fn looks() -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
+        Arc::new(|path: &str| path.ends_with("gone.mp3"))
+    }
+
+    #[test]
+    fn each_mounts_paths_are_asked_under_its_own_key_and_a_dead_mount_keeps_only_its_own() {
+        let lookout = Lookout::new("test-lookout", 4);
+        let (answer, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let look: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(move |path: &str| {
+            if path.starts_with("/drive/") {
+                let _ = held.lock().unwrap().recv();
+            }
+            path.ends_with("gone.mp3")
+        });
+        let paths = || {
+            [
+                "/drive/a.mp3",
+                "/music/b.mp3",
+                "/drive/c.mp3",
+                "/music/gone.mp3",
+                "/stick/d.mp3",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        let keys = ["/drive", "/", "/drive", "/", "/stick"].map(str::to_owned);
+        let budget = Duration::from_millis(100);
+
+        let asked = Instant::now();
+        let known = each(&lookout, &keys, paths(), budget, &look);
+        assert_eq!(known, [None, Some(false), None, Some(true), Some(false)]);
+        assert!(
+            asked.elapsed() < budget * 5,
+            "it took {:?}",
+            asked.elapsed()
         );
-        assert_eq!(
-            mount_in(table, Path::new("/home/dj/GoogleDriveX/a.mp3")),
-            "/"
+
+        // The dead mount is known to be out: nothing waits for it now.
+        std::thread::sleep(budget);
+        let asked = Instant::now();
+        for _ in 0..100 {
+            let known = each(&lookout, &keys, paths(), budget, &look);
+            assert_eq!(known, [None, Some(false), None, Some(true), Some(false)]);
+        }
+        assert!(
+            asked.elapsed() < budget,
+            "100 rounds took {:?}",
+            asked.elapsed()
         );
+        assert_eq!(lookout.out().len(), 1);
+
+        // It answers: its first path was looked at, the rest of that
+        // question is left (nobody waits for it), and all are asked again.
+        drop(answer);
+        idle(&lookout);
+        let known = each(&lookout, &keys, paths(), Duration::from_secs(30), &look);
         assert_eq!(
-            mount_in(table, Path::new("/run/media/dj/GIG STICK/PIONEER")),
-            "/run/media/dj/GIG STICK"
+            known,
+            [
+                Some(false),
+                Some(false),
+                Some(false),
+                Some(true),
+                Some(false)
+            ]
         );
-        assert_eq!(mount_in(table, Path::new("/home/dj/Music/a.mp3")), "/");
+    }
+
+    #[test]
+    fn what_a_slow_mount_answered_within_the_budget_is_kept() {
+        let lookout = Lookout::new("test-lookout", 4);
+        let look: Arc<dyn Fn(&str) -> bool + Send + Sync> = Arc::new(|path: &str| {
+            std::thread::sleep(Duration::from_millis(40));
+            path.ends_with("gone.mp3")
+        });
+        let paths: Vec<String> = (0..50).map(|n| format!("/slow/{n}.mp3")).collect();
+        let keys = vec!["/slow".to_owned(); 50];
+        let known = each(&lookout, &keys, paths, Duration::from_millis(200), &look);
+        let answered = known.iter().filter(|answer| answer.is_some()).count();
+        assert!((1..50).contains(&answered), "{answered} answered");
+        assert!(known.iter().skip(answered).all(Option::is_none), "in order");
+        idle(&lookout);
+        assert_eq!(
+            each(
+                &lookout,
+                &[],
+                Vec::new(),
+                Duration::from_millis(1),
+                &looks()
+            ),
+            []
+        );
     }
 }

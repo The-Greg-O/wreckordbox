@@ -7147,6 +7147,7 @@ dependencies = [
 name = "wreckordbox-bounded"
 version = "1.10.0"
 dependencies = [
+ "libc",
  "rustix",
  "tempfile",
 ]
