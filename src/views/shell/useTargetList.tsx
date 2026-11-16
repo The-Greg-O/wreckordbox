@@ -65,6 +65,7 @@ export interface TargetListInput {
   refuse: (message: string) => void;
   /** Add To Playlist. */
   add: (playlist: string, ids: readonly string[]) => void;
+  remove: (playlist: string, tracks: readonly string[]) => Promise<boolean>;
   /** Reorder by entry: resolves whether it was written (a refusal is reported by it). */
   reorderEntries: (playlist: string, entries: readonly string[]) => Promise<boolean>;
   /** Tracks being dragged from the main list, if any. */
@@ -236,6 +237,17 @@ export function useTargetList(input: TargetListInput): { pane: ReactNode; target
     return true;
   });
 
+  const removing = useRef(false);
+  const remove = useEventCallback((entries: readonly string[]) => {
+    if (targetId === null || entries.length === 0 || removing.current) return;
+    if (failed !== null) { refused("The target could not be read: try again before removing tracks."); return; }
+    if (locked) { explainLock(); return; }
+    const ids = [...new Set(rows?.filter(row => entries.includes(row.entryId)).map(row => row.row.id))];
+    if (ids.length === 0) return;
+    removing.current = true;
+    void input.remove(targetId, ids).finally(() => { removing.current = false; retry(); });
+  });
+
   const move = useEventCallback((delta: -1 | 1) => {
     if (rows === null || targetId === null) return refused("Choose a target playlist first.");
     const at = selected === null ? -1 : rows.findIndex((row) => row.entryId === selected);
@@ -308,6 +320,7 @@ export function useTargetList(input: TargetListInput): { pane: ReactNode; target
       onRetry={retry}
       selected={selected}
       onSelect={setSelected}
+      onRemove={remove}
       onReorder={(order, entry) => { applyOrder(order, entry); }}
       dragging={dragged !== null}
       onDropTracks={dropDragged}

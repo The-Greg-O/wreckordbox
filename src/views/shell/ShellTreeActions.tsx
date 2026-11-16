@@ -40,7 +40,7 @@ export type ShellTreeActionProps = Pick<TreeViewProps,
   | "onCreateSmartPlaylist" | "onEditSmartPlaylist" | "onAddArtwork" | "onAddToShortcut" | "onSortItems"
   | "onEjectDevice" | "ejectingDeviceId" | "deviceBusy"
   | "onDeviceCreate" | "onDeviceRename" | "onDeviceDelete" | "onDeviceImport"
->;
+> & { renameCreatedId?: string | null };
 
 type Edge = "above" | "below" | "into";
 type EjectAction = "eject";
@@ -152,6 +152,14 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
   };
   // The row being renamed has the keyboard back once the name is done.
   const renameFrom = useRef<string | null>(null);
+  const renamedCreation = useRef<string | null>(null);
+  useEffect(() => {
+    const id = actions.renameCreatedId;
+    if (!id || readOnly || renamedCreation.current === id) return;
+    renamedCreation.current = id;
+    renameFrom.current = id;
+    setRenamingId(id);
+  }, [actions.renameCreatedId, readOnly]);
   const endRename = () => {
     setRenamingId(null);
     const id = renameFrom.current;

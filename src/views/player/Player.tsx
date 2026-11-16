@@ -2272,7 +2272,10 @@ export const Player = memo(function Player({
     // arrows with the modifier shift the grid a millisecond (a held key
     // repeats, one write at a time), and `Shift Beatgrid to the center` puts
     // the nearest beat under the head.
-    adjustGrid: live(() => setPadMode("grid")),
+    adjustGrid: live(() => {
+      setPadMode("grid");
+      if (compact && libraryDrawer) updatePreferences("view", { libraryWaveformOpen: true });
+    }),
     shiftGridLeft: live(() => gridEditor.shift(-1)),
     shiftGridRight: live(() => gridEditor.shift(1)),
     shiftGridToCenter: once(gridEditor.align),
