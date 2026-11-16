@@ -180,7 +180,7 @@ export interface WaveformPreviewProps {
   durationSec: number;
   /** Separates cold-start placeholder media from the live library rendering. */
   startupCache?: boolean;
-  /** A scrolling shell list draws cached previews but defers new reads. */
+  /** A scrolling shell list retains painted pixels but defers new work. */
   defer?: boolean;
 }
 
@@ -219,6 +219,10 @@ export const WaveformPreview = memo(function WaveformPreview({
   const boxHeight = storeHeight / dpr;
 
   useEffect(() => {
+    // Resolving the row's well reads computed styles. Even a cache lookup
+    // must wait: doing that for each newly mounted row forces layout while
+    // scrolling. Existing canvases keep their pixels until the list settles.
+    if (defer) return;
     let cancelled = false;
     // Each Theme band legible on the row behind this preview.
     const colours = waveColoursFrom(palette, theme, wellOf(ref.current));
@@ -248,8 +252,6 @@ export const WaveformPreview = memo(function WaveformPreview({
       paint(cached);
       return;
     }
-
-    if (defer) return;
 
     // Nothing is asked for until the row has settled. A row a flick goes past
     // is unmounted before this fires, and the request is never made. A row

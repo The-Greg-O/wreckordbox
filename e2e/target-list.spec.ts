@@ -444,6 +444,9 @@ test("a track added twice is two entries, and moving one moves exactly that entr
   await expect(targetRows(page).nth(2)).toHaveAttribute("aria-selected", "true");
   await menu(page, "undo");
   await expect.poll(async () => (await entries(page, "Eurodance")).map((e) => e.entryId)).toEqual([first!.entryId, second!.entryId, six!.entryId]);
+  // The mock's stored entries change before the window receives the Undo
+  // response and enables Redo. Wait for that visible completion too.
+  await expect(status(page)).toContainText("Edit undone.");
   await menu(page, "redo");
   await expect.poll(async () => (await entries(page, "Eurodance")).map((e) => e.entryId)).toEqual([first!.entryId, six!.entryId, second!.entryId]);
 });

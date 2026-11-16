@@ -92,6 +92,24 @@ function mount(trackId: string) {
 }
 
 describe("WaveformPreview", () => {
+  it("defers layout reads and waveform requests until a long scroll stops", async () => {
+    const styles = vi.spyOn(window, "getComputedStyle");
+    try {
+      act(() => root.render(<WaveformPreview trackId="scrolling" width={120} height={20} hotCues={[]} durationSec={300} defer />));
+      void act(() => vi.advanceTimersByTime(1000));
+      await settle();
+      expect(styles).not.toHaveBeenCalled();
+      expect(asked).toEqual([]);
+      mount("scrolling");
+      void act(() => vi.advanceTimersByTime(200));
+      await settle();
+      expect(styles).toHaveBeenCalled();
+      expect(asked).toEqual(["scrolling"]);
+    } finally {
+      styles.mockRestore();
+    }
+  });
+
   it("asks for nothing while the row is only being scrolled past", async () => {
     mount("1");
     // Two frames' worth: far less than anyone can read, and the case a flick
