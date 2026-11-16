@@ -319,10 +319,29 @@ export function createMockTagPanel(source: MockTagPanelSource) {
     return () => { sidecarListeners.delete(listener); };
   };
 
-  /** Accepts a proposed tag at the panel's current version (wbx-45.26). */
+  /**
+   * What accepting `terms` does (wbx-hpd), as the service's row says it: in
+   * a dimension of several tags they are ADDED to those set (`adds`: the
+   * ones not set yet); a single-tag dimension's tag is replaced.
+   */
+  const acceptOf = (track: string, dimensionId: string, terms: readonly string[]) => {
+    const dimension = describe().find((d) => d.id === dimensionId);
+    if (!dimension) return { accept: "replace" as const, result: [...terms], adds: [] as string[], adds_label: "", unchanged: false };
+    const set = source.all.some((row) => row.id === track) ? stateOf(track, dimension).set : [];
+    if (dimension.single) {
+      const result = mostSpecific(dimension, terms);
+      return { accept: "replace" as const, result, adds: [] as string[], adds_label: "", unchanged: result.join() === set.join() };
+    }
+    const result = mostSpecific(dimension, [...set, ...terms.filter((id) => !set.includes(id))]);
+    const adds = terms.filter((id) => !set.includes(id));
+    const adds_label = adds.map((id) => dimension.tags.find((tag) => tag.id === id)?.name ?? id).join(", ");
+    return { accept: "add" as const, result, adds, adds_label, unchanged: result.join() === set.join() };
+  };
+
+  /** Accepts a proposed tag at the panel's current version (wbx-45.26): added, or replacing a single tag (wbx-hpd). */
   const applyProposed = (track: string, dimensionId: string, terms: readonly string[]) => {
     const now = panel(track) as { track: { versions: Record<string, string> } };
-    return intakeSetTags(track, dimensionId, terms, now.track.versions[dimensionId] ?? "", []);
+    return intakeSetTags(track, dimensionId, acceptOf(track, dimensionId, terms).result, now.track.versions[dimensionId] ?? "", []);
   };
 
   /** What a track holds in a dimension now, as a tag row's `before` says it. */
@@ -334,5 +353,5 @@ export function createMockTagPanel(source: MockTagPanelSource) {
     return { terms, label };
   };
 
-  return { intakeTagPanel, intakeSetTags, onSidecarChanged, applyProposed, selectionOf };
+  return { intakeTagPanel, intakeSetTags, onSidecarChanged, applyProposed, selectionOf, acceptOf };
 }

@@ -200,6 +200,22 @@ export function valueText(field: ReviewField, value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/**
+ * What accepting a proposed tag does to the tags set (wbx-hpd), as the
+ * service's row says it (`after.accept`): "adds to “Peak”" in a dimension of
+ * several tags, "replaces “Peak”" in a single-tag one; "" when nothing is set
+ * or the row is not a tag.
+ */
+export function acceptNote(field: ReviewField, before: unknown, after: unknown): string {
+  if (field !== "tag" || typeof after !== "object" || after === null) return "";
+  const held = typeof before === "object" && before !== null ? str((before as { label?: unknown }).label) : "";
+  if (held === "") return "";
+  const accept = (after as { accept?: unknown }).accept;
+  if (accept === "add") return `adds to “${held}”`;
+  if (accept === "replace") return `replaces “${held}”`;
+  return "";
+}
+
 /** What a field is called on the row. */
 export function fieldText(field: ReviewField): string {
   if (field === "energy") return "Energy";
@@ -227,10 +243,12 @@ export function reasonText(fact: Pick<WaitingFact, "reason" | "threshold">): str
  * you" said nothing a DJ could weigh). A Fact held for another reason says
  * that too.
  */
-export function whyText(fact: Pick<WaitingFact, "reason" | "threshold" | "source" | "confidence" | "field" | "before">): string {
+export function whyText(fact: Pick<WaitingFact, "reason" | "threshold" | "source" | "confidence" | "field" | "before"> & { after?: unknown }): string {
   const who = fact.source.name ? `${fact.source.kind}:${fact.source.name}` : fact.source.kind;
   const now = valueText(fact.field, fact.before);
-  const holds = now === "—" || now.trim() === "" ? "your value is empty" : `replaces “${now}”`;
+  // A tag added to the tags set replaces nothing (wbx-hpd).
+  const adds = fact.field === "tag" && (fact.after as { accept?: unknown } | null | undefined)?.accept === "add";
+  const holds = now === "—" || now.trim() === "" ? "your value is empty" : `${adds ? "adds to" : "replaces"} “${now}”`;
   const said = `${who} suggested this at ${fact.confidence.toFixed(2)} · ${holds}`;
   return fact.reason === "waits_for_dj" ? said : `${said} · ${reasonText(fact)}`;
 }

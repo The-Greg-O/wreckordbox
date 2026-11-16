@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  acceptNote,
   atOrAbove, atOrBelow, changedText, bulkLabel,
   bulkAcceptable,
   fieldText,
@@ -321,3 +322,18 @@ describe("overlapping reads after the DJ's decisions", () => {
    expect(changedText("🌅 Mix", "🌃 Mix")).toEqual(["", "🌅", " Mix"]);
    expect(changedText("TRACK", "Track")).toEqual(["T", "RACK", ""]);
  });
+
+describe("what accepting a proposed tag does (wbx-hpd)", () => {
+  const before = { dimension: "setting", terms: ["peak"], label: "Peak", dimension_label: "Situation" };
+  it("adds in a dimension of several tags, replaces in a single-tag one, and says nothing with nothing set", () => {
+    expect(acceptNote("tag", before, { ...before, terms: ["warm-up"], label: "Warm-up", accept: "add" })).toBe("adds to “Peak”");
+    expect(acceptNote("tag", before, { ...before, terms: ["warm-up"], label: "Warm-up", accept: "replace" })).toBe("replaces “Peak”");
+    expect(acceptNote("tag", { ...before, terms: [], label: "" }, { ...before, accept: "add" })).toBe("");
+    expect(acceptNote("energy", 3, 4)).toBe("");
+  });
+  it("the Why column does not say an added tag replaces the tags set", () => {
+    const fact = { reason: "waits_for_dj", threshold: undefined, source: { kind: "agent" as const, name: "tagger" }, confidence: 0.84, field: "tag" as const, before };
+    expect(whyText({ ...fact, after: { ...before, label: "Warm-up", accept: "add" } })).toBe("agent:tagger suggested this at 0.84 · adds to “Situation: Peak”");
+    expect(whyText({ ...fact, after: { ...before, label: "Warm-up", accept: "replace" } })).toBe("agent:tagger suggested this at 0.84 · replaces “Situation: Peak”");
+  });
+});

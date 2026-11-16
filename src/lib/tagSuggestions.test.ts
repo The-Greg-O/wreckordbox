@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IntakeSuggestion } from "./intakeQueue";
-import { proposalFor } from "./tagSuggestions";
+import { acceptEffect, proposalFor } from "./tagSuggestions";
 
 function suggestion(over: Partial<IntakeSuggestion> & Pick<IntakeSuggestion, "field" | "fact">): IntakeSuggestion {
   return {
@@ -34,5 +34,35 @@ describe("proposalFor (wbx-45.26)", () => {
   it("keeps the first match: the service lists the newest proposal first", () => {
     expect(proposalFor([peak, older], "setting", "peak")?.fact).toBe(7);
     expect(proposalFor([older, peak], "setting", "peak")?.fact).toBe(3);
+  });
+});
+
+describe("acceptEffect (wbx-hpd)", () => {
+  const tags = [
+    { id: "peak", name: "Peak", parent: null, depth: 0, myTag: null, unused: false },
+    { id: "warm-up", name: "Warm-up", parent: null, depth: 0, myTag: null, unused: false },
+    { id: "closing", name: "Closing", parent: null, depth: 0, myTag: null, unused: false },
+  ];
+  const several = { single: false, tags };
+  const one = { single: true, tags };
+
+  it("in a dimension of several tags an accept adds, and says to what", () => {
+    const warm = { terms: ["warm-up"], before: "Peak", value: "Warm-up" };
+    expect(acceptEffect(several, ["peak"], warm, "Warm-up")).toEqual({ kind: "adds", text: "adds to “Peak”" });
+    const two = { terms: ["warm-up", "closing"], before: "Peak", value: "Warm-up, Closing" };
+    expect(acceptEffect(several, ["peak"], two, "Warm-up")).toEqual({ kind: "adds", text: "adds “Warm-up, Closing” to “Peak”" });
+    // A set tag the proposal also names is not said to be added.
+    const both = { terms: ["peak", "warm-up"], before: "Peak", value: "Peak, Warm-up" };
+    expect(acceptEffect(several, ["peak"], both, "Warm-up").text).toBe("adds to “Peak”");
+  });
+
+  it("with nothing set there is nothing to add to", () => {
+    expect(acceptEffect(several, [], { terms: ["peak"], before: "", value: "Peak" }, "Peak")).toEqual({ kind: "sets", text: "" });
+  });
+
+  it("a single-tag dimension's accept replaces its tag, and says so", () => {
+    const warm = { terms: ["warm-up"], before: "Peak", value: "Warm-up" };
+    expect(acceptEffect(one, ["peak"], warm, "Warm-up")).toEqual({ kind: "replaces", text: "replaces “Peak” with “Warm-up”" });
+    expect(acceptEffect(one, [], { ...warm, before: "" }, "Warm-up").kind).toBe("sets");
   });
 });

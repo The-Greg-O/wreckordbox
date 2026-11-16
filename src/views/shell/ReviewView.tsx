@@ -25,7 +25,7 @@ import { confirmHandler } from "@/ipc/confirmHost";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import {
-  afterDecision, atOrBelow, bulkLabel, changedText, bulkAcceptable, clearSelected, decidedNow, emptyBoard, fieldChoices, fieldText, isLow, pendingChanges,
+  acceptNote, afterDecision, atOrBelow, bulkLabel, changedText, bulkAcceptable, clearSelected, decidedNow, emptyBoard, fieldChoices, fieldText, isLow, pendingChanges,
   pinBoard, reasonText, received, restoredRow, refusedBoard, rowsToAccept, showLatest, shownGroups, sourceText, toggleSelected, valueText, whyText,
   type Board, type DecisionOutcome, type ListingChanges, type RejectedFact, type ReviewRun, type ShownGroup,
 } from "@/lib/reviewQueue";
@@ -669,6 +669,8 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
           const low = isLow(f.confidence);
           const mark = marked?.added.includes(f.fact) ? "added" : marked?.changed.includes(f.fact) ? "changed" : undefined;
           const what = `${fieldText(f.field)} ${valueText(f.field, f.after)} for ${f.title || f.track}`;
+          // A tag's accept adds to the tags set, or replaces a single one (wbx-hpd).
+          const note = acceptNote(f.field, f.before, f.after);
           return (
             <div key={f.fact} role="row" className={styles.row} data-fact={f.fact} data-track={f.track}
               data-low={low || undefined} data-ghost={ghost ?? undefined} data-marked={mark}
@@ -682,7 +684,7 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
               <span role="cell" className={styles.track} title={f.title}>{f.title || f.track}</span>
               <span role="cell" className={styles.dim}>{fieldText(f.field)}</span>
               <span role="cell" className={`${styles.dim} ${styles.now}`}><ValueDiff value={valueText(f.field, f.before)} other={valueText(f.field, f.after)} /></span>
-              <span role="cell" className={styles.proposed}><ValueDiff value={valueText(f.field, f.after)} other={valueText(f.field, f.before)} /></span>
+              <span role="cell" className={styles.proposed}><ValueDiff value={valueText(f.field, f.after)} other={valueText(f.field, f.before)} />{note ? <span className={styles.acceptNote}> ({note})</span> : null}</span>
               <span role="cell" className={styles.sure}>
                 <span className={styles.bar} aria-hidden="true"><span className={styles.fill} style={{ width: `${Math.round(f.confidence * 100)}%` }} /></span>
                 <span>{f.confidence.toFixed(2)}</span>
@@ -698,7 +700,7 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
                       aria-label={`Listen to ${f.title || f.track}`} title="Listen — Space or Enter on this button"
                       onClick={event => { event.currentTarget.focus(); onListen(f.track); }}>▶</button>
                     <button type="button" className={styles.yes} disabled={busy || protectedLibrary}
-                      aria-label={`Accept ${what}`} title={protectedLibrary ? "Library Protection is on — Accept (Y) unavailable" : "Accept — Y"}
+                      aria-label={`Accept ${what}${note ? ` (${note})` : ""}`} title={protectedLibrary ? "Library Protection is on — Accept (Y) unavailable" : "Accept — Y"}
                       onClick={firstOfGesture(() => onDecide("accept", [f.fact]))}>✓</button>
                     <button type="button" className={styles.no} disabled={busy}
                       aria-label={`Reject ${what}`} title="Reject — N"

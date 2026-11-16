@@ -20,8 +20,10 @@
  *
  * An agent's proposed tag (wbx-45.26) is a different row: dashed in the
  * theme proposal colour, marked "proposed", never a toggle. A click accepts the
- * whole proposal, which becomes the dimension's whole value: the row's
- * title and name say what that replaces. A tag the track already holds
+ * whole proposal (wbx-hpd): in a dimension of several tags it is ADDED to
+ * the tags set, which stay set (the mark reads "+ proposed", the title and
+ * name say what it adds to); a single-tag dimension's tag is replaced, and
+ * the chip shows what it replaces. A tag the track already holds
  * keeps its set row, and its toggle, even when the proposal names it. Y,
  * Enter and Space are the track panel's guarded path (the same one as a
  * proposed title), so this row does not stop them.
@@ -33,7 +35,7 @@ import { getBackend } from "@/ipc/client";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
 import { tagState, type PanelDimension } from "@/lib/tagPanel";
 import { tagHue } from "@/lib/tagHue";
-import { proposalFor } from "@/lib/tagSuggestions";
+import { acceptEffect, proposalFor } from "@/lib/tagSuggestions";
 import type { TagStore } from "@/lib/tagStore";
 import { INTAKE_RULE } from "@/lib/intakeQueue";
 import styles from "./IntakeTagPanel.module.css";
@@ -189,9 +191,8 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
           const proposal = onAccept && state !== "set" ? proposalFor(suggestions, dimension.id, tag.id) : null;
           if (proposal) {
             const confidence = proposal.confidence.toFixed(2);
-            // An accept sets the dimension to exactly the proposal: say what goes.
-            const replaces = proposal.before === "" || proposal.before === proposal.value ? ""
-              : `${t("replaces")} “${proposal.before}” ${t("with")} “${proposal.value}”`;
+            // An accept adds to the tags set, or replaces a single tag (wbx-hpd): say which.
+            const effect = acceptEffect(dimension, set, proposal, tag.name);
             return (
               <button
                 key={tag.id}
@@ -203,13 +204,15 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
                 data-proposal-token={proposal.token}
                 data-own-activation=""
                 aria-pressed={false}
-                data-replaces={replaces === "" ? undefined : proposal.before}
-                aria-label={`${t("Accept proposed")} ${dimension.label} “${tag.name}” ${t("from")} ${proposal.source} (${confidence})${replaces === "" ? "" : `; ${replaces}`}`}
-                title={replaces === "" ? `${t("Accept")} (Y)` : `${t("Accept")} (Y): ${replaces}`}
+                data-replaces={effect.kind === "replaces" ? proposal.before : undefined}
+                data-adds={effect.kind === "adds" ? "" : undefined}
+                aria-label={`${t("Accept proposed")} ${dimension.label} “${tag.name}” ${t("from")} ${proposal.source} (${confidence})${effect.text === "" ? "" : `; ${effect.text}`}`}
+                title={effect.text === "" ? `${t("Accept")} (Y)` : `${t("Accept")} (Y): ${effect.text}`}
                 onClick={acceptProposed(proposal)}
               >
-                <span className={styles.proposedMark} aria-hidden="true">{t("proposed")}</span>
+                <span className={styles.proposedMark} aria-hidden="true">{effect.kind === "adds" ? `+ ${t("proposed")}` : t("proposed")}</span>
                 {tag.name}
+                {effect.kind === "replaces" ? <span className={styles.proposedEffect} aria-hidden="true">{t("replaces")} {proposal.before}</span> : null}
                 <kbd className={styles.key} aria-hidden="true">Y</kbd>
               </button>
             );

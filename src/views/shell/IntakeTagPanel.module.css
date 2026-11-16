@@ -28,6 +28,8 @@
 .tagRow[data-state="unmapped"], .tagRow[data-state="proposed"] { border-style: dashed; border-color: var(--role-tab-to-ink, var(--role-tab-to)); }
 .tagRow[data-state="proposed"] { color: var(--role-text); font-style: italic; flex-wrap: wrap; }
 .proposedMark { color: var(--role-tab-to-ink, var(--role-tab-to)); font-style: normal; font-size: var(--f-size-shell-label); }
+/* What a single-tag dimension's accept takes off (wbx-hpd). */
+.proposedEffect { color: var(--role-text-dim); font-style: normal; font-size: var(--f-size-shell-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .key { margin-left: auto; font-size: var(--f-size-shell-label); font-style: normal; }
 .small { border-color: var(--role-border); color: var(--role-text); padding: var(--s-shell-space-2) var(--s-shell-space-4); }
 .small kbd { margin-left: var(--s-shell-space-3); color: var(--role-text-dim); }

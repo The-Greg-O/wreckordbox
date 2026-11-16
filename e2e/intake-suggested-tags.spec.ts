@@ -9,10 +9,12 @@
  *
  * Mock (`?tagSchema=five&tagProposals`): the first Intake track has a
  * proposed Situation "Warm-up" (dimension "setting", confidence 0.84).
- * The fixture's first Intake track already carries Peak, so the proposal
- * says it replaces Peak, and accepting takes Peak off: the proposal is the
- * dimension's whole value. A tag already set keeps its set chip even when
- * a proposal names it. A tag rejected in Review is in its Rejected list.
+ * The fixture's first Intake track already carries Peak. Situation takes
+ * several tags, so accepting ADDS Warm-up and Peak stays set (wbx-hpd, the
+ * DJ's decision): the chip says "adds to Peak". A single-tag dimension's
+ * accept replaces its tag, and its chip says what it replaces. A tag
+ * already set keeps its set chip even when a proposal names it. A tag
+ * rejected in Review is in its Rejected list.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { player, playButton, pauseButton, seedShell } from "./compactPlayer";
@@ -78,20 +80,21 @@ test("a proposed tag is dashed and marked proposed, and a click accepts it as Re
   expect(look?.plain).not.toBe("dashed");
   expect(look?.color).not.toBe(look?.plainColor);
   expect(await myTags(page, id)).not.toContain("Warm-up");
-  // Peak is set, and the chip says an accept replaces it.
+  // Peak is set, and the chip says an accept adds to it.
   await expect(setTag(page, "Peak")).toHaveAttribute("aria-pressed", "true");
   expect(await myTags(page, id)).toContain("Peak");
-  await expect(warm).toHaveAttribute("aria-label", /replaces “Peak” with “Warm-up”$/);
-  await expect(warm).toHaveAttribute("title", "Accept (Y): replaces “Peak” with “Warm-up”");
+  await expect(warm).toHaveAttribute("aria-label", /; adds to “Peak”$/);
+  await expect(warm).toHaveAttribute("title", "Accept (Y): adds to “Peak”");
+  await expect(warm).toContainText("+ proposed");
 
   await warm.click();
 
   await expect(setTag(page, "Warm-up")).toHaveAttribute("aria-pressed", "true");
   await expect(proposed(page, "Warm-up")).toHaveCount(0);
   expect(await myTags(page, id)).toContain("Warm-up");
-  // As the chip said: the proposal is the dimension's whole value.
-  await expect(setTag(page, "Peak")).toHaveAttribute("aria-pressed", "false");
-  expect(await myTags(page, id)).not.toContain("Peak");
+  // As the chip said: added, and the tag set before stays set.
+  await expect(setTag(page, "Peak")).toHaveAttribute("aria-pressed", "true");
+  expect(await myTags(page, id)).toContain("Peak");
   const calls = await accepts(page);
   expect(calls).toHaveLength(1);
   expect(calls[0]!.rows).toHaveLength(1);
@@ -108,7 +111,8 @@ test("a tag already set keeps its set chip and its toggle when a proposal names 
   const { id } = await choose(page);
   await hook(page, "__reviewProposeTag", id, "setting", ["peak", "warm-up"], "Peak, Warm-up", "Situation");
   const warm = proposed(page, "Warm-up");
-  await expect(warm).toHaveAttribute("title", "Accept (Y): replaces “Peak” with “Peak, Warm-up”");
+  // Peak is set already: only Warm-up is new.
+  await expect(warm).toHaveAttribute("title", "Accept (Y): adds to “Peak”");
   const peak = setTag(page, "Peak");
   await expect(peak).toHaveAttribute("data-state", "set");
   await expect(peak).toHaveAttribute("aria-pressed", "true");
@@ -125,6 +129,39 @@ test("a tag already set keeps its set chip and its toggle when a proposal names 
   await proposed(page, "Peak").click();
   await expect(setTag(page, "Peak")).toHaveAttribute("aria-pressed", "true");
   await expect(setTag(page, "Warm-up")).toHaveAttribute("aria-pressed", "true");
+  expect(await myTags(page, id)).toEqual(expect.arrayContaining(["Peak", "Warm-up"]));
+});
+
+test("a single-tag dimension's accept replaces its tag, and the chip says what goes", async ({ page }) => {
+  // The deck tree's schema has Vocals, which takes one tag.
+  await openIntake(page, "?tagSchema=deckTree&tagProposals");
+  const { id } = await choose(page);
+  const vocals = tags(page).getByRole("group", { name: "Vocals", exact: true });
+  await vocals.getByRole("button", { name: "Male", exact: true }).click();
+  await expect(vocals.getByRole("button", { name: "Male", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await hook(page, "__reviewProposeTag", id, "vocals", ["female"], "Female", "Vocals");
+  const female = vocals.getByRole("button", { name: /^Accept proposed Vocals “Female”/ });
+  await expect(female).toHaveAttribute("aria-label", /; replaces “Male” with “Female”$/);
+  await expect(female).toContainText("replaces Male");
+  await female.click();
+  await expect(vocals.getByRole("button", { name: "Female", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(vocals.getByRole("button", { name: "Male", exact: true })).toHaveAttribute("aria-pressed", "false");
+  const shots = process.env.WBX_SHOTS;
+  if (shots) await tags(page).screenshot({ path: `${shots}/intake-single-replaced.png` });
+});
+
+test("Review says an accepted tag adds to the tags set, and accepting there keeps them", async ({ page }) => {
+  await openIntake(page);
+  const { id } = await choose(page);
+  await tab(page, "Review").click();
+  const review = page.getByTestId("review-view");
+  const accept = review.getByRole("button", { name: /^Accept Tag Situation: Warm-up/ });
+  await expect(accept).toHaveAttribute("aria-label", /\(adds to “Peak”\)$/);
+  await expect(review.locator(`[data-track="${id}"]`).filter({ hasText: "Situation: Warm-up" })).toContainText("(adds to “Peak”)");
+  const shots = process.env.WBX_SHOTS;
+  if (shots) await page.screenshot({ path: `${shots}/review-adds.png` });
+  await accept.click();
+  await expect(accept).toHaveCount(0);
   expect(await myTags(page, id)).toEqual(expect.arrayContaining(["Peak", "Warm-up"]));
 });
 

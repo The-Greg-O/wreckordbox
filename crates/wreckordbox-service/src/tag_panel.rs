@@ -815,9 +815,35 @@ pub(crate) fn explicit_terms(dimension: &PanelDimension, values: &[String]) -> V
     most_specific(dimension, &known)
 }
 
-/// The DJ's accept of a proposed tag: `intake.set_tags` with the row's
-/// terms, asserted, and no panel version (the accept is bound to the
-/// Review row, which was checked already). One Undo step.
+/// What a dimension holds once a proposal of `proposed` is accepted over
+/// `current` (wbx-hpd, the DJ's decision of 2026-11-16):
+///
+/// - a dimension that takes one tag (`single`): the proposal replaces it;
+/// - any other: the proposal is ADDED to what is set. Nothing set is taken
+///   off: a proposal that leaves out a set tag does not remove it (an agent
+///   cannot propose a removal; the DJ takes a tag off by hand).
+///
+/// In the tree, the most specific tags: a proposed parent of a set child
+/// adds nothing, and a proposed child of a set parent narrows to it (the
+/// parent stays implied).
+pub(crate) fn accepted_selection(
+    dimension: &PanelDimension,
+    current: &[String],
+    proposed: &[String],
+) -> Vec<String> {
+    if dimension.single {
+        return most_specific(dimension, proposed);
+    }
+    let mut all = current.to_vec();
+    all.extend(proposed.iter().filter(|id| !current.contains(id)).cloned());
+    most_specific(dimension, &all)
+}
+
+/// The DJ's accept of a proposed tag: `intake.set_tags` with what the
+/// dimension holds once it is accepted ([`accepted_selection`]: added to
+/// the set tags, or replacing the one tag of a single-tag dimension),
+/// asserted, and no panel version (the accept is bound to the Review row,
+/// which was checked already). One Undo step.
 pub(crate) fn accept_proposed(
     library: &OpenLibrary,
     stems: &Stems,
@@ -825,10 +851,21 @@ pub(crate) fn accept_proposed(
     dimension: &str,
     terms: &[String],
 ) -> Result<Option<LibraryChanged>, ServiceError> {
+    let resolved = Resolved::read(library, stems)?;
+    let terms = match resolved.dimension(dimension) {
+        Some(found) if !found.single => {
+            let now = track_tags(library, stems, &resolved, track)?;
+            let current = now.set.get(dimension).cloned().unwrap_or_default();
+            accepted_selection(found, &current, terms)
+        }
+        // A single-tag dimension is replaced; a dimension no longer in the
+        // panel is refused by `set_tags` as stale.
+        _ => terms.to_vec(),
+    };
     let set = SetTags {
         id: track.to_owned(),
         dimension: dimension.to_owned(),
-        terms: terms.to_vec(),
+        terms,
         version: None,
         drop_unmapped: Vec::new(),
         comments: false,
@@ -1189,4 +1226,89 @@ fn not_recorded(library: &OpenLibrary, stems: &Stems, track: &str, kind: &str) -
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dimension(single: bool, tags: &[(&str, Option<&str>)]) -> PanelDimension {
+        PanelDimension {
+            id: "d".to_owned(),
+            label: "D".to_owned(),
+            deck: false,
+            tree: tags.iter().any(|(_, parent)| parent.is_some()),
+            tag_parents: false,
+            single,
+            edit: EDIT_FACT.to_owned(),
+            tags: tags
+                .iter()
+                .map(|(id, parent)| PanelTag {
+                    id: (*id).to_owned(),
+                    name: (*id).to_owned(),
+                    parent: parent.map(str::to_owned),
+                    depth: usize::from(parent.is_some()),
+                    my_tag: None,
+                    unused: false,
+                })
+                .collect(),
+            category: None,
+        }
+    }
+
+    fn ids(items: &[&str]) -> Vec<String> {
+        items.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[test]
+    fn an_accept_adds_to_a_dimension_of_several_tags_and_never_takes_one_off() {
+        let several = dimension(
+            false,
+            &[("peak", None), ("warm-up", None), ("closing", None)],
+        );
+        assert_eq!(
+            accepted_selection(&several, &ids(&["peak"]), &ids(&["warm-up"])),
+            ids(&["peak", "warm-up"])
+        );
+        // A proposal that leaves out a set tag removes nothing.
+        assert_eq!(
+            accepted_selection(&several, &ids(&["peak", "closing"]), &ids(&["warm-up"])),
+            ids(&["peak", "warm-up", "closing"])
+        );
+        assert_eq!(
+            accepted_selection(&several, &ids(&["peak"]), &ids(&["peak"])),
+            ids(&["peak"])
+        );
+    }
+
+    #[test]
+    fn an_accept_replaces_the_tag_of_a_single_tag_dimension() {
+        let one = dimension(true, &[("instrumental", None), ("vocal", None)]);
+        assert_eq!(
+            accepted_selection(&one, &ids(&["instrumental"]), &ids(&["vocal"])),
+            ids(&["vocal"])
+        );
+    }
+
+    #[test]
+    fn in_the_tree_an_accept_keeps_the_most_specific_tags() {
+        let tree = dimension(
+            false,
+            &[("house", None), ("deep", Some("house")), ("techno", None)],
+        );
+        // A child of a set parent narrows to it; the parent stays implied.
+        assert_eq!(
+            accepted_selection(&tree, &ids(&["house"]), &ids(&["deep"])),
+            ids(&["deep"])
+        );
+        // A parent of a set child adds nothing.
+        assert_eq!(
+            accepted_selection(&tree, &ids(&["deep"]), &ids(&["house"])),
+            ids(&["deep"])
+        );
+        assert_eq!(
+            accepted_selection(&tree, &ids(&["deep"]), &ids(&["techno"])),
+            ids(&["deep", "techno"])
+        );
+    }
 }
