@@ -29,7 +29,7 @@ pub struct ShowArgs {
 #[derive(Args)]
 pub struct QueryArgs {
     /// Compact JSON rows (id, title, artist, BPM, key, Energy and length).
-    #[arg(long, requires = "json")]
+    #[arg(long)]
     compact: bool,
     /// Additional fields in compact JSON, separated by commas.
     #[arg(long, value_delimiter = ',', requires = "compact")]
@@ -192,6 +192,12 @@ pub fn show(client: &mut Client, args: &ShowArgs, as_json: bool) -> Result<Strin
 
 /// What `tracks query` prints.
 pub fn query(client: &mut Client, args: &QueryArgs, as_json: bool) -> Result<String, ServiceError> {
+    if args.compact && !as_json {
+        return Err(ServiceError::new(
+            codes::BAD_REQUEST,
+            "--compact requires --json",
+        ));
+    }
     let selection = TrackSelection {
         search: args.search.clone().unwrap_or_default(),
         title: args.title.clone(),
