@@ -29,7 +29,8 @@ import {
 import { childrenOf } from "@/lib/tree";
 import { useCommands } from "@/store/useCommands";
 import { usePreferences } from "@/store/usePreferences";
-import { RenameField, TREE_NODE_DRAG, type TreeViewProps } from "@/views/tree/TreeView";
+import { RenameField, TREE_NODE_DRAG } from "@/views/tree/RenameField";
+import type { TreeViewProps } from "@/views/tree/TreeView";
 import styles from "./ShellTree.module.css";
 
 /** The old tree's handlers the shell's tree runs. */

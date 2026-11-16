@@ -37,11 +37,9 @@ import type {
 import { TREE_ROOT } from "@/ipc/types";
 import { TrackTable, type TrackDrag } from "@/views/browser/TrackTable";
 import { clearWaveformPreviewCache } from "@/views/browser/WaveformPreview";
-import { TreeView } from "@/views/tree/TreeView";
-import { ConnectedTopBar } from "@/views/topbar/TopBar";
-import { StatusBar } from "@/views/statusbar/StatusBar";
 import { LinkDeckStrip } from "@/views/statusbar/LinkDeckStrip";
 import styles from "./App.module.css";
+import { useOldLayout } from "./oldLayout";
 import { locateLoadedTrack } from "@/lib/locateLoaded";
 import { keyMap } from "@/lib/keyPresets";
 import { detectPlatform, dispatch, isTyping, menuAccelerator, type Action } from "@/lib/shortcuts";
@@ -93,9 +91,6 @@ import { StickProtectionDialog } from "@/views/shell/StickProtectionDialog";
 import { StickWriteGateProvider, useStickWriteGate } from "@/views/shell/StickWriteGate";
 import { shellOpensNode, stickPlaylistsUnder } from "@/lib/stickWrites";
 import { FIELD_LABEL } from "@/views/info/fieldLabel";
-import { SubBrowser } from "@/views/subbrowser/SubBrowser";
-import { RightRail } from "@/views/browser/RightRail";
-import { MyTagPanel } from "@/views/browser/MyTagPanel";
 import { columnContextFor, useColumns, type ColumnContext } from "@/store/useColumns";
 import { useExplorer } from "@/store/useExplorer";
 import { hasLooseId, importLoose, isLooseId } from "@/lib/explorer";
@@ -105,8 +100,6 @@ import { DETAIL_BARS } from "@/lib/player";
 import type { Deck as SyncDeck } from "@/lib/sync";
 import { LayoutDualIcon } from "@/components/icons";
 import { Player } from "@/views/player/Player";
-import { MixerStrip } from "@/views/player/MixerStrip";
-import { DualZoom } from "@/views/player/DualDeck";
 import type { PreferencesTarget } from "@/views/settings/Preferences";
 import { PreferencesProvider, usePreferencesStore } from "@/store/usePreferences";
 import { formatKey, stepUiScale, type PreferencePane } from "@/lib/preferences";
@@ -118,7 +111,6 @@ import type { AnalysisChoice } from "@/views/analysis/AnalysisDialog";
 import { autoAnalysisOffer, takeRemainingPages } from "@/lib/autoAnalysis";
 import type { LibraryQuestion } from "@/views/library/NewLibraryDialog";
 import type { QueueItem } from "@/lib/queue";
-import { TrackFilter } from "@/views/browser/TrackFilter";
 import { EMPTY_SHELL_FILTER } from "@/lib/shellTrackFilter";
 import { FilterImpact, LibraryRows } from "@/views/shell/LibraryListControls";
 import { TrackFilterBar } from "@/views/shell/TrackFilterBar";
@@ -132,7 +124,7 @@ import { StatusLine } from "@/views/shell/StatusLine";
 import { autoRelocated, missingAmong, relocateSteps, relocateTracks } from "@/lib/relocate";
 import { useTooltip } from "@/store/usePreferences";
 import { useTranslation } from "@/i18n";
-import { CommandPaletteButton, CommandPaletteHost } from "@/views/palette/CommandPalette";
+import { CommandPaletteButton, CommandPaletteHost } from "@/views/palette/CommandPaletteHost";
 import { nativeMenuLabels } from "@/lib/nativeMenu";
 
 /** The commands the shell itself registers, and so the keys it runs. */
@@ -605,6 +597,8 @@ function AppBody() {
    * the layout menu last chose; the choice itself is kept for the old layout.
    */
   const shellOn = prefs.preferences.view.viewShell;
+  // The old layout's own parts are a chunk of their own, here once loaded.
+  const { parts: old, failed: oldLayoutFailed } = useOldLayout(!shellOn);
   const setPlans = useSetPlans(shellOn);
   // Set during render, before any effect of this commit can read it.
   stickReadBack.current = !shellOn;
@@ -1111,7 +1105,7 @@ function AppBody() {
     return () => {
       observer.disconnect();
     };
-  }, [bounds]);
+  }, [bounds, old]);
 
   const onSplitterDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -3633,8 +3627,8 @@ function AppBody() {
     setMyTagOpen(false);
   }, [shellOn, prefs]);
   const toggleFilter = useCallback(() => setFilterOpen(was => !was), []);
-  const filterBar = useMemo(() => <TrackFilter state={filterState} onChange={setFilterState}
-    values={filterValues} masterBpmX100={masterBpmX100} />, [filterState, filterValues, masterBpmX100]);
+  const filterBar = useMemo(() => old ? <old.TrackFilter state={filterState} onChange={setFilterState}
+    values={filterValues} masterBpmX100={masterBpmX100} /> : null, [old, filterState, filterValues, masterBpmX100]);
   const subTree = useMemo(() => ({
     renameCreatedId,
     dragging: draggedTracks !== null, onDropTracks: addDraggedTo,
@@ -3757,8 +3751,8 @@ function AppBody() {
             onOpenProtection={openLibraryProtection}
           />
   );
-  const treeView = (
-        <TreeView
+  const treeView = old === null ? null : (
+        <old.TreeView
           nodes={treeNodes}
           selectedId={selectedNode?.id ?? null}
           onSelect={setSelectedNode}
@@ -4094,8 +4088,8 @@ function AppBody() {
         />
       </div>
   );
-  const Status = shellOn ? StatusLine : StatusBar;
-  const statusBar = (
+  const Status = shellOn ? StatusLine : old?.StatusBar ?? null;
+  const statusBar = Status === null ? null : (
       <Status
         jobs={jobList}
         onStopJob={stopJob}
@@ -4199,15 +4193,22 @@ function AppBody() {
     <ConfirmHost />
     <div className={styles.window} data-platform={platform.linux ? "linux" : platform.mac ? "mac" : "windows"}>
       {titleBar}
-      <ConnectedTopBar
+      {/* The old layout's parts are loaded before the first render when the
+          window starts in it (`main.tsx`); after a switch from the shell the
+          rows below are drawn once they arrive. */}
+      {old ? (
+      <old.ConnectedTopBar
         clock={clock}
         onOpenSettings={openViewSettings}
         layout={chosenLayout}
         onLayoutChange={setLayout}
         beforeSettings={<CommandPaletteButton platform={platform} />}
       />
+      ) : oldLayoutFailed !== null ? (
+        <p role="alert">{t("This view could not be loaded")}: {oldLayoutFailed}</p>
+      ) : null}
       {/* Full Browser draws no deck at all, and no gutter under one. */}
-      {deckCount(layout) > 0 ? (
+      {old && deckCount(layout) > 0 ? (
         <div
           className={styles.decks}
           data-mixer={deckCount(layout) > 1 ? "" : undefined}
@@ -4239,7 +4240,7 @@ function AppBody() {
           {/* Only with two decks. The one-player layout has no mixer and no
               crossfader, which is what rekordbox does — and what keeps a deck
               nobody has touched a fader for playing at the level of its file. */}
-          {deckCount(layout) > 1 ? <MixerStrip /> : null}
+          {deckCount(layout) > 1 ? <old.MixerStrip /> : null}
           {deckA}
           {deckCount(layout) > 1 ? (
             <Player
@@ -4286,12 +4287,13 @@ function AppBody() {
               After the decks, so it paints over both. */}
           {deckCount(layout) > 1 ? (
             <div className={styles.zoomSlot}>
-              <DualZoom onZoom={zoomBoth} onReset={resetZoom} />
+              <old.DualZoom onZoom={zoomBoth} onReset={resetZoom} />
             </div>
           ) : null}
           <div className={styles.playerGutter} aria-hidden />
         </div>
       ) : null}
+      {old ? (
       <div
         data-testid="body"
         className={styles.body}
@@ -4314,7 +4316,7 @@ function AppBody() {
         />
         {library}
         {subOpen ? (
-          <SubBrowser
+          <old.SubBrowser
             nodes={treeNodes}
             libraryGeneration={libraryGeneration}
             width={subWidth}
@@ -4349,14 +4351,14 @@ function AppBody() {
           /></Suspense>
         ) : null}
         {myTagOpen ? (
-          <MyTagPanel
+          <old.MyTagPanel
             selection={infoSelection}
             readOnly={readOnly}
             libraryGeneration={libraryGeneration}
             onEdit={runEdit}
           />
         ) : null}
-        <RightRail
+        <old.RightRail
           className={styles.rightRail}
           myTagOpen={myTagOpen}
           onToggleMyTag={() => { setMyTagOpen((open) => !open); setInfoOpen(false); }}
@@ -4366,6 +4368,7 @@ function AppBody() {
           onToggleSub={() => setSubOpen((open) => !open)}
         />
       </div>
+      ) : null}
       {dialogs}
       {/* The LINK strip: present from the moment a player or mixer is heard,
           and the whole LINK interface from then on. It draws nothing at all

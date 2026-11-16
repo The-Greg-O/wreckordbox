@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createMockBackend } from "@/ipc/backend-mock";
 import type { Backend } from "@/ipc/types";
 import { LEGACY_PREFERENCES } from "@/lib/legacyPreferences.fixture";
 import { PREFERENCES_KEY } from "@/lib/preferences";
 import { refusal } from "@/lib/menu";
 import { App } from "./App";
+import { loadOldLayout } from "./oldLayout";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -60,6 +61,9 @@ async function mount(options: { writable: boolean; protectLibrary: boolean }) {
 }
 
 const alertText = () => host.querySelector('[role="alert"]')?.textContent ?? "";
+
+// As the window does when it starts in the old layout (`main.tsx`).
+beforeAll(async () => { await loadOldLayout(); });
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;

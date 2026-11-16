@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { Backend, Device, TreeNode } from "@/ipc/types";
 import { LEGACY_PREFERENCES } from "@/lib/legacyPreferences.fixture";
 import { PREFERENCES_KEY } from "@/lib/preferences";
 import { App } from "./App";
+import { loadOldLayout } from "./oldLayout";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -70,6 +71,9 @@ const device: Device = {
 
 let host: HTMLDivElement;
 let root: Root;
+
+// As the window does when it starts in the old layout (`main.tsx`).
+beforeAll(async () => { await loadOldLayout(); });
 
 beforeEach(async () => {
   localStorage.setItem(PREFERENCES_KEY, JSON.stringify(LEGACY_PREFERENCES));
