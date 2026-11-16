@@ -56,6 +56,10 @@
   border-left-color: var(--c-accent);
   color: var(--c-text);
 }
+/* Under a skin (wbx-k5r): the selected place is written in the emphasised ink. */
+:global(:root[data-skin]) .row[aria-selected="true"], :global(:root[data-skin]) .stick[aria-selected="true"] {
+  color: var(--role-text-bright);
+}
 /* The second list's target (wbx-59): an orange edge, as the design marks it. */
 .row[data-target] {
   border-left-color: var(--c-comment-orange);

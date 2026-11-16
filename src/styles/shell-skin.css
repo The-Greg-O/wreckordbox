@@ -1,0 +1,60 @@
+/* Skins in the view shell (wbx-k5r; docs/design/tokens.md, Skins).
+
+   A skin is a complete set of the theme roles (`src/lib/skins.ts`), set on
+   the root exactly as a desktop theme's are, so everything that follows a
+   role follows a skin, light skins through shell-light.css included. While
+   one is chosen the root carries `data-skin="<id>"`, and the rules here and
+   the `:root[data-skin]` rules in the shell's own stylesheets draw the finer
+   points: the fixed dark-design chrome the shell's parts still use takes
+   the role that does its job (so a field or a menu is not left upstream's
+   black on a navy skin), and a few surfaces get an edge or a tint from the
+   accent. All of it is made from roles, so it holds for every skin, and
+   none of it changes a size.
+
+   With no skin (`view.skin` = system) nothing here applies and the window
+   is drawn as before. Nothing here describes the music. */
+
+/* The window's own title strip joins the frame. Only while the shell is
+   drawn: upstream's layout keeps its measured strip. */
+:root[data-skin]:has([data-shell-roles]) {
+  --c-titlebar: var(--role-ground);
+  --c-titlebar-text: var(--role-text-dim);
+}
+
+:root[data-skin] [data-shell-roles],
+:root[data-skin]:has([data-shell-roles]) :is([role="menu"], [data-command-palette], [data-shell-surface]) {
+  /* Fields are wells: the deepest ground, with the secondary ink for what is not typed yet. */
+  --c-field: var(--role-ground);
+  --c-field-placeholder: var(--role-text-dim);
+  --c-filter-text: var(--role-text);
+  --c-icon-off: var(--role-text-dim);
+  --c-icon-on: var(--role-text-bright);
+  --c-outline: var(--role-border);
+  --c-status-text: var(--role-text-dim);
+  --c-scroll-thumb: var(--role-border);
+  --c-scroll-track: var(--role-panel);
+  /* Menus drawn outside the frame, and the dialogs' buttons. */
+  --c-context-menu: var(--role-panel);
+  --c-context-menu-border: var(--role-border);
+  --c-context-menu-inner: var(--role-hairline);
+  --c-context-menu-text: var(--role-text);
+  --c-context-menu-text-dim: var(--role-text-dim);
+  --c-context-menu-separator: var(--role-hairline);
+  --c-search-menu-inner: var(--role-hairline);
+  --c-menu: var(--role-panel);
+  --c-menu-border: var(--role-border);
+  --c-pref-button-top: var(--role-control);
+  --c-pref-button-bottom: var(--role-control);
+  --c-pref-button-border: var(--role-border);
+  /* A surface's edge: a hairline warmed by the accent, for the player strip
+     and the lines that separate the frame's areas. */
+  --skin-edge: var(--role-hairline);
+  --skin-edge-lit: color-mix(in srgb, var(--role-accent) 30%, var(--role-hairline));
+  /* A selected row's fine lines, above and below its fill. */
+  --skin-select-line: color-mix(in srgb, var(--role-accent) 42%, var(--role-selection));
+}
+
+/* The browser's own controls (tick boxes in the Stick view's playlist
+   list) are tinted with the accent and drawn for the skin's mode. */
+:root[data-skin] [data-shell-roles] { accent-color: var(--role-accent); }
+:root[data-skin][data-theme-mode="dark"] [data-shell-roles] input[type="checkbox"] { color-scheme: dark; }
