@@ -134,7 +134,8 @@ describe("finding an entry", () => {
 
   it("finds an entry by its translated name", () => {
     const german = (text: string) => (text === "Backups" ? "Sicherungen" : text);
-    expect(filterPalette(PALETTE_ENTRIES, "sicher", german).map((found) => found.id)).toEqual(["backups"]);
+    // First: "Switch to my real Library" holds s-i-c-h-e-r loosely too.
+    expect(filterPalette(PALETTE_ENTRIES, "sicher", german).map((found) => found.id)[0]).toBe("backups");
   });
 });
 
