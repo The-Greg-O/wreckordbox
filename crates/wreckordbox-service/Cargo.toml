@@ -14,7 +14,6 @@ workspace = true
 test-faults = []
 
 [dependencies]
-tempfile = "3"
 rbl-db = { path = "../rbl-db" }
 # The index and search the window uses, so a query here matches the window.
 rbl-index = { path = "../rbl-index" }
