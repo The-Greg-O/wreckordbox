@@ -37,7 +37,6 @@ import type {
 import { TREE_ROOT } from "@/ipc/types";
 import { TrackTable, type TrackDrag } from "@/views/browser/TrackTable";
 import { clearWaveformPreviewCache } from "@/views/browser/WaveformPreview";
-import { LinkDeckStrip } from "@/views/statusbar/LinkDeckStrip";
 import styles from "./App.module.css";
 import { useOldLayout } from "./oldLayout";
 import { locateLoadedTrack } from "@/lib/locateLoaded";
@@ -87,7 +86,6 @@ import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
 import { ejectDevice, useStickProtection } from "@/store/useStickProtection";
-import { StickProtectionDialog } from "@/views/shell/StickProtectionDialog";
 import { StickWriteGateProvider, useStickWriteGate } from "@/views/shell/StickWriteGate";
 import { shellOpensNode, stickPlaylistsUnder } from "@/lib/stickWrites";
 import { FIELD_LABEL } from "@/views/info/fieldLabel";
@@ -148,6 +146,9 @@ const DeviceImportCopyDialog = lazy(() => import("@/components/DeviceImportCopyD
 const AnalysisDialog = lazy(() => import("@/views/analysis/AnalysisDialog").then(m => ({ default: m.AnalysisDialog })));
 const NewLibraryDialog = lazy(() => import("@/views/library/NewLibraryDialog").then(m => ({ default: m.NewLibraryDialog })));
 /** No Sticks: what the shell's tree reads while the shell is off. */
+// The LINK strip draws nothing until a player or mixer is heard: loaded then.
+const LinkDeckStrip = lazy(() => import("@/views/statusbar/LinkDeckStrip").then(m => ({ default: m.LinkDeckStrip })));
+const StickProtectionDialog = lazy(() => import("@/views/shell/StickProtectionDialog").then(m => ({ default: m.StickProtectionDialog })));
 const DevicePanel = lazy(() => import("@/views/devices/DevicePanel").then(m => ({ default: m.DevicePanel })));
 const InfoPanel = lazy(() => import("@/views/info/InfoPanel").then(m => ({ default: m.InfoPanel })));
 const LogView = lazy(() => import("@/views/log/LogView").then(m => ({ default: m.LogView })));
@@ -4085,7 +4086,7 @@ function AppBody() {
   );
   const linkStrip = (
       <div className={styles.linkStrip}>
-        <LinkDeckStrip
+        {(link?.on ?? false) || linkPeers.some((peer) => peer.kind === "player" || peer.kind === "mixer") ? <Suspense fallback={null}><LinkDeckStrip
           peers={linkPeers}
           link={link}
           busy={linkBusy}
@@ -4095,7 +4096,7 @@ function AppBody() {
           onSetMaster={setLinkMaster}
           onNudgeMaster={nudgeLinkMaster}
           onTakeMasterTempo={takeLinkMasterTempo}
-        />
+        /></Suspense> : null}
       </div>
   );
   const Status = shellOn ? StatusLine : old?.StatusBar ?? null;

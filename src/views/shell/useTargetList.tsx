@@ -39,7 +39,7 @@ import {
 } from "@/lib/targetList";
 import { useCommands } from "@/store/useCommands";
 import { useEventCallback } from "@/store/useEventCallback";
-import { TargetList } from "./TargetList";
+import { TargetListOnDemand } from "./shellOnDemand";
 import { useTargetRows, type TargetRow } from "./useTargetRows";
 
 export interface TargetListInput {
@@ -315,7 +315,7 @@ export function useTargetList(input: TargetListInput): { pane: ReactNode; target
   }, [active, onKey]);
 
   const pane = visible ? (
-    <TargetList
+    <TargetListOnDemand.View
       candidates={candidates}
       targetId={targetId}
       onChoose={choose}

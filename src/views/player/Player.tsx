@@ -106,7 +106,6 @@ import { runCommand, type CommandHandler, type CommandHandlers, type CommandInpu
 import { useCommands } from "@/store/useCommands";
 import { keyMap } from "@/lib/keyPresets";
 import { WaveformDetail } from "./WaveformDetail";
-import { SimplePlayer } from "./SimplePlayer";
 import { CompactPlayer } from "./CompactPlayer";
 import { DetailPhrases, LARGE_PHRASE_H, LargePlayer, largePlayerStyles } from "./LargePlayer";
 import { useTrackWriteFailures } from "./cueRowShared";
@@ -126,7 +125,7 @@ import { registerDeck } from "@/lib/scripting";
 import { useHoldRepeat } from "./useHoldRepeat";
 import { jumpHead } from "./beatJump";
 import { DeckInfo } from "./DeckInfo";
-import { DualControls, DualHead } from "./DualDeck";
+import { useOldLayout } from "@/app/oldLayout";
 import { READ_ONLY_REASON, useMemoryCues } from "./useMemoryCues";
 import { type DeckLoopRange, useHotCues } from "./useHotCues";
 import { useCueWriter } from "./useCueWriter";
@@ -929,6 +928,9 @@ export const Player = memo(function Player({
   onOpenProtection, drawing = false,
 }: PlayerProps) {
   const simple = simpleLayout || compact;
+  // The old layout's faces of the deck (its strip and the two-deck rows) come
+  // with the old layout's own chunk; the shell's compact deck never draws them.
+  const { parts: old } = useOldLayout(!compact);
   const { preferences, update: updatePreferences } = usePreferencesContext();
   const drawerOpen = compact && libraryDrawer && preferences.view.libraryWaveformOpen;
   const large = compact && (largeFace || drawerOpen);
@@ -2562,9 +2564,10 @@ export const Player = memo(function Player({
   // The simple player is this deck drawn as one strip. Everything above —
   // the engine, the cues, the frame loop, the keys — is still this
   // component's, which is what keeps the track playing across the switch.
+  if (old === null) return null;
   if (simple) {
     return (
-      <SimplePlayer
+      <old.SimplePlayer
         track={track}
         deck={deck}
         shell={shell}
@@ -2841,7 +2844,7 @@ export const Player = memo(function Player({
 
       <div className={styles.main}>
         {dual ? (
-          <DualHead
+          <old.DualHead
             track={track}
             positionSource={playback}
             total={total}
@@ -2933,7 +2936,7 @@ export const Player = memo(function Player({
             the capture has it: the detail is the last row, and takes what is
             left. */}
         {dual ? (
-          <DualControls
+          <old.DualControls
             gridEditor={gridEditor}
             readOnly={readOnly}
             memory={memory}
