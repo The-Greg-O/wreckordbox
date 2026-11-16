@@ -48,6 +48,7 @@
  * let go late is the answer for the Stick as it was then.
  */
 import { mockProposeStickWrite, mockStickReplaced } from "./mock-stick-safety";
+import { loadSelection } from "@/lib/stickSelection";
 import type { TreeNode } from "./types";
 
 interface HeldPlaylist { id: string; name: string; tracks: string[] }
@@ -99,6 +100,8 @@ function keepReports(reports: readonly unknown[]): void {
 
 export function createMockStickLoad(source: MockStickLoadSource) {
   const sticks = new Map<string, StickState>();
+  const folders = new Set<string>();
+  const ejectFailures = new Map<string, string>();
   const plans = new Map<string, { path: string; playlists: string; revision: number }>();
   const changed = new Map<string, string[]>();
   const reads = { sticks: 0, dryRuns: 0 };
@@ -149,6 +152,8 @@ export function createMockStickLoad(source: MockStickLoadSource) {
       total_bytes: device?.totalBytes ?? null,
       tracks: state.playlists.length > 0 ? tracks.size : null,
       playlists: state.playlists.length > 0 ? state.playlists.length : null,
+      folders: state.playlists.length > 0 ? loadSelection(source.tree().filter((n) => n.kind === "folder" || n.kind === "playlist").map((n) => ({ ...n, folder: n.kind === "folder" })), state.playlists.map((p) => p.id)).folders.length : null,
+      stand_in: folders.has(path),
     };
   };
 
@@ -257,6 +262,8 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     const hooks = window as unknown as Record<string, unknown>;
     hooks.__stickLoadReads = () => ({ ...reads });
     hooks.__stickLoadLastDryRun = () => lastDryRun;
+    hooks.__setStickFolder = (path: string) => { folders.add(path); };
+    hooks.__failStickEject = (path: string, reason: string | null) => { if (reason === null) ejectFailures.delete(path); else ejectFailures.set(path, reason); };
     hooks.__setStickFree = (path: string, bytes: number) => { stateOf(path).free = bytes; };
     hooks.__setStickNotLoadable = (path: string, reason: string | null) => { stateOf(path).notLoadable = reason; };
     hooks.__failStickDryRuns = (message: string | null) => { failDryRuns = message; };
@@ -306,6 +313,14 @@ export function createMockStickLoad(source: MockStickLoadSource) {
   }
 
   return {
+    ejectFailure: (path: string) => ejectFailures.get(path),
+    syncState: (path: string) => {
+      const held = sticks.get(path);
+      return held && (held.playlists.length > 0 || held.lastLoaded !== null) ? {
+        selected: held.playlists.map((p) => ({ libraryId: p.id, name: p.name })),
+        onDevice: held.playlists.map((p) => p.name), automatic: false,
+      } : null;
+    },
     onStickLoadProgress: (listener: (progress: unknown) => void): (() => void) => {
       progressListeners.add(listener);
       return () => { progressListeners.delete(listener); };

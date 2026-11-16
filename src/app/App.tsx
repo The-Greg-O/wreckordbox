@@ -86,7 +86,7 @@ import { SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, Sti
 import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
-import { useStickProtection } from "@/store/useStickProtection";
+import { ejectDevice, useStickProtection } from "@/store/useStickProtection";
 import { StickProtectionDialog } from "@/views/shell/StickProtectionDialog";
 import { StickWriteGateProvider, useStickWriteGate } from "@/views/shell/StickWriteGate";
 import { shellOpensNode, stickPlaylistsUnder } from "@/lib/stickWrites";
@@ -2885,8 +2885,7 @@ function AppBody() {
     ejectingDeviceRef.current = true;
     setEjectingDeviceId(node.id);
     try {
-      const backend = await getBackend();
-      await backend.ejectDevice(path);
+      await ejectDevice(path);
       // Leave the device view before removing the row. This also keeps the
       // disconnect watcher from reporting an intentional eject as a loss.
       setSelectedNode((current) => current?.id === node.id

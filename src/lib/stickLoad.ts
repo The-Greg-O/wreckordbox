@@ -20,6 +20,9 @@ export interface LoadStick {
   totalBytes: number | null;
   tracks: number | null;
   playlists: number | null;
+  folders?: number | null;
+  /** A marked test folder, not a physical volume. */
+  standIn?: boolean;
 }
 
 export interface TrackLine {
@@ -55,6 +58,7 @@ export interface LoadChanges {
     rewritten: { name: string; added: number | null; removed: number | null; reordered: boolean | null }[];
     reordered: string[];
     removed: string[];
+    kept?: string[];
   };
   nativeStems: TrackLine[];
   analysisWritten: number;
@@ -92,7 +96,7 @@ export interface LoadOutcome {
   /** What it was to put there that was already as planned: neither written nor failed. */
   unchanged: { tracks: string[]; playlists: string[] };
   /** What the Stick holds now (its library, read back): not the same thing as what was written. */
-  holds: { tracks: number | null; playlists: number | null };
+  holds: { tracks: number | null; playlists: number | null; folders?: number | null };
   /** Every Native stems set: `written`, `skipped` or `failed`, and why. */
   nativeStems: { title: string; outcome: string; reason: string | null }[];
   /** The id the shell kept this report under (`stick_load_reports`), when it did. */
@@ -138,6 +142,8 @@ function stick(value: unknown): LoadStick {
     totalBytes: maybeNumber(raw.total_bytes),
     tracks: maybeNumber(raw.tracks),
     playlists: maybeNumber(raw.playlists),
+    folders: maybeNumber(raw.folders),
+    standIn: raw.stand_in === true,
   };
 }
 
@@ -179,6 +185,7 @@ function changes(value: unknown): LoadChanges {
       }),
       reordered: strings(playlists.reordered),
       removed: strings(playlists.removed),
+      kept: strings(playlists.kept),
     },
     nativeStems: list(raw.native_stems).map(track),
     analysisWritten: count(raw.analysis_written),
@@ -220,7 +227,7 @@ export function fromServiceLoad(value: unknown): LoadOutcome {
     written: held(raw.written),
     notWritten: held(raw.not_written),
     unchanged: held(raw.unchanged),
-    holds: { tracks: maybeNumber(record(raw.stick).tracks), playlists: maybeNumber(record(raw.stick).playlists) },
+    holds: { tracks: maybeNumber(record(raw.stick).tracks), playlists: maybeNumber(record(raw.stick).playlists), folders: maybeNumber(record(raw.stick).folders) },
     reportId: maybeText(raw.report_id),
     nativeStems: list(raw.native_stems).map((entry) => {
       const s = record(entry);
@@ -357,9 +364,9 @@ export function outcomeLines(outcome: LoadOutcome): string[] {
   if (unchanged !== "") lines.push(`Already as planned: ${unchanged}`);
   const missed = items(outcome.notWritten.tracks.length, outcome.notWritten.playlists.length);
   if (missed !== "") lines.push(`Not written: ${missed}`);
-  const { tracks, playlists } = outcome.holds;
+  const { tracks, playlists, folders } = outcome.holds;
   if (tracks !== null) {
-    lines.push(`${outcome.stick.name} now holds ${tracks} ${plural(tracks, "track", "tracks")} in ${playlists ?? 0} ${plural(playlists ?? 0, "playlist", "playlists")}`);
+    lines.push(`${outcome.stick.name} now holds ${tracks} ${plural(tracks, "track", "tracks")} in ${playlistCount(playlists, folders)}`);
   }
   return lines;
 }
@@ -367,7 +374,7 @@ export function outcomeLines(outcome: LoadOutcome): string[] {
 /** Free space now and after the load, against the Stick's size when it is known. */
 export function spaceLine(space: LoadSpace, totalBytes: number | null): string | null {
   if (space.freeBefore === null) return null;
-  const of = totalBytes !== null ? ` of ${formatBytes(totalBytes)}` : "";
+  const of = totalBytes !== null && totalBytes > 0 ? ` of ${formatBytes(totalBytes)}` : "";
   const after = space.freeAfter !== null ? ` · after this load ${formatBytes(space.freeAfter)}` : "";
   return `Free now ${formatBytes(space.freeBefore)}${of}${after}`;
 }
@@ -407,4 +414,16 @@ export function chosenAfterToggle(chosen: readonly string[], id: string, order: 
   if (next.has(id)) next.delete(id);
   else next.add(id);
   return order.filter((entry) => next.has(entry));
+}
+
+/** Playlist and folder totals always name their own units. */
+export function playlistCount(playlists: number | null, folders?: number | null): string {
+  const p = playlists === null ? "an unknown number of playlists" : `${playlists} ${plural(playlists, "playlist", "playlists")}`;
+  return folders == null ? p : `${p} · ${folders} ${plural(folders, "folder", "folders")}`;
+}
+
+/** Existing playlists may be refreshed; kept from another writer stay as they are. */
+export function playlistDisposition(plan: LoadPlan): string {
+  const { created, rewritten, removed, kept = [] } = plan.changes.playlists;
+  return `Playlists: keep ${rewritten.length + kept.length} already on this Stick · add ${created.length} · remove ${removed.length}.`;
 }

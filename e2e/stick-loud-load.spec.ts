@@ -130,7 +130,7 @@ test("with the setting off, the plain progress bar is shown; the switch on eithe
 
 test("the setting is in Preferences › View › Layout, and turning it off there gives the next load the plain bar", async ({ page }) => {
   await ready(page);
-  await page.keyboard.press("Shift+Control+P");
+  await page.keyboard.press("Shift+ControlOrMeta+P");
   const palette = page.getByRole("dialog", { name: /command/i });
   await palette.getByRole("combobox").fill("Preferences");
   await page.keyboard.press("Enter");

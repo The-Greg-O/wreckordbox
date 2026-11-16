@@ -44,7 +44,7 @@ const playlistRows = (page: Page) => choose(page).locator("label").filter({ hasN
 /** Ticks the first playlist offered; answers its name. */
 async function chooseFirst(page: Page): Promise<string> {
   const row = playlistRows(page).first();
-  const label = (await row.innerText()).trim();
+  const label = (await row.locator("[data-playlist-name]").innerText()).trim();
   await row.getByRole("checkbox").check();
   return label;
 }

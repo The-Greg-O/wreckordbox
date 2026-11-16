@@ -112,6 +112,7 @@
   font-weight: 700;
   letter-spacing: -0.05em;
   color: var(--role-text-bright);
+  background: var(--role-ground);
   text-shadow: 0 0 0.06em var(--role-ground), 0 0 0.12em var(--role-ground);
   white-space: nowrap;
 }
@@ -156,4 +157,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .waveBox { animation: none; }
+}
+
+/* An unknown total is a readable status, never three giant ellipsis dots. */
+.percent[data-indeterminate] {
+  font-size: clamp(24px, 5cqw, 64px);
+  line-height: 1.1;
+  letter-spacing: normal;
+  white-space: normal;
 }

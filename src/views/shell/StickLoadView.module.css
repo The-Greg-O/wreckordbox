@@ -215,3 +215,7 @@
   .side { border-left: 0; border-top: var(--s-shell-border) solid var(--role-ground); }
   .main { padding: var(--s-shell-space-4); }
 }
+
+.onStick { color: var(--role-accent); font-size: var(--f-size-shell-label); }
+.choose input { accent-color: var(--role-accent); }
+.choose .note { margin: 0; }
