@@ -68,8 +68,8 @@ export interface IntakeTrackPanelProps {
 interface AcceptedHere {
   fact: number;
   value: string;
-  /** The queue's read the panel held when the accept answered. */
-  readAtSettle: QueuedTrack | null;
+  /** The queue's read the panel held when the DJ accepted. */
+  readAtAccept: QueuedTrack;
 }
 
 export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
@@ -103,8 +103,9 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
     return rows;
   };
   const accept = (suggestion: IntakeSuggestion) => {
-    if (suggestion.field === "title" || suggestion.field === "artist") {
-      shown.current.picks.set(suggestion.field, { fact: suggestion.fact, value: suggestion.value, readAtSettle: null });
+    // Only an accept that will be made (nothing else under way) is shown ahead of its answer.
+    if ((suggestion.field === "title" || suggestion.field === "artist") && !busy && accepting === null) {
+      shown.current.picks.set(suggestion.field, { fact: suggestion.fact, value: suggestion.value, readAtAccept: track });
     }
     props.onAcceptSuggestion?.(suggestion);
   };
@@ -118,11 +119,10 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
       shown.current.accepted.add(field);
       return null;
     }
-    if (accepting === pick.fact) return pick.value;
-    // The accept has answered: the value stays until the next read of the
-    // queue, which either carries it or still lists the proposal (refused).
-    pick.readAtSettle ??= track;
-    if (pick.readAtSettle === track) return pick.value;
+    // On its way, or answered and the queue not read again yet: the value
+    // stays. A newer read that still lists the proposal means it was refused.
+    // A refusal already said (`failure`) ends it at once.
+    if (accepting === pick.fact || (pick.readAtAccept === track && failure === null)) return pick.value;
     shown.current.picks.delete(field);
     return null;
   };
@@ -253,7 +253,6 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
           <button type="button" className={styles.small} disabled={busy} onClick={props.onSkip}>{t("Skip")}</button>
         </span>
       </div>
-      <p className={styles.rule} data-testid="intake-needs-rule">{t(INTAKE_RULE)}</p>
       </footer>
     </section>
   );

@@ -198,9 +198,10 @@
 .padKey {
   margin-left: var(--s-shell-space-2);
   padding: 0 3px;
-  border: var(--s-shell-border) solid var(--role-border, var(--c-outline));
+  /* The pad's own ink, which is chosen to read on the pad, set or empty, in every theme. */
+  border: var(--s-shell-border) solid currentColor;
   border-radius: var(--s-shell-radius);
-  color: var(--role-text-dim, var(--c-text-dim));
+  color: inherit;
   font: inherit;
   font-size: var(--f-size-shell-label);
   font-weight: 400;

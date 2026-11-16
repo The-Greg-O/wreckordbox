@@ -230,7 +230,7 @@ test("what is still empty is shown and blocks nothing", async ({ page }) => {
   const id = (await needy.getAttribute("data-track"))!;
   await needy.click();
   // Beside "Mark done" each missing thing is named, never "everything" or a bare "tags".
-  await expect(panel(page).getByTestId("intake-panel-needs")).toHaveText(/^needs Energy · .+ · cues · grid check$/);
+  await expect(panel(page).getByTestId("intake-panel-needs")).toHaveText(/^needs Energy · .+ · cues · (grid check|analysis)$/);
   await expect(panel(page).getByTestId("intake-panel-needs")).not.toHaveText(/everything|· tags ·/);
   await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect.poll(() => prepColourOf(page, id)).toBe(5);

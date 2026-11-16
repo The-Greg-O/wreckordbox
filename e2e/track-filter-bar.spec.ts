@@ -76,10 +76,10 @@ async function shows(page: Page, expected: string[], of: number) {
 
 async function energy(page: Page, from: string, to?: string) {
   const group = bar(page).getByRole("group", { name: "Energy filter", exact: true });
-  // Complete each pair so the next range starts with a fresh anchor.
+  // From no Energy picked: one click is a level, a second level makes the range.
   if (from === "") { await group.getByRole("button", { name: "Any Energy", exact: true }).click(); return; }
   await group.getByRole("button", { name: `Energy ${from}`, exact: true }).click();
-  await group.getByRole("button", { name: `Energy ${to ?? "5"}`, exact: true }).click();
+  if ((to ?? "5") !== from) await group.getByRole("button", { name: `Energy ${to ?? "5"}`, exact: true }).click();
 }
 
 async function bpm(page: Page, from: string, to: string) {

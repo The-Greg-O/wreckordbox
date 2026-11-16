@@ -206,7 +206,3 @@
 }
 
 .markClean[data-choose] { border-color: var(--role-border); background: var(--role-control); color: var(--role-text); font-weight: normal; }
-
-/* What "needs" means, in one line under the actions. */
-.rule { margin: var(--s-shell-space-3) 0 0; color: var(--role-text-dim); font-size: var(--f-size-shell-label); }
-@container shell (max-width: 800px) { .rule { display: none; } }

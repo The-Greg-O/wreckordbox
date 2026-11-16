@@ -338,9 +338,9 @@ function EnergyFilter({ model, onChange }: { model: ShellFilter; onChange: (next
     <span>Energy</span>
     {ENERGY_LEVELS.map((level) => <button key={level} type="button" className={styles.choice}
       aria-label={`Energy ${level}`} aria-pressed={model.energy !== null && level >= model.energy.min && level <= model.energy.max}
-      data-end={model.energy !== null && (level === model.energy.min || level === model.energy.max) ? "" : undefined}
       onClick={() => onChange(clickEnergy(model, level))}>{level}</button>)}
-    <output className={styles.energySaid} data-testid="energy-range" aria-label="Energy picked">{energyReadout(model)}</output>
+    {/* A span, not an output: an output is a status, and the bar's one status is its count. */}
+    <span className={styles.energySaid} data-testid="energy-range">{energyReadout(model)}</span>
     <button type="button" className={styles.choice} aria-label="Any Energy" title="Reset Energy: any level"
       aria-pressed={model.energy === null && !model.unrated} onClick={() => onChange({ ...model, energy: null, unrated: false })}>Any</button>
     <Toggle name="Unrated" pressed={model.unrated} onPress={() => onChange({ ...model, unrated: !model.unrated })} />

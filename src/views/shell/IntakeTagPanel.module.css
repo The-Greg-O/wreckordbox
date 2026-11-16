@@ -70,3 +70,6 @@
 @container shell (max-width: 800px) {
   .tags { gap: var(--s-shell-space-2); }
 }
+
+/* What Intake asks for, after the legend: one line, dropped at half width. */
+@container shell (max-width: 800px) { .rule { display: none; } }

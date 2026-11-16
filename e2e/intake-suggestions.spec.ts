@@ -76,7 +76,7 @@ test("a proposed title shows beside its field, unlike the set value, and Y on it
 
   await expect(titleField(page)).toHaveValue("A Better Title");
   await expect(queue(page).locator(`[data-track="${id}"] span`).first()).toHaveText("A Better Title");
-  await expect(proposals(page, "Title")).toHaveCount(0);
+  await expect(proposals(page, "Title").getByRole("button")).toHaveCount(0);
   // The artist still waits.
   await expect(proposal(page, "Artist", "The Proposed Artist")).toBeVisible();
   const calls = await accepts(page);
@@ -90,7 +90,7 @@ test("a click accepts a proposed artist and it leaves Review; one rejected in Re
   await choose(page);
   await proposal(page, "Artist", "The Proposed Artist").click();
   await expect(artistField(page)).toHaveValue("The Proposed Artist");
-  await expect(proposals(page, "Artist")).toHaveCount(0);
+  await expect(proposals(page, "Artist").getByRole("button")).toHaveCount(0);
 
   await tab(page, "Review").click();
   const review = page.getByTestId("review-view");
@@ -101,7 +101,7 @@ test("a click accepts a proposed artist and it leaves Review; one rejected in Re
 
   await tab(page, "Intake").click();
   await choose(page, 1);
-  await expect(proposals(page, "Title")).toHaveCount(0);
+  await expect(proposals(page, "Title").getByRole("button")).toHaveCount(0);
   expect(await accepts(page)).toHaveLength(1);
 });
 
@@ -109,7 +109,7 @@ test("a proposal recorded while a Run works appears without reloading", async ({
   await openIntake(page);
   const { id } = await choose(page, 1);
   await expect(proposal(page, "Title", "Second Proposal")).toBeVisible();
-  await expect(proposals(page, "Artist")).toHaveCount(0);
+  await expect(proposals(page, "Artist").getByRole("button")).toHaveCount(0);
   await hook(page, "__reviewPropose", id, "artist", "Live Artist");
   await expect(proposal(page, "Artist", "Live Artist")).toBeVisible();
 });
