@@ -410,7 +410,8 @@ impl LibraryCore {
     /// another Library's folder. Watchers hear the state there.
     pub fn follow_protection(&self, location: &rbl_db::LibraryLocation) {
         let _gate = self.edit_gate().lock();
-        self.protection.follow(dir_for(&self.recovery_dir, location));
+        self.protection
+            .follow(dir_for(&self.recovery_dir, location));
     }
 
     /// The folder Library Protection is kept in now.

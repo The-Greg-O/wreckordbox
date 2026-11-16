@@ -196,7 +196,9 @@ fn a_load_after_protection_was_turned_on_outside_the_core_tells_watchers() {
     let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = heard.clone();
     core.watch_protection(move |state| {
-        kept.lock().unwrap().push((state.protect_library, state.revision));
+        kept.lock()
+            .unwrap()
+            .push((state.protect_library, state.revision));
         true
     });
 
@@ -228,6 +230,9 @@ fn following_the_copy_before_it_is_loaded_keeps_turns_in_the_copys_folder() {
     assert_eq!(core.protection_dir(), copy.master_db.parent().unwrap());
     assert!(!core.protection().protect_library, "the copy's own state");
     core.set_protection(true).unwrap();
-    assert!(!protection::file(&state).exists(), "nothing in the shared state folder");
+    assert!(
+        !protection::file(&state).exists(),
+        "nothing in the shared state folder"
+    );
     assert!(protection::read(copy.master_db.parent().unwrap()).protect_library);
 }
