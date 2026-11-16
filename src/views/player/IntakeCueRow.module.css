@@ -162,3 +162,5 @@
 :global(:root[data-theme-mode="light"]) .pad[data-set] {
   background: var(--cue-colour, var(--c-cue-hot));
 }
+
+.row[data-grid-only] .grid { display: flex; }

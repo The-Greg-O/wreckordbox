@@ -1,0 +1,15 @@
+.tools { display: flex; align-items: center; gap: 18px; padding: 7px 12px; min-width: 0; background: var(--role-panel); font: var(--f-size-shell) var(--f-shell); color: var(--role-text); }
+.zoom { display: flex; align-items: center; gap: 8px; flex: none; }
+.zoom > span { color: var(--role-text-dim); text-transform: uppercase; font-size: var(--f-size-shell-label); }
+.zoom output { min-width: 62px; text-align: center; font-variant-numeric: tabular-nums; }
+.tools button { background: var(--role-ground); border: 1px solid var(--role-border); border-radius: var(--s-shell-radius); color: var(--role-text); font: inherit; cursor: pointer; min-height: 28px; }
+.zoom button { width: 30px; font-size: 18px; }
+.tools button:hover { border-color: var(--role-accent); }
+.tools button:focus-visible { outline: 2px solid var(--role-accent); outline-offset: 1px; }
+.tools button:disabled { opacity: .45; cursor: default; }
+.cues { display: flex; gap: 6px; min-width: 0; overflow-x: auto; padding: 2px; }
+.cue { display: flex; align-items: center; gap: 8px; padding: 3px 8px; flex: none; border-bottom: 2px solid var(--cue-colour) !important; }
+.cue b { color: var(--role-text-bright); }
+.cue span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cue time, .empty { color: var(--role-text-dim); font-size: var(--f-size-shell-label); }
+@container shell (max-width: 800px) { .tools { flex-wrap: wrap; gap: 4px; } .cues { flex-basis: 100%; } }

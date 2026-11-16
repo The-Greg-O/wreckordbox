@@ -138,6 +138,16 @@ not list them yet. A chord stored against `viewLibrary`, `viewIntake`,
 `viewReview` or `viewStick` in the Keyboard preferences' overrides is
 honoured, and an empty one takes the key away.
 
+In Library, **Alt+W** (Option+W on macOS) toggles the detail waveform drawer;
+**Esc** closes it. The Wave button on the player strip does the same thing.
+These keys leave text fields, dialogs and menus alone. The drawer remembers
+whether it is open and its height. Its bottom separator accepts Up/Down to
+resize, Home or double-click to reset, and End for the maximum height.
+
+The tree's right separator accepts Left/Right to resize, Home or double-click
+to reset, and End for the maximum width. Its width is remembered across views
+and sessions; at half width the existing tree overlay takes over.
+
 ### Command palette
 
 Shift + command + P (shift + ctrl + P on Linux and Windows), or the

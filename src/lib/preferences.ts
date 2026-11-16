@@ -10,6 +10,8 @@
  * the same way: a hand-edited value, a value from a build that spelt a choice
  * differently, or nothing at all must each come back as a working set.
  */
+import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT } from "./shellDimensions";
+
 import { ANALYSIS_SLOTS, SLOTS } from "./queue";
 import { KEY_PRESETS, type KeyPreset } from "./keyPresets";
 import type { KeyChord } from "./shortcuts";
@@ -180,6 +182,9 @@ export interface ViewPreferences {
   skin: SkinChoice;
   /** The view shell's compact player: the beat jump size on its selector (#51). */
   shellJumpBeats: CompactJumpBeats;
+  libraryWaveformOpen: boolean;
+  libraryWaveformHeight: number;
+  shellTreeWidth: number;
   /**
    * The Stick view's running load drawn as the loud display (wbx-73), or,
    * off, as the plain progress bar.
@@ -446,6 +451,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
     skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,
+    libraryWaveformOpen: false,
+    libraryWaveformHeight: WAVEFORM_HEIGHT.initial,
+    shellTreeWidth: TREE_WIDTH.initial,
     keyDisplay: "alphanumeric",
     keySort: "auto",
     overviewWaveform: "half",
@@ -635,6 +643,9 @@ export function sanitisePreferences(value: unknown): Preferences {
       skin: oneOf(view.skin, SKIN_CHOICES, d.view.skin),
       loudStickLoad: bool(view.loudStickLoad, d.view.loudStickLoad),
       shellJumpBeats: compactJumpBeats(view.shellJumpBeats),
+      libraryWaveformOpen: bool(view.libraryWaveformOpen, false),
+      libraryWaveformHeight: shellDimension(view.libraryWaveformHeight, WAVEFORM_HEIGHT),
+      shellTreeWidth: shellDimension(view.shellTreeWidth, TREE_WIDTH),
       keyDisplay: oneOf(view.keyDisplay, KEY_DISPLAYS, d.view.keyDisplay),
       keySort: oneOf(
         view.keySort,

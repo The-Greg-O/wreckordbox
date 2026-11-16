@@ -3654,6 +3654,7 @@ function AppBody() {
             simple={!isFullDeck(layout)}
             compact={shellOn}
             large={shellOn && shellView === "intake"}
+            libraryDrawer={shellOn && shellView === "library"}
             dragging={draggedTracks !== null}
             onDropTrack={loadDroppedInto.a}
             onLoadSelected={loadSelectedInto.a}

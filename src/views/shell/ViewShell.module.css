@@ -26,17 +26,17 @@
 .frame {
   display: grid;
   height: 100%;
-  grid-template-columns: var(--s-shell-tree-w) minmax(0, 1fr);
+  grid-template-columns: var(--shell-tree-width, var(--s-shell-tree-w)) 6px minmax(0, 1fr);
   grid-template-rows:
     var(--s-shell-top-bar-h)
     minmax(var(--s-shell-player-h), auto)
     minmax(0, 1fr)
     minmax(var(--s-shell-status-h), auto);
   grid-template-areas:
-    "top top"
-    "player player"
-    "tree working"
-    "status status";
+    "top top top"
+    "player player player"
+    "tree resize working"
+    "status status status";
 }
 
 .topBar {
@@ -255,3 +255,6 @@
   .tab { padding: 0 var(--s-shell-space-2); gap: var(--s-shell-space-2); }
   .topBarEnd { gap: var(--s-shell-space-2); min-height: var(--s-shell-top-bar-h); }
 }
+
+.treeResize { grid-area: resize; }
+@container shell (max-width: 800px) { .treeResize { display: none; } }

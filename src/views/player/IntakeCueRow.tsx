@@ -58,6 +58,8 @@ export function useTrackWriteFailures(track: string | null): TrackWriteFailure[]
 }
 
 export interface IntakeCueRowProps {
+  /** Library already shows its named cue chips; keep just the shared grid tools. */
+  gridOnly?: boolean;
   /** The loaded track's cues are read: until then no pad acts. */
   ready: boolean;
   /** The hot cue in a slot, or `null`. */
@@ -95,7 +97,7 @@ const noRepeat = (event: React.KeyboardEvent<HTMLButtonElement>) => {
   if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 };
 
-export const IntakeCueRow = memo(function IntakeCueRow({ ready, at, pending, press, clear, canEdit, editReason, padStyle, grid, failures }: IntakeCueRowProps) {
+export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready, at, pending, press, clear, canEdit, editReason, padStyle, grid, failures }: IntakeCueRowProps) {
   const gridOn = grid.ready && grid.canEdit;
   // Enter and Space nudge on the key going down, each repeat too, as the
   // panel's Ctrl+arrow keys do; the click a key would make is not made.
@@ -105,8 +107,8 @@ export const IntakeCueRow = memo(function IntakeCueRow({ ready, at, pending, pre
     if (gridOn) grid.key(direction, event.repeat);
   };
   return (
-    <div className={styles.row} data-testid="intake-cue-row">
-      <div className={styles.pads} role="group" aria-label="Hot cue pads" data-ready={ready || undefined}>
+    <div className={styles.row} data-testid="intake-cue-row" data-grid-only={gridOnly || undefined}>
+      {!gridOnly ? <div className={styles.pads} role="group" aria-label="Hot cue pads" data-ready={ready || undefined}>
         {INTAKE_PADS.map((letter) => {
           const cue = ready ? at(letter) : null;
           const onItsWay = ready ? pending(letter) : null;
@@ -147,7 +149,7 @@ export const IntakeCueRow = memo(function IntakeCueRow({ ready, at, pending, pre
             </span>
           );
         })}
-      </div>
+      </div> : null}
       <div className={styles.grid} role="group" aria-label="Beat grid" data-ready={grid.ready || undefined}>
         <span className={styles.label} aria-hidden>Grid</span>
         <button
