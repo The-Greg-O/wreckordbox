@@ -330,7 +330,12 @@ pub fn restore_owned(
     archive: &Path,
     progress: &mut Progress<'_>,
 ) -> Result<Restored, ServiceError> {
-    let protected = || crate::protection::is_on(&config.recovery_dir);
+    let protected = || {
+        crate::protection::is_on(&rbl_library::protection::dir_for(
+            &config.recovery_dir,
+            library,
+        ))
+    };
     if protected() {
         return Err(protection_refusal());
     }

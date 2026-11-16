@@ -543,15 +543,15 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
     let started = Instant::now();
     let (state_dir, location, analysis_files) = library.for_backup();
     let state_dir = state_dir.to_path_buf();
-    if crate::protection::is_on(&state_dir) {
-        return Err(crate::protection::refusal());
-    }
     let location = location.ok_or_else(|| {
         ServiceError::new(
             service_codes::LIBRARY_LOADING,
             rbl_library::NOT_LOADED.to_owned(),
         )
     })?;
+    if crate::protection::is_on(&rbl_library::protection::dir_for(&state_dir, &location)) {
+        return Err(crate::protection::refusal());
+    }
     let destination = rbl_backup::default_destination(&state_dir);
     let sidecar_dir = stems.sidecar_dir();
     let sidecar_dir = sidecar_dir.is_dir().then_some(sidecar_dir);

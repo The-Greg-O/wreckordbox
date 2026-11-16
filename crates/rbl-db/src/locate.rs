@@ -267,6 +267,9 @@ pub struct Sources {
     /// Set when [`OPTIONS_ENV`](crate::OPTIONS_ENV) names the options file:
     /// nothing else is consulted, and nothing is written.
     pub overridden: bool,
+    /// wreckordbox's data folder, holding the window's choice between the
+    /// rekordbox Library and a copy of it ([`crate::library_copy`]).
+    pub app_data: Option<PathBuf>,
 }
 
 fn desktop_fixture_path(master_db: &Path, root: &Path) -> bool {
@@ -286,6 +289,7 @@ impl Sources {
                 agent_options: Some(PathBuf::from(chosen)),
                 default_dir,
                 overridden: true,
+                app_data: None,
             });
         }
         Ok(Self {
@@ -293,6 +297,7 @@ impl Sources {
             agent_options: Some(crate::options_location()?),
             default_dir,
             overridden: false,
+            app_data: crate::library_copy::data_dir(),
         })
     }
 
@@ -305,6 +310,28 @@ impl Sources {
             agent_options: Some(root.join("Pioneer/rekordboxAgent/storage/options.json")),
             default_dir: root.join("Pioneer/rekordbox"),
             overridden: false,
+            app_data: Some(root.join("wreckordbox")),
+        }
+    }
+
+    /// The copy's `master.db`, when the window chose the copy and a
+    /// complete one is there.
+    #[must_use]
+    pub fn chosen_copy(&self) -> Option<PathBuf> {
+        let data = self.app_data.as_deref()?;
+        (crate::library_copy::read_choice(data) == Some(crate::library_copy::Which::Copy))
+            .then(|| crate::library_copy::existing_copy(data))
+            .flatten()
+    }
+
+    /// Records that the window uses the rekordbox Library, as a switch to a
+    /// drive's library or the default folder means.
+    fn choose_real(&self) -> Result<()> {
+        match self.app_data.as_deref() {
+            Some(data) if crate::library_copy::read_choice(data).is_some() => {
+                crate::library_copy::record_choice(data, crate::library_copy::Which::Real)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -440,6 +467,14 @@ pub fn locate_with(sources: &Sources) -> Result<Located> {
         });
     }
 
+    // The window chose the copy (wbx-689): rekordbox's setting is not
+    // consulted. A copy that is gone falls back to the rekordbox Library,
+    // whose own Library Protection is untouched by the copy's.
+    if let Some(copy) = sources.chosen_copy() {
+        let mut location = sources.location_of(&copy)?;
+        location.is_real_install = false;
+        return Ok(Located::Found { location });
+    }
     let master_db = sources.configured_master_db();
     let default_master_db = sources.default_master_db();
     let device_export = |unused_master_db| Located::DeviceExport {
@@ -485,6 +520,7 @@ pub fn switch_with(sources: &Sources, master_db: &Path) -> Result<LibraryLocatio
     let location = sources.location_of(master_db)?;
     drop(crate::Library::open(location.clone(), crate::OpenMode::ReadOnly)?);
     sources.set_master_db_directory(dir)?;
+    sources.choose_real()?;
     Ok(location)
 }
 
@@ -500,7 +536,8 @@ pub fn use_default() -> Result<()> {
 /// [`use_default`] over the given files. Nothing is made or changed on the
 /// missing drive, nor in the default folder.
 pub fn use_default_with(sources: &Sources) -> Result<()> {
-    sources.set_master_db_directory(&sources.default_dir)
+    sources.set_master_db_directory(&sources.default_dir)?;
+    sources.choose_real()
 }
 
 /// Whether this machine's `rekordbox3.settings` may be written now. Never

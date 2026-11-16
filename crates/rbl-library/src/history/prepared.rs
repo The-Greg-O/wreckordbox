@@ -28,6 +28,9 @@ impl crate::LibraryCore {
         if let Some(reason) = self.write_refusal() {
             return Err(StepError::Write(DbError::WriteRefused(reason)));
         }
+        // Undoing or redoing a key edit writes the audio files again.
+        self.refuse_outside(crate::KEY_TAG_WRITE)
+            .map_err(StepError::Write)?;
         drop(gate);
         let prepared = files.prepare(undo, entry.label);
         let gate = self.edit_gate().lock();

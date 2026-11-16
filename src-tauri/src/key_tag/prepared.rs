@@ -74,6 +74,8 @@ pub(crate) fn prepare_key_edit(
     // Initial refusal before staging. Publication rechecks under the real edit
     // path, including a protection turn while audio is being prepared.
     drop(state.file_edit()?);
+    // A copy of the Library writes nothing outside itself (wbx-689).
+    state.core().refuse_outside(rbl_library::KEY_TAG_WRITE).map_err(crate::commands::write_error)?;
     let candidates: Vec<_> = tracks
         .iter()
         .filter_map(|track| {
@@ -353,6 +355,7 @@ pub fn write_analysis_key_tag(
             return Ok((None, None));
         }
         drop(state.file_edit()?);
+        state.core().refuse_outside(rbl_library::KEY_TAG_WRITE).map_err(crate::commands::write_error)?;
         let plan = {
             let access = crate::stick_guard::enter_files(state.backup_dir(), [Path::new(path)])?;
             match prepare_checked(Path::new(path), None, Some(key), || {
