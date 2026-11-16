@@ -1597,6 +1597,7 @@ fn service_commands(sources: &[(PathBuf, String)]) -> BTreeSet<String> {
                 && matches!(value, "status" | "subscribe" | "stop");
             if protocol
                 || (value.contains('.')
+                    && !value.ends_with(".toml")
                     && value
                         .chars()
                         .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.'))

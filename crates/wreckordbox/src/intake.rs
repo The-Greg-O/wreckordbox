@@ -28,7 +28,7 @@ pub enum IntakeCommands {
     /// record with `--json`.
     List(PageArgs),
     /// List the tracks marked Problem: those whose Prep colour is the
-    /// colour label named Problem in rekordbox, each with what it still
+    /// colour label chosen for Problem, each with what it still
     /// needs.
     Problems {
         #[command(flatten)]
@@ -40,7 +40,7 @@ pub enum IntakeCommands {
     /// them.
     Count(LabelArgs),
     /// List the Library's eight colour labels with your names for them,
-    /// and which one means Clean (the label named Clean) and which means
+    /// and which one means done and which means
     /// Problem: the Prep colours `colour` takes.
     #[command(visible_alias = "colors")]
     Colours,
@@ -56,7 +56,7 @@ pub enum IntakeCommands {
     /// now.
     ///
     /// Giving a track a Prep colour takes it out of Intake; the colour
-    /// named Problem puts it in Problems. The window and every other
+    /// chosen for Problem puts it in Problems. The window and every other
     /// client of the Library service see the change at once.
     #[command(visible_alias = "color")]
     Colour {

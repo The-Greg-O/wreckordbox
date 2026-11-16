@@ -261,7 +261,11 @@ fn problems_is_refused_clearly_when_no_colour_label_is_named_problem() {
 
     let plain = sandbox.cli(&["intake", "problems"]);
     assert!(!plain.status.success());
-    assert!(plain.stderr.contains("intake configure"), "{}", plain.stderr);
+    assert!(
+        plain.stderr.contains("intake configure"),
+        "{}",
+        plain.stderr
+    );
 
     // Intake is still counted, and the count says why Problems is not.
     let counts = ok(&sandbox, &["intake", "count"]);
@@ -424,10 +428,20 @@ fn chosen_colours_are_shared_without_renaming_library_labels() {
     let before = ok(&sandbox, &["intake", "colours"]);
     assert!(before["clean"].is_null());
     assert!(before["problem"].is_null());
+    let mut observer = sandbox.client();
+    observer.subscribe().unwrap();
+    sandbox.protect(true);
     let set = ok(
         &sandbox,
         &["intake", "configure", "--done", "4", "--problem", "8"],
     );
+    let event = observer
+        .next_event(std::time::Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.event, "sidecar_changed");
+    assert_eq!(event.data["kind"], "intake_settings");
+    sandbox.protect(false);
     assert_eq!(set["clean"]["id"], 4);
     assert_eq!(set["problem"]["id"], 8);
     assert_eq!(set["colours"], before["colours"]);

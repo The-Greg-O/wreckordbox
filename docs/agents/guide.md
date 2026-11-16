@@ -229,7 +229,7 @@ wreckordbox --json intake colours             # read clean.id for the chosen don
 wreckordbox --json intake colour 10001 --colour-id 4 --run 7  # use that ID (4 is an example)
 ```
 
-A track with no Prep colour is in Intake; the colour label named *Problem*
+A track with no Prep colour is in Intake; the chosen Problem colour
 puts it in Problems (`intake problems`). Hot cues and the beat grid are set in
 the window.
 
