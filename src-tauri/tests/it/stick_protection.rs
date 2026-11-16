@@ -562,6 +562,14 @@ fn receipt(rig: &Rig) -> i64 {
 #[test]
 fn the_assistant_refuses_a_folder_on_a_stick_in_the_library_or_linked_onto_a_stick() {
     use rbxport_lib::assistant::{self, files::Agent, launch::Terminal};
+    fn refused<T: std::fmt::Debug>(
+        name: &str,
+        result: Result<T, rbxport_lib::AppError>,
+        says: &str,
+    ) {
+        let error = result.expect_err(name);
+        assert!(error.message.contains(says), "{name}: {}", error.message);
+    }
     let rig = rig();
     let before = bytes(&rig.stick);
     let library = rig
@@ -574,14 +582,6 @@ fn the_assistant_refuses_a_folder_on_a_stick_in_the_library_or_linked_onto_a_sti
         .to_path_buf();
     let library_before = bytes(&library);
     let text = |p: &Path| Some(p.to_string_lossy().into_owned());
-    fn refused<T: std::fmt::Debug>(
-        name: &str,
-        result: Result<T, rbxport_lib::AppError>,
-        says: &str,
-    ) {
-        let error = result.expect_err(name);
-        assert!(error.message.contains(says), "{name}: {}", error.message);
-    }
     let launch = |agent: Agent, folder: &Path| {
         run(assistant::assistant_launch(
             rig.app.state(),
