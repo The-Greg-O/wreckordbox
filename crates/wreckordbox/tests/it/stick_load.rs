@@ -241,6 +241,39 @@ fn mounted_sticks_are_listed_with_kind_protection_last_load_and_free_space() {
 }
 
 #[test]
+fn folder_counts_are_separate_in_listing_preview_and_load_receipt() {
+    let rig = Rig::new(&["SPARE*"]);
+    let mut folder = String::new();
+    rig.sandbox.edit(|writer| {
+        folder = writer.create_folder("Sets", "root").unwrap();
+        let nested = writer.create_folder("Evening", &folder).unwrap();
+        let one = writer.create_playlist("Opening", &nested).unwrap();
+        let two = writer.create_playlist("Closing", &folder).unwrap();
+        writer
+            .add_tracks(&one, &[rig.a.clone(), rig.b.clone()])
+            .unwrap();
+        writer
+            .add_tracks(&two, std::slice::from_ref(&rig.c))
+            .unwrap();
+    });
+    let dry = rig.dry_run(0, &[&folder]);
+    assert_eq!(dry["changes"]["counts"]["playlists_created"], 2);
+    rig.unlock(0);
+    let loaded = rig.load_confirmed(0, &[&folder]);
+    assert_eq!(loaded["written"]["playlists"].as_array().unwrap().len(), 2);
+    let before = snapshot(&rig.paths[0]);
+    let listed = rig.json(&["stick", "list"]);
+    let again = rig.dry_run(0, &[&folder]);
+    for stick in [&loaded["stick"], &listed["sticks"][0], &again["stick"]] {
+        assert_eq!(stick["tracks"], 3, "{stick}");
+        assert_eq!(stick["playlists"], 2, "{stick}");
+        assert_eq!(stick["folders"], 2, "{stick}");
+        assert_eq!(stick["stand_in"], true, "{stick}");
+    }
+    assert_unchanged(&rig.paths[0], &before, "listing and previewing counts");
+}
+
+#[test]
 fn a_dry_run_reports_every_change_and_writes_nothing() {
     let rig = Rig::new(&["FRIDAY"]);
     let before = snapshot(&rig.paths[0]);

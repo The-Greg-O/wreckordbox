@@ -43,6 +43,12 @@ pub struct Stick {
     /// What its exported library holds now; `null` when it holds none.
     pub tracks: Option<usize>,
     pub playlists: Option<usize>,
+    /// Folders in that same library, never included in `playlists`.
+    #[serde(default)]
+    pub folders: Option<usize>,
+    /// A marked test folder, with no physical volume to eject.
+    #[serde(default)]
+    pub stand_in: bool,
 }
 
 /// What `sticks.list` answers.
@@ -92,6 +98,14 @@ pub(crate) fn list(state_dir: &Path) -> Vec<Stick> {
 pub(crate) fn describe(state_dir: &Path, root: &Path) -> Stick {
     let status = wreckordbox_stick_protection::status(state_dir, root);
     let export = rbl_devices::inspect(root);
+    // Discovery's legacy playlist total includes folders. Count the same
+    // Device Library tree the window shows, without recovering or writing.
+    let outline = wreckordbox_stick_outline::read_outline(root).ok();
+    let nodes = outline.as_ref().and_then(|o| {
+        o.libraries
+            .iter()
+            .find(|library| library.format == "deviceLibrary")
+    });
     Stick {
         path: root.to_path_buf(),
         name: status.name,
@@ -106,7 +120,12 @@ pub(crate) fn describe(state_dir: &Path, root: &Path) -> Stick {
         free_bytes: free_bytes(state_dir, root),
         total_bytes: None,
         tracks: export.as_ref().map(|e| e.tracks),
-        playlists: export.as_ref().map(|e| e.playlists),
+        playlists: nodes.map(|library| library.nodes.iter().filter(|node| !node.folder).count()),
+        folders: nodes.map(|library| library.nodes.iter().filter(|node| node.folder).count()),
+        stand_in: testing()
+            && root
+                .join(wreckordbox_stick_protection::STAND_IN_MARKER)
+                .is_file(),
     }
 }
 
