@@ -1557,6 +1557,10 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // refuses a Library on a protected Stick; it writes no Stick itself.
     "projection.apply", "projection.plan",
     "projection.mytags.apply", "projection.mytags.plan",
+    // Filling missing artwork (wbx-gpx): embedded covers are only read from
+    // the audio files; the sleeve is written through the Library core's one
+    // edit, whose write guard refuses a Library on a protected Stick.
+    "tracks.artwork.fill",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
     "protection.get", "protection.set",
