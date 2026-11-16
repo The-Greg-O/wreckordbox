@@ -17,6 +17,13 @@ import {
 } from "./preferences";
 
 describe("sanitisePreferences", () => {
+  it("fills new shell fields in older blobs without replacing later choices", () => {
+    const old = sanitisePreferences({ view: { viewShell: true, tooltips: true } });
+    expect(old.view).toMatchObject({ skin: "system", libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    const changed = { ...old, view: { ...old.view, skin: "graphite", libraryWaveformOpen: true, libraryWaveformHeight: 300, shellTreeWidth: 250 } };
+    expect(sanitisePreferences(changed).view).toMatchObject(changed.view);
+  });
+
   it("starts with a closed drawer and bounds remembered shell dimensions", () => {
     expect(sanitisePreferences({}).view).toMatchObject({ libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
     expect(sanitisePreferences({ view: { libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 } }).view)
