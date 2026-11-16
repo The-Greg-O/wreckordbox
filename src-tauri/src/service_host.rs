@@ -148,6 +148,10 @@ impl AppState {
             drop(previous);
         }
         let core = self.shared_core();
+        // Library Protection follows the Library hosted, before a client can
+        // turn it (wbx-689): a copy's is kept in the copy, never in the
+        // rekordbox Library's shared folder.
+        core.follow_protection(location);
         let host: Arc<dyn Host + Send + Sync> = Arc::new(WindowHost(Arc::downgrade(self)));
         let service = match Service::host(location, config, &core, &host) {
             Ok(service) => service,
@@ -469,18 +473,46 @@ pub async fn adopt_library_protection(
 ) -> AppResult<ProtectionDto> {
     let state = Arc::clone(&state);
     crate::commands::blocking("adopt_library_protection", move || {
-        // The first start's welcome is up (wbx-689): nothing is recorded
-        // for any Library before the DJ chose one.
-        if crate::library_copy::never_chosen() {
-            return Ok(state.core().protection().into());
-        }
-        state.as_protection_writer(|core| core.adopt_protection(window_preference)).map_or_else(
-            // Not the writer: what stands, taken up from nobody.
+        adopt_with(&state, rbl_db::locate::Sources::installed().ok().as_ref(), window_preference)
+    })
+    .await
+}
+
+/// [`adopt_library_protection`] on this machine's `sources`.
+pub(crate) fn adopt_with(
+    state: &AppState,
+    sources: Option<&rbl_db::locate::Sources>,
+    window_preference: bool,
+) -> AppResult<ProtectionDto> {
+    // The first start's welcome is up (wbx-689): nothing is recorded for
+    // any Library before the DJ chose one.
+    if sources.is_some_and(crate::library_copy::never_chosen_in) {
+        return Ok(state.core().protection().into());
+    }
+    state
+        .as_protection_writer_with(sources, |core| core.adopt_protection(window_preference))
+        .map_or_else(
+            // Not the writer, or not yet on the chosen Library: what
+            // stands, taken up from nobody.
             |_| Ok(state.core().protection().into()),
             |adopted| adopted.map(ProtectionDto::from).map_err(|error| not_recorded(&error)),
         )
+}
+
+/// Why this window's core may not record Library Protection now: the copy
+/// is the chosen Library (wbx-689), but the core still keeps the switch in
+/// the shared state folder, which is the rekordbox Library's (the copy is
+/// not hosted or loaded yet, or it went missing). A turn then would be
+/// recorded for the rekordbox Library, which the DJ did not turn.
+fn real_library_not_chosen(
+    core: &rbl_library::LibraryCore,
+    sources: Option<&rbl_db::locate::Sources>,
+) -> Option<String> {
+    let copy_chosen = sources.is_some_and(crate::library_copy::copy_chosen_in);
+    (copy_chosen && core.protection_dir() == core.recovery_dir()).then(|| {
+        "The copy of your Library is chosen but not open yet, so Library Protection is not turned here."
+            .to_owned()
     })
-    .await
 }
 
 /// Turns Library Protection on or off, as the DJ does in Preferences.
@@ -518,8 +550,22 @@ impl AppState {
     /// why, and `turn` is not run: a turn through its own core would not take
     /// the writer's edit gate, and the writer's interface would not hear it.
     fn as_protection_writer<T>(&self, turn: impl FnOnce(&rbl_library::LibraryCore) -> T) -> Result<T, String> {
+        self.as_protection_writer_with(rbl_db::locate::Sources::installed().ok().as_ref(), turn)
+    }
+
+    /// [`Self::as_protection_writer`] on `sources`: also refused while the
+    /// copy is chosen and the core is not on it yet
+    /// ([`real_library_not_chosen`]).
+    pub(crate) fn as_protection_writer_with<T>(
+        &self,
+        sources: Option<&rbl_db::locate::Sources>,
+        turn: impl FnOnce(&rbl_library::LibraryCore) -> T,
+    ) -> Result<T, String> {
         let _hosting = self.service.lock();
         if let Some(reason) = self.core().write_refusal() {
+            return Err(reason);
+        }
+        if let Some(reason) = real_library_not_chosen(self.core(), sources) {
             return Err(reason);
         }
         Ok(turn(self.core()))
@@ -545,4 +591,85 @@ fn not_recorded(error: &std::io::Error) -> crate::error::AppError {
         crate::error::ErrorKind::ReadOnly,
         format!("Library Protection could not be saved: {error}"),
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use rbl_db::library_copy::{self, Which};
+    use std::sync::atomic::AtomicBool;
+
+    /// A machine under `root` on which the first start made a copy and
+    /// chose it, as "Make a copy of my Library and start" does; nothing was
+    /// ever recorded for the rekordbox Library's protection.
+    fn copy_chosen(root: &std::path::Path) -> (rbl_db::locate::Sources, LibraryLocation) {
+        let sources = rbl_db::locate::Sources::under(root);
+        std::fs::create_dir_all(&sources.default_dir).unwrap();
+        let real = rbl_db::fixture::build(&sources.default_dir, rbl_db::fixture::Shape::default()).unwrap();
+        let data = sources.app_data.clone().unwrap();
+        let copy = library_copy::make_copy(&real, &data, &AtomicBool::new(false), |_| {}, |folder| {
+            rbl_library::protection::store(folder, false).map(drop).map_err(rbl_db::DbError::from)
+        })
+        .unwrap();
+        library_copy::record_choice(&data, Which::Copy).unwrap();
+        (sources, copy)
+    }
+
+    /// The window's preference after the copy's first start: off.
+    const PREFERENCE: bool = false;
+
+    /// wbx-689 re-review: the second start of a copy, before the copy is
+    /// loaded (and throughout a missing copy), never records anything for
+    /// the rekordbox Library's protection, by adoption or by a turn.
+    #[test]
+    fn the_second_start_of_a_copy_never_records_the_real_librarys_protection() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, copy) = copy_chosen(root.path());
+        let state_dir = root.path().join("state");
+        let real_file = rbl_library::protection::file(&state_dir);
+
+        // Second start: the window mounts before the copy is hosted or read.
+        let state = AppState::with_backups(&state_dir);
+        let shown = adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(shown.protect_library, "the standing state, taken up from nobody");
+        assert!(state
+            .as_protection_writer_with(Some(&sources), |core| core.set_protection(false))
+            .is_err());
+        assert!(!real_file.exists(), "nothing recorded for the rekordbox Library");
+
+        // The copy is found: protection follows it before it is hosted.
+        state.core().follow_protection(&copy);
+        let shown = adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(!shown.protect_library, "the copy's own, off");
+        state
+            .as_protection_writer_with(Some(&sources), |core| core.set_protection(true))
+            .unwrap()
+            .unwrap();
+        assert!(rbl_library::protection::read(copy.master_db.parent().unwrap()).protect_library);
+        assert!(!real_file.exists(), "kept in the copy");
+
+        // The copy went missing: still chosen, never found.
+        std::fs::remove_dir_all(library_copy::copy_dir(sources.app_data.as_deref().unwrap())).unwrap();
+        let state = AppState::with_backups(&state_dir);
+        adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(state
+            .as_protection_writer_with(Some(&sources), |core| core.set_protection(false))
+            .is_err());
+        assert!(!real_file.exists(), "nothing recorded while the copy is missing");
+    }
+
+    /// The rekordbox Library chosen: the window's preference is taken up
+    /// once there, as before the copy existed.
+    #[test]
+    fn with_the_real_library_chosen_the_preference_is_still_taken_up() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, _copy) = copy_chosen(root.path());
+        library_copy::record_choice(sources.app_data.as_deref().unwrap(), Which::Real).unwrap();
+        let state_dir = root.path().join("state");
+        let state = AppState::with_backups(&state_dir);
+        let adopted = adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(!adopted.protect_library);
+        assert!(!rbl_library::protection::read(&state_dir).protect_library);
+    }
 }

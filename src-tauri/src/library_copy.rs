@@ -117,8 +117,18 @@ pub(crate) fn never_chosen() -> bool {
     rbl_db::locate::Sources::installed()
         .ok()
         .as_ref()
-        .and_then(data_dir)
-        .is_some_and(|data| library_copy::read_choice(&data).is_none())
+        .is_some_and(never_chosen_in)
+}
+
+/// [`never_chosen`] on `sources`.
+pub(crate) fn never_chosen_in(sources: &rbl_db::locate::Sources) -> bool {
+    data_dir(sources).is_some_and(|data| library_copy::read_choice(&data).is_none())
+}
+
+/// Whether the window chose the copy, on `sources`, whether or not the
+/// copy is there.
+pub(crate) fn copy_chosen_in(sources: &rbl_db::locate::Sources) -> bool {
+    data_dir(sources).is_some_and(|data| library_copy::read_choice(&data) == Some(Which::Copy))
 }
 
 /// Turns Library Protection on for the rekordbox Library: what every way to
