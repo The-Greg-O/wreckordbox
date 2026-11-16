@@ -131,7 +131,7 @@ test("holding L loads; a tap of L, L in a text field, L with a dialog open and a
   await expect(field).toHaveValue(/^l+$/);
   await page.locator("body").click({ position: { x: 1, y: 1 } });
   // With the command palette open.
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await expect(page.locator("[data-command-palette]")).toBeVisible();
   await page.keyboard.down("l");
   await page.waitForTimeout(2300);
@@ -253,7 +253,7 @@ test("an L hold stops when the palette opens or a text field takes focus, and do
   // The palette opens during the hold.
   await page.keyboard.down("l");
   await page.waitForTimeout(800);
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await expect(page.locator("[data-command-palette]")).toBeVisible();
   await page.waitForTimeout(1800);
   await page.keyboard.press("Escape");

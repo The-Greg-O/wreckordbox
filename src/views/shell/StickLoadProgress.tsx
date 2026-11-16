@@ -78,7 +78,7 @@ export function PlainLoadProgress({ load, progress }: { load: StickLoad; progres
           </button>
         </div>
       </header>
-      <p className={styles.percent} aria-hidden>{percent === null ? "…" : `${percent}%`}</p>
+      <p className={styles.percent} data-indeterminate={percent === null || undefined} aria-hidden>{percent === null ? "In progress" : `${percent}%`}</p>
       <Bar progress={progress} label={`Loading ${load.name}`} />
       <p className={styles.note}>Do not remove {load.name} while it is loading.</p>
     </section>

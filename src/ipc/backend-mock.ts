@@ -3163,6 +3163,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     smartRule: (playlist) => wait(smartRules.get(playlist) ?? { logic: "all", conditions: [] }),
     importUsb: () => Promise.resolve({ tracks: 0, histories: 0, settings: 0, ratings: 0, skipped: 0, unchanged: 0 }),
     ejectDevice: async (path) => {
+      const failure = stickLoad.ejectFailure(path);
+      if (failure) throw new Error(failure);
       const index = devices.findIndex(device => device.path === path);
       if (index < 0) throw new Error("That device is no longer connected.");
       // Kept, so `__remountDevice` can put the same volume back (wbx-72 review).
@@ -3181,6 +3183,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       await wait(undefined);
     },
     deviceSyncState: (path) => {
+      const loaded = stickLoad.syncState(path);
+      if (loaded) return wait(loaded);
       if (!devices.some((d) => d.path === path)) {
         return Promise.reject(new Error("That device is no longer connected."));
       }

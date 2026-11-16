@@ -14,7 +14,7 @@ import { reportStartupPaint } from "@/lib/startup";
 import { useShowWindowWhenReady } from "@/lib/windowReady";
 import { waveformKindOf } from "@/canvas";
 import { useAutoJoinLink } from "@/store/useAutoJoinLink";
-import { stickDevicesSeen } from "@/store/stickLoads";
+import { ejectStick, stickDevicesSeen, stickIdentity } from "@/store/stickLoads";
 import { useEventCallback } from "@/store/useEventCallback";
 import { useCommands } from "@/store/useCommands";
 /**
@@ -86,7 +86,7 @@ import { SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, Sti
 import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
-import { useStickProtection } from "@/store/useStickProtection";
+import { ejectDevice, useStickProtection } from "@/store/useStickProtection";
 import { StickProtectionDialog } from "@/views/shell/StickProtectionDialog";
 import { StickWriteGateProvider, useStickWriteGate } from "@/views/shell/StickWriteGate";
 import { shellOpensNode, stickPlaylistsUnder } from "@/lib/stickWrites";
@@ -2887,8 +2887,16 @@ function AppBody() {
     ejectingDeviceRef.current = true;
     setEjectingDeviceId(node.id);
     try {
-      const backend = await getBackend();
-      await backend.ejectDevice(path);
+      if (shellOn) {
+        let ejected = false;
+        await ejectStick({ path, name: node.name, identity: stickIdentity(path, devices.find((d) => d.path === path)?.volumeId) }, async () => {
+          await ejectDevice(path);
+          ejected = true;
+        });
+        if (!ejected) return;
+      } else {
+        await ejectDevice(path);
+      }
       // Leave the device view before removing the row. This also keeps the
       // disconnect watcher from reporting an intentional eject as a loss.
       setSelectedNode((current) => current?.id === node.id
@@ -2902,7 +2910,7 @@ function AppBody() {
       ejectingDeviceRef.current = false;
       setEjectingDeviceId(null);
     }
-  }, [syncing, exportRunning, tree, report, refuse]);
+  }, [syncing, exportRunning, tree, report, refuse, shellOn, devices]);
 
   // A stick renamed while the panel is open moves to another mount point on
   // macOS, so the node that was selected names a path that no longer

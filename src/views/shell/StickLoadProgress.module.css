@@ -109,3 +109,5 @@
 
 /* wbx-73: the switch to the loud display, beside the shrink button. */
 .actions { display: flex; flex-wrap: wrap; gap: var(--s-shell-space-3); }
+
+.percent[data-indeterminate] { font-size: clamp(24px, 5cqw, 64px); line-height: 1.1; }

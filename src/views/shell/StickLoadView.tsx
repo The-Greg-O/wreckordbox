@@ -30,7 +30,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { getBackend } from "@/ipc/client";
-import type { Device, TreeNode } from "@/ipc/types";
+import type { Device, DeviceSyncState, TreeNode } from "@/ipc/types";
 import { coalescedRefresh } from "@/lib/coalescedRefresh";
 import { OWN_ACTIVATION } from "@/lib/shortcuts";
 import {
@@ -39,6 +39,8 @@ import {
   lastLoadedLine,
   loadBlocked,
   outcomeLines,
+  playlistCount,
+  playlistDisposition,
   shortfallLine,
   spaceLine,
   summaryLines,
@@ -46,6 +48,8 @@ import {
   type LoadPlan,
   type LoadStick,
 } from "@/lib/stickLoad";
+import { loadSelection, onStickPlaylists } from "@/lib/stickSelection";
+import { ejectDevice } from "@/store/useStickProtection";
 import styles from "./StickLoadView.module.css";
 import { useStickWriteGateContext } from "./StickWriteGate";
 import { StickUnlock } from "./StickUnlock";
@@ -63,6 +67,7 @@ export interface LoadablePlaylist {
   name: string;
   folder: boolean;
   depth: number;
+  tracks: number | undefined;
 }
 
 /** The Library's playlists and folders (not intelligent playlists, Histories or a Stick's own). */
@@ -71,19 +76,19 @@ export function loadablePlaylists(tree: readonly TreeNode[]): LoadablePlaylist[]
   // `devicePlaylist` / `deviceFolder`, so `playlist` and `folder` are the Library's.
   return tree
     .filter((node) => node.kind === "folder" || node.kind === "playlist")
-    .map((node) => ({ id: node.id, name: node.name, folder: node.kind === "folder", depth: node.depth }));
+    .map((node) => ({ id: node.id, name: node.name, folder: node.kind === "folder", depth: node.depth, tracks: node.childCount }));
 }
 
 const CHOSEN_KEY = "rbl.stickLoad.chosen";
 
 /** The DJ's last choice of playlists for a Stick, by its name (kept in this browser only). */
-function rememberedChoice(name: string): string[] {
+function rememberedChoice(name: string): string[] | null {
   try {
     const all = JSON.parse(localStorage.getItem(CHOSEN_KEY) ?? "{}") as Record<string, unknown>;
     const found = all[name];
-    return Array.isArray(found) ? found.filter((id): id is string => typeof id === "string") : [];
+    return Array.isArray(found) ? found.filter((id): id is string => typeof id === "string") : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -158,7 +163,8 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const list = sticks.state === "read" ? sticks.value : [];
   const stick = list.find((s) => s.path === (picked ?? selected)) ?? list.find((s) => s.path === selected) ?? list[0] ?? null;
   const device = stick === null ? undefined : devices.find((d) => d.path === stick.path);
-  const total = stick === null ? null : stick.totalBytes ?? device?.totalBytes ?? null;
+  const reportedTotal = stick?.totalBytes ?? device?.totalBytes ?? 0;
+  const total = reportedTotal > 0 ? reportedTotal : null;
   // This Stick as mounted now: another volume at the same path is another Stick.
   const identity = stick === null ? null : stickIdentity(stick.path, device?.volumeId);
   // What the window last saw of its contents: a write moves it on.
@@ -166,17 +172,34 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
 
   const playlists = useMemo(() => loadablePlaylists(library), [library]);
   const order = useMemo(() => playlists.map((p) => p.id), [playlists]);
+  // Read the existing sync record; never infer Library identity from a name.
+  const contentsKey = JSON.stringify([identity, written, stick?.lastLoaded]);
+  const contentsPath = stick?.path;
+  const contentsUnfinished = stick?.unfinishedWrite;
+  const [contents, setContents] = useState<{ key: string; read: Read<DeviceSyncState> } | null>(null);
+  useEffect(() => {
+    if (contentsPath === undefined || contentsUnfinished) return;
+    let live = true;
+    void getBackend().then((backend) => backend.deviceSyncState(contentsPath)).then(
+      (value) => { if (live) setContents({ key: contentsKey, read: { state: "read", value } }); },
+      (error: unknown) => { if (live) setContents({ key: contentsKey, read: { state: "failed", error: message(error) } }); },
+    );
+    return () => { live = false; };
+  }, [contentsKey, contentsPath, contentsUnfinished]);
+  const contentsRead = contents?.key === contentsKey ? contents.read : null;
+  const onStick = useMemo(() => contentsRead?.state === "read" ? onStickPlaylists(playlists, contentsRead.value) : [], [contentsRead, playlists]);
   const [chosenBy, setChosenBy] = useState<Readonly<Record<string, string[]>>>({});
   const chosen = useMemo(() => {
     if (stick === null) return [];
-    const ids = chosenBy[stick.path] ?? rememberedChoice(stick.name);
+    const ids = chosenBy[identity ?? stick.path] ?? rememberedChoice(stick.name) ?? onStick;
     const known = new Set(order);
     return ids.filter((id) => known.has(id));
-  }, [stick, chosenBy, order]);
+  }, [stick, identity, chosenBy, order, onStick]);
+  const selection = useMemo(() => loadSelection(playlists, chosen), [playlists, chosen]);
   const choose = (id: string) => {
     if (stick === null) return;
     const next = chosenAfterToggle(chosen, id, order);
-    setChosenBy((current) => ({ ...current, [stick.path]: next }));
+    setChosenBy((current) => ({ ...current, [identity ?? stick.path]: next }));
     remember(stick.name, next);
   };
 
@@ -236,7 +259,11 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const kept = allLoads.filter((l) => l.kept);
   // Removal readiness, apart from any load's outcome: only a succeeded eject says "safe to remove".
   const removals = useStickRemovals();
-  const removalNotes = removals.length > 0 ? <Removals removals={removals} /> : null;
+  const retryEject = (removal: StickRemoval) => {
+    void ejectStick(removal, ejectDevice).finally(() => { onEjected?.(); });
+  };
+  const removalNotes = removals.length > 0 ? <Removals removals={removals} loads={allLoads} folderPaths={list.filter((s) => s.standIn).map((s) => s.path)}
+    retry={retryEject} mounted={(r) => devices.some((d) => stickIdentity(d.path, d.volumeId) === r.identity)} /> : null;
   const keptReports = kept.length > 0 || removalNotes !== null
     ? <>{removalNotes}{kept.length > 0 ? <KeptReports loads={kept} mounted={(path) => devices.some((d) => d.path === path)} /> : null}</>
     : null;
@@ -282,7 +309,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
       if (gate === null) throw new Error("Nothing was written: the Stick write confirmation is not available here.");
       return gate.stage({
         path,
-        title: `Load ${ids.length} ${ids.length === 1 ? "playlist" : "playlists"} onto ${name}`,
+        title: `Load ${playlistCount(selection.playlists.length, selection.folders.length)} onto ${name}`,
         lines,
         plan: { kind: "sync", playlists: ids },
         planned,
@@ -302,7 +329,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const eject = () => {
     if (stick === null || identity === null) return;
     void ejectStick({ identity, path: stick.path, name: stick.name },
-      async (path) => { await (await getBackend()).ejectDevice(path); })
+      ejectDevice)
       .finally(() => { onEjected?.(); });
   };
 
@@ -343,7 +370,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const space = ready?.space ?? null;
   const shortfall = space === null ? null : shortfallLine(space);
   const lines = ready === null ? [] : summaryLines(ready);
-  const contents = stick.tracks === null ? "no library yet" : `${stick.tracks.toLocaleString("en")} tracks · ${stick.playlists ?? 0} playlists`;
+  const contentsLine = stick.tracks === null ? "no library yet" : `${stick.tracks.toLocaleString("en")} tracks · ${playlistCount(stick.playlists, stick.folders)}`;
 
   return (
     <div className={styles.view} data-testid="stick-view" data-stick={stick.path} {...{ [OWN_ACTIVATION]: "" }}>
@@ -365,7 +392,8 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
             {stick.protected ? "Protected" : "Unlocked"}
           </span>
         </header>
-        <p className={styles.meta} data-testid="stick-meta">{lastLoadedLine(stick.lastLoaded)} · {contents}</p>
+        <p className={styles.meta} data-testid="stick-meta">{lastLoadedLine(stick.lastLoaded)} · {contentsLine}</p>
+        {stick.standIn ? <p className={styles.note} data-testid="stick-folder-destination">Folder destination: files stay in this folder. There is no physical device to eject.</p> : null}
         <div className={styles.unlock}>
           <StickUnlock
             path={stick.path}
@@ -395,6 +423,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
 
         <div className={styles.summary}>
           <h3 className={styles.label}>This load will</h3>
+          {chosen.length > 0 ? <p className={styles.note} data-testid="stick-selection-count">{playlistCount(selection.playlists.length, selection.folders.length)} selected from the Library.</p> : null}
           {chosen.length === 0 ? (
             <p className={styles.note} data-testid="stick-summary-none">Choose the playlists this load puts on {stick.name}.</p>
           ) : shown?.state === "failed" ? (
@@ -414,6 +443,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
               ))}
             </ul>
           )}
+          {ready !== null ? <p className={styles.note} data-testid="stick-playlist-disposition">{playlistDisposition(ready)} Kept playlists from this Library are updated to match the Library.</p> : null}
           {ready !== null && ready.plan === null ? (
             <p className={styles.problem} role="alert" data-testid="stick-not-loadable">{blocked}</p>
           ) : null}
@@ -428,17 +458,25 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
               {showChanges ? "Hide the changes" : "Show every change"}
             </button>
             <button type="button" aria-expanded={choosing} aria-controls="stick-choose" onClick={() => { setChoosing((open) => !open); }}>
-              Choose playlists{chosen.length > 0 ? ` (${chosen.length})` : ""}
+              Choose playlists{chosen.length > 0 ? ` (${playlistCount(selection.playlists.length, selection.folders.length)})` : ""}
             </button>
           </div>
           {choosing ? (
             <fieldset id="stick-choose" className={styles.choose} data-testid="stick-choose">
               <legend>Playlists this load puts on {stick.name}</legend>
+              <p className={styles.note}>Checked playlists will be on the Stick after this load. Unticking a playlist from this Library takes it off the Stick; other writers’ playlists stay.</p>
+              {contentsRead?.state === "failed" ? <p className={styles.note}>Existing playlist choices could not be read. Check the dry run before loading.</p> : null}
               {playlists.length === 0 ? <p className={styles.note}>The Library has no playlists.</p> : null}
               {playlists.map((p) => (
                 <label key={p.id} style={{ paddingLeft: `calc(${Math.max(0, p.depth - 1)} * var(--s-shell-space-5))` }}>
-                  <input type="checkbox" checked={chosen.includes(p.id)} onChange={() => { choose(p.id); }} />
-                  <span>{p.name}{p.folder ? " (folder: everything in it)" : ""}</span>
+                  <input type="checkbox" aria-label={p.name + (p.folder ? " (folder: everything in it)" : "")}
+                    checked={p.folder ? chosen.includes(p.id) : selection.playlists.includes(p.id)}
+                    disabled={!chosen.includes(p.id) && p.folder === false && selection.playlists.includes(p.id)}
+                    onChange={() => { choose(p.id); }} />
+                  <span data-playlist-name>{p.name}{p.folder ? " (folder: everything in it)" : ""}</span>
+                  {!p.folder && p.tracks !== undefined ? <span className={styles.note}>{p.tracks} tracks</span> : null}
+                  {onStick.includes(p.id) ? <span className={styles.onStick}>on this Stick</span> : !p.folder && contentsRead?.state === "read" && contentsRead.value.onDevice.includes(p.name)
+                    ? <span className={styles.note}>same name on this Stick</span> : null}
                 </label>
               ))}
             </fieldset>
@@ -463,7 +501,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
           <section className={styles.finished} data-testid="stick-finished" role="status" aria-label="Load finished">
             <h3 className={styles.done}>The load of {current.name} finished</h3>
             <Outcome outcome={machine.outcome} />
-            <EjectButton name={current.name} removal={removalOf(current.identity)} onEject={eject} />
+            <EjectButton standIn={stick.standIn === true} name={current.name} removal={removalOf(current.identity)} onEject={eject} />
             <button type="button" onClick={() => { dismissStickLoad(current.id); }}>Done</button>
           </section>
         ) : current !== null && machine.state === "failed" ? (
@@ -471,7 +509,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
             {loadError !== null ? <p className={styles.problem} role="alert" data-testid="stick-load-error">The load did not finish: {loadError}</p> : null}
             {outcome !== null ? <Outcome outcome={outcome} /> : null}
             {outcome === null ? <ul><li>Nothing was written</li></ul> : null}
-            <EjectButton name={current.name} removal={removalOf(current.identity)} onEject={eject} />
+            <EjectButton standIn={stick.standIn === true} name={current.name} removal={removalOf(current.identity)} onEject={eject} />
             <button type="button" data-testid="stick-dismiss" onClick={() => { dismissStickLoad(current.id); }}>Dismiss this report</button>
           </section>
         ) : (
@@ -567,6 +605,7 @@ function ChangeList({ plan }: { plan: LoadPlan }) {
           return parts.length > 0 ? `${p.name}: ${parts.join(", ")}` : p.name;
         })}
       />
+      <Section title="Playlists kept from other writers" items={playlists.kept ?? []} />
       <Section title="Playlists taken off the Stick" items={playlists.removed} />
       {plan.changes.audioEstimated ? null : <p>The audio on the Stick could not be compared without writing to it, so the track lists are empty.</p>}
     </div>
@@ -607,16 +646,20 @@ function Outcome({ outcome }: { outcome: LoadOutcome }) {
 }
 
 /** The eject offered beside a finished or failed load. */
-function EjectButton({ name, removal, onEject }: { name: string; removal: StickRemoval | null; onEject: () => void }) {
+function EjectButton({ name, standIn, removal, onEject }: { name: string; standIn?: boolean; removal: StickRemoval | null; onEject: () => void }) {
+  if (standIn) return <p className={styles.note} data-testid="stick-folder-finished">This is a folder destination; no eject is needed. The report above says what was written.</p>;
   return (
     <button type="button" className={styles.eject} data-testid="stick-eject" disabled={removal?.state === "ejecting"} onClick={onEject}>
-      {removal?.state === "ejecting" ? `Ejecting ${name}…` : `Eject ${name}`}
+      {removal?.state === "ejecting" ? `Ejecting ${name}…` : removal?.state === "failed" ? `Retry eject ${name}` : `Eject ${name}`}
     </button>
   );
 }
 
 /** What each eject asked from here came to: ready to remove only once it succeeded. */
-function Removals({ removals }: { removals: readonly StickRemoval[] }) {
+function Removals({ removals, loads, retry, mounted, folderPaths }: {
+  removals: readonly StickRemoval[]; loads: readonly StickLoad[]; folderPaths: readonly string[];
+  retry: (removal: StickRemoval) => void; mounted: (removal: StickRemoval) => boolean;
+}) {
   return (
     <>
       {removals.map((removal) => (
@@ -625,9 +668,15 @@ function Removals({ removals }: { removals: readonly StickRemoval[] }) {
             <h3 className={styles.safe} data-testid="stick-safe-to-remove">{removal.name} is safe to remove</h3>
             <button type="button" onClick={() => { dismissStickRemoval(removal.identity); }}>OK</button>
           </section>
+        ) : removal.state === "failed" && folderPaths.includes(removal.path) ? (
+          <section key={removal.identity} className={styles.note} role="status">
+            <p>{removal.name} is a folder destination. There is no physical device to eject; its files stay in the folder.</p>
+            <button type="button" onClick={() => { dismissStickRemoval(removal.identity); }}>Dismiss</button>
+          </section>
         ) : removal.state === "failed" ? (
           <section key={removal.identity} className={styles.failed} role="alert" data-testid="stick-eject-failed">
-            <p className={styles.problem}>{removal.name} could not be ejected, so do not remove it yet: {removal.error}</p>
+            <p className={styles.problem}>{loads.some((l) => l.identity === removal.identity && l.outcome?.outcome === "loaded") ? "Loaded. " : ""}{removal.name} could not be ejected: {ejectReason(removal.error)} Retry eject, or eject it in your file manager before removing it.</p>
+            <button type="button" disabled={!mounted(removal)} onClick={() => { retry(removal); }}>Retry eject</button>
             <button type="button" onClick={() => { dismissStickRemoval(removal.identity); }}>Dismiss</button>
           </section>
         ) : null
@@ -685,4 +734,11 @@ function OtherLoads({ loads, mounted, show }: { loads: readonly StickLoad[]; mou
       </ul>
     </div>
   );
+}
+
+/** Keep the reason useful without the generic internal-error wrapper. */
+function ejectReason(error: string | null): string {
+  const reason = (error ?? "no reason was given").replace(/^Something went wrong inside wreckordbox\.\s*/i, "");
+  if (/No such file or directory \(os error 2\)/i.test(reason)) return "the system eject tool or device could not be found.";
+  return reason.endsWith(".") ? reason : `${reason}.`;
 }
