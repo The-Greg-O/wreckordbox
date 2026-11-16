@@ -15,6 +15,7 @@ wreckordbox-setplan = { path = "../wreckordbox-setplan" }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+rbl-export = { path = "../rbl-export" }
 rbl-db = { path = "../rbl-db" }
 serde_json = { workspace = true }
 tempfile = "3"

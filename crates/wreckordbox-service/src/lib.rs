@@ -13,6 +13,7 @@
 mod attachments;
 pub mod backup;
 mod client;
+pub mod compact;
 pub mod decider;
 pub mod decisions;
 mod entries;
@@ -27,6 +28,7 @@ pub mod lookup_match;
 pub mod lookups;
 pub mod lyrics;
 mod lyrics_tags;
+mod mcp_guard;
 pub mod mutant_edits;
 mod mutant_follow;
 mod mutant_reads;

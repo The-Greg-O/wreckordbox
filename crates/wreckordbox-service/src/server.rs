@@ -456,7 +456,10 @@ impl Shared {
     /// Runs `use_it` on the open Library, one command at a time.
     fn with_library<T>(&self, use_it: impl FnOnce(&OpenLibrary) -> T) -> Result<T, ServiceError> {
         match lock(&self.library).as_ref() {
-            Some(owned) => Ok(use_it(&owned.library)),
+            Some(owned) => {
+                crate::mcp_guard::check(owned.library.generation())?;
+                Ok(use_it(&owned.library))
+            }
             None => Err(ServiceError::new(
                 codes::SERVICE_FAILED,
                 "the Library service is stopping",
@@ -471,6 +474,12 @@ impl Shared {
         connection: Option<&Connection>,
         request: &Request,
     ) -> (Result<Value, ServiceError>, Option<Value>) {
+        let mut guarded = request.clone();
+        let _guard = match crate::mcp_guard::enter(&mut guarded) {
+            Ok(guard) => guard,
+            Err(error) => return (Err(error), None),
+        };
+        let request = &guarded;
         // A projection names the policy it is made under, so its Run and
         // Ledger entry record which one was in force.
         // A Library hosted on a Stick records nothing in its Sidecar
@@ -502,6 +511,9 @@ impl Shared {
         request: &Request,
     ) -> Result<Value, ServiceError> {
         match request.command.as_str() {
+            crate::mcp_guard::SNAPSHOT => self.with_library(|library| {
+                Ok(json!({"generation":library.generation(), "total":library.track_count()?}))
+            })?,
             commands::STATUS => to_value(&self.status()?),
             commands::SUBSCRIBE => {
                 let Some(connection) = connection else {

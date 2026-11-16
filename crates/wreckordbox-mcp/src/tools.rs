@@ -1031,10 +1031,16 @@ pub fn catalogue() -> Vec<Tool> {
         Effect::Protection,
         Who::Nobody,
         "Turns Library Protection on: every Library change is refused, here and in the window, until the \
-         DJ turns it off (`wreckordbox protection on`). Turning it off is the DJ's decision and not a tool.",
+         DJ turns it off (`wreckordbox protection on`). Turning it off is the DJ's decision.",
         vec![],
         vec![],
         json!({"protect_library": true}),
+    );
+
+    b.add(
+        "change_protection_off", "protection.set", Effect::Protection, Who::Nobody,
+        "Turns Library Protection off. An agent calls this ONLY when the DJ explicitly asked for exactly that: turning Library Protection off. Never infer permission from a request to edit tracks. (`wreckordbox protection off`).",
+        vec![], vec![], json!({"protect_library": false}),
     );
 
     // Sidecar writes.
@@ -1258,5 +1264,85 @@ pub fn catalogue() -> Vec<Tool> {
         vec![],
         json!({}),
     );
+    let selection = b
+        .tools
+        .iter()
+        .find(|t| t.name == "read_tracks_query")
+        .map(Tool::input_schema)
+        .unwrap_or_default();
+    for tool in &mut b.tools {
+        if tool.changes() && bulk_tracks(tool.command) {
+            tool.properties
+                .insert("selection".into(), selection.clone());
+            tool.required.retain(|name| *name != "tracks");
+        }
+        if matches!(
+            tool.name,
+            "read_tracks"
+                | "read_tracks_query"
+                | "read_mytag_tracks"
+                | "read_playlist_tracks"
+                | "read_history_tracks"
+                | "read_intake"
+                | "read_problems"
+        ) {
+            tool.properties.insert(
+                "fields".into(),
+                texts("Additional TrackRecord fields to include alongside compact fields."),
+            );
+            tool.properties.insert(
+                "full".into(),
+                boolean("Return every track field; pagination still applies."),
+            );
+            tool.properties.insert("offset".into(), integer(OFFSET));
+            tool.properties.insert("limit".into(), json!({"type":"integer", "minimum":1, "maximum":200, "description":"The most rows to answer (1 to 200, default 20)."}));
+            tool.description.push_str(" Compact rows by default: id, title, artist, BPM, key, Energy/rating, duration_seconds. Default page: 20; use next_offset until null. fields adds fields; full returns everything.");
+        }
+        if tool.changes() && (bulk_tracks(tool.command) || bulk_other(tool.command)) {
+            tool.properties.insert(
+                "max".into(),
+                integer(
+                    "Refuse before writing if the number of distinct tracks exceeds this ceiling.",
+                ),
+            );
+            tool.properties.insert(
+                "all".into(),
+                boolean("Explicitly allow a selection matching the whole Library."),
+            );
+            tool.properties.insert(
+                "dry_run".into(),
+                boolean("Report affected_count without writing."),
+            );
+            tool.description.push_str(" Reports affected_count. Use dry_run to preview; max is a ceiling. Whole-Library selections require all=true.");
+        }
+    }
     b.tools
+}
+
+/// Tools whose bulk target is a list of track identifiers.
+pub fn bulk_tracks(command: &str) -> bool {
+    matches!(
+        command,
+        "mytags.assign"
+            | "mytags.unassign"
+            | "playlists.add"
+            | "playlists.remove"
+            | "playlists.create"
+            | "projection.apply"
+            | "lyrics.import_embedded"
+    )
+}
+
+/// Other tools acting on several tracks without a `tracks` argument.
+pub fn bulk_other(command: &str) -> bool {
+    matches!(
+        command,
+        "facts.record"
+            | "playlists.copy"
+            | "playlists.reorder"
+            | "setplans.build"
+            | "mytags.rename"
+            | "runs.unwind"
+            | "library.rebuild_from_stick"
+    )
 }

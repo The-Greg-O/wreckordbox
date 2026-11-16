@@ -100,6 +100,7 @@ const OTHERS: &[&str] = &[
 /// Every read, with the arguments it is asked with here.
 fn reads(track: &str) -> Vec<(&'static str, Value)> {
     vec![
+        ("mcp.snapshot", json!({})),
         ("decisions.get", json!({ "id": 1 })),
         ("decisions.list", json!({})),
         ("facts.kinds", json!({})),
@@ -376,6 +377,10 @@ fn assert_refused(sandbox: &Sandbox, command: &str, track: &str) {
 #[test]
 fn every_service_command_is_classified_for_a_library_on_a_stick() {
     let declared = declared_commands();
+    assert!(
+        declared.contains("mcp.snapshot"),
+        "the MCP snapshot must participate in command classification"
+    );
     let reads: BTreeSet<&str> = reads("1").into_iter().map(|(name, _)| name).collect();
     for name in &declared {
         let places = [

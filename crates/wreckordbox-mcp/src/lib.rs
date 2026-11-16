@@ -19,6 +19,7 @@
 //! waiting Fact, discarding a Ledger spill) are not tools; see
 //! `docs/agents/guide.md`.
 
+mod guardrails;
 mod rpc;
 mod schema;
 pub mod tools;
