@@ -1160,6 +1160,10 @@ const APP_FILE_WRITERS: &[&str] = &[
     // (and, on a Stick-classified volume, Stick Protection at the Library's
     // own edit boundary); the app's state folder (stick_unlock's record).
     "add_artwork",
+    // The Assistant's working folder, which it refuses on a Stick or any
+    // removable drive, in the Library, the Sidecar or the app's folders.
+    "assistant_launch",
+    "assistant_set_up",
     "add_cue",
     "add_loop",
     "add_to_tag_list",
@@ -1216,6 +1220,11 @@ const APP_FILE_WRITERS: &[&str] = &[
 /// Every registered command that cannot write to a Stick: a new command
 /// must be added here or to `STICK_WRITERS`, after deciding which it is.
 const NOT_STICK_WRITERS: &[&str] = &[
+    // Refuse a folder on a Stick or removable drive before writing (assistant/files.rs).
+    "assistant_launch",
+    "assistant_plan",
+    "assistant_set_up",
+    "assistant_status",
     "begin_ledger_operation",
     "finish_ledger_operation",
     "add_artwork",
