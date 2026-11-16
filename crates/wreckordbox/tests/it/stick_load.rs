@@ -240,6 +240,38 @@ fn mounted_sticks_are_listed_with_kind_protection_last_load_and_free_space() {
     assert!(text.stdout.contains("Spare stick"), "{}", text.stdout);
 }
 
+/// wbx-u4v: a Stick that is mounted but does not answer is listed as
+/// itself, protected and marked, not left out (which an agent or the
+/// window would take for unplugged), and the Stick beside it is listed as
+/// ever.
+#[test]
+fn a_stick_that_does_not_answer_is_listed_as_itself_marked_and_protected() {
+    let rig = Rig::new(&["FRIDAY", "LATE*"]);
+    // `rbl_devices::TEST_NOT_ANSWERING_MARKER`.
+    std::fs::write(rig.paths[1].join(".wbx-test-not-answering"), b"").unwrap();
+
+    let listed = rig.json(&["stick", "list"]);
+    let sticks = listed["sticks"].as_array().unwrap();
+    assert_eq!(sticks.len(), 2, "{listed}");
+    let fine = sticks.iter().find(|s| s["path"] == rig.path(0)).unwrap();
+    let silent = sticks.iter().find(|s| s["path"] == rig.path(1)).unwrap();
+    assert_eq!(fine.get("not_answering"), None, "{fine}");
+    assert_eq!(silent["not_answering"], true, "{silent}");
+    assert_eq!(silent["name"], "LATE");
+    assert_eq!(
+        silent["protected"], true,
+        "a Stick that does not answer is protected"
+    );
+    assert_eq!(silent["free_bytes"], Value::Null, "nothing is known of it");
+    assert_eq!(silent["last_loaded"], Value::Null);
+
+    let text = rig.sandbox.cli(&["stick", "list"]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(text.stdout.contains("LATE"), "{}", text.stdout);
+    assert!(text.stdout.contains("Not answering"), "{}", text.stdout);
+    assert!(text.stdout.contains("FRIDAY"), "{}", text.stdout);
+}
+
 #[test]
 fn folder_counts_are_separate_in_listing_preview_and_load_receipt() {
     let rig = Rig::new(&["SPARE*"]);

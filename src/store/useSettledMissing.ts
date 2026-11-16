@@ -23,21 +23,23 @@ export function useSettledMissing(rows: readonly RowDto[]): (row: RowDto) => boo
   const [, redraw] = useState(0);
   const asker = useRef<MissingAsker | null>(null);
   asker.current ??= {
-    next: (max) => {
+    next: (max, skip) => {
       const asked = epoch.current;
       const ids = shown.current
-        .filter((row) => row.missingUnchecked === true && !answers.current.has(row.id))
+        .filter((row) => row.missingUnchecked === true && !answers.current.has(row.id) && !skip.has(row.id))
         .slice(0, max)
         .map((row) => row.id);
       if (ids.length === 0) return null;
       const at = audioEvidenceStamp();
       return {
         ids,
-        settle: (gone) => {
+        settle: (gone, unanswered) => {
           if (epoch.current !== asked) return;
-          for (const id of ids) answers.current.set(id, gone.has(id));
-          // The window's one answer per track (`audioAvailability`), which the rows draw.
-          noteAudioAvailabilities(ids.map((id) => [id, gone.has(id)] as const), at);
+          const told = ids.filter((id) => !unanswered.has(id));
+          for (const id of told) answers.current.set(id, gone.has(id));
+          // The window's one answer per track (`audioAvailability`), which the rows draw;
+          // a track whose disk did not say gets no answer, so nothing claims it is there.
+          noteAudioAvailabilities(told.map((id) => [id, gone.has(id)] as const), at);
           redraw((n) => n + 1);
         },
       };

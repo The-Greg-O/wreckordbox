@@ -53,6 +53,7 @@ import { ejectDevice } from "@/store/useStickProtection";
 import styles from "./StickLoadView.module.css";
 import { useStickWriteGateContext } from "./StickWriteGate";
 import { StickUnlock } from "./StickUnlock";
+import { shownStick, stickNameOf } from "./stickShown";
 import { StickHoldButton } from "./StickHoldButton";
 import { LoadProgressPanel } from "./StickLoadDisplay";
 import { ShrunkLoad } from "./StickLoadProgress";
@@ -169,7 +170,10 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const readSticks = useCallback(() => stickReads.current?.request(), []);
 
   const list = sticks.state === "read" ? sticks.value : [];
-  const stick = list.find((s) => s.path === (picked ?? selected)) ?? list.find((s) => s.path === selected) ?? list[0] ?? null;
+  // The Stick the DJ chose, or none: never another one in its place (wbx-u4v).
+  const stick = shownStick(list, picked, selected);
+  // Mounted, but it did not answer in time: nothing on it is read or planned.
+  const silent = stick?.notAnswering === true;
   const device = stick === null ? undefined : devices.find((d) => d.path === stick.path);
   const reportedTotal = stick?.totalBytes ?? device?.totalBytes ?? 0;
   const total = reportedTotal > 0 ? reportedTotal : null;
@@ -182,7 +186,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   const order = useMemo(() => playlists.map((p) => p.id), [playlists]);
   // Read the existing sync record; never infer Library identity from a name.
   const contentsKey = JSON.stringify([identity, written, stick?.lastLoaded]);
-  const contentsPath = stick?.path;
+  const contentsPath = silent ? undefined : stick?.path;
   const contentsUnfinished = stick?.unfinishedWrite;
   const [contents, setContents] = useState<{ key: string; read: Read<DeviceSyncState> } | null>(null);
   useEffect(() => {
@@ -215,7 +219,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
   // Keyed by the Stick's identity and what was last written to it too, so a
   // Stick replaced at the same path, or written since, has no preview until
   // its own answer comes, and an answer for the Stick as it was is dropped.
-  const asked = stick === null || chosen.length === 0 || stick.unfinishedWrite
+  const asked = stick === null || silent || chosen.length === 0 || stick.unfinishedWrite
     ? null
     : JSON.stringify([stick.path, chosen, identity, written]);
   const [plan, setPlan] = useState<{ key: string; read: Read<LoadPlan> } | null>(null);
@@ -353,14 +357,47 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
       </div>
     );
   }
+  const stickSwitch = list.length > (stick === null ? 0 : 1) ? (
+    <div className={styles.sticks} role="group" aria-label="Mounted Sticks">
+      {list.map((s) => (
+        <button key={s.path} type="button" aria-pressed={s.path === stick?.path} onClick={() => { setPicked(s.path); }}>
+          {s.name}
+        </button>
+      ))}
+    </div>
+  ) : null;
   if (stick === null) {
+    // The Stick that was chosen is not in the list: said, with the others
+    // offered to choose from. None of them is shown in its place.
+    const wanted = picked ?? selected;
     return (
       <div className={styles.view} data-testid="stick-view">
         <div className={styles.empty} data-testid="stick-none">
-          <h2 className={styles.title}>No Stick is mounted</h2>
-          <p className={styles.note}>Plug in a Stick to see what a load would put on it.</p>
+          <h2 className={styles.title}>{wanted === null ? "No Stick is mounted" : `${stickNameOf(wanted)} is not mounted`}</h2>
+          <p className={styles.note}>{wanted === null || list.length === 0 ? "Plug in a Stick to see what a load would put on it." : "Plug it in again, or choose another Stick."}</p>
+          {stickSwitch}
           {keptReports}
         </div>
+      </div>
+    );
+  }
+  if (silent) {
+    // Still plugged in, so it is shown as itself; nothing is read from it.
+    return (
+      <div className={styles.view} data-testid="stick-view" data-stick={stick.path} {...{ [OWN_ACTIVATION]: "" }}>
+        <section className={styles.main} aria-label={`Stick ${stick.name}`}>
+          {keptReports}
+          {stickSwitch}
+          <header className={styles.heading}>
+            <h2 className={styles.title} data-testid="stick-name">{stick.name}</h2>
+            <span className={styles.badge} data-testid="stick-not-answering">Not answering</span>
+          </header>
+          <p className={styles.note} role="status">{stick.name} is plugged in but is not answering, so nothing on it can be read or loaded yet. It may be busy finishing a write. It is shown again when it answers.</p>
+          <div className={styles.buttons}>
+            <button type="button" onClick={readSticks}>Try again</button>
+            <EjectButton name={stick.name} removal={removalOf(identity ?? "")} onEject={eject} />
+          </div>
+        </section>
       </div>
     );
   }
@@ -384,15 +421,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
     <div className={styles.view} data-testid="stick-view" data-stick={stick.path} {...{ [OWN_ACTIVATION]: "" }}>
       <section className={styles.main} aria-label={`Stick ${stick.name}`}>
         {keptReports}
-        {list.length > 1 ? (
-          <div className={styles.sticks} role="group" aria-label="Mounted Sticks">
-            {list.map((s) => (
-              <button key={s.path} type="button" aria-pressed={s.path === stick.path} onClick={() => { setPicked(s.path); }}>
-                {s.name}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        {stickSwitch}
         <header className={styles.heading}>
           <h2 className={styles.title} data-testid="stick-name">{stick.name}</h2>
           <span className={styles.badge} data-kind={stick.kind} data-testid="stick-kind">{stick.kind === "spare" ? "Spare stick" : "Gig stick"}</span>

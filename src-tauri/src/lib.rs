@@ -449,6 +449,15 @@ pub fn browser_args() -> Option<String> {
 pub fn run() {
     startup::begin();
     logging::install();
+    // The window asks a mount whether a file is there, and how big the
+    // mount is, through a helper process (this program started again; see
+    // `main`): closing the window then never leaves a thread of its own
+    // parked in a mount that does not answer (wbx-u4v). Linux, where the
+    // DJ's cloud mount is; elsewhere the questions stay in-process.
+    #[cfg(target_os = "linux")]
+    if let Ok(program) = std::env::current_exe() {
+        wreckordbox_bounded::helper::enable(program, Vec::new());
+    }
 
     let mut context = tauri::generate_context!();
     #[cfg(target_os = "macos")]

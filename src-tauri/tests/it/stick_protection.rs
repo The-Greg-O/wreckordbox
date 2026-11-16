@@ -419,7 +419,7 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
         run(commands::back_up_library(rig.app.state())),
     );
     call("start_backup");
-    protected("start_backup", commands::start_backup(rig.app.state()));
+    protected("start_backup", run(commands::start_backup(rig.app.state())));
     call("delete_backup");
     protected(
         "delete_backup",

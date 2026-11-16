@@ -731,7 +731,10 @@ Gig stick without its name.
 
 ### `wreckordbox stick lock`
 
-Changes Stick Protection: protects the Stick again. Always safe.
+Changes Stick Protection: protects the Stick again. Always safe. It answers
+only once any write to the Stick has finished. If the Stick does not answer
+within a few seconds it fails and says so; the unlock recorded for that Stick
+is ended all the same, so check with `stick status` when the disk answers.
 
 ### `wreckordbox stick list`
 
@@ -741,6 +744,11 @@ Reads the mounted Sticks: kind, whether protected, last load, room.
 {"sticks": [{"name": "SPARE", "path": "/run/media/dj/SPARE", "kind": "spare", "protected": true,
   "free_bytes": 4116152320, "total_bytes": null, "last_loaded": null, "playlists": null, "tracks": null, "unfinished_write": false}]}
 ```
+
+A Stick that is mounted but did not answer in time is listed with
+`"not_answering": true`, protected, and nothing else known of it. It is still
+plugged in: do not treat it as removed, and do not act on another Stick in
+its place. Ask again in a moment.
 
 ### `wreckordbox stick dry-run`
 

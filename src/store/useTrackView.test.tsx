@@ -133,7 +133,7 @@ function makeBackend(): Backend {
       asking += 1;
       mostAsking = Math.max(mostAsking, asking);
       // The answer is the disk as the Library that was asked saw it.
-      const answer = tracks.filter((id) => gone.has(id));
+      const answer = { gone: tracks.filter((id) => gone.has(id)), unanswered: [] };
       return new Promise((resolve) => {
         heldAnswers.push(() => { asking -= 1; resolve(answer); });
       });

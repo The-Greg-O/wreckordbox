@@ -291,18 +291,20 @@ export function useTrackView(
    */
   const missingAsker = useRef<MissingAsker | null>(null);
   missingAsker.current ??= {
-    next: (max) => {
+    next: (max, skip) => {
       const asked = tokenRef.current;
-      const ids = cache.current.collect(asked, (row) => row.missingUnchecked === true, max).map((row) => row.id);
+      const ids = cache.current.collect(asked, (row) => row.missingUnchecked === true && !skip.has(row.id), max).map((row) => row.id);
       if (ids.length === 0) return null;
       const at = audioEvidenceStamp();
       return {
         ids,
-        settle: (gone) => {
+        settle: (gone, unanswered) => {
           if (tokenRef.current !== asked) return;
-          // The window's one answer per track (`audioAvailability`), which the rows draw.
-          noteAudioAvailabilities(ids.map((id) => [id, gone.has(id)] as const), at);
-          const answered = new Set(ids);
+          // Rows whose disk did not say stay unchecked, to be asked again.
+          const answered = new Set(ids.filter((id) => !unanswered.has(id)));
+          // The window's one answer per track (`audioAvailability`), which the rows draw:
+          // only for tracks whose disk answered.
+          noteAudioAvailabilities([...answered].map((id) => [id, gone.has(id)] as const), at);
           const changed = cache.current.patch(
             (row) => row.missingUnchecked === true && answered.has(row.id),
             (row) => {

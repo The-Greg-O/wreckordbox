@@ -360,7 +360,7 @@ pub async fn ensure_device_library(
             .unwrap_or_default();
         let my_tags: Vec<rbl_export::SourceMyTag> = my_tags.iter().map(crate::commands::source_my_tag).collect();
         let sync = rbl_export::SyncSource { db_id, tree: Vec::new(), automatic: false, cloud_db_id };
-        let preferred_root = rbl_devices::list()
+        let preferred_root = rbl_devices::list_with_silent()
             .into_iter()
             .find(|device| device.mount_point == mount)
             .and_then(|device| rbl_export::ExportRoot::for_file_system(&device.file_system));

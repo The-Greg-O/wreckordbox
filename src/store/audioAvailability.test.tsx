@@ -86,7 +86,7 @@ function makeBackend(): Backend {
     }),
     trackMissing: (trackId: string) => Promise.resolve(gone.has(trackId)),
     tracksMissing: (tracks: string[]) => {
-      const answer = tracks.filter((id) => gone.has(id));
+      const answer = { gone: tracks.filter((id) => gone.has(id)), unanswered: [] as string[] };
       return new Promise((resolve) => { heldAnswers.push(() => resolve(answer)); });
     },
   } as unknown as Backend;

@@ -21,6 +21,10 @@ pub const TEST_CLUSTER_BYTES_FILE: &str = "test-stick-cluster-bytes";
 
 /// A mounted Stick.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of a Stick, each a field of the wire answer"
+)]
 pub struct Stick {
     /// Its root: what `sticks.dry_run` and `sticks.load` take.
     pub path: PathBuf,
@@ -49,6 +53,11 @@ pub struct Stick {
     /// A marked test folder, with no physical volume to eject.
     #[serde(default)]
     pub stand_in: bool,
+    /// Mounted, but it did not answer in time (wbx-u4v): it is listed as
+    /// itself so it is not taken for unplugged, protected, and nothing
+    /// else is known of it. Nothing can be loaded onto it until it answers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_answering: bool,
 }
 
 /// What `sticks.list` answers.
@@ -68,9 +77,12 @@ pub(crate) fn list(state_dir: &Path) -> Vec<Stick> {
     if testing() && rbl_devices::fake_volumes().is_none() {
         return Vec::new();
     }
-    let mut sticks: Vec<Stick> = rbl_devices::list()
+    let mut sticks: Vec<Stick> = rbl_devices::list_with_silent()
         .into_iter()
         .filter_map(|device| {
+            if device.not_answering {
+                return Some(silent(&device));
+            }
             let wreckordbox_stick_protection::Volume::Stick { root } =
                 wreckordbox_stick_protection::classify(&device.mount_point)
             else {
@@ -91,6 +103,28 @@ pub(crate) fn list(state_dir: &Path) -> Vec<Stick> {
     sticks.sort_by(|a, b| a.path.cmp(&b.path));
     sticks.dedup_by(|a, b| a.path == b.path);
     sticks
+}
+
+/// A mounted volume that did not answer when asked how big it is. Nothing
+/// more is asked of it (each question would wait on it): it is listed by
+/// what the mount table says, as a protected Gig stick, which is what
+/// Stick Protection takes a volume that does not answer for.
+fn silent(device: &rbl_devices::Device) -> Stick {
+    Stick {
+        path: device.mount_point.clone(),
+        name: wreckordbox_stick_protection::name_of(&device.mount_point),
+        kind: "gig".to_owned(),
+        protected: true,
+        unfinished_write: false,
+        last_loaded: None,
+        free_bytes: None,
+        total_bytes: None,
+        tracks: None,
+        playlists: None,
+        folders: None,
+        stand_in: false,
+        not_answering: true,
+    }
 }
 
 /// What the Stick whose root is `root` says about itself, read without
@@ -126,6 +160,7 @@ pub(crate) fn describe(state_dir: &Path, root: &Path) -> Stick {
             && root
                 .join(wreckordbox_stick_protection::STAND_IN_MARKER)
                 .is_file(),
+        not_answering: false,
     }
 }
 

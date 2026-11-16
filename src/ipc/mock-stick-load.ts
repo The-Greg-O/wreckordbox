@@ -14,6 +14,8 @@
  * - `__stickLoadReads()`: how many times each command was asked
  *   (`{ sticks, dryRuns }`), and `__stickLoadLastDryRun()`: its arguments.
  * - `__setStickFree(path, bytes)`: the Stick's free space from now on.
+ * - `__silenceStick(path, on)`: the Stick is mounted but does not answer:
+ *   it is listed with `not_answering` and nothing else is known of it.
  * - `__setStickNotLoadable(path, reason | null)`: the service cannot plan
  *   for it (a WAL-mode database): a dry run answers `plan: null` and why.
  * - `__failStickDryRuns(message | null)`: every dry run fails with it.
@@ -137,6 +139,8 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     return found;
   };
 
+  /** Sticks that are mounted but do not answer. */
+  const silent = new Set<string>();
   const stickJson = (path: string) => {
     const device = source.devices().find((d) => d.path === path);
     const state = stateOf(path);
@@ -154,6 +158,7 @@ export function createMockStickLoad(source: MockStickLoadSource) {
       playlists: state.playlists.length > 0 ? state.playlists.length : null,
       folders: state.playlists.length > 0 ? loadSelection(source.tree().filter((n) => n.kind === "folder" || n.kind === "playlist" || n.kind === "smartPlaylist").map((n) => ({ ...n, folder: n.kind === "folder" })), state.playlists.map((p) => p.id)).folders.length : null,
       stand_in: folders.has(path),
+      ...(silent.has(path) ? { not_answering: true } : {}),
     };
   };
 
@@ -265,6 +270,7 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     hooks.__setStickFolder = (path: string) => { folders.add(path); };
     hooks.__failStickEject = (path: string, reason: string | null) => { if (reason === null) ejectFailures.delete(path); else ejectFailures.set(path, reason); };
     hooks.__setStickFree = (path: string, bytes: number) => { stateOf(path).free = bytes; };
+    hooks.__silenceStick = (path: string, on: boolean) => { if (on) silent.add(path); else silent.delete(path); };
     hooks.__setStickNotLoadable = (path: string, reason: string | null) => { stateOf(path).notLoadable = reason; };
     hooks.__failStickDryRuns = (message: string | null) => { failDryRuns = message; };
     hooks.__holdStickDryRuns = () => { holding ??= []; };

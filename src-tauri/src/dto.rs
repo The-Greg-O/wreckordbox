@@ -420,6 +420,11 @@ pub struct DeviceDto {
     pub removable: bool,
     /// Names the medium across a rename; `rbl_devices::volume_id`.
     pub volume_id: String,
+    /// Mounted, but it did not answer in time: its sizes and what it holds
+    /// are not known, and nothing can be read from or written to it until
+    /// it does. Left out when it answered.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub not_answering: bool,
     /// What is already on it, absent when it holds no export.
     pub export: Option<DeviceExportDto>,
 }

@@ -994,12 +994,14 @@ export interface Backend {
    */
   relocationTargets(tracks: string[]): Promise<MissingTrack[]>;
   /**
-   * Those of the named tracks whose file is not there, for rows that came
-   * `missingUnchecked`. It answers when the disk does, which on a mount
-   * that has stopped answering is never: put one question at a time, through
-   * `settleMissingSoon` (`@/lib/missingSettle`), not directly.
+   * Which of the named tracks have lost their file, for rows that came
+   * `missingUnchecked`: `gone` are those whose file is not there, and
+   * `unanswered` those whose disk did not say within a few seconds (a mount
+   * that has stopped answering). Every other track named has its file. Put
+   * one question at a time, through `settleMissingSoon`
+   * (`@/lib/missingSettle`), not directly.
    */
-  tracksMissing(tracks: string[]): Promise<string[]>;
+  tracksMissing(tracks: string[]): Promise<{ gone: string[]; unanswered: string[] }>;
   /**
    * Relocate's "find other missing file using the location of this track":
    * each named missing track found where it would be had it moved from
@@ -1544,6 +1546,12 @@ export interface Device {
   volumeId: string;
   /** What is already on it, null when it holds no export. */
   export: DeviceExport | null;
+  /**
+   * Mounted, but it did not answer in time: its sizes and contents are not
+   * known and nothing can be read from or written to it until it does. It
+   * is still plugged in.
+   */
+  notAnswering?: boolean;
 }
 
 /** One of the two libraries a stick can hold: `export.pdb` or `exportLibrary.db`. */

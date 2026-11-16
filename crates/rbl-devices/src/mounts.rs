@@ -45,7 +45,10 @@ impl MountWatcher {
         let thread = {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
-                let mut last = mounts();
+                // A mount that was left out of a list because it did not
+                // answer in time, and has answered since, is a change too.
+                let look = || (mounts(), crate::disks::late_answers());
+                let mut last = look();
                 let mut looked = Instant::now();
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(SLICE.min(interval));
@@ -53,7 +56,7 @@ impl MountWatcher {
                         continue;
                     }
                     looked = Instant::now();
-                    let now = mounts();
+                    let now = look();
                     if now != last {
                         last = now;
                         changed();
@@ -105,14 +108,13 @@ fn platform_mounts() -> Vec<PathBuf> {
 
 /// Linux mount points are chosen by the desktop service and are not confined
 /// to one directory (`/media`, `/run/media`, or a manually chosen `/mnt`).
-/// The disk list already knows which of those are usable export volumes, so
-/// use it for the snapshot rather than watching a macOS-only directory.
+/// The mount table says which of those could be export volumes, and it is
+/// all this reads: asking every mount how big it is every two seconds, as
+/// the disk list does, woke sleeping disks and left this thread parked for
+/// good in a mount that had stopped answering (wbx-u4v).
 #[cfg(target_os = "linux")]
 fn platform_mounts() -> Vec<PathBuf> {
-    super::devices_from(&sysinfo::Disks::new_with_refreshed_list())
-        .into_iter()
-        .map(|device| device.mount_point)
-        .collect()
+    crate::disks::offerable_mounts()
 }
 
 /// The entries of a volumes directory, sorted. Split out so a test can point

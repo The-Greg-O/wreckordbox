@@ -320,13 +320,35 @@ fn enrich_my_tags(state: &AppState, rows: &mut [RowDto]) -> AppResult<()> {
 /// The file system's creation time of each row's file, in seconds since the
 /// Unix epoch, or null where it cannot be read (#308). Read from the files on
 /// this page only, unless a sort by the column has already read them all.
+///
+/// One read for the page, each mount the files are on given
+/// `rbl_index::file_time::PAGE_BUDGET`: a file on a mount that does not
+/// answer is null, and the page does not wait for it (wbx-u4v).
 fn enrich_file_created(state: &AppState, rows: &mut [RowDto]) -> AppResult<()> {
     let library = state.library()?;
-    for row in rows {
-        let created = match rbl_index::folder::loose_path(&row.id) {
-            Some(path) => rbl_index::file_time::created_secs(path),
-            None => library.row_of(&row.id).and_then(|index| library.file_created(index)),
-        };
+    let mut created = vec![None; rows.len()];
+    let (mut tracks, mut loose) = (Vec::new(), Vec::new());
+    for (at, row) in rows.iter().enumerate() {
+        match rbl_index::folder::loose_path(&row.id) {
+            Some(path) => loose.push((at, path.to_string_lossy().into_owned())),
+            None => {
+                if let Some(index) = library.row_of(&row.id) {
+                    tracks.push((at, index));
+                }
+            }
+        }
+    }
+    let indexes: Vec<rbl_index::Row> = tracks.iter().map(|&(_, index)| index).collect();
+    for ((at, _), secs) in tracks.iter().zip(library.file_created_of(&indexes)) {
+        created[*at] = secs;
+    }
+    let (ats, paths): (Vec<usize>, Vec<String>) = loose.into_iter().unzip();
+    if !paths.is_empty() {
+        for (at, secs) in ats.into_iter().zip(rbl_index::file_time::created_within(paths, rbl_index::file_time::PAGE_BUDGET)) {
+            created[at] = secs;
+        }
+    }
+    for (row, created) in rows.iter_mut().zip(created) {
         row.extra.get_or_insert_with(Default::default).insert("fileCreated".to_owned(), serde_json::json!(created));
     }
     Ok(())
@@ -1805,7 +1827,13 @@ pub async fn eject_device(state: State<'_, Arc<AppState>>, path: String) -> AppR
         // write to the Stick, from here, the service or the CLI, to finish,
         // and keeps new ones out until the volume is gone. Then the export
         // registry, in the order an export takes them.
-        let root = wreckordbox_stick_protection::root_of(std::path::Path::new(&path));
+        // A Stick that does not say which one it is in time is not ejected:
+        // its execution lock cannot be named, so a write to it in progress
+        // could not be waited for (wbx-u4v).
+        let root = wreckordbox_stick_protection::root_of(std::path::Path::new(&path)).map_err(|e| {
+            AppError::new(ErrorKind::NotFound, "The Stick is not answering, so it was not ejected. Try again when it answers.")
+                .with_detail(e.to_string())
+        })?;
         let drained = wreckordbox_stick_protection::exec_lock(handle.backup_dir(), &root)
             .map_err(|e| AppError::internal("The Stick could not be reserved.").with_detail(e.to_string()))?;
         // Keep new exports from starting until the OS has finished ejecting.
@@ -2046,7 +2074,9 @@ fn write_export_with_phase(
     if rbl_db::is_rekordbox_app_running() {
         return Err(AppError::new(ErrorKind::ReadOnly, "Quit rekordbox before syncing this USB so only one application writes its libraries."));
     }
-    let preferred_root = rbl_devices::list()
+    // Its file system is the mount table's word, which a Stick that is slow
+    // to say how big it is has too.
+    let preferred_root = rbl_devices::list_with_silent()
         .into_iter()
         .find(|device| device.mount_point == destination)
         .and_then(|device| rbl_export::ExportRoot::for_file_system(&device.file_system));
@@ -2137,7 +2167,9 @@ pub async fn list_devices() -> AppResult<Vec<DeviceDto>> {
         Ok(devices
             .into_iter()
             .map(|device| {
-                let found = rbl_devices::inspect(&device.mount_point);
+                // A volume that did not answer is listed as itself, and not
+                // read: that would wait on it.
+                let found = if device.not_answering { None } else { rbl_devices::inspect(&device.mount_point) };
                 DeviceDto {
                     name: device.name,
                     path: device.mount_point.to_string_lossy().into_owned(),
@@ -2146,6 +2178,7 @@ pub async fn list_devices() -> AppResult<Vec<DeviceDto>> {
                     file_system: device.file_system,
                     removable: device.removable,
                     volume_id: device.volume_id,
+                    not_answering: device.not_answering,
                     export: found.map(|export| DeviceExportDto {
                         tracks: u32::try_from(export.tracks).unwrap_or(u32::MAX),
                         playlists: u32::try_from(export.playlists).unwrap_or(u32::MAX),
@@ -2291,7 +2324,11 @@ pub async fn deck_load<R: tauri::Runtime>(
     // @0x101abadc4 opens a track only when its file is there; otherwise the
     // status bar says `kPlayerOperateErrorLoadMissingFile` (@0x101abb0f4)
     // and the deck is left as it was.
-    if crate::relocate::is_missing_path(&path) {
+    // Asked through the probe, off this runtime worker: a mount that does
+    // not answer refuses the load in a few seconds and holds no thread
+    // here (wbx-u4v).
+    let asked = path.clone();
+    if blocking("deck_load", move || crate::relocate::missing_for_load(&asked)).await? {
         return Err(AppError::new(ErrorKind::NotFound, crate::relocate::LOAD_MISSING_FILE)
             .with_detail(format!("track {track}: {}", path.display())));
     }
@@ -2820,7 +2857,8 @@ pub async fn reveal_track<R: tauri::Runtime>(
             .with_detail(format!("track {track}")));
     };
     let path = crate::device_library::openable(&state, &track, path);
-    if !path.exists() {
+    let asked = path.clone();
+    if blocking("reveal_track", move || crate::relocate::missing_for_load(&asked)).await? {
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(path.display().to_string()));
     }
@@ -3111,26 +3149,59 @@ pub async fn unanalysed_tracks(
     }
     let library = state.library()?;
     blocking("unanalysed_tracks", move || {
-        let wanted = limit as usize;
-        let mut tracks = Vec::with_capacity(wanted);
-        let mut next = None;
-        for row in library.unanalysed_rows(from) {
-            if tracks.len() == wanted {
-                next = Some(row);
-                break;
-            }
-            let index = row as usize;
-            if !std::path::Path::new(library.folder_path.get(index)).exists() {
-                continue;
-            }
-            tracks.push(UnanalysedTrackDto {
-                id: library.ids.get(index).copied().unwrap_or(0).to_string(),
-                title: library.title.get(index).to_owned(),
-            });
-        }
-        Ok(UnanalysedTracksDto { tracks, next })
+        Ok(unanalysed_page(&library, from, limit as usize, |paths| {
+            crate::relocate::missing_within(paths, UNANALYSED_BUDGET)
+        }))
     })
     .await
+}
+
+/// How long the disk has to say which of a batch of unanalysed tracks have
+/// their file. Nobody is watching this scan, so it can wait longer than a
+/// page of rows does, but not for good: it ran at every launch on a thread
+/// of the shared pool, which a mount that never answered then kept
+/// (wbx-u4v).
+const UNANALYSED_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+/// How many files are asked about at once.
+const UNANALYSED_BATCH: usize = 64;
+
+/// [`unanalysed_tracks`], with the look at the disk passed in: `missing`
+/// answers, for each path, whether its file is gone, or `None` when the
+/// disk did not say in time. A file not answered for is left out: Auto
+/// Analysis cannot read a file on a disk that is not answering, and it is
+/// offered again at the next launch. The scan goes on past it, to the
+/// tracks on disks that do answer; a mount that stays silent is told so
+/// at once after its first batch, so the rest of its tracks cost nothing.
+pub(crate) fn unanalysed_page(
+    library: &Library,
+    from: u32,
+    wanted: usize,
+    missing: impl Fn(Vec<String>) -> Vec<Option<bool>>,
+) -> UnanalysedTracksDto {
+    let mut tracks = Vec::with_capacity(wanted);
+    let mut rows = library.unanalysed_rows(from).peekable();
+    while rows.peek().is_some() {
+        let batch: Vec<u32> = rows.by_ref().take(UNANALYSED_BATCH).collect();
+        let paths = batch.iter().map(|row| library.folder_path.get(*row as usize).to_owned()).collect();
+        let answers = missing(paths);
+        for (at, row) in batch.iter().enumerate() {
+            if tracks.len() == wanted {
+                return UnanalysedTracksDto { tracks, next: Some(*row) };
+            }
+            let index = *row as usize;
+            match answers.get(at).copied().flatten() {
+                // Gone, or on a disk that is not answering.
+                None | Some(true) => {}
+                // A track with no path has no file to analyse.
+                Some(false) if library.folder_path.get(index).is_empty() => {}
+                Some(false) => tracks.push(UnanalysedTrackDto {
+                    id: library.ids.get(index).copied().unwrap_or(0).to_string(),
+                    title: library.title.get(index).to_owned(),
+                }),
+            }
+        }
+    }
+    UnanalysedTracksDto { tracks, next: None }
 }
 
 /// How deep a chosen folder is walked. A music library is a handful of levels
@@ -4275,14 +4346,20 @@ pub fn cancel_backup(state: State<'_, Arc<AppState>>) {
 }
 
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value, reason = "Tauri's State extractor is injected by value")]
-pub fn start_backup(state: State<'_, Arc<AppState>>) -> AppResult<()> {
-    // A backup folder on a Stick is a Stick write (wbx-45.11): refused at
-    // once on a protected Stick, so the DJ is told now; nothing else is held
-    // here. The worker authorizes itself again against the folder and holds
-    // that for the whole backup (`backups::create_with_progress`).
-    drop(crate::stick_guard::enter(state.backup_dir(), &state.backup_destination())?);
-    crate::backups::start(Arc::clone(&state))
+pub async fn start_backup(state: State<'_, Arc<AppState>>) -> AppResult<()> {
+    // Off the window's main thread, where a command that is not `async`
+    // runs: the check below asks the backup folder's volume what it is,
+    // and a volume in trouble answers late (wbx-u4v).
+    let state = Arc::clone(&state);
+    blocking("start_backup", move || {
+        // A backup folder on a Stick is a Stick write (wbx-45.11): refused at
+        // once on a protected Stick, so the DJ is told now; nothing else is held
+        // here. The worker authorizes itself again against the folder and holds
+        // that for the whole backup (`backups::create_with_progress`).
+        drop(crate::stick_guard::enter(state.backup_dir(), &state.backup_destination())?);
+        crate::backups::start(Arc::clone(&state))
+    })
+    .await
 }
 
 /// Explicit backups, newest first.

@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 rbl-core = { path = "../rbl-core" }
+wreckordbox-bounded = { path = "../wreckordbox-bounded" }
 rbl-export = { path = "../rbl-export" }
 rbl-onelibrary = { path = "../rbl-onelibrary" }
 rbl-pdb = { path = "../rbl-pdb" }

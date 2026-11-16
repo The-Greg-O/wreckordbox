@@ -39,9 +39,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
@@ -58,9 +57,12 @@ use crate::state::{AppState, LibraryEdit};
 ///
 /// An empty path is a track that never had a file, not one that lost it.
 pub fn is_missing(path: &str) -> bool {
-    // perf-ok: one `stat` per row drawn, which is what rekordbox's own
-    // browser does; whole-library scans run under `blocking`.
-    !path.is_empty() && !Path::new(path).exists()
+    // One `stat` per row drawn, which is what rekordbox's own browser does;
+    // whole-library scans run under `blocking`. Asked by the mount helper
+    // where the window runs with one (wbx-u4v), so the thread asking waits
+    // on a pipe, which closing the window releases, and not in a mount
+    // that may never answer.
+    !path.is_empty() && !wreckordbox_bounded::helper::exists(Path::new(path))
 }
 
 /// How long a page of rows waits to learn which of its files are gone.
@@ -78,10 +80,13 @@ pub const MISSING_BUDGET: Duration = Duration::from_millis(40);
 /// not answering, which is said instead of waiting for good.
 pub const LOAD_BUDGET: Duration = Duration::from_secs(4);
 
-/// The follow-up questions that may wait for the probe at once. Each window
-/// puts one at a time (`src/lib/missingSettle.ts`); past this the disk is
-/// not answering and another question would only be more to hold.
-const WAITING_FOLLOW_UPS: usize = 4;
+/// How long the follow-up for a page's unanswered rows waits for each
+/// mount ([`tracks_missing`]). A mount that has not said by then is left as
+/// not answered, and the rows on the mounts that have are settled.
+pub const FOLLOW_UP_BUDGET: Duration = Duration::from_secs(4);
+
+/// The most mounts with a look out at once.
+const MOST_MOUNTS_OUT: usize = 8;
 
 /// The one probe of the Library's audio files that every list path shares.
 fn probe() -> &'static MissingProbe {
@@ -98,141 +103,100 @@ pub fn missing_within(paths: Vec<String>, budget: Duration) -> Vec<Option<bool>>
     probe().ask(paths, budget)
 }
 
-/// Where a request's answers go.
-enum ProbeReply {
-    /// Someone is waiting, until the request's deadline: each answer as it
-    /// is known.
-    Each(mpsc::Sender<(usize, bool)>),
-    /// Nobody is waiting on a thread: all the answers at once, whenever the
-    /// disk has given them.
-    Whole(tauri::async_runtime::Sender<Vec<bool>>),
-}
+/// Which mount each path is on.
+type Keys = Box<dyn Fn(&[String]) -> Vec<String> + Send + Sync>;
 
-/// One page's worth of paths to look at, and where the answers go.
-struct ProbeRequest {
-    paths: Vec<String>,
-    /// After this nobody is waiting: what is not looked at yet is left.
-    deadline: Option<Instant>,
-    reply: ProbeReply,
-}
-
-/// Looks at files on a thread of its own, so that whoever asks can stop
+/// Looks at files off the thread that asks, so that whoever asks can stop
 /// waiting: a `stat` on a mount that does not answer cannot be interrupted,
 /// only left behind.
 ///
-/// One thread, one request at a time, and it is the only thread that looks
-/// at a Library audio file for a list: a mount that has stopped answering
-/// holds this thread and no other. While it has been inside one request
-/// for longer than the asker's budget, later askers are told nothing is known
-/// rather than queued behind it, so such a mount costs one wait and not one
-/// per page.
+/// **One look a mount.** The paths asked about are sorted by the mount they
+/// are on (`wreckordbox_bounded::Mounts`: links followed, no mount asked)
+/// and each mount's are looked at by a thread of that mount's own
+/// (`wreckordbox_bounded::each`), with the budget. A mount that has stopped
+/// answering holds that one thread and no other, and its paths alone come
+/// back unanswered: a track on the machine's own disk or on a Stick is
+/// answered for as ever. With a single look for every mount, as this was
+/// first built, one silent cloud mount left every load and every `[!]`
+/// refused for the rest of the session (wbx-u4v, review).
+///
+/// While a mount's look has been out for longer than an asker's budget,
+/// that asker is told nothing is known of its paths at once, so such a
+/// mount costs one wait and not one per page.
 struct MissingProbe {
-    requests: parking_lot::Mutex<Option<mpsc::Sender<ProbeRequest>>>,
-    /// When the worker began the request it is in, if it is in one.
-    began: Arc<parking_lot::Mutex<Option<Instant>>>,
-    /// Follow-up questions sent and not yet answered.
-    follow_ups: Arc<AtomicUsize>,
+    lookout: wreckordbox_bounded::Lookout,
+    look: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    keys: Keys,
 }
 
 impl MissingProbe {
-    fn new(look: impl Fn(&str) -> bool + Send + 'static) -> Self {
-        let (requests, queue) = mpsc::channel::<ProbeRequest>();
-        let began = Arc::new(parking_lot::Mutex::new(None));
-        let worker_began = Arc::clone(&began);
-        let follow_ups = Arc::new(AtomicUsize::new(0));
-        let worker_follow_ups = Arc::clone(&follow_ups);
-        let spawned = std::thread::Builder::new().name("missing-probe".into()).spawn(move || {
-            let expired = |deadline: Option<Instant>| deadline.is_some_and(|deadline| Instant::now() >= deadline);
-            for request in queue {
-                match request.reply {
-                    // A page that stopped waiting while this was queued (the
-                    // mount was busy with the request before): not one look.
-                    ProbeReply::Each(_) if expired(request.deadline) => {}
-                    ProbeReply::Each(answers) => {
-                        *worker_began.lock() = Some(Instant::now());
-                        for (index, path) in request.paths.iter().enumerate() {
-                            // Nobody is waiting any more: leave the rest unlooked at.
-                            if answers.send((index, look(path))).is_err() || expired(request.deadline) {
-                                break;
-                            }
-                        }
-                    }
-                    ProbeReply::Whole(answer) => {
-                        if !answer.is_closed() {
-                            *worker_began.lock() = Some(Instant::now());
-                            let missing = request.paths.iter().map(|path| look(path)).collect();
-                            // Not on a runtime thread, so this may block; it does
-                            // not: the channel holds the one answer.
-                            let _ = answer.blocking_send(missing);
-                        }
-                        worker_follow_ups.fetch_sub(1, Ordering::SeqCst);
-                    }
-                }
-                *worker_began.lock() = None;
-            }
-        });
-        // Without the thread nothing is ever known, and every row says so.
-        Self { requests: parking_lot::Mutex::new(spawned.is_ok().then_some(requests)), began, follow_ups }
+    /// A probe that looks with `look`, on this machine's mounts.
+    fn new(look: impl Fn(&str) -> bool + Send + Sync + 'static) -> Self {
+        Self::keyed(look, |paths| {
+            let mut mounts = wreckordbox_bounded::Mounts::read();
+            paths.iter().map(|path| mounts.key(Path::new(path))).collect()
+        })
     }
 
-    /// Whether the worker has been inside one request for longer than `budget`.
-    fn stalled(&self, budget: Duration) -> bool {
-        self.began.lock().is_some_and(|began| began.elapsed() > budget)
-    }
-
-    fn send(&self, request: ProbeRequest) -> bool {
-        self.requests.lock().as_ref().is_some_and(|requests| requests.send(request).is_ok())
+    /// A probe whose mounts are what `keys` says (a test's own machine).
+    fn keyed(
+        look: impl Fn(&str) -> bool + Send + Sync + 'static,
+        keys: impl Fn(&[String]) -> Vec<String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            lookout: wreckordbox_bounded::Lookout::new("missing-probe", MOST_MOUNTS_OUT),
+            look: Arc::new(look),
+            keys: Box::new(keys),
+        }
     }
 
     fn ask(&self, paths: Vec<String>, budget: Duration) -> Vec<Option<bool>> {
-        let mut known = vec![None; paths.len()];
-        if paths.is_empty() || self.stalled(budget) {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        // A track with no path never had a file: nothing to look at.
+        let mut known = Vec::with_capacity(paths.len());
+        let (mut asked, mut with_path) = (Vec::new(), Vec::new());
+        for (at, path) in paths.into_iter().enumerate() {
+            known.push(path.is_empty().then_some(false));
+            if !path.is_empty() {
+                asked.push(at);
+                with_path.push(path);
+            }
+        }
+        if with_path.is_empty() {
             return known;
         }
-        let (answers, heard) = mpsc::channel();
-        let deadline = Instant::now() + budget;
-        if !self.send(ProbeRequest { paths, deadline: Some(deadline), reply: ProbeReply::Each(answers) }) {
-            return known;
-        }
-        let mut left = known.len();
-        while left > 0 {
-            let Ok((index, missing)) = heard.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { break };
-            if let Some(slot) = known.get_mut(index) {
-                *slot = Some(missing);
-                left -= 1;
+        let keys = (self.keys)(&with_path);
+        let answers = wreckordbox_bounded::each(&self.lookout, &keys, with_path, budget, &self.look);
+        for (at, answer) in asked.into_iter().zip(answers) {
+            if let Some(slot) = known.get_mut(at) {
+                *slot = answer;
             }
         }
         known
-    }
-
-    /// Asks about every path with nobody waiting on a thread: the answer
-    /// comes down the channel when the disk has given it, however long that
-    /// is. `None` when enough such questions are already waiting, which is a
-    /// disk that is not answering.
-    fn ask_later(&self, paths: Vec<String>) -> Option<tauri::async_runtime::Receiver<Vec<bool>>> {
-        if self.follow_ups.fetch_add(1, Ordering::SeqCst) >= WAITING_FOLLOW_UPS {
-            self.follow_ups.fetch_sub(1, Ordering::SeqCst);
-            return None;
-        }
-        let (answer, heard) = tauri::async_runtime::channel(1);
-        if !self.send(ProbeRequest { paths, deadline: None, reply: ProbeReply::Whole(answer) }) {
-            self.follow_ups.fetch_sub(1, Ordering::SeqCst);
-            return None;
-        }
-        Some(heard)
     }
 }
 
 /// What is said when a file was asked about and the disk gave no answer.
 fn not_answering() -> AppError {
     AppError::new(ErrorKind::NotFound, "The disk holding this track's file is not answering.")
-        .with_detail("the missing-file probe is still inside an earlier look")
+        .with_detail("the missing-file probe got no answer from the file's mount in time")
 }
 
-/// Whether a file the library points at is gone.
-pub fn is_missing_path(path: &Path) -> bool {
-    // perf-ok: one `stat`, as rekordbox's own load does before it opens.
-    !path.as_os_str().is_empty() && !path.exists()
+/// Whether the file about to be loaded or shown is gone, asked through the
+/// probe: the disk has [`LOAD_BUDGET`] to say, and a disk that does not is
+/// an error said to the DJ, where a plain `stat` would have parked the
+/// thread that asked (an async runtime worker, for a load) for as long as
+/// the mount stayed silent (wbx-u4v).
+pub fn missing_for_load(path: &Path) -> AppResult<bool> {
+    if path.as_os_str().is_empty() {
+        return Ok(false);
+    }
+    match probe().ask(vec![path.to_string_lossy().into_owned()], LOAD_BUDGET).first() {
+        Some(Some(missing)) => Ok(*missing),
+        _ => Err(not_answering()),
+    }
 }
 
 /// Whether a track's file is gone, looked at now; `None` for an id the
@@ -278,29 +242,44 @@ fn paths_of(library: &Library, tracks: &[String]) -> (Vec<String>, Vec<String>) 
         .unzip()
 }
 
-/// Those of `ids` whose file the probe finds gone, once the disk has said.
-async fn missing_among(probe: &MissingProbe, ids: Vec<String>, paths: Vec<String>) -> AppResult<Vec<String>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut heard = probe.ask_later(paths).ok_or_else(not_answering)?;
-    let missing = heard.recv().await.ok_or_else(not_answering)?;
-    Ok(ids.into_iter().zip(missing).filter_map(|(id, missing)| missing.then_some(id)).collect())
+/// What the follow-up learned of the tracks it was asked about.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TracksMissingDto {
+    /// Those whose file is not there.
+    pub gone: Vec<String>,
+    /// Those whose disk did not say in time: still not known. Every other
+    /// track asked about has its file.
+    pub unanswered: Vec<String>,
 }
 
-/// Those of the named tracks whose file is not there: the follow-up for rows
+/// What the probe says of `ids`' files, each mount given `budget`.
+fn missing_among(probe: &MissingProbe, ids: Vec<String>, paths: Vec<String>, budget: Duration) -> TracksMissingDto {
+    let mut found = TracksMissingDto::default();
+    for (id, answer) in ids.into_iter().zip(probe.ask(paths, budget)) {
+        match answer {
+            Some(true) => found.gone.push(id),
+            Some(false) => {}
+            None => found.unanswered.push(id),
+        }
+    }
+    found
+}
+
+/// Which of the named tracks have lost their file: the follow-up for rows
 /// sent `missing_unchecked` because the disk had not answered in the time a
 /// page may wait (wbx-oeb). At most `MAX_ROWS` are looked at per call.
 ///
-/// It answers when the disk does. The look is the probe's, on its one thread;
-/// this waits for it as a task, not on a thread of the shared pool, and holds
-/// only the paths, not the Library. A mount that never answers therefore
-/// holds one thread however many of these are asked, and the window asks one
-/// at a time.
+/// Each mount the tracks are on has [`FOLLOW_UP_BUDGET`] to answer. Tracks
+/// on a mount that does not are named as `unanswered`, at once while that
+/// mount's look is still out, and the tracks on every other mount are
+/// settled all the same: a mount that stays dead keeps only its own rows
+/// from settling. The window asks one of these at a time, and asks again
+/// about the unanswered later (`src/lib/missingSettle.ts`).
 #[tauri::command]
-pub async fn tracks_missing(state: State<'_, Arc<AppState>>, tracks: Vec<String>) -> AppResult<Vec<String>> {
+pub async fn tracks_missing(state: State<'_, Arc<AppState>>, tracks: Vec<String>) -> AppResult<TracksMissingDto> {
     let (ids, paths) = paths_of(&*state.library()?, &tracks);
-    missing_among(probe(), ids, paths).await
+    blocking("tracks_missing", move || Ok(missing_among(probe(), ids, paths, FOLLOW_UP_BUDGET))).await
 }
 
 /// rekordbox's `kPlayerOperateErrorLoadMissingFile` (global 0x1056c6b00,
@@ -1148,6 +1127,9 @@ pub async fn relocate_by_location<R: tauri::Runtime>(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Instant;
 
     fn touch(path: &Path) {
         // perf-ok: a test's fixture, not a command.
@@ -1351,56 +1333,55 @@ mod tests {
         assert_eq!(missing_now(&library, "/loose/file.mp3"), None);
     }
 
-    /// wbx-oeb: the DJ's audio is on a cloud mount, and a page of rows waited
-    /// on one `stat` per row for as long as the mount took to answer: over a
-    /// minute once, with every row a placeholder meanwhile. A page waits its
-    /// budget and no longer, says which files it has no answer for, and does
-    /// not wait again while the same look is still out.
-    #[test]
-    fn a_page_of_rows_does_not_wait_for_a_file_system_that_does_not_answer() {
-        let (answer, held) = mpsc::channel::<()>();
-        let looks = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&looks);
-        let probe = MissingProbe::new(move |path| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            if path == "/slow/mount/track.mp3" {
-                // The mount answers when the test lets it.
-                let _ = held.recv();
-            }
-            path.starts_with("/gone/")
-        });
-        let page = || vec!["/here/a.mp3".to_owned(), "/gone/b.mp3".to_owned(), "/slow/mount/track.mp3".to_owned(), "/gone/c.mp3".to_owned()];
-        let looked = || looks.load(Ordering::SeqCst);
-        let budget = Duration::from_millis(300);
-
-        let asked = Instant::now();
-        let known = probe.ask(page(), budget);
-        assert!(asked.elapsed() < Duration::from_secs(5), "waited {:?} for a mount that never answered", asked.elapsed());
-        assert_eq!(known, [Some(false), Some(true), None, None], "what was answered in time is kept, the rest is not known");
-
-        // The look is still out: the next page is neither made to wait its
-        // own budget for it nor queued behind it.
-        std::thread::sleep(budget / 4);
-        let asked = Instant::now();
-        assert_eq!(probe.ask(page(), budget), [None, None, None, None]);
-        assert!(asked.elapsed() < budget / 2, "the next page waited {:?} of a {budget:?} budget", asked.elapsed());
-
-        // The mount answers. Nobody is waiting for that page any more, so
-        // the rest of it is left, and the second page was never looked at.
-        answer.send(()).unwrap();
-        idle(&probe);
-        assert_eq!(looked(), 3);
-
-        // And files are looked at again, all of them.
-        answer.send(()).unwrap();
-        assert_eq!(probe.ask(page(), Duration::from_secs(30)), [Some(false), Some(true), Some(false), Some(true)]);
-        assert_eq!(looked(), 7);
+    /// A machine for the probe: a path's mount is its first folder, and the
+    /// mount `/mount` answers only when the test lets it. A file whose name
+    /// holds `gone` is not there.
+    struct Machine {
+        probe: MissingProbe,
+        /// Looks begun on `/mount`.
+        begun: Arc<AtomicUsize>,
+        /// The most looks inside `/mount` at once.
+        most: Arc<AtomicUsize>,
+        held: parking_lot::Mutex<Option<mpsc::Sender<()>>>,
     }
 
-    /// Waits for the probe's thread to be between requests.
+    impl Machine {
+        fn new() -> Self {
+            let (answer, held) = mpsc::channel::<()>();
+            let held = parking_lot::Mutex::new(held);
+            let (begun, most, inside) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let (counted, most_seen) = (Arc::clone(&begun), Arc::clone(&most));
+            let probe = MissingProbe::keyed(
+                move |path| {
+                    if path.starts_with("/mount/") {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        most_seen.fetch_max(inside.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        // Parked until the test lets the mount answer.
+                        let _ = held.lock().recv();
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    path.contains("gone")
+                },
+                |paths| paths.iter().map(|path| format!("/{}", path.split('/').nth(1).unwrap_or_default())).collect(),
+            );
+            Self { probe, begun, most, held: parking_lot::Mutex::new(Some(answer)) }
+        }
+
+        /// The mount answers, from now on.
+        fn the_mount_answers(&self) {
+            *self.held.lock() = None;
+            idle(&self.probe);
+        }
+
+        fn begun(&self) -> usize {
+            self.begun.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Waits for every look to have come back.
     fn idle(probe: &MissingProbe) {
         let waited = Instant::now();
-        while probe.began.lock().is_some() || probe.follow_ups.load(Ordering::SeqCst) > 0 {
+        while !probe.lookout.out().is_empty() {
             assert!(waited.elapsed() < Duration::from_secs(10), "the probe never came back");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1410,97 +1391,224 @@ mod tests {
         track_missing_in(probe(), library, track, Duration::from_secs(30)).unwrap()
     }
 
+    /// wbx-oeb: the DJ's audio is on a cloud mount, and a page of rows waited
+    /// on one `stat` per row for as long as the mount took to answer: over a
+    /// minute once, with every row a placeholder meanwhile. A page waits its
+    /// budget and no longer, says which files it has no answer for, and does
+    /// not wait again while the same look is still out. The rows on a disk
+    /// that answers are known whatever the mount does (wbx-u4v).
+    #[test]
+    fn a_page_of_rows_does_not_wait_for_a_mount_that_does_not_answer_and_knows_every_other_row() {
+        let machine = Machine::new();
+        let page = || ["/here/a.mp3", "/here/gone-b.mp3", "/mount/track.mp3", "", "/mount/gone-c.mp3", "/stick/d.mp3"].map(str::to_owned).to_vec();
+        let budget = Duration::from_millis(300);
+
+        let asked = Instant::now();
+        let known = machine.probe.ask(page(), budget);
+        assert!(asked.elapsed() < Duration::from_secs(5), "waited {:?} for a mount that never answered", asked.elapsed());
+        assert_eq!(known, [Some(false), Some(true), None, Some(false), None, Some(false)], "only the mount's own files are not known");
+
+        // The look is still out: the next page is neither made to wait its
+        // own budget for it nor queued behind it.
+        std::thread::sleep(budget / 4);
+        let asked = Instant::now();
+        assert_eq!(machine.probe.ask(page(), budget), [Some(false), Some(true), None, Some(false), None, Some(false)]);
+        assert!(asked.elapsed() < budget / 2, "the next page waited {:?} of a {budget:?} budget", asked.elapsed());
+
+        // The mount answers. Nobody is waiting for that page any more, so
+        // the rest of it is left, and the second page never reached the mount.
+        machine.the_mount_answers();
+        assert_eq!(machine.begun(), 1);
+
+        // And files are looked at again, all of them.
+        assert_eq!(machine.probe.ask(page(), Duration::from_secs(30)), [Some(false), Some(true), Some(false), Some(false), Some(true), Some(false)]);
+        assert_eq!(machine.begun(), 3);
+    }
+
+    /// The review's blocker (wbx-u4v): the laptop offline with the Drive
+    /// still mounted, and a page of its tracks already asked about. A track
+    /// on the machine's own disk, or on a Stick, still loads, is still
+    /// shown missing or not when its row is selected, its `[!]` still
+    /// settles in the follow-up, and the launch scan still offers it. Only
+    /// the Drive's own tracks are refused.
+    #[test]
+    fn a_dead_mount_refuses_only_its_own_tracks() {
+        use rbl_index::testing::{library_from, TestTrack};
+        let machine = Machine::new();
+        let mut library = library_from(&[
+            TestTrack { id: 1, title: "On the dead mount", path: "/mount/a.mp3", ..TestTrack::default() },
+            TestTrack { id: 2, title: "On the local disk", path: "/local/b.mp3", ..TestTrack::default() },
+            TestTrack { id: 3, title: "Gone from the local disk", path: "/local/gone.mp3", ..TestTrack::default() },
+            TestTrack { id: 4, title: "On a Stick", path: "/stick/Contents/c.mp3", ..TestTrack::default() },
+            TestTrack { id: 5, title: "Gone from the dead mount", path: "/mount/gone.mp3", ..TestTrack::default() },
+        ]);
+        library.analysed.iter_mut().for_each(|analysed| *analysed = 0);
+        let budget = Duration::from_millis(100);
+        let probe = &machine.probe;
+
+        // The page that found the mount dead.
+        assert_eq!(probe.ask(vec!["/mount/a.mp3".to_owned()], budget), [None]);
+        std::thread::sleep(budget * 2);
+
+        let asked = Instant::now();
+        for _ in 0..50 {
+            // A load to a deck, a reveal, a row selected (`missing_for_load`
+            // and `track_missing` are this one question).
+            assert!(track_missing_in(probe, &library, "1", budget).is_err(), "the dead mount's track is refused");
+            assert_eq!(track_missing_in(probe, &library, "2", budget).unwrap(), Some(false), "a local track is answered for");
+            assert_eq!(track_missing_in(probe, &library, "3", budget).unwrap(), Some(true));
+            assert_eq!(track_missing_in(probe, &library, "4", budget).unwrap(), Some(false), "and one on a Stick");
+            // A page of rows.
+            let paths = (0..5).map(|row| library.folder_path.get(row).to_owned()).collect();
+            assert_eq!(probe.ask(paths, budget), [None, Some(false), Some(true), Some(false), None]);
+            // The follow-up: the healthy mounts' markers settle.
+            let (ids, paths) = paths_of(&library, &["1", "2", "3", "4", "5"].map(str::to_owned));
+            let settled = missing_among(probe, ids, paths, budget);
+            assert_eq!(settled.gone, ["3"]);
+            assert_eq!(settled.unanswered, ["1", "5"]);
+            // The launch scan.
+            let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| probe.ask(paths, budget));
+            assert_eq!(page.tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["On the local disk", "On a Stick"]);
+            assert_eq!(page.next, None);
+        }
+        assert!(asked.elapsed() < budget * 10, "350 questions took {:?} with one mount dead", asked.elapsed());
+        assert_eq!(machine.begun(), 1, "one look is inside the mount and no other was begun");
+        assert_eq!(probe.lookout.out().len(), 1, "and it holds one thread");
+
+        // The mount comes back: its tracks are answered for again.
+        machine.the_mount_answers();
+        let probe = &machine.probe;
+        assert_eq!(track_missing_in(probe, &library, "1", Duration::from_secs(30)).unwrap(), Some(false));
+        let (ids, paths) = paths_of(&library, &["1", "2", "3", "4", "5"].map(str::to_owned));
+        let settled = missing_among(probe, ids, paths, Duration::from_secs(30));
+        assert_eq!((settled.gone, settled.unanswered), (vec!["3".to_owned(), "5".to_owned()], Vec::new()));
+    }
+
     /// The laptop offline with the Drive still mounted: no `stat` on the
     /// mount ever returns. Pages are fetched, rows selected, tracks loaded
     /// and follow-up checks put for as long as the DJ keeps working, and all
-    /// of it holds one thread, the probe's, inside one look. Every caller
-    /// gets an answer or a refusal at once; nothing waits on the mount.
+    /// of it holds one thread inside one look. Every caller gets an answer
+    /// or a refusal at once; nothing waits on the mount.
     #[test]
     fn a_mount_that_never_answers_holds_one_thread_however_much_is_asked() {
         use rbl_index::testing::{library_from, TestTrack};
-        let (answer, held) = mpsc::channel::<()>();
-        let looking = Arc::new(AtomicUsize::new(0));
-        let most = Arc::new(AtomicUsize::new(0));
-        let started = Arc::new(AtomicUsize::new(0));
-        let (in_look, most_seen, begun) = (Arc::clone(&looking), Arc::clone(&most), Arc::clone(&started));
-        let probe = MissingProbe::new(move |_| {
-            begun.fetch_add(1, Ordering::SeqCst);
-            most_seen.fetch_max(in_look.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-            let _ = held.recv();
-            in_look.fetch_sub(1, Ordering::SeqCst);
-            true
-        });
+        let machine = Machine::new();
         let library = library_from(&[TestTrack { id: 1, title: "On the mount", path: "/mount/a.mp3", ..TestTrack::default() }]);
         let page = || (0..64).map(|i| format!("/mount/{i}.mp3")).collect::<Vec<_>>();
+        let ids = || (0..64).map(|i| i.to_string()).collect::<Vec<_>>();
         let budget = Duration::from_millis(50);
 
         let asked = Instant::now();
         // The first page waits its budget once; the mount is then known to be out.
-        assert!(probe.ask(page(), budget).iter().all(Option::is_none));
+        assert!(machine.probe.ask(page(), budget).iter().all(Option::is_none));
         std::thread::sleep(budget);
-        let mut waiting = Vec::new();
-        let mut refused = 0;
         for _ in 0..300 {
             // A page scrolled to, a playlist opened, a keystroke in the filter.
-            assert!(probe.ask(page(), budget).iter().all(Option::is_none));
-            // The window's follow-up for that page.
-            match probe.ask_later(page()) {
-                Some(heard) => waiting.push(heard),
-                None => refused += 1,
-            }
+            assert!(machine.probe.ask(page(), budget).iter().all(Option::is_none));
+            // The window's follow-up for that page: nothing is known, said at once.
+            let settled = missing_among(&machine.probe, ids(), page(), budget);
+            assert_eq!(settled.gone, Vec::<String>::new());
+            assert_eq!(settled.unanswered.len(), 64);
             // A row selected, a track dragged to the deck.
-            assert!(track_missing_in(&probe, &library, "1", budget).is_err());
+            assert!(track_missing_in(&machine.probe, &library, "1", budget).is_err());
         }
         assert!(asked.elapsed() < Duration::from_secs(10), "900 calls took {:?} on a mount that never answered", asked.elapsed());
-        assert_eq!(started.load(Ordering::SeqCst), 1, "one look is inside the mount and no other was begun");
-        assert_eq!(most.load(Ordering::SeqCst), 1);
-        assert_eq!(waiting.len(), WAITING_FOLLOW_UPS, "the follow-ups held are bounded");
-        assert_eq!(refused, 300 - WAITING_FOLLOW_UPS);
-        assert!(waiting.iter_mut().all(|heard| heard.try_recv().is_err()), "none is answered while the mount is out");
+        assert_eq!(machine.begun(), 1, "one look is inside the mount and no other was begun");
+        assert_eq!(machine.most.load(Ordering::SeqCst), 1);
+        assert_eq!(machine.probe.lookout.out().len(), 1);
 
-        // The mount comes back: the held follow-ups are answered, still one
-        // look at a time, and new ones are taken again.
-        drop(answer);
-        for mut heard in waiting {
-            assert_eq!(heard.blocking_recv().map(|missing| missing.len()), Some(64));
+        // The mount comes back: it is asked again, still one look at a time.
+        machine.the_mount_answers();
+        assert_eq!(track_missing_in(&machine.probe, &library, "1", Duration::from_secs(30)).unwrap(), Some(false));
+        assert_eq!(missing_among(&machine.probe, ids(), page(), Duration::from_secs(30)).unanswered, Vec::<String>::new());
+        assert_eq!(machine.most.load(Ordering::SeqCst), 1);
+    }
+
+    /// The launch scan for Auto Analysis and a load to the deck, with most
+    /// of the Library on a mount that never answers (wbx-u4v): each is told
+    /// so within its budget, both together begin no look besides the one
+    /// already inside the mount, and the tracks on the machine's own disk
+    /// are still offered.
+    #[test]
+    fn the_launch_scan_and_a_load_do_not_wait_for_a_mount_that_never_answers() {
+        use rbl_index::testing::{library_from, TestTrack};
+        let machine = Machine::new();
+        let mut tracks: Vec<TestTrack> = (1..=200_u32)
+            .map(|id| TestTrack { id: u64::from(id), title: "On the mount", path: "/mount/a.mp3", ..TestTrack::default() })
+            .collect();
+        tracks.insert(70, TestTrack { id: 300, title: "Local", path: "/local/a.mp3", ..TestTrack::default() });
+        tracks.push(TestTrack { id: 301, title: "Local, gone", path: "/local/gone.mp3", ..TestTrack::default() });
+        tracks.push(TestTrack { id: 302, title: "Local too", path: "/local/b.mp3", ..TestTrack::default() });
+        let mut library = library_from(&tracks);
+        library.analysed.iter_mut().for_each(|analysed| *analysed = 0);
+        assert_eq!(library.unanalysed_rows(0).count(), 203);
+        let budget = Duration::from_millis(100);
+        let titles = |page: &crate::dto::UnanalysedTracksDto| page.tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+
+        let asked = Instant::now();
+        let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| machine.probe.ask(paths, budget));
+        assert_eq!(titles(&page), ["Local", "Local too"], "only the files answered for are offered for analysis");
+        assert_eq!(page.next, None, "and the scan went to the end");
+        assert!(asked.elapsed() < budget * 10, "the scan took {:?}", asked.elapsed());
+
+        // Every later scan, and every load, is told at once.
+        let asked = Instant::now();
+        for _ in 0..50 {
+            assert_eq!(crate::commands::unanalysed_page(&library, 0, 128, |paths| machine.probe.ask(paths, budget)).tracks.len(), 2);
+            assert!(track_missing_in(&machine.probe, &library, "1", budget).is_err());
         }
-        idle(&probe);
-        assert_eq!(most.load(Ordering::SeqCst), 1);
-        assert!(probe.ask_later(page()).is_some());
-        assert_eq!(track_missing_in(&probe, &library, "1", Duration::from_secs(30)).unwrap(), Some(true));
+        assert!(asked.elapsed() < budget * 5, "50 scans and loads took {:?}", asked.elapsed());
+        assert_eq!(machine.begun(), 1, "one look is inside the mount and no other was begun");
+
+        // The mount answers: the scan finds the files.
+        machine.the_mount_answers();
+        let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| machine.probe.ask(paths, Duration::from_secs(30)));
+        assert_eq!(page.tracks.len(), 128);
+        let rest = crate::commands::unanalysed_page(&library, page.next.unwrap(), 128, |paths| machine.probe.ask(paths, Duration::from_secs(30)));
+        assert_eq!((rest.tracks.len(), rest.next), (74, None));
+    }
+
+    #[test]
+    fn the_launch_scan_offers_only_tracks_whose_file_is_there() {
+        use rbl_index::testing::{library_from, TestTrack};
+        let dir = tempfile::tempdir().unwrap();
+        let there = dir.path().join("there.mp3");
+        touch(&there);
+        // A test track's path is a `&'static str`.
+        let path = |name: &str| -> &'static str { Box::leak(dir.path().join(name).to_string_lossy().into_owned().into_boxed_str()) };
+        let mut library = library_from(&[
+            TestTrack { id: 1, title: "There", path: path("there.mp3"), ..TestTrack::default() },
+            TestTrack { id: 2, title: "Gone", path: path("gone.mp3"), ..TestTrack::default() },
+        ]);
+        library.analysed.iter_mut().for_each(|analysed| *analysed = 0);
+        let page = crate::commands::unanalysed_page(&library, 0, 128, |paths| missing_within(paths, Duration::from_secs(30)));
+        assert_eq!(page.tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["There"]);
+        assert_eq!(page.next, None);
     }
 
     /// A page that gave up waiting while the mount was busy with the page
     /// before is not looked at when the mount wakes: nobody wants it.
     #[test]
     fn a_page_nobody_waits_for_any_more_is_not_looked_at_when_the_mount_wakes() {
-        let (answer, held) = mpsc::channel::<()>();
-        let looks = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&looks);
-        let probe = Arc::new(MissingProbe::new(move |_| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            let _ = held.recv();
-            false
-        }));
+        let machine = Arc::new(Machine::new());
         let budget = Duration::from_millis(200);
         // Two pages asked together, as two lists opening at once: the second
-        // is queued behind the first before the mount is known to be slow.
+        // waits behind the first before the mount is known to be slow.
         let together: Vec<_> = (0..2)
             .map(|_| {
-                let probe = Arc::clone(&probe);
-                std::thread::spawn(move || probe.ask(vec!["/mount/a.mp3".to_owned(), "/mount/b.mp3".to_owned()], budget))
+                let machine = Arc::clone(&machine);
+                std::thread::spawn(move || machine.probe.ask(vec!["/mount/a.mp3".to_owned(), "/mount/b.mp3".to_owned()], budget))
             })
             .collect();
         for page in together {
             assert_eq!(page.join().unwrap(), [None, None]);
         }
-        drop(answer);
-        idle(&probe);
-        assert_eq!(looks.load(Ordering::SeqCst), 1, "only the look that was already inside the mount");
+        machine.the_mount_answers();
+        assert_eq!(machine.begun(), 1, "only the look that was already inside the mount");
     }
 
     /// The follow-up names the tracks whose files are gone, among those the
-    /// Library holds, and waits as a task for the probe's answer.
+    /// Library holds, on this machine's real mounts.
     #[test]
     fn the_follow_up_names_the_tracks_whose_files_are_gone() {
         use rbl_index::testing::{library_from, TestTrack};
@@ -1518,9 +1626,10 @@ mod tests {
         let (ids, paths) = paths_of(&library, &asked);
         assert_eq!(ids, ["2", "1", "3"], "an id the Library does not hold is not asked about");
         let probe = MissingProbe::new(is_missing);
-        let missing = tauri::async_runtime::block_on(missing_among(&probe, ids, paths)).unwrap();
-        assert_eq!(missing, ["2"]);
-        assert_eq!(tauri::async_runtime::block_on(missing_among(&probe, Vec::new(), Vec::new())).unwrap(), Vec::<String>::new());
+        let settled = missing_among(&probe, ids, paths, Duration::from_secs(30));
+        assert_eq!(settled.gone, ["2"]);
+        assert_eq!(settled.unanswered, Vec::<String>::new());
+        assert_eq!(missing_among(&probe, Vec::new(), Vec::new(), Duration::from_secs(30)), TracksMissingDto::default());
     }
 
     /// The ordinary case: a disk that answers is asked about every row.
@@ -1549,7 +1658,7 @@ mod tests {
         }]);
         assert_eq!(missing_now(&library, "1"), Some(true));
         let resolved = library.audio_path_of("1").unwrap();
-        assert!(is_missing_path(Path::new(&resolved)));
+        assert!(missing_for_load(Path::new(&resolved)).unwrap());
 
         // A short, valid empty PCM WAV; the test never touches a real library.
         let mut wav = b"RIFF".to_vec();
@@ -1566,14 +1675,14 @@ mod tests {
         wav.extend_from_slice(&0_u32.to_le_bytes());
         std::fs::write(&file, wav).unwrap();
         assert_eq!(missing_now(&library, "1"), Some(false));
-        assert!(!is_missing_path(Path::new(&resolved)));
+        assert!(!missing_for_load(Path::new(&resolved)).unwrap());
         assert!(std::fs::File::open(&file).is_ok());
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-            assert!(!is_missing_path(Path::new(&resolved)), "unreadable is not missing");
+            assert!(!missing_for_load(Path::new(&resolved)).unwrap(), "unreadable is not missing");
             if let Err(error) = std::fs::File::open(&file) {
                 assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
             }

@@ -92,7 +92,9 @@ pub fn stick_of(destination: &Path) -> Option<PathBuf> {
 pub(crate) fn refused(why: &Refused) -> AppError {
     let kind = match why {
         Refused::Protected { .. } => ErrorKind::StickProtected,
-        Refused::Replaced { .. } => ErrorKind::NotFound,
+        // A volume that did not answer is not the Stick-protected kind:
+        // there is nothing to unlock, the disk has to answer first (wbx-u4v).
+        Refused::Replaced { .. } | Refused::NotAnswering { .. } => ErrorKind::NotFound,
         Refused::Io { .. } => ErrorKind::Internal,
     };
     AppError::new(kind, why.to_string())
@@ -201,60 +203,68 @@ pub fn enter_files<'a>(
 }
 
 /// Whether the Stick at `path` is protected (wbx-45.11).
+///
+/// Asynchronous, as are the two below: a command that is not runs on the
+/// window's main thread, and each of these asks the Stick itself (its
+/// root, its mount), which a Stick or a mount in trouble answers late or
+/// never (wbx-u4v). The question has its own deadline besides
+/// (`wreckordbox_stick_protection::VOLUME_BUDGET`): a Stick not answered
+/// for is reported protected.
 #[tauri::command]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "Tauri passes command arguments by value"
-)]
-pub fn stick_protection(
+pub async fn stick_protection(
     state: tauri::State<'_, std::sync::Arc<crate::state::AppState>>,
     path: String,
-) -> wreckordbox_stick_protection::Status {
-    wreckordbox_stick_protection::status(state.backup_dir(), Path::new(&path))
+) -> AppResult<wreckordbox_stick_protection::Status> {
+    let state_dir = state.backup_dir().to_path_buf();
+    crate::commands::blocking("stick_protection", move || {
+        Ok(wreckordbox_stick_protection::status(&state_dir, Path::new(&path)))
+    })
+    .await
 }
 
 /// Unlocks the Stick at `path` until it is ejected, removed or put back,
 /// or locked again. A Gig stick needs `name`, typed by the DJ, to be its
 /// name; a Spare stick needs only the DJ's confirmation.
 #[tauri::command]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "Tauri passes command arguments by value"
-)]
-pub fn stick_unlock(
+pub async fn stick_unlock(
     state: tauri::State<'_, std::sync::Arc<crate::state::AppState>>,
     path: String,
     name: Option<String>,
 ) -> AppResult<wreckordbox_stick_protection::Status> {
     use wreckordbox_stick_protection::UnlockError;
-    wreckordbox_stick_protection::unlock(state.backup_dir(), Path::new(&path), name.as_deref())
-        .map_err(|error| {
-            let kind = match error {
-                UnlockError::NotAStick => ErrorKind::NotFound,
-                UnlockError::NameRequired { .. } | UnlockError::NameMismatch { .. } => {
-                    ErrorKind::Malformed
-                }
-                UnlockError::NoIdentity => ErrorKind::StickProtected,
-                UnlockError::Io(_) => ErrorKind::Internal,
-            };
-            AppError::new(kind, error.to_string())
-        })
+    let state_dir = state.backup_dir().to_path_buf();
+    crate::commands::blocking("stick_unlock", move || {
+        wreckordbox_stick_protection::unlock(&state_dir, Path::new(&path), name.as_deref()).map_err(
+            |error| {
+                let kind = match error {
+                    UnlockError::NotAStick => ErrorKind::NotFound,
+                    UnlockError::NameRequired { .. } | UnlockError::NameMismatch { .. } => {
+                        ErrorKind::Malformed
+                    }
+                    UnlockError::NoIdentity => ErrorKind::StickProtected,
+                    UnlockError::Io(_) => ErrorKind::Internal,
+                };
+                AppError::new(kind, error.to_string())
+            },
+        )
+    })
+    .await
 }
 
 /// Protects the Stick at `path` again.
 #[tauri::command]
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "Tauri passes command arguments by value"
-)]
-pub fn stick_lock(
+pub async fn stick_lock(
     state: tauri::State<'_, std::sync::Arc<crate::state::AppState>>,
     path: String,
 ) -> AppResult<wreckordbox_stick_protection::Status> {
-    // Waits for any write to the Stick to finish before it answers.
-    wreckordbox_stick_protection::lock(state.backup_dir(), Path::new(&path)).map_err(|e| {
-        AppError::internal("The Stick could not be locked.").with_detail(e.to_string())
+    let state_dir = state.backup_dir().to_path_buf();
+    crate::commands::blocking("stick_lock", move || {
+        // Waits for any write to the Stick to finish before it answers.
+        wreckordbox_stick_protection::lock(&state_dir, Path::new(&path)).map_err(|e| {
+            AppError::internal("The Stick could not be locked.").with_detail(e.to_string())
+        })
     })
+    .await
 }
 
 /// Every registered command that can write to a Stick, each entering this
