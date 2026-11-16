@@ -1,0 +1,44 @@
+.root { flex: none; min-width: 0; background: var(--role-panel); }
+.heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 10px 18px 4px; color: var(--role-text-dim); font-size: var(--f-size-shell-status); }
+.heading strong { color: var(--role-text-bright); letter-spacing: .08em; font-size: var(--f-size-shell-label); }
+.peak { margin-left: auto; }
+.zoom { display: flex; gap: 4px; margin-left: auto; }
+.zoom button[aria-pressed="true"] { border-color: var(--role-accent); color: var(--role-accent); }
+.selection { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 5px 18px 10px; overflow-wrap: anywhere; color: var(--role-text-bright); }
+.selection span { color: var(--role-text-dim); }
+.chart { display: flex; margin: 0 18px 0 8px; min-width: 0; }
+.axis { width: 38px; flex: none; font-size: 10px; color: var(--role-text-dim); text-align: right; padding-right: 6px; }
+.axis > div { position: relative; }
+.axis span { position: absolute; right: 0; transform: translateY(-50%); }
+.axis .meanAxis { margin-top: 52px; height: 80px; }
+.scroll { min-width: 0; flex: 1; overflow-x: auto; }
+.scroll:focus-visible { outline: 1px solid var(--role-accent); }
+.timeline { min-width: 100%; }
+.landscape { position: relative; }
+.landscape > svg { position: absolute; width: 100%; overflow: visible; }
+.grid { stroke: var(--role-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.block { fill: var(--role-working); fill-opacity: .3; stroke: var(--role-hairline); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.selected { fill: var(--role-selection); stroke: var(--role-accent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.area { fill: var(--role-accent); fill-opacity: .2; }
+.curve, .mean { fill: none; stroke: var(--role-accent); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.mean { stroke-width: 2; }
+.target { fill: none; stroke: var(--role-text-bright); stroke-width: 1.6; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
+.missing { stroke: var(--role-text-dim); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.blocks { display: flex; position: absolute; inset: 0; }
+.root .blocks button { flex: none; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 6px 4px; border: 0; border-right: 1px solid var(--role-hairline); border-radius: 0; background: transparent; overflow: hidden; text-align: left; position: relative; }
+.root .blocks button:hover { background: color-mix(in srgb, var(--role-selection) 25%, transparent); }
+.blocks b { color: var(--role-text-bright); font-size: 11px; }
+.blocks span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; font-size: 11px; }
+.blocks small { position: absolute; bottom: 4px; font-size: 10px; color: var(--role-text-dim); }
+.meanHeading { position: sticky; left: 0; width: fit-content; max-width: 100%; height: 28px; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; font-size: 10px; color: var(--role-text-bright); }
+.meanHeading span { color: var(--role-text-dim); }
+.means { display: block; width: 100%; height: 80px; }
+.foot { display: flex; justify-content: space-between; gap: 12px; padding: 6px 18px 8px; font-size: 10px; color: var(--role-text-dim); }
+.resize { flex: none; }
+@container shell (max-width: 800px) {
+  .heading, .selection { padding-inline: 10px; }
+  .chart { margin-right: 10px; }
+  .blocks small { font-size: 8px; }
+  .blocks button:not(:nth-child(3n + 1)) small { display: none; }
+  .meanHeading { font-size: 9px; gap: 0 5px; line-height: 1.2; }
+}

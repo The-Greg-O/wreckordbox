@@ -10,6 +10,7 @@ export interface Recipe {
 export interface PlanTrack {
   id: string; title: string; position: number; at: number; bpm: number | null; key: string;
   intensity: number | null; target_intensity: number | null; situations: string[]; genres: string[];
+  measuredMean?: number;
   row?: RowDto; duration?: number; curve?: number[]; curveOffset?: number; curveStep?: number; problem?: string;
 }
 export interface PlanTransition {

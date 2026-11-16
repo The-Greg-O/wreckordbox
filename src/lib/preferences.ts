@@ -10,7 +10,7 @@
  * the same way: a hand-edited value, a value from a build that spelt a choice
  * differently, or nothing at all must each come back as a working set.
  */
-import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT } from "./shellDimensions";
+import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT, JOURNEY_HEIGHT } from "./shellDimensions";
 
 import { ANALYSIS_SLOTS, SLOTS } from "./queue";
 import { KEY_PRESETS, type KeyPreset } from "./keyPresets";
@@ -186,6 +186,8 @@ export interface ViewPreferences {
   libraryWaveformHeight: number;
   shellTreeWidth: number;
   libraryRows: "compact" | "comfortable";
+  libraryInfoOpen: boolean;
+  setPlanJourneyHeight: number;
   /**
    * The Stick view's running load drawn as the loud display (wbx-73), or,
    * off, as the plain progress bar.
@@ -450,6 +452,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
     uiScale: UI_SCALE_DEFAULT,
     viewShell: true,
     libraryRows: "compact",
+    libraryInfoOpen: false,
+    setPlanJourneyHeight: JOURNEY_HEIGHT.initial,
     skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,
@@ -646,6 +650,8 @@ export function sanitisePreferences(value: unknown): Preferences {
       skin: oneOf(view.skin, SKIN_CHOICES, d.view.skin),
       loudStickLoad: bool(view.loudStickLoad, d.view.loudStickLoad),
       shellJumpBeats: compactJumpBeats(view.shellJumpBeats),
+      libraryInfoOpen: bool(view.libraryInfoOpen, false),
+      setPlanJourneyHeight: shellDimension(view.setPlanJourneyHeight, JOURNEY_HEIGHT),
       libraryWaveformOpen: bool(view.libraryWaveformOpen, false),
       libraryWaveformHeight: shellDimension(view.libraryWaveformHeight, WAVEFORM_HEIGHT),
       shellTreeWidth: shellDimension(view.shellTreeWidth, TREE_WIDTH),

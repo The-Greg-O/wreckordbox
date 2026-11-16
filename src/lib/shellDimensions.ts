@@ -1,4 +1,5 @@
 /** Remembered sizes are CSS pixels, before the whole-interface scale. */
+export const JOURNEY_HEIGHT = { min: 160, max: 420, initial: 240 };
 export const TREE_WIDTH = { min: 150, max: 420, initial: 186 };
 export const WAVEFORM_HEIGHT = { min: 140, max: 400, initial: 240 };
 export function shellDimension(value: unknown, bounds: typeof TREE_WIDTH): number {

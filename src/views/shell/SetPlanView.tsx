@@ -4,6 +4,7 @@ import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import { journey, movedCount, moveTrack, signed, time, trackProblems, transition, type PlanTrack, type SetPlanData } from "@/lib/setPlan";
+import { SetPlanJourney } from "./SetPlanJourney";
 import { measured, readSetPlan } from "./useSetPlans";
 import styles from "./SetPlanView.module.css";
 
@@ -84,14 +85,6 @@ export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts 
   }, undefined, active && draft !== null && !busy);
   if (!id) return <section className={styles.empty}><h2>Set plans</h2><p>{listingError ?? "No Set plans yet."}</p>{listingError ? <button onClick={() => { void onRetry(); }}>Retry</button> : null}<p>Build a Set plan from a Recipe to see its journey here.</p><code>wreckordbox set-plan build RECIPE --all</code><p>Recipes are edited as files.</p></section>;
   if (!draft) return <section className={styles.empty}>{error ? <><p role="alert">{error}</p><button onClick={() => retry(n => n + 1)}>Retry</button></> : <p role="status">Reading Set plan and Intensity curves…</p>}</section>;
-  const missing = tracks.reduce((count, t) => count + Number(!t.curve?.length), 0);
-  let peak: { value: number; x: number; title: string; index: number } | null = null;
-  route.blocks.forEach((b, index) => b.track.curve?.forEach((value, i) => {
-    const second = (b.track.curveOffset ?? 0) + i * (b.track.curveStep ?? 1);
-    if (second <= b.duration && (!peak || value > peak.value)) peak = { value, x: (b.start + second) / route.total * 1000, title: b.track.title, index };
-  }));
-  const top = peak as { value: number; x: number; title: string; index: number } | null;
-  const target = route.blocks.flatMap((b, i) => { const value = draft.data.tracks[i]?.target_intensity; return value == null ? [] : [`${(b.start + b.duration / 2) / route.total * 1000},${150 - value * 110}`]; }).join(" ");
   const candidates = draft.data.pool.filter(r => r.id !== selected?.id && `${r.title} ${r.artist}`.toLowerCase().includes(filter.toLowerCase()));
   return <section className={styles.view} data-testid="set-plan-view" onKeyDown={e => { if (["ArrowUp", "ArrowDown", "Enter", " "].includes(e.key)) e.stopPropagation(); }}>
     <header className={styles.header}>
@@ -100,28 +93,7 @@ export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts 
     </header>
     {opening.length ? <p className={styles.notice}>⚠ Opening track: {opening.join("; ")}</p> : null}
     {error ? <p className={styles.notice} role="alert">{error} <button onClick={() => setError(null)}>Dismiss</button></p> : null}
-    <div className={styles.journeyHead}><strong>JOURNEY</strong><span>Intensity 0–1 · full track lengths</span><span className={styles.legend}>━ Measured <span>{target ? "┄ Recipe target" : "No Intensity target in Recipe"}</span></span>{top ? <button onClick={() => choose(tracks[top.index]!)}>Peak · {String(top.index + 1).padStart(2, "0")} · {top.value.toFixed(2)}</button> : null}</div>
-    <div className={styles.journeyScroll}>
-      <div className={styles.journey}>
-        <svg viewBox="0 0 1000 185" preserveAspectRatio="none" aria-hidden="true">
-          {[0, 0.5, 1].map(v => <line key={v} x1="0" x2="1000" y1={150 - v * 110} y2={150 - v * 110} className={styles.gridLine} />)}
-          {route.blocks.map((b, index) => {
-            const x = b.start / route.total * 1000, w = b.duration / route.total * 1000;
-            const values = b.track.curve;
-            const points = values?.flatMap((v, i) => { const seconds = (b.track.curveOffset ?? 0) + i * (b.track.curveStep ?? 1); return seconds <= b.duration ? [`${x + seconds / route.total * 1000},${150 - v * 110}`] : []; }).join(" ");
-            return <g key={b.track.id} data-journey-track={b.track.id}>
-              <rect x={x + 1} y="23" width={Math.max(0, w - 2)} height="138" className={b.track.id === draft.selected ? styles.selectedBlock : styles.block} />
-              {points ? <><polygon points={`${x},150 ${points} ${x + w},150`} className={styles.area} /><polyline points={points} className={styles.curve} /></> : <line x1={x + 4} x2={x + w - 4} y1="145" y2="145" className={styles.missing} />}
-              {index > 0 && checks[index - 1]!.broken.length > 0 ? <path d={`M${x},20 l-5,-8 h10 z`} className={styles.warningMark} /> : null}
-            </g>;
-          })}
-          {target ? <polyline points={target} className={styles.target} /> : null}
-          {top ? <><line x1={top.x} x2={top.x} y1="20" y2={150 - top.value * 110} className={styles.peak} /><circle cx={top.x} cy={150 - top.value * 110} r="3" className={styles.peakDot} /></> : null}
-        </svg>
-        <div className={styles.blocks}>{route.blocks.map((b, i) => <button key={b.track.id} style={{ width: `${b.duration / route.total * 100}%` }} aria-label={`Journey ${i + 1}: ${b.track.title}`} aria-pressed={draft.selected === b.track.id} aria-description={i > 0 && checks[i - 1]!.broken.length ? `Incoming transition: ${checks[i - 1]!.broken.join("; ")}` : undefined} title={`${b.track.title} · ${time(b.start)}${b.track.curve ? "" : " · No measured Intensity"}`} onClick={() => choose(b.track, true)}><b>{String(i + 1).padStart(2, "0")}</b><span>{b.track.title}</span><small>{time(b.start)}</small></button>)}</div>
-      </div>
-    </div>
-    <div className={styles.journeyFoot}><span>{missing ? `${missing} ${missing === 1 ? "track has" : "tracks have"} no measured Intensity · dashed placeholder · run wreckordbox intensity measure` : "All tracks have measured Intensity"}</span><span>{time(route.total)}</span></div>
+    <SetPlanJourney tracks={tracks} recipe={draft.data.recipe} selected={draft.selected} broken={checks.map(c => c.broken)} onChoose={track => choose(track, true)} />
     <div className={styles.toolbar}><span>ORDER <span className={styles.dim}>· Drag rows · Alt ↑/↓ to move · Enter to play</span></span><div><button disabled={selectedAt <= 0} onClick={() => move(selectedAt, selectedAt - 1)} aria-label="Move selected track up">↑</button><button disabled={selectedAt < 0 || selectedAt >= tracks.length - 1} onClick={() => move(selectedAt, selectedAt + 1)} aria-label="Move selected track down">↓</button><button disabled={!selected} onClick={() => { setSwap(!swap); setFilter(""); }}>Swap track…</button><button disabled={!moved} onClick={() => update({ ...draft, tracks: draft.data.tracks, selected: draft.data.tracks[0]?.id ?? null })}>Reset order</button></div></div>
     {swap ? <div className={styles.swap} role="region" aria-label="Swap track"><label>Replace {selected?.title}<input autoFocus value={filter} onChange={e => setFilter(e.target.value)} placeholder="Find in this Recipe’s pool" /></label><button onClick={() => setSwap(false)}>Cancel</button><div>{candidates.map(row => <button key={row.id} disabled={busy} onClick={() => { void replace(row); }}>{row.title} · {row.artist} · {row.bpmX100 / 100} · {row.key}{tracks.some(t => t.id === row.id) ? " · exchange positions" : " · replace"}</button>)}{!candidates.length ? <p>No other tracks in the Recipe’s pool match.</p> : null}</div></div> : null}
     <div className={styles.columns} aria-hidden="true"><span>#</span><span>TRACK / ARTIST</span><span>BPM</span><span>KEY</span><span>INTENSITY</span><span>TIME</span><span /></div>
@@ -140,7 +112,10 @@ export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts 
           <span className={styles.number}>{String(i + 1).padStart(2, "0")}</span><div className={styles.track}><strong>{track.title}</strong><span>{track.row?.artist ?? "Track unavailable"}{track.situations.length ? ` · ${track.situations.join(" / ")}` : ""}</span></div><span>{track.bpm?.toFixed(1) ?? "—"}</span><span>{track.key || "—"}</span><span title={track.curve ? "Measured mean used by the plan" : "No measured curve; run wreckordbox intensity measure"}>{track.intensity?.toFixed(2) ?? "—"}{!track.curve ? " ?" : ""}</span><span>{track.duration ? time(track.duration) : "—"}</span><button disabled={!track.row} aria-label={`Play ${track.title}`} onClick={e => { e.stopPropagation(); choose(track); void load(track); }}>▷</button>
         </div>{track.problem ? <div className={styles.notice}>{track.problem}</div> : null}
         {next && check ? <div className={styles.transition} data-broken={check.broken.length > 0 || undefined}>
-          <span className={styles.transitionMain}>{check.broken.length ? "⚠" : "↳"} <b>{track.key || "?"} → {check.heard || "?"} · {check.key}</b><span>Tempo {check.change === null ? "unknown" : `${signed((next.bpm ?? 0) * check.factor - (track.bpm ?? 0))} BPM (${signed(check.change)}%)`}</span><span>Intensity {check.step === null ? "unknown" : signed(check.step, 2)}</span><span className={styles.mix}>{original?.mix_out_seconds != null ? `Mix out ${time(original.mix_out_seconds)}` : "Mix out —"} → {original?.mix_in_seconds != null ? `in ${time(original.mix_in_seconds)}` : "in —"}</span></span>
+          <span className={styles.transitionMain}>{check.broken.length ? "⚠" : "↳"} <b>{track.key || "?"} → {check.heard || "?"} · {check.key}</b><span>Tempo {check.change === null ? "unknown" : `${signed((next.bpm ?? 0) * check.factor - (track.bpm ?? 0))} BPM (${signed(check.change)}%)`}</span><span>Intensity {check.step === null ? "unknown" : signed(check.step, 2)}</span>{original?.mix_out_seconds != null || original?.mix_in_seconds != null ? <span className={styles.mix}>{[
+            original.mix_out_seconds != null ? `Mix out ${time(original.mix_out_seconds)}` : null,
+            original.mix_in_seconds != null ? `Mix in ${time(original.mix_in_seconds)}` : null,
+          ].filter(Boolean).join(" → ")}</span> : null}</span>
           <span className={styles.reason}>{reason}{check.unknown.length ? ` · ${check.unknown.join("; ")}` : ""}</span>
         </div> : null}</Fragment>;
       })}

@@ -1,4 +1,4 @@
-.view { display: flex; flex-direction: column; min-height: 0; height: 100%; min-width: 0; color: var(--role-text); background: var(--role-working); font-family: var(--f-shell); font-size: 12px; }
+.view { overflow: auto; display: flex; flex-direction: column; min-height: 0; height: 100%; min-width: 0; color: var(--role-text); background: var(--role-working); font-family: var(--f-shell); font-size: 12px; }
 .view button, .empty button { color: var(--role-text); background: var(--role-panel); border: 1px solid var(--role-border); border-radius: 2px; padding: 4px 8px; font: inherit; cursor: pointer; }
 .view button:disabled { opacity: .45; cursor: default; }
 .view button:hover:not(:disabled) { background: var(--role-selection); }
@@ -11,30 +11,6 @@
 .summary { display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
 .summary strong { color: var(--role-text-bright); font-weight: 500; }
 .summary span { color: var(--role-text-dim); }
-.journeyHead { display: flex; gap: 14px; align-items: center; padding: 12px 18px 0; background: var(--role-panel); color: var(--role-text-dim); flex-wrap: wrap; }
-.journeyHead > strong { color: var(--role-text-bright); }
-.journeyHead button { margin-left: auto; font-size: 10px; }
-.legend { color: var(--role-accent); margin-left: auto; }
-.legend span { color: var(--role-text-bright); margin-left: 10px; }
-.journeyScroll { overflow-x: auto; flex-shrink: 0; background: var(--role-panel); }
-.journey { position: relative; height: 185px; margin: 0 18px; min-width: 700px; }
-.journey svg { position: absolute; width: 100%; height: 100%; inset: 0; overflow: visible; }
-.gridLine { stroke: var(--role-hairline); stroke-width: .5; }
-.block { fill: var(--role-working); stroke: var(--role-hairline); stroke-width: .5; }
-.selectedBlock { fill: var(--role-selection); stroke: var(--role-accent); stroke-width: 1; }
-.area { fill: var(--role-accent); fill-opacity: .10; }
-.curve { fill: none; stroke: var(--role-accent); stroke-width: 1.3; vector-effect: non-scaling-stroke; }
-.target { fill: none; stroke: var(--role-text-bright); stroke-width: 1.6; stroke-dasharray: 6 5; vector-effect: non-scaling-stroke; }
-.missing { stroke: var(--role-text-dim); stroke-width: 1; stroke-dasharray: 3 3; }
-.warningMark, .peakDot { fill: var(--role-text-bright); }
-.peak { stroke: var(--role-text-bright); stroke-dasharray: 2 2; stroke-width: .8; }
-.blocks { display: flex; position: absolute; inset: 0; }
-.view .blocks button { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 0 5px; border: none; background: transparent; position: relative; text-align: left; overflow: hidden; }
-.view .blocks button:hover { background: color-mix(in srgb, var(--role-selection) 35%, transparent); }
-.blocks b { font-size: 10px; margin-top: 30px; color: var(--role-text-bright); }
-.blocks span { display: block; max-width: 100%; font-size: 10px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; margin-top: 3px; }
-.blocks small { position: absolute; bottom: 3px; font-size: 10px; color: var(--role-text-dim); }
-.journeyFoot { display: flex; gap: 10px; justify-content: space-between; padding: 5px 18px 12px; background: var(--role-panel); color: var(--role-text-dim); font-size: 10px; border-bottom: 1px solid var(--role-hairline); }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 18px; flex-wrap: wrap; border-bottom: 1px solid var(--role-hairline); }
 .toolbar > div { display: flex; gap: 5px; }
 .toolbar .dim { letter-spacing: normal; }
@@ -69,8 +45,6 @@
 @container shell (max-width: 1050px) { .track { flex-direction: column; gap: 2px; } .row { min-height: 47px; } }
 @container shell (max-width: 800px) {
   .header, .toolbar { padding: 10px; } .header h2 { font-size: 14px; }
-  .journeyHead { padding-inline: 10px; gap: 8px; } .journeyHead > span:nth-child(2) { display: none; }
-  .journey { margin-inline: 10px; height: 170px; } .journeyFoot { padding-inline: 10px; }
   .columns, .row { grid-template-columns: 24px minmax(100px, 1fr) 46px 35px 30px; padding-inline: 10px; gap: 6px; }
   .columns > :nth-child(5), .columns > :nth-child(6), .row > :nth-child(5), .row > :nth-child(6) { display: none; }
   .transition, .transition[data-broken] { padding: 6px 10px 6px 40px; }
@@ -81,8 +55,7 @@
 @container shell (max-width: 520px) {
   .header { gap: 6px; } .header > div:first-child { gap: 5px 8px; }
   .header .dim { flex-basis: 100%; font-size: 10px; } .summary { font-size: 10px; }
-  .journeyHead button { margin-left: 0; } .legend { font-size: 10px; }
-  .journeyFoot { font-size: 9px; } .footer span { display: none; }
+  .footer span { display: none; }
 }
 
 @container shell (min-width: 1250px) {
@@ -91,11 +64,5 @@
   .reason { margin-top: 0; flex: 1; min-width: 180px; }
   .mix { margin-left: 0; }
 }
-@container shell (max-width: 800px) {
-  .journey { min-width: 0; }
-  .blocks span { display: none; }
-  .blocks small { font-size: 8px; }
-  .blocks button:not(:nth-child(3n + 1)) small { display: none; }
-  .blocks b { font-size: 9px; }
-  .journeyFoot > span:first-child { max-width: 90%; line-height: 1.5; }
-}
+
+.header, .toolbar, .columns, .footer { flex-shrink: 0; }
