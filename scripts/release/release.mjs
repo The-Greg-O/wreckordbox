@@ -88,6 +88,10 @@ if (testVars.length) die(`the shell is set up for tests or mocks (${testVars.joi
 
 const repoRoot = tryGit(["rev-parse", "--show-toplevel"], process.cwd());
 if (!repoRoot) die("run this from inside a wreckordbox checkout");
+const hookSetting = opts.linuxHook ?? process.env.WBX_LINUX_BUILD_HOOK ?? null;
+// A relative hook path is relative to the checkout (e.g. scripts/release/linux-build-lima.sh).
+const linuxHook = hookSetting && hookSetting.includes("/") ? resolve(repoRoot, hookSetting) : hookSetting;
+if (linuxHook && linuxHook.includes("/") && spawnSync("test", ["-x", linuxHook]).status !== 0) die(`the Linux build hook ${linuxHook} is not an executable file`);
 const dirty = git(["status", "--porcelain", "--untracked-files=normal"], repoRoot);
 if (dirty) die(`the working tree at ${repoRoot} is not clean:\n${dirty}`);
 
@@ -99,7 +103,6 @@ if (!opts.dryRun) {
   }
 }
 if (opts.notes && !existsSync(opts.notes)) die(`no notes file at ${opts.notes}`);
-const linuxHook = opts.linuxHook ?? process.env.WBX_LINUX_BUILD_HOOK ?? null;
 if (!opts.skipLinux && !linuxHook && !opts.dryRun) {
   die("no Linux build hook (--linux-hook or WBX_LINUX_BUILD_HOOK); pass --skip-linux to publish without the Linux build");
 }
