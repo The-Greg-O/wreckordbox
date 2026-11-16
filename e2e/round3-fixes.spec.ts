@@ -205,6 +205,8 @@ test.describe("4: controls do not move under the pointer", () => {
     const artist = panel(page).getByRole("list", { name: "Proposed Artist" }).getByRole("button").first();
     await expect(title).toBeVisible();
     await expect(artist).toBeVisible();
+    // The player above has drawn its control row (loaded on demand): the panel is where it stays.
+    await expect(gridGroup(page)).toBeVisible();
     const proposed = (await title.locator("span").nth(1).innerText()).trim();
     const before = await artist.boundingBox();
     // The queue's next read is held: the field must not wait for it.
