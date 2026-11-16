@@ -28,6 +28,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.stems[data-state="unchecked"] .line { color: var(--role-text-dim, var(--c-text-dim)); }
 .stems[data-state="stale"] .line { color: var(--role-tab-to-ink, var(--role-tab-to, var(--c-text))); }
 .stems[data-state="failed"] .line,
 .stems[data-state="unread"] .line,

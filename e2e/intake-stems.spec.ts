@@ -193,6 +193,26 @@ test("current Stems are split again only after the DJ confirms", async ({ page }
   expect(await runs(page, track.id)).toBe(1);
 });
 
+test("Stems not yet checked against the audio are not called ready, and are shown stale once the file has been read", async ({ page }) => {
+  await openIntake(page);
+  const track = await chooseSplittable(page);
+  // The track has Stems; its audio was replaced, and the service has yet
+  // to read the new file (wbx-2ce).
+  await call(page, "__stemsUnchecked", track.id, true);
+  await call(page, "__setStems", track.id, "current");
+  await expect(stems(page)).toHaveAttribute("data-state", "unchecked");
+  await expect(stemsState(page)).toHaveText(/^Stems made \S.* · not checked against the audio yet$/);
+  await expect(splitButton(page)).toHaveText("Split again…");
+  if (process.env.WBX_SHOTS) await player(page).screenshot({ path: `${process.env.WBX_SHOTS}/stems-unchecked.png` });
+
+  // The service's read ends and tells the window nothing: the control
+  // asks again by itself and shows what the read found.
+  await call(page, "__stemsUnchecked", track.id, false, "stale");
+  await expect(stems(page)).toHaveAttribute("data-state", "stale", { timeout: 10_000 });
+  await expect(stemsState(page)).toHaveText(/^Stale: the audio changed since these Stems were made/);
+  if (process.env.WBX_SHOTS) await player(page).screenshot({ path: `${process.env.WBX_SHOTS}/stems-stale.png` });
+});
+
 test("stale Stems are labelled and split without asking", async ({ page }) => {
   await openIntake(page);
   const track = await chooseSplittable(page);

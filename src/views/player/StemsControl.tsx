@@ -3,7 +3,9 @@
  * with no Stems it is a single "Split" action; while a split runs it shows
  * its progress (also in the status line, with the Run); current Stems say
  * so and are split again only after the DJ confirms; stale Stems are
- * labelled; a failure shows its reason with Retry.
+ * labelled; a failure shows its reason with Retry. Stems the service has
+ * not compared with the audio file yet (wbx-2ce) are not called ready:
+ * the line says so, quietly, until the status hook's next ask settles it.
  *
  * The split belongs to the shell's queue (`src/store/stemSplits.ts`), not
  * to this control, so it carries on whatever view or track is shown, and a
@@ -27,6 +29,7 @@ export interface StemsControlProps {
 }
 
 const AGAIN_QUESTION = "This track already has Stems made from its current audio. Splitting again takes a long time and replaces them.";
+const AGAIN_UNCHECKED_QUESTION = "This track already has Stems. They have not been checked against its audio file yet, so they may still be good. Splitting again takes a long time and replaces them.";
 
 function madeAt(ms: number | null): string {
   return ms === null ? "" : new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -41,6 +44,8 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
   const busy = split?.phase === "queued" || split?.phase === "running";
   const otherClient = !busy && value?.separating === id && id !== null;
   const blocked = value?.unavailable ?? null;
+  // Stems as last recorded, not yet compared with the audio file.
+  const unchecked = value?.state === "current" && value.audio === "unchecked";
   // What a press of Split would do: nothing to do, a plain split, or one
   // that asks first (current Stems).
   const offer: "none" | "split" | "again" = !track || busy || otherClient || read.status !== "read" || blocked
@@ -50,7 +55,7 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
   const start = async () => {
     if (!track) return;
     if (offer === "again") {
-      const yes = await (await getBackend()).confirm(AGAIN_QUESTION, { yes: "Split again", no: "Keep these Stems", title: "Split Stems again?" });
+      const yes = await (await getBackend()).confirm(unchecked ? AGAIN_UNCHECKED_QUESTION : AGAIN_QUESTION, { yes: "Split again", no: "Keep these Stems", title: "Split Stems again?" });
       if (!yes) return;
       stemSplits().request(track.id, track.title, { again: true });
     } else if (offer === "split") {
@@ -68,6 +73,7 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
   else if (read.status === "reading") { state = "reading"; line = "Reading…"; }
   else if (read.status === "failed") { state = "unread"; line = `Could not read Stems: ${read.message}`; }
   else if (blocked) { state = "unavailable"; line = blocked.message; }
+  else if (unchecked) { state = "unchecked"; line = `Stems made ${madeAt(value.madeAt)} · not checked against the audio yet`; }
   else if (value?.state === "current") { state = "current"; line = `Stems ready · made ${madeAt(value.madeAt)}`; }
   else if (value?.state === "stale") { state = "stale"; line = `Stale: the audio changed since these Stems were made (${madeAt(value.madeAt)})`; }
   else { state = "none"; line = "No Stems yet"; }
@@ -94,7 +100,7 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
         className={styles.line}
         data-testid="stems-state"
         role={state === "failed" || state === "unread" ? "alert" : undefined}
-        title={line}
+        title={state === "unchecked" ? "Stems as last recorded; not checked against the audio file yet" : line}
       >
         {line}
       </span>
