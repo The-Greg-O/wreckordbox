@@ -162,6 +162,9 @@ mod platform {
 
     static LOOKOUT: LazyLock<Lookout> = LazyLock::new(|| Lookout::new("disk-lookout", MOST_OUT));
 
+    /// How a mount is asked what it holds.
+    type Look = Arc<dyn Fn(&Path) -> Option<Space> + Send + Sync>;
+
     /// What a mount says of itself.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(super) struct Space {
@@ -179,7 +182,12 @@ mod platform {
 
     pub(super) fn refreshed() -> Disks {
         let table = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
-        listed(&LOOKOUT, &table, &removable_devices(), Arc::new(space))
+        listed(
+            &LOOKOUT,
+            &table,
+            &removable_devices(),
+            &(Arc::new(space) as Look),
+        )
     }
 
     /// The mount points an export could go to, from the mount table alone:
@@ -212,7 +220,7 @@ mod platform {
         lookout: &Lookout,
         table: &str,
         removable: &[PathBuf],
-        look: Arc<dyn Fn(&Path) -> Option<Space> + Send + Sync>,
+        look: &Look,
     ) -> Disks {
         let mut disks = Disks::default();
         for mount in mounted(table) {
@@ -226,7 +234,7 @@ mod platform {
             };
             let key = mount.point.to_string_lossy().into_owned();
             let answer = {
-                let look = Arc::clone(&look);
+                let look = Arc::clone(look);
                 let point = mount.point.clone();
                 lookout.ask(&key, budget, move || {
                     let began = Instant::now();
@@ -372,7 +380,7 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
                 }
             }
 
-            fn look(&self) -> Arc<dyn Fn(&Path) -> Option<Space> + Send + Sync> {
+            fn look(&self) -> Look {
                 let asked = Arc::clone(&self.asked_of_the_drive);
                 let gate = Arc::clone(&self.gate);
                 Arc::new(move |point: &Path| {
@@ -411,7 +419,7 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
             let removable = [PathBuf::from("/dev/sda1")];
 
             let asked = Instant::now();
-            let disks = listed(&lookout, TABLE, &removable, machine.look());
+            let disks = listed(&lookout, TABLE, &removable, &machine.look());
             assert!(
                 asked.elapsed() < OTHER_BUDGET * 8,
                 "the list took {:?}",
@@ -434,7 +442,7 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
             // mount nothing more: one thread is all it ever holds.
             let asked = Instant::now();
             for _ in 0..50 {
-                let again = listed(&lookout, TABLE, &removable, machine.look());
+                let again = listed(&lookout, TABLE, &removable, &machine.look());
                 assert_eq!(points(again.list()), ["/", "/run/media/dj/GIG STICK"]);
                 assert_eq!(points(again.not_answering()), ["/home/dj/GoogleDrive"]);
             }
@@ -456,12 +464,12 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert!(LATE_ANSWERS.load(Ordering::SeqCst) > late);
-            let disks = listed(&lookout, TABLE, &removable, machine.look());
+            let disks = listed(&lookout, TABLE, &removable, &machine.look());
             assert_eq!(
                 points(disks.list()),
                 ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]
             );
-            assert!(disks.not_answering().is_empty());
+            assert_eq!(points(disks.not_answering()), [] as [&str; 0]);
         }
 
         #[test]

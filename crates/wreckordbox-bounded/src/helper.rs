@@ -172,29 +172,23 @@ fn remote(question: &str) -> Option<String> {
             None => {
                 pool.alive += 1;
                 drop(pool);
-                match Helper::start(&program, &args) {
-                    Some(helper) => helper,
-                    None => {
-                        self::pool().alive -= 1;
-                        return None;
-                    }
-                }
+                let Some(helper) = Helper::start(&program, &args) else {
+                    self::pool().alive -= 1;
+                    return None;
+                };
+                helper
             }
         }
     };
     // Here this thread may wait for as long as the mount takes: on a pipe,
     // which an exit releases, not in the mount.
-    match helper.ask(question) {
-        Some(answer) => {
-            pool().idle.push(helper);
-            Some(answer)
-        }
-        None => {
-            pool().alive -= 1;
-            helper.end();
-            None
-        }
-    }
+    let Some(answer) = helper.ask(question) else {
+        pool().alive -= 1;
+        helper.end();
+        return None;
+    };
+    pool().idle.push(helper);
+    Some(answer)
 }
 
 /// Whether something is at `path` (`Path::exists`).

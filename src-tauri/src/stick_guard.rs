@@ -92,11 +92,10 @@ pub fn stick_of(destination: &Path) -> Option<PathBuf> {
 pub(crate) fn refused(why: &Refused) -> AppError {
     let kind = match why {
         Refused::Protected { .. } => ErrorKind::StickProtected,
-        Refused::Replaced { .. } => ErrorKind::NotFound,
+        // A volume that did not answer is not the Stick-protected kind:
+        // there is nothing to unlock, the disk has to answer first (wbx-u4v).
+        Refused::Replaced { .. } | Refused::NotAnswering { .. } => ErrorKind::NotFound,
         Refused::Io { .. } => ErrorKind::Internal,
-        // Not the Stick-protected kind: there is nothing to unlock, the
-        // disk has to answer first (wbx-u4v).
-        Refused::NotAnswering { .. } => ErrorKind::NotFound,
     };
     AppError::new(kind, why.to_string())
 }

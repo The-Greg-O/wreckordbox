@@ -1106,9 +1106,11 @@ mod tests {
             "it took {:?}",
             asked.elapsed()
         );
-        let Classified::NotAnswering { root } = first else {
-            panic!("a volume that did not answer was taken for a known one");
-        };
+        let root = match first {
+            Classified::NotAnswering { root } => Some(root),
+            Classified::Known(_) => None,
+        }
+        .expect("a volume that did not answer must not be taken for a known one");
         // Whoever only asks what the volume is hears a Stick, never ordinary...
         let heard = match classified_through(&lookout, path, budget, never_until(&gate, &looks)) {
             Classified::Known(volume) => volume,
