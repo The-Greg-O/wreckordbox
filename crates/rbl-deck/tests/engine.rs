@@ -1926,95 +1926,122 @@ fn the_metronome_keeps_its_volume_when_the_master_is_turned_down() {
 }
 
 #[test]
-fn a_move_counts_from_the_head_and_keeps_the_pre_roll() {
+fn seeks_scrubs_and_jumps_before_zero_land_at_zero() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("move.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.seek_ms(Deck::A, 1_000.0);
-    h.engine.move_ms(Deck::A, 250.0);
-    assert_eq!(h.position(Deck::A), u64::from(RATE) * 5 / 4);
-    // Moved back past zero, the head goes into the pre-roll, not to zero.
-    h.engine.seek_ms(Deck::A, -2_000.0);
-    h.engine.move_ms(Deck::A, 500.0);
-    assert_eq!(
-        h.engine.snapshot().a.pre_roll_frames,
-        u64::from(RATE) * 3 / 2
-    );
-    assert_eq!(h.position(Deck::A), 0);
-}
-
-#[test]
-fn negative_seek_is_bounded_pauses_and_plays_through_zero() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("lead-in.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.seek_ms(Deck::A, -9000.0);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
-    h.sink.pull(512);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
-    h.engine.seek_ms(Deck::A, -100.0);
-    std::thread::sleep(Duration::from_millis(30));
-    h.engine.play(Deck::A);
-    let silence = h.sink.pull(4410);
-    assert!(silence.iter().all(|sample| sample.abs() < INAUDIBLE));
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 0);
-    assert_eq!(h.position(Deck::A), 0);
-    let audio = h.play_until(Deck::A, 1024);
-    assert!(audio.iter().any(|sample| sample.abs() > 0.1));
-    assert!(
-        h.position(Deck::A) < 2048,
-        "lead-in must not consume the song"
-    );
-}
-
-#[test]
-fn negative_scrub_lands_before_zero_and_positive_seek_clears_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("scrub-lead-in.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.scrub_begin(Deck::A);
-    h.engine.scrub_to_ms(Deck::A, -8000.0);
-    h.engine.scrub_end(Deck::A);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while h.engine.snapshot().a.pre_roll_frames == 0 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
+    let path = dir.path().join("thirty-seconds.wav");
+    ramp(&path, RATE as usize * 30);
+    for playing in [false, true] {
+        for action in 0..4 {
+            let h = harness();
+            h.engine.load(Deck::A, &path);
+            h.wait_for_load(1);
+            h.engine.seek_ms(Deck::A, 1_000.0);
+            if playing {
+                h.engine.play(Deck::A);
+            }
+            match action {
+                0 => h.engine.seek_ms(Deck::A, -9_000.0),
+                1 => h.engine.move_ms(Deck::A, -9_000.0),
+                2 => h
+                    .engine
+                    .move_grid_beats(Deck::A, &[0.0, 500.0, 1000.0], -32.0),
+                _ => {
+                    h.engine.scrub_begin(Deck::A);
+                    h.engine.scrub_to_ms(Deck::A, -9_000.0);
+                    h.engine.scrub_end(Deck::A);
+                }
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while h.position(Deck::A) != 0 {
+                assert!(
+                    Instant::now() < deadline,
+                    "negative action {action} did not reach zero"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            // Let the queued scrub/seek finish before asking the callback
+            // for audio; the public position is optimistic while paused.
+            std::thread::sleep(Duration::from_millis(30));
+            assert_eq!(h.position(Deck::A), 0);
+            assert_eq!(h.engine.snapshot().a.pre_roll_frames, 0);
+            assert_eq!(h.engine.snapshot().a.playing, playing);
+            h.engine.play(Deck::A);
+            let audio = h.play_until(Deck::A, 2048);
+            assert!(audio.iter().any(|sample| sample.abs() > 0.1));
+            assert!(
+                h.events().iter().all(|e| !e.contains("Error")),
+                "{:?}",
+                h.events()
+            );
+        }
     }
-    std::thread::sleep(Duration::from_millis(30));
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
-    assert_eq!(h.position(Deck::A), 0);
-    assert!(!h.engine.snapshot().a.playing);
-    h.engine.seek_ms(Deck::A, 500.0);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 0);
 }
 
+/// F8/F31: exercise the real decoder and callback, never a real audio device.
 #[test]
-fn lead_in_obeys_tempo_and_pause() {
+fn boundary_seeks_and_jumps_leave_a_stopped_retryable_deck() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("tempo-lead-in.wav");
-    flat(&path, RATE as usize * 2);
-    let h = harness();
-    h.engine.load(Deck::A, &path);
-    h.wait_for_load(1);
-    h.engine.set_tempo(Deck::A, 1.5);
-    h.engine.seek_ms(Deck::A, -1000.0);
-    std::thread::sleep(Duration::from_millis(30));
-    h.engine.play(Deck::A);
-    h.sink.pull(4410);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 6615);
-    h.engine.pause(Deck::A);
-    h.sink.pull(4410);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 6615);
-    h.engine.play(Deck::A);
-    h.sink.pull(4410);
-    assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 13230);
+    let wav = dir.path().join("thirty-seconds.wav");
+    ramp(&wav, RATE as usize * 30);
+    let short = dir.path().join("short.wav");
+    ramp(&short, RATE as usize / 4);
+    let mp3 = dir.path().join("noise.mp3");
+    std::fs::write(&mp3, include_bytes!("fixtures/seek-noise.mp3")).unwrap();
+    for path in [&wav, &short, &mp3] {
+        for playing in [false, true] {
+            for action in 0..4 {
+                let h = harness();
+                h.engine.load(Deck::A, path);
+                h.wait_for_load(1);
+                let total = h.engine.snapshot().a.total_frames;
+                if playing {
+                    h.engine.play(Deck::A);
+                    h.play_until(Deck::A, 1024);
+                }
+                match action {
+                    0 => h.engine.seek_frames(Deck::A, total),
+                    1 => h.engine.seek_frames(Deck::A, total + u64::from(RATE) * 30),
+                    2 => h
+                        .engine
+                        .move_grid_beats(Deck::A, &[0.0, 500.0, 1000.0], 128.0),
+                    _ => {
+                        h.engine.scrub_begin(Deck::A);
+                        h.engine.scrub_to_ms(Deck::A, 90_000.0);
+                        h.engine.scrub_end(Deck::A);
+                    }
+                }
+                let deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    h.sink.pull(512);
+                    let state = h.engine.snapshot().a;
+                    if state.position_frames == total && !state.playing {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "action {action}, playing {playing}: {state:?}; {:?}",
+                        h.events()
+                    );
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                assert!(
+                    h.events().iter().all(|e| !e.contains("Error")),
+                    "{:?}",
+                    h.events()
+                );
+                assert!(
+                    !h.engine.snapshot().a.played_out,
+                    "a deliberate end seek must not auto-advance"
+                );
+                h.engine.play(Deck::A);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while h.position(Deck::A) >= total || h.position(Deck::A) < 1024 {
+                    h.sink.pull(512);
+                    assert!(Instant::now() < deadline, "action {action}, playing {playing}: Play at the end did not restart: {:?}; {:?}", h.engine.snapshot().a, h.events());
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                assert!(h.engine.snapshot().a.playing);
+            }
+        }
+    }
 }

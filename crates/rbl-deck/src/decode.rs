@@ -199,6 +199,13 @@ impl Streamer {
         })
     }
 
+    /// Exercise a format whose length was not available at open time.
+    #[cfg(test)]
+    pub(crate) fn without_length(mut self) -> Self {
+        self.total_frames = 0;
+        self
+    }
+
     /// The track's length in device-rate frames, or zero when the file does
     /// not say.
     pub fn total_frames(&self) -> u64 {
@@ -241,6 +248,20 @@ impl Streamer {
     /// overshoots by is decoded and thrown away. A cue point that is 7 ms out
     /// is a cue point in the wrong place.
     pub fn seek(&mut self, track_frame: u64) -> Result<u64> {
+        // The end is a position, not a decodable timestamp. Demuxers (in
+        // particular WAV and MP3) may reject a seek exactly one past the last
+        // sample. Represent it here without asking the demuxer to read it.
+        let total = self.total_frames();
+        if total > 0 && track_frame >= total {
+            self.position = self.total_frames;
+            self.skip = 0;
+            self.silence = 0;
+            self.finished = true;
+            self.drained = true;
+            self.ready.clear();
+            self.taken = 0;
+            return Ok(total);
+        }
         // Inside a positive lead the decoder starts at its first frame, after
         // the silence still to come; otherwise the decoder's own frame.
         let silence = u64::try_from(self.lead)
@@ -320,6 +341,9 @@ impl Streamer {
     /// Fewer than asked for means the track ended; zero with `finished` set
     /// means there is nothing more at all.
     pub fn fill(&mut self, out: &mut [f32]) -> Result<usize> {
+        if self.finished {
+            return Ok(0);
+        }
         self.discard_skipped()?;
         // The lead's silence first. It is part of the track, so it is handed
         // out even past a length the file declares wrongly short.
@@ -978,20 +1002,32 @@ mod tests {
     }
 
     #[test]
-    fn a_seek_past_the_end_finishes_rather_than_hanging() {
+    fn end_seeks_are_positions_not_decoder_timestamps_and_can_be_replayed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tone.wav");
-        tone(&path, 44_100, 0.2);
-
-        let mut streamer = Streamer::open(&path, 44_100).unwrap();
-        let _ = streamer.seek(44_100 * 10);
-        let mut out = vec![0.0_f32; 512];
-        let mut guard = 0;
-        while !streamer.finished() && guard < 100 {
-            let _ = streamer.fill(&mut out);
-            guard += 1;
+        let wav = dir.path().join("thirty-seconds.wav");
+        tone(&wav, 44_100, 30.0);
+        let mp3 = dir.path().join("noise.mp3");
+        std::fs::write(&mp3, include_bytes!("../tests/fixtures/seek-noise.mp3")).unwrap();
+        for path in [&wav, &mp3] {
+            for rate in [44_100, 48_000] {
+                let mut streamer = Streamer::open(path, rate).unwrap();
+                let total = streamer.total_frames();
+                let mut out = vec![0.0; 1024];
+                for target in [total, total + 1, u64::MAX] {
+                    assert_eq!(streamer.seek(target).unwrap(), total);
+                    assert_eq!(streamer.position(), total);
+                    assert_eq!(streamer.fill(&mut out).unwrap(), 0);
+                    assert!(streamer.finished());
+                    assert_eq!(streamer.seek(0).unwrap(), 0);
+                    assert_eq!(streamer.fill(&mut out).unwrap(), 512);
+                    assert!(!streamer.finished());
+                }
+                assert_eq!(streamer.seek(total - 1).unwrap(), total - 1);
+                assert_eq!(streamer.fill(&mut out).unwrap(), 1);
+                assert_eq!(streamer.fill(&mut out).unwrap(), 0);
+                assert_eq!(streamer.position(), total);
+            }
         }
-        assert!(streamer.finished(), "a seek past the end never finished");
     }
 
     #[test]

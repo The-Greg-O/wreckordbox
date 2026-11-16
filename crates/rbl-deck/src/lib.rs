@@ -683,11 +683,11 @@ impl Engine {
         // Playing to the end and pressing play again starts it over, which is
         // what a deck does rather than sitting silently at the end.
         if handle.clock().end_of_stream() && handle.clock().position() >= handle.clock().total() {
-            handle.send(deck::Command::Seek(0));
+            self.seek_frames(deck, 0);
         }
         handle.clock().set_start_in(0);
         handle.clock().set_playing(true);
-        handle.send(deck::Command::Wake);
+        handle.send(deck::Command::Play(0));
         self.settle_device();
     }
 
@@ -706,11 +706,11 @@ impl Engine {
             return;
         }
         if handle.clock().end_of_stream() && handle.clock().position() >= handle.clock().total() {
-            handle.send(deck::Command::Seek(0));
+            self.seek_frames(deck, 0);
         }
         handle.clock().set_start_in(frames);
         handle.clock().set_playing(true);
-        handle.send(deck::Command::Wake);
+        handle.send(deck::Command::Play(frames));
         self.settle_device();
     }
 
@@ -720,7 +720,7 @@ impl Engine {
         };
         handle.clock().set_start_in(0);
         handle.clock().set_playing(false);
-        handle.send(deck::Command::Wake);
+        handle.send(deck::Command::Pause);
         self.settle_device();
     }
 
@@ -730,10 +730,15 @@ impl Engine {
         };
         // The clock moves now rather than when the first block after the seek
         // is played: a seek while paused must show where it landed.
+        let previous = handle.clock().position();
+        let total = handle.clock().total();
+        let frame = if total > 0 { frame.min(total) } else { frame };
         handle.clock().set_pre_roll(pre_roll);
-        handle
-            .clock()
-            .set_position(frame.min(handle.clock().total().max(frame)));
+        handle.clock().set_position(frame);
+        if total > 0 && frame == total {
+            handle.clock().set_end_of_stream(true);
+            handle.clock().set_playing(false);
+        }
         // A head moved by hand is no longer where the beat was worked out
         // from; whatever wait was pending is over.
         handle.clock().set_start_in(0);
@@ -749,7 +754,7 @@ impl Engine {
         // back as 1.4106, 24 ms in front of it, and the next press then moved
         // the cue point there because it was outside `CUE_TOLERANCE`.
         handle.clock().bump_generation();
-        handle.send(deck::Command::Seek(frame));
+        handle.send(deck::Command::Seek(frame, previous));
         handle.send(deck::Command::Wake);
     }
 
@@ -891,8 +896,7 @@ impl Engine {
     /// Moves the playhead by `ms` from where it is now. The move is worked
     /// out here, from the clock, so it does not land late by the time the
     /// command took to arrive. The phase lock and a grid shift on a synced
-    /// deck use it. A head in the pre-roll before zero moves from there, as
-    /// `seek_ms` puts it.
+    /// deck use it. Moves before zero land at zero.
     pub fn move_ms(&self, deck: Deck, ms: f64) {
         let Some(handle) = self.deck(deck) else {
             return;
@@ -908,8 +912,7 @@ impl Engine {
 
     pub fn seek_ms(&self, deck: Deck, ms: f64) {
         let frames = (ms.max(0.0) * f64::from(self.sample_rate) / 1000.0) as u64;
-        let pre_roll = ((-ms).clamp(0.0, 5000.0) * f64::from(self.sample_rate) / 1000.0) as u64;
-        self.seek_with_pre_roll(deck, frames, pre_roll);
+        self.seek_with_pre_roll(deck, frames, 0);
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -972,12 +975,7 @@ impl Engine {
         // way out: the same argument as the fractional milliseconds above, on
         // the other axis. Distance over time is the speed, and rounding either
         // of them quantises it.
-        let pre_roll = ((-ms).clamp(0.0, 5000.0) * f64::from(self.sample_rate) / 1000.0) as u64;
-        handle.send(deck::Command::ScrubTo(
-            frames,
-            pre_roll,
-            std::time::Instant::now(),
-        ));
+        handle.send(deck::Command::ScrubTo(frames, 0, std::time::Instant::now()));
     }
 
     /// Ends a drag. The playhead lands under the pointer, not on the read

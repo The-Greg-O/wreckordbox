@@ -29,10 +29,11 @@ pub enum Command {
         request: u64,
         path: PathBuf,
     },
-    /// Both play and pause are already in the clock when this arrives; the
-    /// command exists to wake the thread from its blocking wait.
+    /// Wake the decode thread after an immediate control-side clock change.
     Wake,
-    Seek(u64),
+    Play(u64),
+    Pause,
+    Seek(u64, u64),
     /// A drag has started. The deck decodes a window around the playhead and
     /// starts producing from it at whatever rate the drag asks for.
     ScrubBegin,
@@ -136,6 +137,7 @@ struct Worker {
     events: EventSink,
     streamer: Option<Streamer>,
     generation: u32,
+    failed: bool,
     /// The read head, present only while a drag is running.
     scrubber: Option<Scrubber>,
     /// When the pointer last reported, so the next one can be timed.
@@ -210,6 +212,7 @@ impl Worker {
             events,
             streamer: None,
             generation: 0,
+            failed: false,
             scrubber: None,
             last_report: None,
             window: PcmWindow::empty(),
@@ -274,7 +277,7 @@ impl Worker {
     fn handle(&mut self, command: Command) -> bool {
         match command {
             Command::Load { request, path } => self.load(request, &path),
-            Command::Seek(frame) => self.seek(frame),
+            Command::Seek(frame, previous) => self.seek(frame, previous),
             Command::ScrubBegin => self.scrub_begin(),
             Command::ScrubTo(frame, pre_roll, at) => self.scrub_to(frame, pre_roll, at),
             Command::ScrubEnd => self.scrub_end(),
@@ -300,6 +303,20 @@ impl Worker {
                 }
             }
             Command::Unload => self.unload(),
+            Command::Play(delay) => {
+                // Reassert in command order: a seek to the end queued just
+                // before Play must not cancel the later transport request.
+                self.clock.set_playing(true);
+                self.clock.set_start_in(delay);
+                if self.failed {
+                    let at = self.clock.position();
+                    self.seek(at, at);
+                }
+            }
+            Command::Pause => {
+                self.clock.set_playing(false);
+                self.clock.set_start_in(0);
+            }
             Command::Wake => {}
             Command::Quit => return false,
         }
@@ -312,6 +329,11 @@ impl Worker {
         if self.clock.requested_load() != request {
             return;
         }
+        self.failed = false;
+        self.scrubber = None;
+        self.last_report = None;
+        self.window = PcmWindow::empty();
+        self.clock.set_scrubbing(false);
         self.clock.set_start_in(0);
         self.clock.set_loop(None);
         self.clock.set_playing(false);
@@ -396,12 +418,31 @@ impl Worker {
         }
     }
 
-    /// Tells the interface that the file could not be read.
-    fn report(&self, e: &DeckError) {
+    /// Stop once, discard queued audio, and leave Play able to retry from
+    /// the last good position. Never spin on a failing decoder every block.
+    fn report(&mut self, e: &DeckError) {
+        let already_failed = self.failed;
+        self.failed = true;
+        self.clock.set_playing(false);
+        self.clock.set_start_in(0);
+        self.clock.set_scrubbing(false);
+        self.clock.set_pre_roll(0);
+        self.clock.set_looping(false);
+        self.clock.set_end_of_stream(false);
+        self.scrubber = None;
+        self.last_report = None;
+        self.window = PcmWindow::empty();
+        self.forget_loop_audio();
+        self.restart_stretch();
+        self.generation = self.clock.bump_generation();
+        if already_failed {
+            return;
+        }
+        tracing::warn!(error = %e, "deck playback stopped");
         (self.events)(DeckEvent::Error {
             deck: self.deck,
             load_id: self.clock.load_id(),
-            message: e.to_string(),
+            message: "Playback stopped because this part of the audio could not be read. Press Play to retry, or load another track.".to_owned(),
         });
     }
 
@@ -558,14 +599,22 @@ impl Worker {
         self.from_loop_audio.is_none() && self.streamer.as_ref().is_some_and(Streamer::finished)
     }
 
-    fn seek(&mut self, frame: u64) {
+    fn seek(&mut self, frame: u64, previous: u64) {
         self.forget_input();
         let Some(streamer) = self.streamer.as_mut() else {
             return;
         };
         match streamer.seek(frame) {
             Ok(landed) => {
-                self.clock.set_end_of_stream(false);
+                let ended = streamer.finished();
+                self.failed = false;
+                self.clock.set_end_of_stream(ended);
+                if ended {
+                    // A deliberate seek is not natural play-out: it must
+                    // not trigger continuous-play or repeat in the window.
+                    self.clock.set_playing(false);
+                    self.clock.set_start_in(0);
+                }
                 // The position first, then the generation: the callback reads
                 // them in that order, and must never take a new generation's
                 // blocks while still believing the old position.
@@ -578,7 +627,10 @@ impl Worker {
                 // would start a second changeover for one seek.
                 self.generation = self.clock.generation();
             }
-            Err(e) => self.report(&e),
+            Err(e) => {
+                self.clock.set_position(previous);
+                self.report(&e);
+            }
         }
     }
 
@@ -648,7 +700,8 @@ impl Worker {
 
     /// Starts a drag: the head begins where the playhead is.
     fn scrub_begin(&mut self) {
-        if self.streamer.is_none() {
+        if self.failed || self.streamer.is_none() {
+            self.clock.set_scrubbing(false);
             return;
         }
         let at = self.clock.position();
@@ -663,10 +716,12 @@ impl Worker {
         // of the drag seeks from there.
         self.forget_input();
         self.fill_window(at);
-        self.clock.set_scrubbing(true);
+        self.clock.set_scrubbing(!self.failed);
     }
 
     fn scrub_to(&mut self, frame: u64, pre_roll: u64, at: Instant) {
+        let total = self.clock.total();
+        let frame = if total > 0 { frame.min(total) } else { frame };
         self.clock.set_pre_roll(pre_roll);
         // Output frames since the report before this one, which is what the
         // head's speed is measured over. Nothing for the first report of a
@@ -699,7 +754,7 @@ impl Worker {
             scrubber.target()
         };
         self.clock.bump_generation();
-        self.seek(at);
+        self.seek(at, self.clock.position());
         self.clock.set_scrubbing(false);
     }
 
@@ -712,8 +767,8 @@ impl Worker {
             return;
         };
         let start = at.saturating_sub(WINDOW_REACH);
-        if streamer.seek(start).is_err() {
-            self.window = PcmWindow::empty();
+        if let Err(e) = streamer.seek(start) {
+            self.report(&e);
             return;
         }
         let wanted = (WINDOW_REACH * 2) as usize;
@@ -728,7 +783,11 @@ impl Worker {
             // is what the end of a record sounds like.
             match streamer.fill(chunk) {
                 Ok(frames) if frames > 0 => filled += frames,
-                _ => break,
+                Ok(_) => break,
+                Err(e) => {
+                    self.report(&e);
+                    return;
+                }
             }
         }
         samples.truncate(filled * 2);
@@ -781,6 +840,9 @@ impl Worker {
 
     /// Decodes one block into the ring. False when there is nothing to add.
     fn produce(&mut self) -> bool {
+        if self.failed {
+            return false;
+        }
         if self.scrubber.is_some() {
             return self.produce_scrub();
         }
@@ -1077,7 +1139,7 @@ mod tests {
         worker: Worker,
         clock: Arc<DeckClock>,
         ring: rtrb::Consumer<Block>,
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
     }
 
     impl Rig {
@@ -1107,7 +1169,7 @@ mod tests {
                 worker,
                 clock,
                 ring,
-                _dir: dir,
+                dir,
             }
         }
 
@@ -1116,7 +1178,8 @@ mod tests {
             self.clock.set_loop(Some((from, to)));
             self.clock.set_looping(true);
             self.clock.bump_generation();
-            self.worker.handle(Command::Seek(from));
+            self.worker
+                .handle(Command::Seek(from, self.clock.position()));
         }
 
         /// Everything the decode thread queues, until at least `frames`.
@@ -1144,6 +1207,58 @@ mod tests {
             }
             out
         }
+    }
+
+    #[test]
+    fn decoder_failure_stops_once_at_the_last_good_position_and_play_can_retry() {
+        let mut rig = Rig::new(1.0, false);
+        let path = rig.dir.path().join("staircase.wav");
+        // The demuxer still knows its bounds, but the worker has no declared
+        // length to clamp against. This provokes the real out-of-range error.
+        rig.worker.streamer = Some(Streamer::open(&path, RATE).unwrap().without_length());
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        rig.worker.events = Arc::new(move |event| seen.lock().unwrap().push(event));
+        let last_good = 4096;
+        rig.clock.set_position(last_good);
+        rig.clock.set_playing(true);
+        rig.clock.set_loop(Some((100, 200)));
+        rig.clock.set_looping(true);
+        rig.clock.set_position(u64::MAX);
+        rig.clock.bump_generation();
+        rig.worker.handle(Command::Seek(u64::MAX, last_good));
+        assert!(!rig.clock.playing());
+        assert!(!rig.clock.scrubbing());
+        assert!(!rig.clock.looping());
+        assert!(rig.clock.loaded());
+        assert_eq!(rig.clock.position(), last_good);
+        for _ in 0..100 {
+            assert!(!rig.worker.produce());
+        }
+        let errors = events.lock().unwrap();
+        assert_eq!(
+            errors.len(),
+            1,
+            "a stopped decoder must not emit repeated errors"
+        );
+        assert!(matches!(&errors[0], DeckEvent::Error { message, .. }
+            if message.contains("Press Play to retry") && !message.contains("timestamp")));
+        drop(errors);
+        rig.worker.handle(Command::Play(0));
+        assert!(rig.clock.playing());
+        assert_eq!(rig.clock.position(), last_good);
+        let render = rig.render(BLOCK_FRAMES);
+        assert_eq!(render.frames[0], last_good as f64);
+        // Loading another file also resets the failed state and its buffers.
+        rig.worker
+            .report(&DeckError::Decode("unreadable packet".to_owned()));
+        rig.clock.request_load(2);
+        rig.worker.load(2, &path);
+        assert!(rig.clock.loaded());
+        assert!(!rig.worker.failed);
+        assert_eq!(rig.clock.position(), 0);
+        rig.worker.handle(Command::Play(0));
+        assert!(rig.worker.produce());
     }
 
     /// Output frames between successive returns to the in point.
