@@ -1,0 +1,35 @@
+/* The rule of an intelligent playlist, above its list. Theme roles only. */
+.line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-shell-space-4);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s-shell-space-2) var(--s-shell-space-4);
+  border-bottom: var(--s-shell-border) solid var(--role-hairline);
+  background: var(--role-panel);
+  color: var(--role-text);
+  font-family: var(--f-shell);
+  font-size: var(--f-size-shell);
+}
+.label {
+  flex: none;
+  color: var(--role-accent);
+  font-size: var(--f-size-shell-label);
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+}
+.rule { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edit {
+  flex: none;
+  margin-left: auto;
+  padding: 1px var(--s-shell-space-3);
+  border: var(--s-shell-border) solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  background: none;
+  color: var(--role-text);
+  font: inherit;
+  cursor: pointer;
+}
+.edit:hover { border-color: var(--role-accent); }
+.edit:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }

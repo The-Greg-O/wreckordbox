@@ -190,6 +190,8 @@ export type Action =
   // The grid's TAP (wbx-64): this app's own row, unbound, so the palette
   // lists it as it lists every other action.
   | "tapTempo"
+  // To the grid's first downbeat (round 3 of the user tests): this app's own.
+  | "firstBeat"
   // The mixer's kill buttons, one per band and deck. rekordbox's Export preset
   // binds nothing to them [OBS: no EQ command in keymap.ts], so these rows are
   // this app's own and start unbound; the Keyboard pane assigns them.
@@ -707,6 +709,10 @@ export const BINDINGS: readonly Binding[] = [
   // TAP (wbx-64): this app's own, unbound until the person picks a key.
   // Player A's alone, as `Adjust BPM/BeatGrid`: the view shell has one deck.
   { id: "a.tapTempo", group: "Player A", label: "Tap Tempo", chord: { key: "" }, action: "tapTempo", deck: "a", pane: "Player A" },
+  // To the grid's first downbeat: this app's own, on U, a key no preset
+  // (Export, Performance 1 and 2) and no view gives anything. Player A's
+  // alone, as TAP.
+  { id: "a.firstBeat", group: "Player A", label: "Jump to First Beat", chord: { key: "u" }, action: "firstBeat", deck: "a", pane: "Player A" },
   // Hot cue pads D to H, and Player B's clears: unbound, since the Export
   // preset binds nothing to them, but rekordbox's own commands [OBS static:
   // `djplay::UiPlayer::getAllCommands` lists them in EXPORT mode, rekordbox

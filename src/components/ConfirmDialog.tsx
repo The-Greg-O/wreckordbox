@@ -30,7 +30,10 @@ export function ConfirmHost() {
   }, [current]);
 
   // No is the focused button: a question about removing things should not be
-  // answered yes by a stray Enter.
+  // answered yes by a stray Enter. The focused button is the only one drawn
+  // with the outline, so what Enter does is what the dialog shows (round 3
+  // of the user tests: Yes wore the accent while No held the focus, and
+  // Enter "on" Yes cancelled).
   useEffect(() => { if (current) no.current?.focus(); }, [current]);
 
   useEffect(() => {
@@ -52,12 +55,20 @@ export function ConfirmHost() {
         data-own-activation=""
         onKeyDown={(event) => {
           event.stopPropagation();
-          if (event.key === "Escape") { event.preventDefault(); answer(false); }
+          if (event.key === "Escape") { event.preventDefault(); answer(false); return; }
+          // Tab and the arrows move between the two buttons and never leave the dialog.
+          if (event.key === "Tab" || event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            const back = event.key === "ArrowLeft" || (event.key === "Tab" && event.shiftKey);
+            event.preventDefault();
+            buttons[(at + (back ? buttons.length - 1 : 1)) % buttons.length]?.focus();
+          }
         }}
         aria-describedby="confirm-message">
         <div className={styles.title}>{title}</div>
         <p id="confirm-message" className={styles.message}>{current.message}</p>
-        <div className={styles.buttons}>
+        <div className={styles.buttons} data-confirm-buttons="">
           <button ref={no} type="button" className={styles.button} onClick={() => answer(false)}>
             {current.labels?.no ?? t("No")}
           </button>

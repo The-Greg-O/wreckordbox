@@ -35,6 +35,7 @@ import { tagState, type PanelDimension } from "@/lib/tagPanel";
 import { tagHue } from "@/lib/tagHue";
 import { proposalFor } from "@/lib/tagSuggestions";
 import type { TagStore } from "@/lib/tagStore";
+import { INTAKE_RULE } from "@/lib/intakeQueue";
 import styles from "./IntakeTagPanel.module.css";
 
 /** How often the panel reads again while visible: a schema edited on disk shows this soon. */
@@ -128,7 +129,11 @@ export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept, onP
         </ul>
       ) : null}
       <div className={styles.toolbar}>
-      {anyDeck ? <p className={styles.legend}><span className={styles.diamond} aria-hidden="true">◆</span> {t("Shows in the Track Filter on the deck")}</p> : null}
+      <p className={styles.legend}>
+        {anyDeck ? <><span className={styles.diamond} aria-hidden="true">◆</span> {t("Shows in the Track Filter on the deck")}</> : null}
+        {/* What "needs" means, in one line (hidden at half width, where the line has no room). */}
+        <span className={styles.rule} data-testid="intake-needs-rule">{anyDeck ? " · " : ""}{t(INTAKE_RULE)}</span>
+      </p>
       {onPick ? <button type="button" className={styles.small} onClick={onPick}>{t("Find a tag")} <kbd>T</kbd></button> : null}
       </div>
       {count > columns ? <nav className={styles.dimensionNav} aria-label={t("Tag dimensions")}>

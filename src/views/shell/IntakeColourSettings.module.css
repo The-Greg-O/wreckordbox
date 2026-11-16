@@ -2,4 +2,23 @@
 .settings p { margin: 0 0 var(--s-shell-space-4); }
 .choices { display: flex; flex-wrap: wrap; gap: var(--s-shell-space-6); }
 .choices label { display: flex; align-items: center; gap: var(--s-shell-space-4); }
-.choices select { background: var(--role-control); color: var(--role-text); border: 1px solid var(--role-border); font: inherit; padding: var(--s-shell-space-3); max-width: 18em; }
+/* Drawn by us, not by the toolkit: WebKitGTK paints a select with native
+   appearance in the GTK theme's light colours whatever this says, which left
+   pale text on white in Intake and in Preferences (round 3 of the user
+   tests; the same cure as the second list's picker, wbx-45.15). */
+.choices select {
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: inherit;
+  color: var(--role-text, var(--c-text));
+  border: 1px solid var(--role-border, var(--c-raised));
+  border-radius: var(--s-shell-radius, 2px);
+  font: inherit;
+  padding: var(--s-shell-space-3, 4px) calc(var(--s-shell-space-5, 8px) + 12px) var(--s-shell-space-3, 4px) var(--s-shell-space-3, 4px);
+  max-width: 18em;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--role-text-dim, var(--c-text-dim)) 50%) right 9px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--role-text-dim, var(--c-text-dim)) 50%) right 4px center / 5px 5px no-repeat,
+    var(--role-control, var(--c-black));
+}
+.choices select option { background: var(--role-control, var(--c-black)); color: var(--role-text, var(--c-text)); }

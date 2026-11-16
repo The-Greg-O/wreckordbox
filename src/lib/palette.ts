@@ -54,6 +54,11 @@ export type PaletteRun =
   | { kind: "layout"; to: "shell" | "old" }
   /** Put the window in a skin, or back to following the desktop theme (`view.skin`). */
   | { kind: "skin"; to: SkinChoice }
+  /**
+   * Library Protection on or off: the DJ's own switch (Preferences ›
+   * Advanced › Browse), from the window's palette only.
+   */
+  | { kind: "protection"; on: boolean }
   /** The Preferences window at a pane (`PreferencesTarget`). */
   | { kind: "preferences"; pane: string }
   /** A text field's own clipboard and selection, as the Edit menu's were. */
@@ -348,17 +353,28 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["theme", "colour", "color", "appearance", SKINS[id].roles.mode],
     run: { kind: "skin", to: id },
   })),
+  // The whole-interface scale (round 3 of the user tests: a tester looked
+  // for "scale" and found only the lists' font size). Each entry answers to
+  // the words a DJ tries: scale, zoom, size, bigger, smaller, text size.
   {
-    id: "ui-scale-smaller", label: "Smaller Interface", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-smaller", label: "Interface scale: Smaller", group: "View",
+    keywords: ["scale", "zoom", "zoom out", "size", "smaller", "text size", "font size", "shrink", "interface"],
     run: { kind: "command", action: "uiScaleSmaller" }, key: binding("uiScaleSmaller"),
   },
   {
-    id: "ui-scale-larger", label: "Larger Interface", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-larger", label: "Interface scale: Larger", group: "View",
+    keywords: ["scale", "zoom", "zoom in", "size", "bigger", "larger", "text size", "font size", "enlarge", "interface"],
     run: { kind: "command", action: "uiScaleLarger" }, key: binding("uiScaleLarger"),
   },
   {
-    id: "ui-scale-reset", label: "Reset Interface Size", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-reset", label: "Interface scale: Reset to 100%", group: "View",
+    keywords: ["scale", "zoom", "size", "bigger", "smaller", "text size", "font size", "default", "interface"],
     run: { kind: "command", action: "uiScaleReset" }, key: binding("uiScaleReset"),
+  },
+  {
+    id: "ui-scale-preferences", label: "Interface scale… (Preferences)", group: "View",
+    keywords: ["scale", "zoom", "size", "bigger", "smaller", "text size", "font size", "interface"],
+    run: { kind: "preferences", pane: "view" },
   },
   {
     id: "search", label: "Search", group: "View", keywords: ["find"],
@@ -384,6 +400,17 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     // opens; this lands on it (wbx-45.15).
     id: "library-protection", label: "Library Protection", group: "Preferences", keywords: ["protect", "lock", "unlock", "read-only", "edit"],
     run: { kind: "preferences", pane: "libraryProtection" },
+  },
+  // The switch itself, in one step (round 3 of the user tests).
+  {
+    id: "library-protection-on", label: "Library Protection: Turn On", group: "Preferences",
+    keywords: ["protect", "lock", "read-only", "readonly", "edit", "safe"],
+    run: { kind: "protection", on: true },
+  },
+  {
+    id: "library-protection-off", label: "Library Protection: Turn Off", group: "Preferences",
+    keywords: ["protect", "unprotect", "lock", "unlock", "read-only", "readonly", "edit"],
+    run: { kind: "protection", on: false },
   },
   {
     id: "backups", label: "Backups", group: "Preferences", keywords: ["restore", "archive"],
@@ -568,6 +595,8 @@ export interface PaletteContext {
   loaded: { a: boolean; b: boolean };
   /** The skin in force (`view.skin`); absent where the caller does not know it. */
   skin?: SkinChoice;
+  /** Whether Library Protection is on; absent where the caller does not know it. */
+  protection?: boolean;
 }
 
 /** Whether an entry can run now, and if not, why, in words for the DJ. */
@@ -593,6 +622,11 @@ export function paletteAvailability(entry: PaletteEntry, context: PaletteContext
   }
   if (run.kind === "skin") {
     return context.skin === run.to ? { available: false, why: "Already the skin" } : { available: true };
+  }
+  if (run.kind === "protection") {
+    return context.protection === run.on
+      ? { available: false, why: run.on ? "Library Protection is already on" : "Library Protection is already off" }
+      : { available: true };
   }
   if (entry.writes === true && context.readOnly) {
     return { available: false, why: "The Library is locked for editing" };

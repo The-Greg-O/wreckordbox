@@ -256,6 +256,12 @@ const Stars = memo(function Stars({
  * Escape abandons it, which is the escape hatch that makes committing on blur
  * safe.
  */
+/** The view shell's Energy heading: what the column is, and its keys, where a DJ looks for them. */
+const ENERGY_HEADING_TIP = "Energy is the rekordbox star rating. With the track list focused, Shift+1 to Shift+5 set it on the selected tracks and Shift+0 clears it; Ctrl+Z undoes.";
+
+/** How far a press may travel and still be a click: past it, it is a drag. */
+const DRAG_SLOP_PX = 5;
+
 const EditableCell = memo(function EditableCell({
   value, label, col, onCommit, onClick, tip, doubleClickLoads = false, onEditBlocked, choices, choiceLabel, display, lit, onOpen, className,
 }: {
@@ -280,9 +286,10 @@ const EditableCell = memo(function EditableCell({
   onCommit: (next: string) => void;
   onEditBlocked?: (() => void) | undefined;
   /**
-   * Edit Library › Double-click to edit is off: a click on this cell of a
-   * row that is already selected opens it, as in rekordbox. On, and only a
-   * double click does.
+   * Edit Library › Double-click to edit is off: a click on this cell of
+   * the one selected row opens it, as in rekordbox. On, and only a double
+   * click does. Never while several rows are selected (that click is
+   * choosing one of them), and never a press that turned into a drag.
    */
   onClick: boolean;
   /** Titles retain the row's double-click gesture for loading a track. */
@@ -296,6 +303,9 @@ const EditableCell = memo(function EditableCell({
   // then `onClick` says "selected" for a row the same gesture selected —
   // and a click that selects must not also open the editor.
   const pressedOnSelected = useRef(false);
+  // Where the button went down: a press that travels is a drag (a reorder,
+  // a drop on a playlist), never the click that opens the editor.
+  const pressedAt = useRef<{ x: number; y: number } | null>(null);
   const editTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPendingEdit = useCallback(() => {
     if (editTimer.current !== null) clearTimeout(editTimer.current);
@@ -345,9 +355,12 @@ const EditableCell = memo(function EditableCell({
         role="gridcell"
         onMouseDown={(e) => {
           pressedOnSelected.current = onClick && e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+          pressedAt.current = { x: e.clientX, y: e.clientY };
         }}
         onClick={onClick ? (e) => {
           if (doubleClickLoads && e.detail > 1) return;
+          const from = pressedAt.current;
+          if (from !== null && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= DRAG_SLOP_PX) return;
           if (pressedOnSelected.current) begin();
         } : undefined}
         onDoubleClick={(e) => {
@@ -450,7 +463,7 @@ const EditableCell = memo(function EditableCell({
 });
 
 const TrackRow = memo(function TrackRow({
-  row, top, selected, played, onSelect, onOpen, onDragStart, onDragEnd, index, columns, onRate,
+  row, top, selected, soleSelected, played, onSelect, onOpen, onDragStart, onDragEnd, index, columns, onRate,
   onComment, onEditField, onEditColor, onEditBlocked, onMenu, keyDisplay, keyChoices, onOpenKeys, previewCues, clickToEdit, tooltips, trafficKey, trafficReach,
   reorderable, isLocalDrag, dropEdge, onReorderOver, onReorderDrop, startupCache, previewHeight, look, deferMedia,
 }: {
@@ -466,6 +479,12 @@ const TrackRow = memo(function TrackRow({
   previewHeight: number;
   deferMedia: boolean;
   selected: boolean;
+  /**
+   * The row is the only one selected. A click on one of its cells may open
+   * the cell's editor; a click on one of several selected rows is choosing
+   * that row, and never edits (round 3 of the user tests).
+   */
+  soleSelected: boolean;
   /** Played (#540): the row's text is drawn in rekordbox's played green. */
   played: boolean;
   index: number;
@@ -728,7 +747,7 @@ const TrackRow = memo(function TrackRow({
               onCommit={(next) => onComment(row.id, next)}
               // A click edits only a selected row's comment; on any other
               // row the click is a selection, as it has to be.
-              onClick={clickToEdit && selected}
+              onClick={clickToEdit && soleSelected}
               tip={
                 tooltips
                   ? clickToEdit
@@ -758,7 +777,7 @@ const TrackRow = memo(function TrackRow({
                 label={col.label}
                 col={col.key}
                 onCommit={(next) => onEditField(row.id, field, next)}
-                onClick={(clickToEdit || col.key === "title") && selected}
+                onClick={(clickToEdit || col.key === "title") && soleSelected}
                 doubleClickLoads={col.key === "title"}
                 tip={
                   tooltips
@@ -814,6 +833,8 @@ const TrackRow = memo(function TrackRow({
                 choices={["0", ...COLORS.map((color) => color.id)]}
                 choiceLabel={(color) => t(color === "0" ? "No Color" : COLORS.find((entry) => entry.id === color)?.name ?? "")}
                 onCommit={(color) => onEditColor(row.id, color)}
+                // A colour is picked from a list and changes this row alone, so
+                // it opens on any selected row, several selected or not.
                 onClick={clickToEdit && selected}
                 onEditBlocked={onEditBlocked}
                 tip={undefined}
@@ -2364,7 +2385,7 @@ export const TrackTable = memo(function TrackTable({
           }}
           role="columnheader"
           aria-label={look?.heading ? col.label : undefined}
-          title={look?.heading ? col.label : undefined}
+          title={look && col.key === "rating" ? ENERGY_HEADING_TIP : look?.heading ? col.label : undefined}
         >
           {look?.heading?.(col.key) ?? col.label}
           {sortIndicator(col)}
@@ -2636,6 +2657,7 @@ export const TrackTable = memo(function TrackTable({
                 trafficReach={preferences.view.trafficLight}
                 top={item.start - headH}
                 selected={row ? selection.ids.has(row.id) : false}
+                soleSelected={row ? selection.ids.size === 1 && selection.ids.has(row.id) : false}
                 played={row ? played.has(row.id) : false}
                 onSelect={handleSelect}
                 onOpen={handleOpen}

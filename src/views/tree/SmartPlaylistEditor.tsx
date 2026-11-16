@@ -162,6 +162,27 @@ export function asRead(condition: SmartCondition): SmartCondition {
   return c;
 }
 
+/**
+ * A rule in words, for the line above an intelligent playlist's list: "All
+ * of: Genre contains “House” · BPM is in the range 120 to 128". The editor's
+ * own names for the properties and operators, so the line and the editor
+ * never disagree.
+ */
+export function describeRule(rule: SmartRule, myTags: TrackLookups["myTagCategories"] = []): string {
+  if (rule.conditions.length === 0) return "no conditions yet: every track matches";
+  const said = rule.conditions.map(asRead).map((c) => {
+    const kind = kindOf(c.property);
+    const property = PROPERTIES.find((p) => p.value === c.property)?.label ?? c.property;
+    const operator = OPERATORS.find((o) => o.value === c.operator)?.label ?? c.operator;
+    const tag = kind === "tag" ? myTags.flatMap((category) => category.tags).find((t) => tagKey(t.id) === tagKey(c.left))?.name : undefined;
+    const left = kind === "color" ? COLOURS.find((colour) => colour.value === c.left)?.label ?? c.left : tag ?? c.left;
+    if (c.operator === "5") return `${property} ${operator} ${left} to ${c.right}`;
+    if (c.operator === "6" || c.operator === "7") return `${property} ${operator} ${left} ${UNITS.find((u) => u.value === c.unit)?.label ?? c.unit}`;
+    return kind === "text" ? `${property} ${operator} “${left}”` : `${property} ${operator} ${left}`;
+  });
+  return `${rule.logic === "any" ? "Any of" : "All of"}: ${said.join(" · ")}`;
+}
+
 /** A fresh condition: Artist = (empty), as rekordbox's new row is [OBS 7.2.11]. */
 export function emptyCondition(): SmartCondition {
   return { property: "artist", operator: "1", left: "", right: "", unit: "" };

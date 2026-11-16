@@ -3,8 +3,8 @@ import type { FilterValues, KeyDisplay, TagCategory } from "@/ipc/types";
 import { formatKey } from "@/lib/preferences";
 import { OWN_ACTIVATION } from "@/lib/shortcuts";
 import {
-  BPM_MATCH_PCT, EMPTY_SHELL_FILTER, ENERGY_LEVELS, PREP_CHOICES, bpmBand, clearCategory, dropStale, hasPicks,
-  keyChoicePicked, keyChoices, matchedKeys, pickSummaries, setBpmRange, setEnergyRange, setTagsAny, tagsAny,
+  BPM_MATCH_PCT, EMPTY_SHELL_FILTER, ENERGY_LEVELS, PREP_CHOICES, bpmBand, clearCategory, clickEnergy, dropStale, energyReadout, hasPicks,
+  keyChoicePicked, keyChoices, matchedKeys, pickSummaries, setBpmRange, setTagsAny, tagsAny,
   toggleKeyChoice, togglePrepColour, toggleTag, type KeyChoice, type LoadedTrack, type ShellFilter,
 } from "@/lib/shellTrackFilter";
 import type { FilterCount } from "./useShellTrackFilter";
@@ -42,6 +42,12 @@ export interface TrackFilterBarProps {
   /** "Save as intelligent playlist" (wbx-58): its button for the row, and what goes under it. */
   save?: { control: ReactNode; panel: ReactNode };
   searchRef?: RefObject<HTMLInputElement | null>;
+  /**
+   * Down or Enter in the Text field: the keyboard goes to the list's first
+   * row (round 3 of the user tests: the field swallowed both, so a search
+   * could not be finished without the mouse).
+   */
+  onLeaveToList?: () => void;
 }
 
 /**
@@ -54,7 +60,31 @@ export interface TrackFilterBarProps {
  * the bar owns Space and Enter so they never reach the deck.
  */
 export function TrackFilterBar(props: TrackFilterBarProps) {
-  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save, searchRef } = props;
+  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save, searchRef, onLeaveToList } = props;
+  // The keyboard left the Text field for the list: the next Escape there
+  // comes back to the field (and a second, in the field, clears it).
+  const leftToList = useRef(false);
+  useEffect(() => {
+    const back = (event: globalThis.KeyboardEvent) => {
+      if (!leftToList.current || event.key !== "Escape" || event.defaultPrevented) return;
+      const focus = document.activeElement;
+      if (focus && focus !== document.body && !focus.closest('[data-browser-pane="list"]')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      const field = searchRef?.current;
+      if (!field) return;
+      event.preventDefault();
+      event.stopPropagation();
+      field.focus();
+      field.select();
+    };
+    const forget = () => { leftToList.current = false; };
+    window.addEventListener("keydown", back, true);
+    window.addEventListener("pointerdown", forget, true);
+    return () => {
+      window.removeEventListener("keydown", back, true);
+      window.removeEventListener("pointerdown", forget, true);
+    };
+  }, [searchRef]);
   const [open, setOpen] = useState<Panel | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -154,7 +184,23 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             aria-label="Filter text"
             placeholder="Text"
             value={model.text}
+            title="Filter text. Down or Enter moves to the first track; Escape clears."
             onChange={(event) => onChange({ ...model, text: event.target.value })}
+            onFocus={() => { leftToList.current = false; }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+              if ((event.key === "ArrowDown" || event.key === "Enter") && onLeaveToList) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.blur();
+                onLeaveToList();
+                leftToList.current = true;
+              } else if (event.key === "Escape" && model.text !== "") {
+                event.preventDefault();
+                event.stopPropagation();
+                onChange({ ...model, text: "" });
+              }
+            }}
           />
         </div>
         <div className={styles.actions}>
@@ -173,6 +219,14 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
           {save?.control}
         </div>
       </div>
+      {/* The open control's choices come straight under the row, above
+          everything a pick changes (the summary line and the notes), so the
+          next choice never moves under the pointer (round 3 of the user tests). */}
+      {open !== null ? (
+        <div id="track-filter-panel" className={styles.panel}>
+          <PanelBody panel={open} model={model} onChange={onChange} categories={categories} keys={keys} values={values} />
+        </div>
+      ) : null}
       <div className={styles.summary} aria-label="Chosen filters">{[
         ...Object.entries(said.myTags).map(([name, value]) => `${name} (${tagsAny(model, name) ? "Any" : "All"}): ${value}`),
         said.energy ? `Energy: ${said.energy}` : null,
@@ -191,11 +245,6 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         </p>
       ) : null}
       {valuesError !== null ? <p className={styles.problem} role="alert">The filter's choices could not be read: {valuesError}</p> : null}
-      {open !== null ? (
-        <div id="track-filter-panel" className={styles.panel}>
-          <PanelBody panel={open} model={model} onChange={onChange} categories={categories} keys={keys} values={values} />
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -276,29 +325,24 @@ function PanelBody({ panel, model, onChange, categories, keys, values }: {
   }
 }
 
-/** First click chooses one level; the second completes an inclusive range. */
+/**
+ * Energy: a level alone, or a range. A click on one level picks it; a click
+ * on a second makes the range between them, and a later click outside the
+ * range stretches it (`clickEnergy`). What is picked is said in words beside
+ * the levels ("2 to 4"), in a slot of fixed width so nothing after it moves,
+ * and Any resets it.
+ */
 function EnergyFilter({ model, onChange }: { model: ShellFilter; onChange: (next: ShellFilter) => void }) {
-  const anchor = useRef<number | null>(null);
-  const previous = useRef(model.energy);
-  if (previous.current !== model.energy) {
-    if (model.energy === null) anchor.current = null;
-    previous.current = model.energy;
-  }
-  return <div className={styles.energy} role="group" aria-label="Energy filter"
-    title="Energy: click one level, then another for a range">
+  const hint = "Energy: click a level for that level only, then a second level for the range between them. Any resets.";
+  return <div className={styles.energy} role="group" aria-label="Energy filter" title={hint}>
     <span>Energy</span>
     {ENERGY_LEVELS.map((level) => <button key={level} type="button" className={styles.choice}
       aria-label={`Energy ${level}`} aria-pressed={model.energy !== null && level >= model.energy.min && level <= model.energy.max}
-      onClick={() => {
-        const from = anchor.current ?? level;
-        onChange(setEnergyRange(model, Math.min(from, level), Math.max(from, level)));
-        anchor.current = anchor.current === null ? level : null;
-      }}>{level}</button>)}
-    <button type="button" className={styles.choice} aria-label="Any Energy"
-      aria-pressed={model.energy === null && !model.unrated} onClick={() => {
-        anchor.current = null;
-        onChange({ ...model, energy: null, unrated: false });
-      }}>Any</button>
+      onClick={() => onChange(clickEnergy(model, level))}>{level}</button>)}
+    {/* A span, not an output: an output is a status, and the bar's one status is its count. */}
+    <span className={styles.energySaid} data-testid="energy-range">{energyReadout(model)}</span>
+    <button type="button" className={styles.choice} aria-label="Any Energy" title="Reset Energy: any level"
+      aria-pressed={model.energy === null && !model.unrated} onClick={() => onChange({ ...model, energy: null, unrated: false })}>Any</button>
     <Toggle name="Unrated" pressed={model.unrated} onPress={() => onChange({ ...model, unrated: !model.unrated })} />
   </div>;
 }

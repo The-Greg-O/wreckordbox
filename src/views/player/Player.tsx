@@ -17,7 +17,7 @@ import { WAVEFORM_HEIGHT } from "@/lib/shellDimensions";
 import { LibraryWaveformTools } from "./LibraryWaveformTools";
 import { isTyping } from "@/lib/shortcuts";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TimeReadouts } from "./TimeReadouts";
 import { useEventCallback } from "@/store/useEventCallback";
@@ -100,7 +100,7 @@ import { loadDeckQuantize, saveDeckQuantize } from "@/lib/deckQuantize";
 import {
   beatNudgeFor, beatWait, inPhaseAt, MAX_TEMPO, MIN_TEMPO, syncTo, tempoFor, type Deck as SyncDeck,
 } from "@/lib/sync";
-import { detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
+import { BINDINGS, describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
 import { PALETTE_SURFACE } from "@/lib/palette";
 import { runCommand, type CommandHandler, type CommandHandlers, type CommandInput } from "@/lib/commands";
 import { useCommands } from "@/store/useCommands";
@@ -109,7 +109,7 @@ import { WaveformDetail } from "./WaveformDetail";
 import { SimplePlayer } from "./SimplePlayer";
 import { CompactPlayer } from "./CompactPlayer";
 import { DetailPhrases, LARGE_PHRASE_H, LargePlayer, largePlayerStyles } from "./LargePlayer";
-import { IntakeCueRow, useTrackWriteFailures } from "./IntakeCueRow";
+import { useTrackWriteFailures } from "./cueRowShared";
 import { StemsControl } from "./StemsControl";
 import { compactJumpBeats, compactJumpSizeId, type CompactJumpBeats } from "@/lib/compactPlayer";
 import { JumpMenu } from "./JumpMenu";
@@ -121,6 +121,7 @@ import { useTrackDetails } from "./useTrackDetails";
 import { useTrackGrid } from "./useTrackGrid";
 import { useGridEditor } from "./useGridEditor";
 import { nudgeGrid } from "@/lib/gridEdit";
+import { gridOffReason } from "@/lib/gridOffReason";
 import { registerDeck } from "@/lib/scripting";
 import { useHoldRepeat } from "./useHoldRepeat";
 import { jumpHead } from "./beatJump";
@@ -320,6 +321,8 @@ export interface PlayerProps {
    * drawn and disabled, with the same reason the menus give.
    */
   readOnly?: boolean;
+  /** Opens Preferences at Library Protection: offered beside a control Protection turned off. */
+  onOpenProtection?: (() => void) | undefined;
   /**
    * The track was not analysed when it was loaded and is being analysed for
    * this deck now: its waveform is drawn as the analysis decodes it.
@@ -662,6 +665,12 @@ const PHASE_SETTLE_MS = 250;
  */
 const CALL_DRIFT = 0.15;
 
+/**
+ * The large player's control row (pads, grid), loaded with the first large
+ * player: Intake's, or the Library's waveform drawer. Not start-up code.
+ */
+const IntakeCueRow = lazy(() => import("./IntakeCueRow").then((m) => ({ default: m.IntakeCueRow })));
+
 /** No cues: the loaded track's own have not been read yet. */
 const NO_CUE_LIST: Cue[] = [];
 
@@ -917,7 +926,7 @@ export const Player = memo(function Player({
   bars: linkedBars, onBars, jumpSize: linkedJump, onJumpSize,
   publishSync, peerSync, isMaster = false, onMaster, synced = false, syncOn = synced, onSyncToggle, onStartPlaying,
   leaderBpmX100 = null, onPlayingBpm, onKeyShift, onGridNudge, publishGridFollow, readOnly = false,
-  drawing = false,
+  onOpenProtection, drawing = false,
 }: PlayerProps) {
   const simple = simpleLayout || compact;
   const { preferences, update: updatePreferences } = usePreferencesContext();
@@ -1626,6 +1635,42 @@ export const Player = memo(function Player({
     isDynamicFrom,
     onNudge,
   });
+  // The grid's first downbeat (round 3 of the user tests: a tester needed
+  // three tries, CUE, the overview and a drag, to get onto it): the first
+  // beat numbered 1, else the first beat there is.
+  const firstBeatMs = useMemo(() => {
+    if (grid.times.length === 0) return null;
+    const one = grid.numbers.indexOf(1);
+    return grid.times[one >= 0 ? one : 0] ?? null;
+  }, [grid]);
+  const toFirstBeat = useEventCallback(() => {
+    if (firstBeatMs !== null && !playback.idle) playback.seek(firstBeatMs / 1000);
+  });
+  // Why the grid's controls are off, said beside them, and what lifts it.
+  const gridOff = gridOffReason({
+    hasTrack: track !== null,
+    canLoadSelected: Boolean(onLoadSelected) && selectedTrackId !== null,
+    idle: playback.idle,
+    missing: track?.missing === true,
+    analysing: drawing,
+    analysed: (track?.analysed ?? 0) > 0,
+    canAnalyse: Boolean(onAnalyse) && !readOnly,
+    gridRead: gridOwned,
+    hasGrid: gridEditor.hasGrid,
+    readOnly,
+    protection: preferences.advanced.protectLibrary,
+    canOpenProtection: Boolean(onOpenProtection),
+    locked: gridEditor.state?.locked ?? false,
+  });
+  const liftGridOff = useEventCallback(() => {
+    switch (gridOff?.action) {
+      case "load": onLoadSelected?.(); break;
+      case "analyse": if (track) onAnalyse?.(track.id, track.title); break;
+      case "protection": onOpenProtection?.(); break;
+      case "unlock": gridEditor.toggleLock(); break;
+      default: break;
+    }
+  });
   // Ctrl+Z and Edit › Undo take back the latest step of the one shared
   // history, grid edits among them, whatever has the focus (wbx-64 review
   // 2): the deck no longer claims them while it is armed.
@@ -2172,6 +2217,17 @@ export const Player = memo(function Player({
    * been clicked, which is what turns the playhead red.
    */
   const keyOverrides = keyMap(preferences.keyboard);
+  // Each hot cue pad's key as printed, or null: A to C have 1 to 3 in the
+  // Export preset, the rest none until the DJ gives them one.
+  const padKey = useCallback((letter: string): string | null => {
+    const binding = BINDINGS.find((b) => b.deck === deck && b.action === `hotCue${letter}`);
+    const chord = binding === undefined ? undefined : keyOverrides[binding.id] ?? binding.chord;
+    return chord === undefined || chord.key === "" ? null : describeChord(chord, platform);
+  }, [deck, keyOverrides, platform]);
+  const padKeysSaid = ["A", "B", "C", "D"].map((letter) => [letter, padKey(letter)] as const)
+    .filter(([, key]) => key !== null).map(([letter, key]) => `${letter} ${key}`).join(" · ");
+  // The key printed on "First beat": the DJ's own, else the binding's U.
+  const firstBeatChord = deck === "a" ? keyOverrides["a.firstBeat"] ?? { key: "u" } : undefined;
   /*
    * The deck's commands (see `src/lib/commands.ts`), registered for this
    * deck: the keys run them, and the buttons below call the same functions.
@@ -2270,6 +2326,7 @@ export const Player = memo(function Player({
     shiftGridLeft: live(() => gridEditor.shift(-1)),
     shiftGridRight: live(() => gridEditor.shift(1)),
     shiftGridToCenter: once(gridEditor.align),
+    firstBeat: once(toFirstBeat),
     // TAP from the palette or a key the DJ gave it: registered only while the
     // button is on, so the palette greys it exactly when the button is
     // (wbx-64 review 8). A key's repeats do not tap.
@@ -2402,7 +2459,7 @@ export const Player = memo(function Player({
         <section className={largePlayerStyles.detailSection} id={drawerOpen ? "library-waveform-drawer" : undefined}
           aria-label={drawerOpen ? "Detail waveform" : undefined}
           style={drawerOpen ? { "--lp-wave-h": `min(${preferences.view.libraryWaveformHeight}px, var(--drawer-height-cap, 32vh))` } as React.CSSProperties : undefined}>
-        {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} /> : null}
+        {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} padKeys={padKeysSaid} /> : null}
         <div
           ref={detailRef}
           className={largePlayerStyles.band}
@@ -2455,7 +2512,7 @@ export const Player = memo(function Player({
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
           <span ref={detailHead} className={styles.playhead} data-testid="large-player-head" aria-hidden />
         </div>
-        <IntakeCueRow key={track?.id ?? "empty"}
+        <Suspense fallback={<div style={{ minHeight: 59 }} aria-hidden />}><IntakeCueRow key={track?.id ?? "empty"}
           gridOnly={drawerOpen}
           ready={cuesOwned && !playback.idle}
           at={hot.at}
@@ -2464,16 +2521,23 @@ export const Player = memo(function Player({
           clear={hot.clear}
           canEdit={hot.canEdit}
           editReason={hotCueEditReason}
+          padKey={padKey}
           padStyle={(cue) => cueStyle(undefined, cue, viewPrefs.hotCueColor)}
           grid={{
             ready: gridOwned && !playback.idle,
             bpmX100: gridEditor.tapBpmX100 ?? gridEditor.state?.bpmX100 ?? 0,
             tapping: gridEditor.tapBpmX100 !== null,
             canEdit: gridEditor.canEdit,
-            reason: !gridOwned ? "Reading this track's beat grid"
-              : !gridEditor.hasGrid ? "This track has no beat grid to edit"
-                : readOnly ? READ_ONLY_REASON
-                  : gridEditor.state?.locked ? "The beat grid is locked" : "",
+            off: gridOff,
+            onOffAction: liftGridOff,
+            locked: gridEditor.hasGrid && (gridEditor.state?.locked ?? false),
+            canLock: gridEditor.hasGrid && !readOnly,
+            toggleLock: gridEditor.toggleLock,
+            firstBeat: {
+              ready: firstBeatMs !== null && gridOwned && !playback.idle,
+              run: toFirstBeat,
+              key: firstBeatChord === undefined || firstBeatChord.key === "" ? null : describeChord(firstBeatChord, platform),
+            },
             // A pointer press moves the grid SHIFT_MS; held, each repeat
             // HELD_SHIFT_MS, all one hold.
             earlier: hold((repeat) => gridEditor.shift(-1, repeat)),
@@ -2486,7 +2550,7 @@ export const Player = memo(function Player({
             halve: gridEditor.halve,
           }}
           failures={writeFailures}
-        />
+        /></Suspense>
         {drawerOpen ? <ResizeHandle label="Waveform height" axis="y" value={preferences.view.libraryWaveformHeight} bounds={WAVEFORM_HEIGHT}
           onChange={libraryWaveformHeight => updatePreferences("view", { libraryWaveformHeight })} />
           : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}

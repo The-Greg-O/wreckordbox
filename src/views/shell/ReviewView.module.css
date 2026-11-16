@@ -121,7 +121,7 @@
   display: grid;
   grid-template-columns:
     24px minmax(9ch, 1.4fr) minmax(7ch, 0.6fr) minmax(10ch, 1.8fr) minmax(10ch, 1.8fr)
-    minmax(10ch, 0.8fr) minmax(9ch, 0.7fr) 160px;
+    minmax(10ch, 0.8fr) minmax(14ch, 2fr) 160px;
   align-items: center;
   column-gap: var(--s-shell-space-4);
   padding: 0 var(--s-shell-space-5) 0 calc(var(--s-shell-space-5) - 3 * var(--s-shell-border));
@@ -229,12 +229,27 @@
 
 /* Comparison values stay complete, including remix suffixes. */
 .row > .now, .row > .proposed { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+/* Why: who proposed it, how sure, and what it replaces, in full. */
+.row > .why { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
 .diff { color: var(--role-text-bright); background: var(--role-selection); border-bottom: 1px solid var(--role-accent); }
 .filters > button { white-space: normal; min-height: 36px; height: 3lh; }
 
 .filters > button { width: min(45ch, 100%); }
 .filters > [role="status"] { min-width: 23ch; }
-.filters select { min-width: 16ch; }
+/* The Field menu is drawn by us: with native appearance WebKitGTK writes it
+   in the GTK theme's light colours, pale on pale (round 3 of the user tests). */
+.filters select {
+  min-width: 16ch;
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: inherit;
+  padding: 1px 20px 1px var(--s-shell-space-3);
+  background:
+    linear-gradient(45deg, transparent 50%, var(--role-text-dim) 50%) right 9px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--role-text-dim) 50%) right 4px center / 5px 5px no-repeat,
+    var(--role-working);
+}
+.filters select option { background: var(--role-working); color: var(--role-text); }
 @container shell (max-width: 1000px) {
   .bulk { grid-template-columns: minmax(0, 1fr); }
   .bulk > button { text-align: left; }

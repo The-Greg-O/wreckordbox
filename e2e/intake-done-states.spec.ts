@@ -47,8 +47,9 @@ test("native tags without a schema give one truthful status and refresh needs", 
     const off = group.locator('button[data-tag][aria-pressed="false"]').first();
     if (await off.count()) await off.click();
   }
-  const message = page.getByText("Tags saved in the Library; no separate record was kept because no Tag schema is set up.", { exact: true });
-  await expect(message).toHaveCount(1);
+  // No Tag schema is the ordinary case: the save is said plainly, with no schema or file words.
+  await expect(page.getByTestId("status-line").getByText("Tags saved.", { exact: true })).toHaveCount(1);
+  await expect(page.getByText(/Tag schema|separate record/)).toHaveCount(0);
   await expect(page.getByTestId("intake-tags-failed")).toHaveCount(0);
   await expect(page.getByTestId("intake-tag-failures")).toHaveCount(0);
   await expect(page.getByTestId("intake-panel-needs")).not.toContainText(/tags|Situation|Components|everything/);

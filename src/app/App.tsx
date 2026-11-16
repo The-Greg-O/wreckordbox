@@ -46,7 +46,7 @@ import { locateLoadedTrack } from "@/lib/locateLoaded";
 import { keyMap } from "@/lib/keyPresets";
 import { detectPlatform, dispatch, isTyping, menuAccelerator, type Action } from "@/lib/shortcuts";
 import { hasCommand, runCommand } from "@/lib/commands";
-import { browserFocus, followBrowserFocus, onBrowserFocus } from "@/lib/browserFocus";
+import { browserFocus, followBrowserFocus, onBrowserFocus, setBrowserFocus } from "@/lib/browserFocus";
 import { menuBarEnabled, menuBarSide, menuBarState, onMenuBarState } from "@/lib/menuBar";
 import { hasEditHistory, runEditHistory, setLibraryEditHistory } from "@/lib/editHistory";
 import { transposeKey } from "@/lib/camelot";
@@ -161,6 +161,7 @@ const InfoPanel = lazy(() => import("@/views/info/InfoPanel").then(m => ({ defau
 const LogView = lazy(() => import("@/views/log/LogView").then(m => ({ default: m.LogView })));
 const Preferences = lazy(() => import("@/views/settings/Preferences").then(m => ({ default: m.Preferences })));
 const SyncManager = lazy(() => import("@/views/sync/SyncManager").then(m => ({ default: m.SyncManager })));
+const SmartRuleLine = lazy(() => import("@/views/shell/SmartRuleLine").then(m => ({ default: m.SmartRuleLine })));
 const SmartPlaylistEditor = lazy(() => import("@/views/tree/SmartPlaylistEditor").then(m => ({ default: m.SmartPlaylistEditor })));
 const MissingFileManager = lazy(() => import("@/views/library/MissingFileManager").then(m => ({ default: m.MissingFileManager })));
 
@@ -1199,10 +1200,10 @@ function AppBody() {
 
   /** Rates one track from the list, or the information panel's whole selection. */
   const rateTracks = useCallback(
-    (ids: readonly string[], stars: number) => {
+    (ids: readonly string[], stars: number, said?: string) => {
       if (ids.some(refuseLoose)) return;
       for (const id of ids) showPending(id, { rating: stars });
-      void writeEdit(stars === 0 ? "Rating cleared." : `Rated ${stars} of 5.`, (b) =>
+      void writeEdit(said ?? (stars === 0 ? "Rating cleared." : `Rated ${stars} of 5.`), (b) =>
         b.edits.setTrackRating(ids, stars),
       ).then((written) => {
         // A refused write takes back what was shown, so the row says what
@@ -1212,7 +1213,16 @@ function AppBody() {
     },
     [writeEdit, showPending, dropPending, refuseLoose],
   );
-  useLibraryEnergy(shellOn && shellView === "library", platform, selectedTracks.map(track => track.id), rateTracks);
+  // An Energy key changes the Library with one press, so it is never silent
+  // (round 3 of the user tests): the status line names the track and the
+  // change and says how to take it back.
+  const rateByKey = useEventCallback((ids: readonly string[], level: number, byKey: boolean) => {
+    if (!byKey) { rateTracks(ids, level); return; }
+    const title = selectedTracks.find((track) => track.id === ids[0])?.title ?? "";
+    const on = ids.length === 1 ? `“${title}”` : `${ids.length} tracks`;
+    rateTracks(ids, level, `${level === 0 ? "Energy cleared" : `Energy ${level} set`} on ${on} · ${platform.mac ? "Cmd" : "Ctrl"}+Z undoes it.`);
+  });
+  useLibraryEnergy(shellOn && shellView === "library", platform, selectedTracks.map(track => track.id), rateByKey, report);
   const rateTrack = useCallback((id: string, stars: number) => rateTracks([id], stars), [rateTracks]);
 
   const commentTracks = useCallback(
@@ -2423,17 +2433,20 @@ function AppBody() {
     async (playlist: string, ids: readonly string[]): Promise<boolean> => {
       if (ids.length === 0) return false;
       if (readOnly) { explainEditLock(); return false; }
-      const sure = await confirmRemoval(t(shellOn
-        ? "Remove the selected tracks from this playlist? They stay in All Tracks. Undo brings them back."
-        : "Are you sure you want to remove the selected track(s) from the playlist?\nTrack(s) will be removed from the playlists of all synced devices.",
+      // The view shell does not ask (round 3 of the user tests): the tracks
+      // stay in the Library and one Undo puts them back, which the status
+      // line says. Upstream's layout asks, as rekordbox does.
+      const sure = shellOn || await confirmRemoval(t(
+        "Are you sure you want to remove the selected track(s) from the playlist?\nTrack(s) will be removed from the playlists of all synced devices.",
       ));
       if (!sure) return false;
       return writeNow(async (backend) => {
         await backend.edits.removeTracksFromPlaylist(playlist, [...ids]);
-        return `Removed ${ids.length} track${ids.length === 1 ? "" : "s"}.`;
+        const removed = `Removed ${ids.length} track${ids.length === 1 ? "" : "s"}`;
+        return shellOn ? `${removed} from this playlist; ${ids.length === 1 ? "it stays" : "they stay"} in All Tracks · ${platform.mac ? "Cmd" : "Ctrl"}+Z undoes it.` : `${removed}.`;
       });
     },
-    [confirmRemoval, t, writeNow, readOnly, explainEditLock, shellOn],
+    [confirmRemoval, t, writeNow, readOnly, explainEditLock, shellOn, platform],
   );
   const removeFromPlaylist = useCallback(
     (ids: readonly string[]): Promise<boolean> => {
@@ -2457,7 +2470,12 @@ function AppBody() {
   // Clear the note after a moment: it reports an action, not a state.
   useEffect(() => {
     if (note === null || note.busy) return;
-    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : 4000);
+    // A Library Protection refusal stays until it is dismissed, protection
+    // is turned off or the next action says something else: its "Open
+    // Preferences" must not vanish under the pointer (round 3 of the user tests).
+    if (note.failed && note.text === refusal(true)) return;
+    // A message that says how to undo stays long enough to be read and used.
+    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : /undoes it\.$/.test(note.text) ? 12000 : 4000);
     return () => {
       clearTimeout(timer);
     };
@@ -3597,6 +3615,13 @@ function AppBody() {
 
   const tip = useTooltip();
   const openViewSettings = useCallback(() => openPreferences("view"), [openPreferences]);
+  // Down or Enter in the Track Filter's Text field: the main list takes the
+  // keyboard, its cursor on the first row, so Enter there loads it.
+  const leaveSearchToList = useCallback(() => {
+    setBrowserFocus({ pane: "list", side: "main" });
+    runCommand("toTop", { scope: "main" });
+  }, []);
+  const openLibraryProtection = useCallback(() => openPreferences("libraryProtection"), [openPreferences]);
   const ejectA = useCallback(() => { loadRequest.current.a++; setPlayerTrack(null); }, []);
   const ejectB = useCallback(() => { loadRequest.current.b++; setPlayerTrackB(null); }, []);
   const masterA = useCallback(() => setSyncMaster("a"), [setSyncMaster]);
@@ -3729,6 +3754,7 @@ function AppBody() {
             onGridNudge={gridNudged.a}
             onKeyShift={reportKeyShift.a}
             readOnly={readOnly}
+            onOpenProtection={openLibraryProtection}
           />
   );
   const treeView = (
@@ -3926,12 +3952,18 @@ function AppBody() {
           onFirstRows={onFirstRows}
           filterOpen={shellOn || filterOpen}
           {...(shellOn ? { onHiddenSelectionDropped: setFilterDeselected } : { onToggleFilter: toggleFilter })}
-          filterBar={shellOn ? (
-            <TrackFilterBar searchRef={searchRef} model={shellFilter.model} onChange={onShellFilterChange} values={shellFilter.values}
+          filterBar={shellOn ? (<>
+            {listNode?.kind === "smartPlaylist" ? (
+              <Suspense fallback={null}>
+                <SmartRuleLine playlist={listNode.id} generation={libraryGeneration}
+                  onEdit={readOnly ? undefined : () => editSmartPlaylist(listNode)} />
+              </Suspense>
+            ) : null}
+            <TrackFilterBar searchRef={searchRef} onLeaveToList={leaveSearchToList} model={shellFilter.model} onChange={onShellFilterChange} values={shellFilter.values}
               valuesError={shellFilter.valuesError} categories={shellFilter.categories} dropped={shellFilter.dropped}
               deselected={filterDeselected} onStick={shellFilter.onStick} count={shellFilter.count} filtering={shellFilter.filtering} loaded={shellFilterLoaded}
               keyDisplay={viewPrefs.keyDisplay} keySort={viewPrefs.keySort} save={saveShellFilter} />
-          ) : filterBar}
+          </>) : filterBar}
         />
         )
   );
@@ -4087,6 +4119,8 @@ function AppBody() {
         error={statusError}
         onOpenProtection={!playerError && !loadError && note?.failed && note.text === refusal(true) && advancedPrefs.protectLibrary
           ? () => openPreferences("libraryProtection") : undefined}
+        onDismissError={!playerError && !loadError && note?.failed ? () => setNote(null) : undefined}
+        onUndo={note !== null && !note.failed && /undoes it\.$/.test(note.text) ? () => { runMenu("undo"); } : undefined}
         onCancelAnalysis={analysis.running ? analysis.cancel : undefined}
         analysisFailures={analysis.state.failed.length}
         sticks={devices.flatMap((device) => {

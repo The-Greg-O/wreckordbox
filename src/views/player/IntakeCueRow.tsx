@@ -22,40 +22,25 @@
  * repeat, a pointer 1 ms a press and, held, 10 ms every 0.1 s after a
  * second; either way one hold is one Undo step. The palette has them all.
  */
-import { memo, useEffect, useState } from "react";
+import { memo, useState } from "react";
 
 import type { Cue } from "@/ipc/types";
 import { formatBpm } from "@/lib/format";
 import { HELD_SHIFT_MS, SHIFT_MS } from "@/lib/gridEdit";
+import type { GridOff } from "@/lib/gridOffReason";
 import { HOLD_DELAY_MS, HOLD_REPEAT_MS, type HoldHandlers } from "./useHoldRepeat";
 import { deckWrites, type TrackWriteFailure } from "@/lib/trackWrites";
+import { padTime } from "./cueRowShared";
 import styles from "./IntakeCueRow.module.css";
 
-export const INTAKE_PADS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
+export { padTime, useTrackWriteFailures } from "./cueRowShared";
 
-/** `0:32.1`: minutes, seconds and tenths, as the render prints a pad's cue. */
-export function padTime(ms: number): string {
-  const tenths = Math.max(0, Math.floor(ms / 100));
-  const minutes = Math.floor(tenths / 600);
-  const seconds = Math.floor((tenths % 600) / 10);
-  return `${minutes}:${String(seconds).padStart(2, "0")}.${tenths % 10}`;
-}
+export const INTAKE_PADS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
 
 /** What one press of a nudge moves, as its tooltip says. */
 export const NUDGE_TITLE = (way: "earlier" | "later") =>
   `Shift the grid ${SHIFT_MS} ms ${way} a click or key press. Held: a key repeats ${SHIFT_MS} ms; `
   + `the pointer moves ${HELD_SHIFT_MS} ms every ${HOLD_REPEAT_MS / 1000} s after ${HOLD_DELAY_MS / 1000} s. One hold is one Undo.`;
-
-/** The loaded track's failed cue and grid writes, kept current. */
-export function useTrackWriteFailures(track: string | null): TrackWriteFailure[] {
-  const [failures, setFailures] = useState<TrackWriteFailure[]>([]);
-  useEffect(() => {
-    const read = () => setFailures(track === null ? [] : deckWrites.failures().filter((f) => f.track === track));
-    read();
-    return deckWrites.subscribe(read);
-  }, [track]);
-  return failures;
-}
 
 export interface IntakeCueRowProps {
   /** Library already shows its named cue chips; keep just the shared grid tools. */
@@ -72,6 +57,8 @@ export interface IntakeCueRowProps {
   /** Whether a cue can be written; `editReason` says why not. */
   canEdit: boolean;
   editReason: string | undefined;
+  /** The pad's key as printed ("1"), or `null` for a pad with none: shown on the pad so nobody guesses. */
+  padKey?: (letter: string) => string | null;
   /** The pad's colour, as the deck's markers draw it (`cueStyle`). */
   padStyle: (cue: Cue) => React.CSSProperties;
   grid: {
@@ -80,8 +67,20 @@ export interface IntakeCueRowProps {
     bpmX100: number;
     tapping: boolean;
     canEdit: boolean;
-    /** Why the grid buttons are off, when they are. */
-    reason: string;
+    /**
+     * Why the grid buttons are off, when they are (`gridOffReason`): said
+     * beside them and in their tooltips, with the button that lifts it.
+     */
+    off: GridOff | null;
+    /** Does `off.action`. */
+    onOffAction: () => void;
+    /** rekordbox's Analysis Lock: how the Library records "the DJ checked this grid". */
+    locked: boolean;
+    /** Whether the lock can be changed now (a grid, and a Library that takes edits). */
+    canLock: boolean;
+    toggleLock: () => void;
+    /** Jumps to the grid's first downbeat; `key` is its key as printed, or `null`. */
+    firstBeat: { ready: boolean; run: () => void; key: string | null };
     earlier: HoldHandlers;
     later: HoldHandlers;
     /** A nudge by key: `repeat` keeps it in the hold the first press began. */
@@ -100,8 +99,9 @@ const noRepeat = (event: React.KeyboardEvent<HTMLButtonElement>) => {
   if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 };
 
-export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready, at, pending, press, clear, canEdit, editReason, padStyle, grid, failures }: IntakeCueRowProps) {
+export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready, at, pending, press, clear, canEdit, editReason, padKey, padStyle, grid, failures }: IntakeCueRowProps) {
   const gridOn = grid.ready && grid.canEdit;
+  const why = grid.off?.text ?? "";
   const [bpmDraft, setBpmDraft] = useState<string | null>(null);
   const bpmText = grid.ready && grid.bpmX100 > 0 ? formatBpm(grid.bpmX100) : "";
   // Enter and Space nudge on the key going down, each repeat too, as the
@@ -117,10 +117,12 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         {INTAKE_PADS.map((letter) => {
           const cue = ready ? at(letter) : null;
           const onItsWay = ready ? pending(letter) : null;
+          const padKeyName = padKey?.(letter) ?? null;
+          const keyed = padKeyName === null ? " (no key: give it one in Preferences, Keyboard)" : ` (key ${padKeyName})`;
           const title = !ready ? "Reading this track's cues"
             : onItsWay === "set" ? `Setting Hot Cue ${letter}`
               : onItsWay !== null ? `Saving Hot Cue ${letter}`
-                : cue ? `Jump to Hot Cue ${letter} and play` : editReason ?? `Set Hot Cue ${letter} at the playhead`;
+                : cue ? `Jump to Hot Cue ${letter} and play${keyed}` : editReason ?? `Set Hot Cue ${letter} at the playhead${keyed}`;
           return (
             <span key={letter} className={styles.slot}>
               <button
@@ -136,7 +138,7 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
                 onKeyDown={noRepeat}
                 onClick={() => press(letter)}
               >
-                <b>{letter}</b>
+                <b>{letter}{padKeyName !== null ? <kbd className={styles.padKey} aria-hidden="true">{padKeyName}</kbd> : null}</b>
                 <span>{!ready ? "…" : onItsWay === "set" ? "setting" : cue ? padTime(cue.positionMs) : "unset"}</span>
               </button>
               {ready && cue && canEdit && cue.id !== "" && onItsWay === null ? (
@@ -161,7 +163,7 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
           type="button"
           className={styles.button}
           aria-label="Shift the grid earlier"
-          title={gridOn ? NUDGE_TITLE("earlier") : grid.reason}
+          title={gridOn ? NUDGE_TITLE("earlier") : why}
           disabled={!gridOn}
           {...grid.earlier}
           onKeyDown={nudgeKey(-1)}
@@ -170,7 +172,7 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         </button>
         <label className={styles.label}>BPM <input className={styles.bpm} data-testid="intake-grid-bpm"
           aria-label="Grid BPM" inputMode="decimal" disabled={!gridOn}
-          title={gridOn ? "Edit BPM and press Enter; keeps the first beat" : grid.reason}
+          title={gridOn ? "Edit BPM and press Enter; keeps the first beat" : why}
           data-tapping={grid.tapping || undefined} value={bpmDraft ?? bpmText}
           onChange={event => setBpmDraft(event.currentTarget.value)}
           onBlur={() => { if (bpmDraft !== null && bpmDraft !== bpmText) grid.setBpm(bpmDraft.replace(",", ".")); setBpmDraft(null); }}
@@ -180,16 +182,16 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
             if (event.key === "Escape") { event.preventDefault(); setBpmDraft(null); }
           }} /></label>
         <button type="button" className={styles.button} aria-label="Double grid BPM" disabled={!gridOn}
-          title={gridOn ? "Double BPM, keeping the first beat · Undo available" : grid.reason}
+          title={gridOn ? "Double BPM, keeping the first beat · Undo available" : why}
           onKeyDown={noRepeat} onClick={grid.double}>×2</button>
         <button type="button" className={styles.button} aria-label="Halve grid BPM" disabled={!gridOn}
-          title={gridOn ? "Halve BPM, keeping the first beat · Undo available" : grid.reason}
+          title={gridOn ? "Halve BPM, keeping the first beat · Undo available" : why}
           onKeyDown={noRepeat} onClick={grid.halve}>÷2</button>
         <button
           type="button"
           className={styles.button}
           aria-label="Shift the grid later"
-          title={gridOn ? NUDGE_TITLE("later") : grid.reason}
+          title={gridOn ? NUDGE_TITLE("later") : why}
           disabled={!gridOn}
           {...grid.later}
           onKeyDown={nudgeKey(1)}
@@ -200,7 +202,7 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
           type="button"
           className={styles.button}
           aria-label="Tap the tempo"
-          title={gridOn ? "Tap the tempo; it is applied from the second tap, and the run is one Undo" : grid.reason}
+          title={gridOn ? "Tap the tempo; it is applied from the second tap, and the run is one Undo" : why}
           disabled={!gridOn}
           onKeyDown={noRepeat}
           // A tap counts when the button goes down (see the GRID panel's
@@ -210,6 +212,45 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         >
           Tap
         </button>
+        <button
+          type="button"
+          className={styles.button}
+          data-testid="grid-first-beat"
+          aria-label="Jump to the first beat"
+          title={grid.firstBeat.ready ? "Jump to the first downbeat of the grid" : why || "This track has no beat grid"}
+          disabled={!grid.firstBeat.ready}
+          onKeyDown={noRepeat}
+          onClick={grid.firstBeat.run}
+        >
+          ⏮ First beat{grid.firstBeat.key !== null ? <kbd className={styles.key}>{grid.firstBeat.key}</kbd> : null}
+        </button>
+        <button
+          type="button"
+          className={styles.button}
+          data-testid="grid-checked"
+          aria-pressed={grid.locked}
+          disabled={!grid.canLock}
+          title={!grid.canLock ? why || "This track has no beat grid"
+            : grid.locked ? "The grid is checked and locked (rekordbox's Analysis Lock). Click to unlock it for editing."
+              : "Mark the grid as checked: locks it (rekordbox's Analysis Lock) so nothing changes it, and Intake stops asking for a grid check"}
+          onKeyDown={noRepeat}
+          onClick={grid.toggleLock}
+        >
+          {grid.locked ? "✓ Grid checked" : "Mark grid checked"}
+        </button>
+        {grid.off !== null ? (
+          <span className={styles.off} data-testid="grid-off-reason" role="note">
+            {grid.off.text}
+            {grid.off.action !== null && grid.off.actionLabel !== null ? (
+              <>
+                {" · "}
+                <button type="button" className={styles.offAction} data-testid="grid-off-action" onKeyDown={noRepeat} onClick={grid.onOffAction}>
+                  {grid.off.actionLabel}
+                </button>
+              </>
+            ) : null}
+          </span>
+        ) : null}
       </div>
       {failures.length > 0 ? (
         <p className={styles.failed} data-testid="intake-pads-failed" role="status">

@@ -68,15 +68,23 @@ export interface LoadablePlaylist {
   folder: boolean;
   depth: number;
   tracks: number | undefined;
+  /** An intelligent playlist: the load writes the tracks its rule matches now, as an ordinary playlist. */
+  smart: boolean;
 }
 
-/** The Library's playlists and folders (not intelligent playlists, Histories or a Stick's own). */
+/**
+ * The Library's playlists, intelligent playlists and folders (not Histories
+ * or a Stick's own). An intelligent playlist goes on a Stick as the tracks
+ * its rule matches at the load (`ExportSelection::from_playlists` reads it
+ * as a smart source); it was left out of the picker without a word (round 3
+ * of the user tests).
+ */
 export function loadablePlaylists(tree: readonly TreeNode[]): LoadablePlaylist[] {
   // The tree is flat, in order, with depths; a Stick's own playlists are
   // `devicePlaylist` / `deviceFolder`, so `playlist` and `folder` are the Library's.
   return tree
-    .filter((node) => node.kind === "folder" || node.kind === "playlist")
-    .map((node) => ({ id: node.id, name: node.name, folder: node.kind === "folder", depth: node.depth, tracks: node.childCount }));
+    .filter((node) => node.kind === "folder" || node.kind === "playlist" || node.kind === "smartPlaylist")
+    .map((node) => ({ id: node.id, name: node.name, folder: node.kind === "folder", depth: node.depth, tracks: node.childCount, smart: node.kind === "smartPlaylist" }));
 }
 
 const CHOSEN_KEY = "rbl.stickLoad.chosen";
@@ -406,6 +414,38 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
           <p className={styles.problem} role="alert" data-testid="stick-unfinished">{blocked}</p>
         ) : null}
 
+        {/* The playlists to load are chosen above everything a choice changes
+            (the space line, the summary and its notes), so ticking one never
+            moves the next checkbox (round 3 of the user tests). */}
+        <div className={styles.chooser}>
+          <div className={styles.buttons}>
+            <button type="button" aria-expanded={choosing} aria-controls="stick-choose" onClick={() => { setChoosing((open) => !open); }}>
+              Choose playlists{chosen.length > 0 ? ` (${playlistCount(selection.playlists.length, selection.folders.length)})` : ""}
+            </button>
+          </div>
+          {choosing ? (
+            <fieldset id="stick-choose" className={styles.choose} data-testid="stick-choose">
+              <legend>Playlists this load puts on {stick.name}</legend>
+              <p className={styles.note}>Checked playlists will be on the Stick after this load. Unticking a playlist from this Library takes it off the Stick; other writers’ playlists stay.</p>
+              {contentsRead?.state === "failed" ? <p className={styles.note}>Existing playlist choices could not be read. Check the dry run before loading.</p> : null}
+              {playlists.length === 0 ? <p className={styles.note}>The Library has no playlists.</p> : null}
+              {playlists.map((p) => (
+                <label key={p.id} style={{ paddingLeft: `calc(${Math.max(0, p.depth - 1)} * var(--s-shell-space-5))` }}>
+                  <input type="checkbox" aria-label={p.name + (p.folder ? " (folder: everything in it)" : "")}
+                    checked={p.folder ? chosen.includes(p.id) : selection.playlists.includes(p.id)}
+                    disabled={!chosen.includes(p.id) && p.folder === false && selection.playlists.includes(p.id)}
+                    onChange={() => { choose(p.id); }} />
+                  <span data-playlist-name>{p.name}{p.folder ? " (folder: everything in it)" : ""}</span>
+                  {!p.folder && p.tracks !== undefined ? <span className={styles.note}>{p.tracks} tracks</span> : null}
+                  {p.smart ? <span className={styles.note} data-smart="" title="An intelligent playlist is loaded as an ordinary playlist holding the tracks its rule matches now. Load again to update it.">intelligent: its tracks now</span> : null}
+                  {onStick.includes(p.id) ? <span className={styles.onStick}>on this Stick</span> : !p.folder && contentsRead?.state === "read" && contentsRead.value.onDevice.includes(p.name)
+                    ? <span className={styles.note}>same name on this Stick</span> : null}
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
+        </div>
+
         <div className={styles.space} data-testid="stick-space">
           <h3 className={styles.label}>Space</h3>
           {space !== null ? (
@@ -457,30 +497,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
             >
               {showChanges ? "Hide the changes" : "Show every change"}
             </button>
-            <button type="button" aria-expanded={choosing} aria-controls="stick-choose" onClick={() => { setChoosing((open) => !open); }}>
-              Choose playlists{chosen.length > 0 ? ` (${playlistCount(selection.playlists.length, selection.folders.length)})` : ""}
-            </button>
           </div>
-          {choosing ? (
-            <fieldset id="stick-choose" className={styles.choose} data-testid="stick-choose">
-              <legend>Playlists this load puts on {stick.name}</legend>
-              <p className={styles.note}>Checked playlists will be on the Stick after this load. Unticking a playlist from this Library takes it off the Stick; other writers’ playlists stay.</p>
-              {contentsRead?.state === "failed" ? <p className={styles.note}>Existing playlist choices could not be read. Check the dry run before loading.</p> : null}
-              {playlists.length === 0 ? <p className={styles.note}>The Library has no playlists.</p> : null}
-              {playlists.map((p) => (
-                <label key={p.id} style={{ paddingLeft: `calc(${Math.max(0, p.depth - 1)} * var(--s-shell-space-5))` }}>
-                  <input type="checkbox" aria-label={p.name + (p.folder ? " (folder: everything in it)" : "")}
-                    checked={p.folder ? chosen.includes(p.id) : selection.playlists.includes(p.id)}
-                    disabled={!chosen.includes(p.id) && p.folder === false && selection.playlists.includes(p.id)}
-                    onChange={() => { choose(p.id); }} />
-                  <span data-playlist-name>{p.name}{p.folder ? " (folder: everything in it)" : ""}</span>
-                  {!p.folder && p.tracks !== undefined ? <span className={styles.note}>{p.tracks} tracks</span> : null}
-                  {onStick.includes(p.id) ? <span className={styles.onStick}>on this Stick</span> : !p.folder && contentsRead?.state === "read" && contentsRead.value.onDevice.includes(p.name)
-                    ? <span className={styles.note}>same name on this Stick</span> : null}
-                </label>
-              ))}
-            </fieldset>
-          ) : null}
           {showChanges && ready !== null ? <ChangeList plan={ready} /> : null}
         </div>
 

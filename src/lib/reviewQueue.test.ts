@@ -21,7 +21,9 @@ import {
   showLatest,
   rowsToAccept,
   valueText,
+  fieldChoices,
   reasonText,
+  whyText,
   type ReviewListing,
 } from "./reviewQueue";
 
@@ -94,6 +96,31 @@ describe("the listing in the view's terms", () => {
     expect(reasonText({ reason: "waits_for_dj", threshold: undefined })).toBe("waits for you");
     expect(reasonText({ reason: "below_confidence", threshold: 0.7 })).toBe("held: below 0.70");
     expect(reasonText({ reason: "duration mismatch", threshold: undefined })).toBe("held: duration mismatch");
+  });
+});
+
+describe("the Why column and the Field menu", () => {
+  const agent = { kind: "agent", name: "tagger" };
+
+  it("says who proposed the value, how sure, and what it replaces", () => {
+    expect(whyText({ reason: "waits_for_dj", threshold: undefined, source: agent, confidence: 0.86, field: "energy", before: null }))
+      .toBe("agent:tagger suggested this at 0.86 · your value is empty");
+    expect(whyText({ reason: "waits_for_dj", threshold: undefined, source: agent, confidence: 0.9, field: "title", before: "old name" }))
+      .toBe("agent:tagger suggested this at 0.90 · replaces “old name”");
+    expect(whyText({ reason: "waits_for_dj", threshold: undefined, source: { kind: "import", name: "" }, confidence: 1, field: "artist", before: "" }))
+      .toBe("import suggested this at 1.00 · your value is empty");
+  });
+
+  it("adds why Projection held a Fact back when it was not only waiting for the DJ", () => {
+    expect(whyText({ reason: "below_confidence", threshold: 0.7, source: agent, confidence: 0.55, field: "energy", before: 3 }))
+      .toBe("agent:tagger suggested this at 0.55 · replaces “3” · held: below 0.70");
+  });
+
+  it("lists the fields in one fixed order whatever order they wait in, keeping the chosen one", () => {
+    expect(fieldChoices(["artist", "title", "energy", "artist"], "all")).toEqual(["energy", "title", "artist"]);
+    expect(fieldChoices(["title", "artist", "energy"], "all")).toEqual(["energy", "title", "artist"]);
+    expect(fieldChoices(["tag", "zeta", "alpha", "prep_colour"], "all")).toEqual(["prep_colour", "tag", "alpha", "zeta"]);
+    expect(fieldChoices(["energy"], "artist")).toEqual(["energy", "artist"]);
   });
 });
 

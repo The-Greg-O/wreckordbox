@@ -457,9 +457,8 @@ test("with the target focused, the list's keys move only the target, also when i
   await mainRow(page, "Bar 00").locator('[data-col="title"]').click();
   const selectedInMain = () => mainRows(page).and(page.locator('[aria-selected="true"]')).count();
   await targetRows(page).nth(0).click();
-  // Delete now removes from the target; cancel its confirmation in this navigation test.
-  await page.evaluate(() => { (window as unknown as { __confirmAnswer: boolean }).__confirmAnswer = false; });
-  for (const key of ["PageDown", "End", "ControlOrMeta+a", "Home", "ArrowDown", "PageUp", "Delete"]) {
+  // Delete removes from the target (without asking, in the view shell): not a key of this navigation test.
+  for (const key of ["PageDown", "End", "ControlOrMeta+a", "Home", "ArrowDown", "PageUp"]) {
     await page.keyboard.press(key);
     expect(await selectedInMain()).toBe(1);
     await expect(mainRow(page, "Bar 00")).toHaveAttribute("aria-selected", "true");
@@ -473,7 +472,7 @@ test("with the target focused, the list's keys move only the target, also when i
   await page.keyboard.press("PageUp");
   const active = await targetGrid(page).getAttribute("aria-activedescendant");
   await expect(targetGrid(page).locator(`[id="${active}"]`)).toBeInViewport();
-  // Nothing was removed from the open list by Delete in the target.
+  // Nothing was removed from the open list by the target's keys.
   expect(await entryTitles(page, "Melodic Vox")).toEqual(bars(...range(3, 20)));
 
   // An empty target keeps the keys too.

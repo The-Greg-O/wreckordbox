@@ -2119,7 +2119,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     if (!row || row.analysed === 0 || row.bpmX100 === 0) return null;
     // `?grids=101325:none,100004:double`, by track id: an analysed row with
     // a BPM but no grid, or a grid whose second half runs at twice the tempo
-    // (a tempo change).
+    // (a tempo change), or an ordinary grid with rekordbox's lock on.
     const fixture = GRID_FIXTURES.get(trackId);
     if (fixture === "none") return null;
     const beatMs = (60 / (row.bpmX100 / 100)) * 1000;
@@ -2130,7 +2130,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       beats.push({ number: (n % 4) + 1, tempoX100: fast ? row.bpmX100 * 2 : row.bpmX100, timeMs: Math.round(at) });
       at += fast ? beatMs / 2 : beatMs;
     }
-    const made = { track: trackId, beats, undo: [], redo: [], locked: analysisLocks.get(trackId) ?? false };
+    const made = { track: trackId, beats, undo: [], redo: [], locked: analysisLocks.get(trackId) ?? fixture === "locked" };
     gridStore.set(trackId, made);
     return made;
   };
@@ -2584,7 +2584,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   const intake = createMockIntake({
     settingsChanged: () => { for (const listener of intakeSettingsListeners) listener(); },
     all, colors, tagsOf: (row) => detailsOf(row).myTags, categories: myTagCategories,
-    gridLocked: (id) => analysisLocks.get(id) ?? gridStore.get(id)?.locked ?? false, wait, ready: () => ready,
+    gridLocked: (id) => analysisLocks.get(id) ?? gridStore.get(id)?.locked ?? GRID_FIXTURES.get(id) === "locked", wait, ready: () => ready,
     setColour: (id, colour) => edits.setTrackColor([id], colour === null ? null : String(colour)),
     // Called only after `review` below exists (wbx-66).
     suggestionsOf: (id) => review.suggestionsOf(id),
@@ -4558,14 +4558,14 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   });
 }
 
-/** `?grids=101325:none,100004:double`, by track id: see `gridOf`. */
-const GRID_FIXTURES: ReadonlyMap<string, "none" | "double"> = (() => {
+/** `?grids=101325:none,100004:double,100007:locked`, by track id: see `gridOf`. */
+const GRID_FIXTURES: ReadonlyMap<string, "none" | "double" | "locked"> = (() => {
   if (typeof location === "undefined") return new Map();
   const raw = new URLSearchParams(location.search).get("grids") ?? "";
-  const out = new Map<string, "none" | "double">();
+  const out = new Map<string, "none" | "double" | "locked">();
   for (const part of raw.split(",")) {
     const [id, kind] = part.split(":");
-    if (id && /^\d+$/.test(id) && (kind === "none" || kind === "double")) out.set(id, kind);
+    if (id && /^\d+$/.test(id) && (kind === "none" || kind === "double" || kind === "locked")) out.set(id, kind);
   }
   return out;
 })();

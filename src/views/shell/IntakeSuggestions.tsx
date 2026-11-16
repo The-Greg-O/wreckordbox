@@ -168,7 +168,7 @@ export function useSuggestionKeys(state: SuggestionKeysState) {
 }
 
 /** One field's proposals, beside the field. */
-export function FieldSuggestions({ field, suggestions, accepting, busy, onAccept }: {
+export function FieldSuggestions({ field, suggestions, accepting, busy, onAccept, reserve = 0, settled = "No longer waiting" }: {
   /** The field's name as shown ("Title"). */
   field: string;
   suggestions: readonly IntakeSuggestion[];
@@ -176,9 +176,18 @@ export function FieldSuggestions({ field, suggestions, accepting, busy, onAccept
   accepting: number | null;
   busy: boolean;
   onAccept: (suggestion: IntakeSuggestion) => void;
+  /**
+   * How many rows this track's field has shown: that many stay, so a
+   * proposal that is accepted leaves its row behind (saying so) and the
+   * next field's proposal does not move under the pointer.
+   */
+  reserve?: number;
+  /** What a row left behind says. */
+  settled?: string;
 }) {
   const t = useTranslation();
-  if (suggestions.length === 0) return null;
+  const kept = Math.max(0, reserve - suggestions.length);
+  if (suggestions.length === 0 && kept === 0) return null;
   return (
     <ul className={styles.proposals} aria-label={`${t("Proposed")} ${field}`} data-testid={`intake-proposals-${field.toLowerCase()}`}>
       {suggestions.map((s) => {
@@ -211,6 +220,14 @@ export function FieldSuggestions({ field, suggestions, accepting, busy, onAccept
           </li>
         );
       })}
+      {Array.from({ length: kept }, (_, at) => (
+        <li key={`settled-${at}`} className={styles.proposal} data-settled="" data-testid={`intake-proposal-settled-${field.toLowerCase()}`}>
+          <span className={styles.proposedMark}>{at === 0 ? `✓ ${t(settled)}` : ""}</span>
+          {/* A value's worth of line, so the row is exactly a proposal's height. */}
+          <span className={styles.proposedValue} aria-hidden="true">{"\u00a0"}</span>
+          <kbd className={styles.key} aria-hidden="true">Y</kbd>
+        </li>
+      ))}
     </ul>
   );
 }

@@ -67,14 +67,18 @@ export function StatusLine(props: StatusBarProps) {
       </span> : props.backupActivity && <span className={styles.clip} title={props.backupActivity}>{t(props.backupActivity)}</span>}
       {analysis ? <span className={styles.clip}>
         {t("Analyzing {done}/{total} tracks", { done: analysis.completed, total: analysis.total })}{analysis.waiting ? ` · ${t("Queued")}` : ""}
-      </span> : props.activity && <button type="button" className={styles.message} title={props.activity}
-        onClick={props.onShowLog}>{t(props.activity)}</button>}
+      </span> : props.activity && <>
+        <button type="button" className={styles.message} title={props.activity}
+          onClick={props.onShowLog}>{t(props.activity)}</button>
+        {props.onUndo && <button type="button" data-testid="status-undo" onClick={props.onUndo}>{t("Undo")}</button>}
+      </>}
       {!!props.analysisFailures && <span className={styles.clip} title={props.analysisFailed?.map(f => `${f.title}: ${f.reason}`).join("\n")}>
         {t("{count} failed", { count: props.analysisFailures })}
       </span>}
       {error && <span className={styles.error} role="alert">
         <button type="button" className={styles.message} title={error} onClick={props.onShowLog}>{t(error)}</button>
         {props.onOpenProtection && <button type="button" onClick={props.onOpenProtection}>{t("Open Preferences")}</button>}
+        {props.onDismissError && <button type="button" aria-label={t("Dismiss this message")} title={t("Dismiss this message")} onClick={props.onDismissError}>✕</button>}
       </span>}
       <ThemeFileStatus />
       <span className={styles.selection} title={props.selection}>{props.selection}</span>

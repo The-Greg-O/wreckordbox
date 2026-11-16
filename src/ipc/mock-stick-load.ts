@@ -152,7 +152,7 @@ export function createMockStickLoad(source: MockStickLoadSource) {
       total_bytes: device?.totalBytes ?? null,
       tracks: state.playlists.length > 0 ? tracks.size : null,
       playlists: state.playlists.length > 0 ? state.playlists.length : null,
-      folders: state.playlists.length > 0 ? loadSelection(source.tree().filter((n) => n.kind === "folder" || n.kind === "playlist").map((n) => ({ ...n, folder: n.kind === "folder" })), state.playlists.map((p) => p.id)).folders.length : null,
+      folders: state.playlists.length > 0 ? loadSelection(source.tree().filter((n) => n.kind === "folder" || n.kind === "playlist" || n.kind === "smartPlaylist").map((n) => ({ ...n, folder: n.kind === "folder" })), state.playlists.map((p) => p.id)).folders.length : null,
       stand_in: folders.has(path),
     };
   };
@@ -170,14 +170,14 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     for (const id of ids) {
       const at = tree.findIndex((node) => node.id === id);
       const node = tree[at];
-      if (!node || (node.kind !== "playlist" && node.kind !== "folder")) {
+      if (!node || (node.kind !== "playlist" && node.kind !== "smartPlaylist" && node.kind !== "folder")) {
         throw Object.assign(new Error(`There is no playlist ${id} in the Library.`), { kind: "notFound", detail: "playlist_not_found" });
       }
-      if (node.kind === "playlist") add(node);
+      if (node.kind === "playlist" || node.kind === "smartPlaylist") add(node);
       else {
         for (let i = at + 1; i < tree.length && (tree[i]?.depth ?? 0) > node.depth; i += 1) {
           const child = tree[i];
-          if (child?.kind === "playlist") add(child);
+          if (child?.kind === "playlist" || child?.kind === "smartPlaylist") add(child);
         }
       }
     }

@@ -25,8 +25,8 @@ import { confirmHandler } from "@/ipc/confirmHost";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import {
-  afterDecision, atOrBelow, bulkLabel, changedText, bulkAcceptable, clearSelected, decidedNow, emptyBoard, fieldText, isLow, pendingChanges,
-  pinBoard, reasonText, received, restoredRow, refusedBoard, rowsToAccept, showLatest, shownGroups, sourceText, toggleSelected, valueText,
+  afterDecision, atOrBelow, bulkLabel, changedText, bulkAcceptable, clearSelected, decidedNow, emptyBoard, fieldChoices, fieldText, isLow, pendingChanges,
+  pinBoard, reasonText, received, restoredRow, refusedBoard, rowsToAccept, showLatest, shownGroups, sourceText, toggleSelected, valueText, whyText,
   type Board, type DecisionOutcome, type ListingChanges, type RejectedFact, type ReviewRun, type ShownGroup,
 } from "@/lib/reviewQueue";
 
@@ -398,7 +398,7 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
       {total > 0 || allGroups.length > 0 ? <div className={styles.filters} data-testid="review-filters">
         <label>Field <select aria-label="Review field" value={field} onChange={event => { setField(event.target.value); setBoard(clearSelected); }}>
           <option value="all">All fields</option>
-          {[...new Set([...allGroups.flatMap(group => group.rows.map(row => row.fact.field)), ...(field !== "all" ? [field] : [])])].map(value => <option key={value} value={value}>{fieldText(value)}</option>)}
+          {fieldChoices(allGroups.flatMap(group => group.rows.map(row => row.fact.field)), field).map(value => <option key={value} value={value}>{fieldText(value)}</option>)}
         </select></label>
         <label>Minimum confidence <ConfidenceInput value={minimum} onChange={value => { setMinimum(value); setBoard(clearSelected); }} label="Minimum confidence" /></label>
         <span role="status">{matching.length} matching suggestion{matching.length === 1 ? "" : "s"}</span>
@@ -688,7 +688,7 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
                 <span>{f.confidence.toFixed(2)}</span>
                 {low ? <span className={styles.lowTag}>low</span> : null}
               </span>
-              <span role="cell" className={`${styles.dim} ${styles.why}`}>{reasonText(f)}</span>
+              <span role="cell" className={`${styles.dim} ${styles.why}`} title={whyText(f)}>{whyText(f)}</span>
               <span role="cell" className={styles.decide}>
                 {ghost ? (
                   <><span className={styles.ghostTag}>{ghost}</span>{undo?.fact === f.fact ? <button type="button" className={styles.button} disabled={busy || (undo.verb === "accept" && protectedLibrary)} title="Undo this decision (Enter or Space)" onClick={firstOfGesture(onUndo)}>Undo</button> : null}</>

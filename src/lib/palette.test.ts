@@ -284,3 +284,24 @@ describe("whether an entry is available", () => {
     }
   });
 });
+
+describe("Library Protection and interface scale in the palette", () => {
+  const found = (query: string) => filterPalette(PALETTE_ENTRIES, query).map((e) => e.id);
+  it("finds the protection switch by protect, lock and read-only, and offers only the turn that changes it", () => {
+    for (const word of ["protect", "lock", "read-only"]) {
+      expect(found(word), word).toEqual(expect.arrayContaining(["library-protection-on", "library-protection-off"]));
+    }
+    const on = PALETTE_ENTRIES.find((e) => e.id === "library-protection-on")!;
+    const off = PALETTE_ENTRIES.find((e) => e.id === "library-protection-off")!;
+    expect(paletteAvailability(on, context({ protection: true }))).toEqual({ available: false, why: "Library Protection is already on" });
+    expect(paletteAvailability(off, context({ protection: true }))).toEqual({ available: true });
+    expect(paletteAvailability(off, context({ protection: false }))).toEqual({ available: false, why: "Library Protection is already off" });
+    // Turning protection off must be possible while the Library is locked by it.
+    expect(paletteAvailability(off, context({ protection: true, readOnly: true }))).toEqual({ available: true });
+  });
+  it("finds the interface scale by the words a DJ tries", () => {
+    for (const word of ["scale", "zoom", "size", "bigger", "smaller", "text size"]) {
+      expect(found(word).some((id) => id.startsWith("ui-scale")), word).toBe(true);
+    }
+  });
+});

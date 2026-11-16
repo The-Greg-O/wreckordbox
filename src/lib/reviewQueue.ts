@@ -221,6 +221,38 @@ export function reasonText(fact: Pick<WaitingFact, "reason" | "threshold">): str
   return `held: ${fact.reason.replace(/_/g, " ")}`;
 }
 
+/**
+ * The Why column in plain words: who proposed the value, how sure they
+ * were, and what it would replace (round 3 of the user tests: "waits for
+ * you" said nothing a DJ could weigh). A Fact held for another reason says
+ * that too.
+ */
+export function whyText(fact: Pick<WaitingFact, "reason" | "threshold" | "source" | "confidence" | "field" | "before">): string {
+  const who = fact.source.name ? `${fact.source.kind}:${fact.source.name}` : fact.source.kind;
+  const now = valueText(fact.field, fact.before);
+  const holds = now === "—" || now.trim() === "" ? "your value is empty" : `replaces “${now}”`;
+  const said = `${who} suggested this at ${fact.confidence.toFixed(2)} · ${holds}`;
+  return fact.reason === "waits_for_dj" ? said : `${said} · ${reasonText(fact)}`;
+}
+
+/** The fields the Review filter offers, always in this order; one this view does not know goes after them, by name. */
+const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "tag"];
+
+/**
+ * The Field menu's entries: the fields waiting now (and the one chosen,
+ * while it has none left), in a fixed order, so an entry never changes
+ * place between two openings of the menu.
+ */
+export function fieldChoices(waiting: readonly string[], chosen: string): string[] {
+  const present = new Set(waiting);
+  if (chosen !== "all") present.add(chosen);
+  const rank = (field: string) => {
+    const at = FIELD_ORDER.indexOf(field);
+    return at < 0 ? FIELD_ORDER.length : at;
+  };
+  return [...present].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
 export function sourceText(s: ReviewSource): string {
   return s.name ? `${s.kind} ${s.name}` : s.kind;
 }

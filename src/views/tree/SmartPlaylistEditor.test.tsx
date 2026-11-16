@@ -17,7 +17,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SmartRule } from "@/ipc/types";
-import { SmartPlaylistEditor, emptyCondition, type SmartPlaylistEditorProps } from "./SmartPlaylistEditor";
+import { SmartPlaylistEditor, describeRule, emptyCondition, type SmartPlaylistEditorProps } from "./SmartPlaylistEditor";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -575,5 +575,24 @@ describe("a Color condition", () => {
     act(() => button("Cancel").click());
     expect(onSave).not.toHaveBeenCalled();
     expect(rule.conditions[0]?.left).toBe("Pink");
+  });
+});
+
+describe("describeRule", () => {
+  it("says a rule in the editor's own words", () => {
+    expect(describeRule({ logic: "all", conditions: [
+      { property: "genre", operator: "8", left: "House", right: "", unit: "" },
+      { property: "bpm", operator: "5", left: "120", right: "128", unit: "" },
+      { property: "stockDate", operator: "6", left: "3", right: "", unit: "month" },
+    ] })).toBe("All of: Genre contains “House” · BPM is in the range 120 to 128 · Date Added is in the last 3 month(s)");
+  });
+  it("names a My Tag and a colour, and says any", () => {
+    expect(describeRule({ logic: "any", conditions: [
+      { property: "myTag", operator: "8", left: "7", right: "", unit: "" },
+      { property: "grouping", operator: "1", left: "0", right: "", unit: "" },
+    ] }, [{ id: "1", name: "Situation", tags: [{ id: "7", name: "Peak" }] }])).toBe("Any of: My Tag contains Peak · Color = No Color");
+  });
+  it("says so when there are no conditions", () => {
+    expect(describeRule({ logic: "all", conditions: [] })).toBe("no conditions yet: every track matches");
   });
 });

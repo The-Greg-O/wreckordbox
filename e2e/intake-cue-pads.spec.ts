@@ -269,7 +269,7 @@ test("under Library Protection the empty pads and the grid refuse, say why, and 
   await expect(clear(page, cues[0]!.letter)).toHaveCount(0);
   for (const control of [later(page), earlier(page), tap(page)]) {
     await expect(control).toBeDisabled();
-    await expect(control).toHaveAttribute("title", /read-only/);
+    await expect(control).toHaveAttribute("title", /Library Protection is on/);
   }
   await pad(page, unset).click({ force: true });
   await later(page).click({ force: true });
