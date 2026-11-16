@@ -46,6 +46,10 @@ pub struct CopyProgressDto {
 /// Which Library the window has open, for the marker and Preferences.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts the window shows, sent as JSON"
+)]
 pub struct LibraryCopyDto {
     /// The open Library is a copy wreckordbox made.
     pub copy_open: bool,
@@ -247,7 +251,7 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             match made {
                 Ok(copy) => {
-                    tracing::info!(path = %copy.master_db.display(), "made a copy of the Library")
+                    tracing::info!(path = %copy.master_db.display(), "made a copy of the Library");
                 }
                 Err(CopyError::Cancelled) => {
                     return Err(AppError::new(
@@ -366,12 +370,12 @@ pub async fn make_library_copy_mine(app: tauri::AppHandle) -> AppResult<LibraryC
     let state = Arc::clone(app.state::<Arc<AppState>>().inner());
     blocking("make_library_copy_mine", move || {
         let location = state.location()?;
-        let _gate = state.core().edit_gate().lock();
+        let gate = state.core().edit_gate().lock();
         library_copy::make_mine(&location, MADE_MINE_BY).map_err(|e| {
             AppError::new(ErrorKind::Internal, "The copy could not be made your Library.").with_detail(e.to_string())
         })?;
         tracing::info!(path = %location.master_db.display(), source = MADE_MINE_BY, "the copy was made the DJ's Library");
-        drop(_gate);
+        drop(gate);
         if let Err(error) = crate::service_host::set_protection_as_dj(&state, true) {
             tracing::warn!(%error, "Library Protection could not be turned on after making the copy the DJ's Library");
         }
