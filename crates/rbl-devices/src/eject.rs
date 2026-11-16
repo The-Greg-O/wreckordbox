@@ -12,7 +12,7 @@ use std::{io, path::Path};
 pub fn eject(path: &Path) -> io::Result<()> {
     // Enumerate real volumes: test directories and arbitrary paths must never
     // turn into an eject request for the disk containing them.
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = crate::disks::Disks::new_with_refreshed_list();
     if !super::devices_from(&disks)
         .iter()
         .any(|device| device.mount_point == path)

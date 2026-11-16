@@ -1,0 +1,12 @@
+[package]
+name = "wreckordbox-bounded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Questions to a disk that may never answer: one thread a mount, a deadline, and 'not answering' instead of a wait."
+
+[lints]
+workspace = true
+
+[dependencies]

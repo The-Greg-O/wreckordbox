@@ -27,7 +27,7 @@ pub enum Layout {
 /// Fails if `path` is not a connected external volume, if the volume is in use
 /// (nothing is forced), or if the platform has no formatter.
 pub fn format(path: &Path, layout: Layout) -> io::Result<()> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = crate::disks::Disks::new_with_refreshed_list();
     let devices = super::devices_from(&disks);
     let Some(device) = devices.iter().find(|device| device.mount_point == path) else {
         return Err(io::Error::new(

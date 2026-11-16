@@ -87,7 +87,7 @@ pub fn roots() -> Vec<Entry> {
 }
 
 fn fake_volume_roots() -> Vec<Entry> {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = crate::disks::Disks::new_with_refreshed_list();
     let mut out = system_volume(&disks).into_iter().collect::<Vec<_>>();
     out.extend(crate::list().into_iter().map(|device| Entry {
         name: device.name,
@@ -101,7 +101,7 @@ fn platform_volume_roots() -> Vec<Entry> {
     // One refresh for both the system volume's name and the other volumes:
     // each refresh is a `statfs` of every mount, which waits on a sleeping
     // card reader.
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = crate::disks::Disks::new_with_refreshed_list();
     let mut out = system_volume(&disks).into_iter().collect::<Vec<_>>();
     out.extend(crate::devices_from(&disks).into_iter().map(|device| Entry {
         name: device.name,
@@ -198,7 +198,7 @@ fn windows_volume_label(path: &Path) -> Option<String> {
 }
 
 /// The volume the OS boots from, named the way the OS names it.
-fn system_volume(disks: &sysinfo::Disks) -> Option<Entry> {
+fn system_volume(disks: &crate::disks::Disks) -> Option<Entry> {
     let root: PathBuf = if cfg!(windows) {
         std::env::var_os("SystemDrive").map_or_else(
             || PathBuf::from("C:\\"),
@@ -425,7 +425,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_system_volume_is_the_root_named_as_the_os_names_it() {
-        let system = system_volume(&sysinfo::Disks::new_with_refreshed_list()).unwrap();
+        let system = system_volume(&crate::disks::Disks::new_with_refreshed_list()).unwrap();
         assert_eq!(system.path, Path::new("/"));
         // `Macintosh HD` on every Mac that kept the default; not `/`.
         assert_ne!(system.name, "/");

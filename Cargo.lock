@@ -3993,11 +3993,13 @@ dependencies = [
  "rbl-export",
  "rbl-onelibrary",
  "rbl-pdb",
+ "rustix",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.20",
  "tracing",
  "windows-sys 0.61.2",
+ "wreckordbox-bounded",
 ]
 
 [[package]]
@@ -7142,6 +7144,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wreckordbox-bounded"
+version = "1.10.0"
+
+[[package]]
 name = "wreckordbox-intensity"
 version = "1.10.0"
 dependencies = [
@@ -7276,6 +7282,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wreckordbox-bounded",
 ]
 
 [[package]]

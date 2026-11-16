@@ -14,6 +14,7 @@
 //! rekordbox's own Database management looks for them.
 
 pub mod settings;
+pub mod disks;
 pub mod explorer;
 pub mod mounts;
 pub mod eject;
@@ -92,7 +93,7 @@ pub fn list() -> Vec<Device> {
             .collect();
     }
 
-    devices_from(&sysinfo::Disks::new_with_refreshed_list())
+    devices_from(&disks::Disks::new_with_refreshed_list())
 }
 
 /// The offerable volumes among what one refresh of the disk list found.
@@ -100,7 +101,7 @@ pub fn list() -> Vec<Device> {
 /// Split from [`list`] so the Explorer can name the system volume from the
 /// same refresh: one costs tens of milliseconds, and up to seconds while a
 /// card reader wakes [OBS].
-fn devices_from(disks: &sysinfo::Disks) -> Vec<Device> {
+fn devices_from(disks: &disks::Disks) -> Vec<Device> {
     let mut devices: Vec<Device> = disks
         .list()
         .iter()
@@ -112,7 +113,7 @@ fn devices_from(disks: &sysinfo::Disks) -> Vec<Device> {
             free_bytes: disk.available_space(),
             file_system: filesystem_name(disk.mount_point(), &disk.file_system().to_string_lossy()),
             removable: disk.is_removable(),
-            volume_id: volume_id(disk.mount_point()),
+            volume_id: disk.volume_id(),
         })
         .collect();
     // The same volume can be reported twice when it is mounted more than once.
@@ -128,8 +129,13 @@ pub fn list_surveyed() -> (Vec<Device>, Vec<survey::DiskDecision>) {
     if fake_volumes().is_some() {
         return (list(), Vec::new());
     }
-    let disks = sysinfo::Disks::new_with_refreshed_list();
-    let decisions = survey::decide(&survey::entries_from(&disks), dirs::home_dir().as_deref());
+    let disks = disks::Disks::new_with_refreshed_list();
+    let home = dirs::home_dir();
+    let mut decisions = survey::decide(&survey::entries_from(&disks), home.as_deref());
+    // A mount that did not answer is said to be so, not left out, and it
+    // keeps no other disk from being listed.
+    decisions.extend(survey::not_answering(&disks, home.as_deref()));
+    decisions.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
     (devices_from(&disks), decisions)
 }
 
