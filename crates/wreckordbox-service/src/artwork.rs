@@ -69,6 +69,7 @@ pub(crate) fn answer(
             None,
         ));
     }
+    crate::ledger::name_tracks(&pending);
     let operation = library.import_operation();
     let result = operation.run_many(
         json!({"operation": "artwork_fill"}), pending.len(),
