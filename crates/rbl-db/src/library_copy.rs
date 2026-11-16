@@ -611,9 +611,15 @@ fn back_up_database(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     keyed(&from)?;
-    from.busy_timeout(std::time::Duration::from_secs(5))?;
+    let mut busy = BusyBudget::new(BUSY_WAIT);
+    from.busy_timeout(BUSY_WAIT)?;
     // Proves the key, and that the database can be read as it is.
-    if let Err(error) = from.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0)) {
+    let proved = from.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0));
+    busy.spent(busy.started.elapsed());
+    // From here on the loop below waits, so every wait counts against the
+    // one budget: SQLite's own wait inside each step would multiply it.
+    from.busy_timeout(std::time::Duration::ZERO)?;
+    if let Err(error) = proved {
         return Err(match error {
             // A rollback journal left by a program that stopped mid-change:
             // reading it would mean writing the rekordbox Library.
@@ -635,7 +641,6 @@ fn back_up_database(
     keyed(&into)?;
     {
         let backup = Backup::new(&from, &mut into)?;
-        let mut busy = 0_u32;
         let mut pages_copied: i64 = 0;
         let mut whole = false;
         loop {
@@ -645,15 +650,13 @@ fn back_up_database(
             let step = if whole { -1 } else { PAGES_PER_STEP };
             match backup.step(step)? {
                 StepResult::Done => break,
-                StepResult::More => busy = 0,
+                StepResult::More => {}
                 _ => {
-                    busy += 1;
-                    if busy > 100 {
+                    if !busy.wait(BUSY_PAUSE) {
                         return Err(CopyError::Failed(
                             "Your Library's database stayed busy, so it could not be copied. Quit rekordbox and rekordboxAgent (rekordbox's helper in the menu bar), then try again.".into(),
                         ));
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(100));
                     continue;
                 }
             }
@@ -667,9 +670,56 @@ fn back_up_database(
             }
         }
     }
+    // The backup leaves the copy in the journal mode it was opened in
+    // (rollback); rekordbox keeps its Library in WAL mode, and so does the
+    // copy before anything opens it.
+    let mode: String = into.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        return Err(CopyError::Failed(format!(
+            "The copy's database could not be put in WAL mode (it is in {mode} mode)."
+        )));
+    }
     progress(1.0);
     drop(into);
     Ok(())
+}
+
+/// The longest a copy waits, in all, for a source held busy.
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The pause between tries of a step that found the source busy.
+const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The time a copy has left to wait for a busy source, in all: every wait
+/// (the first read's, each pause between steps) is taken from one budget.
+struct BusyBudget {
+    started: std::time::Instant,
+    left: std::time::Duration,
+}
+
+impl BusyBudget {
+    fn new(total: std::time::Duration) -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            left: total,
+        }
+    }
+
+    /// Takes `waited` from what is left.
+    fn spent(&mut self, waited: std::time::Duration) {
+        self.left = self.left.saturating_sub(waited);
+    }
+
+    /// Pauses for `pause` if the budget allows it; `false` once it is spent.
+    fn wait(&mut self, pause: std::time::Duration) -> bool {
+        if self.left.is_zero() {
+            return false;
+        }
+        let pause = pause.min(self.left);
+        std::thread::sleep(pause);
+        self.spent(pause);
+        true
+    }
 }
 
 /// Copies one file in chunks, looking at `cancel` between them. A file that
@@ -711,6 +761,26 @@ fn copy_file(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// Every wait for a busy source comes out of one budget (about ten
+    /// seconds in the copy), however many steps find it busy.
+    #[test]
+    fn the_waits_for_a_busy_source_are_bounded_in_all() {
+        let started = std::time::Instant::now();
+        let mut budget = BusyBudget::new(std::time::Duration::from_millis(250));
+        budget.spent(std::time::Duration::from_millis(50));
+        let mut pauses = 0;
+        while budget.wait(std::time::Duration::from_millis(100)) {
+            pauses += 1;
+            assert!(pauses < 10, "never ends");
+        }
+        assert_eq!(pauses, 2, "100 + 100 ms of the 200 left");
+        let took = started.elapsed();
+        assert!(took >= std::time::Duration::from_millis(200), "{took:?}");
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+        assert!(!budget.wait(std::time::Duration::from_millis(100)), "spent");
+        assert_eq!(BUSY_WAIT, std::time::Duration::from_secs(10));
+    }
 
     #[test]
     fn a_choice_is_recorded_and_read_back() {
