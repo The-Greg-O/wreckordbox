@@ -1248,3 +1248,22 @@ fn an_apply_cut_off_after_any_step_is_finished_by_running_it_again() {
         );
     }
 }
+
+#[test]
+fn review_rebuild_ceiling_counts_matches_not_unrelated_library_tracks() {
+    let rig = Rig::with_library(|writer, music| {
+        writer.import_file(&music.join("Stranger.wav")).unwrap();
+        writer.import_file(&music.join("Odd.wav")).unwrap();
+    });
+    let mut client = rig.sandbox.client();
+    let preview: Value = client
+        .call(
+            "library.rebuild_from_stick",
+            json!({"stick":rig.stick,"music":rig.music,"dry_run":true}),
+        )
+        .unwrap();
+    let count = preview["matched"].as_array().unwrap().len();
+    let snapshot: Value = client.call("mcp.snapshot", json!({})).unwrap();
+    let result: Value = client.call("library.rebuild_from_stick", json!({"stick":rig.stick,"music":rig.music,"_mcp_guard":{"generation":snapshot["generation"],"max":count}})).unwrap();
+    assert_eq!(result["matched"].as_array().unwrap().len(), count);
+}

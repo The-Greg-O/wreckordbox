@@ -237,6 +237,13 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         if name.starts_with("read_") {
             assert!(read_only, "{tool}");
             assert!(description.starts_with("Read only."), "{tool}");
+            for argument in ["dry_run", "max", "selection", "all"] {
+                assert!(
+                    tool["inputSchema"]["properties"].get(argument).is_none(),
+                    "{tool}"
+                );
+            }
+            assert!(!description.contains("Whole-Library selections"), "{tool}");
         } else {
             assert!(name.starts_with("change_"), "{tool}");
             assert!(!read_only, "{tool}");
@@ -933,4 +940,256 @@ fn unwind_ceiling_is_explicitly_conservative_and_refuses_before_changing() {
     .clone();
     assert_eq!(applied["reversed"], 1);
     assert_eq!(rating_of(&mut sandbox.client(), "10003"), 0);
+}
+
+#[test]
+fn review_embedded_lyrics_reads_keep_the_service_report() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    for args in [json!({}), json!({"tracks":["10001"]})] {
+        let report = structured(&server.call("read_lyrics_embedded", args.clone())).clone();
+        let mut native = args;
+        native["dry_run"] = json!(true);
+        let expected: Value = sandbox
+            .client()
+            .call("lyrics.import_embedded", native)
+            .unwrap();
+        assert_eq!(report, expected);
+        assert!(report["tracks"].is_array(), "{report}");
+    }
+}
+
+fn empty_rebuild(sandbox: &Sandbox) -> Value {
+    let stick = sandbox.path("fixture-stick");
+    let music = sandbox.path("fixture-music");
+    std::fs::create_dir_all(&stick).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    rbl_export::export_full(&stick, &[], &[], &[], None, None, &mut |_| {}).unwrap();
+    json!({"stick":stick, "music":music})
+}
+
+#[test]
+fn review_rebuild_read_keeps_the_complete_dry_run_report() {
+    let sandbox = Sandbox::new();
+    let args = empty_rebuild(&sandbox);
+    let mut server = sandbox.server();
+    server.start();
+    let report = structured(&server.call("read_rebuild_from_stick", args.clone())).clone();
+    let mut native = args;
+    native["dry_run"] = json!(true);
+    let expected: Value = sandbox
+        .client()
+        .call("library.rebuild_from_stick", native)
+        .unwrap();
+    assert_eq!(report, expected);
+    for key in [
+        "matched",
+        "unmatched",
+        "playlists",
+        "my_tags",
+        "values",
+        "settings",
+    ] {
+        assert!(report.get(key).is_some(), "{key}: {report}");
+    }
+}
+
+#[test]
+fn review_read_tools_refuse_a_caller_supplied_write_switch() {
+    let sandbox = Sandbox::new();
+    let mut rebuild = empty_rebuild(&sandbox);
+    rebuild["dry_run"] = json!(false);
+    let before = std::fs::read(&sandbox.location.master_db).unwrap();
+    let mut server = sandbox.server();
+    server.start();
+    for (tool, args) in [
+        ("read_rebuild_from_stick", rebuild),
+        (
+            "read_lyrics_embedded",
+            json!({"tracks":["10001"], "dry_run":false}),
+        ),
+    ] {
+        assert_eq!(refused(&server.call(tool, args))["code"], "bad_request");
+    }
+    assert_eq!(std::fs::read(&sandbox.location.master_db).unwrap(), before);
+}
+
+#[test]
+fn review_answer_receipt_does_not_borrow_the_questions_run() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let run = structured(&server.call("change_run_start", json!({"description":"Question"})))["id"]
+        .clone();
+    let question = structured(&server.call(
+        "change_decision_create",
+        json!({
+            "question_type":"yes_no", "question":"Use this track?", "run":run
+        }),
+    ))
+    .clone();
+    let answer = structured(&server.call(
+        "change_decision_answer",
+        json!({
+            "id":question["decision"]["id"], "choice":"yes", "probability":0.9
+        }),
+    ))
+    .clone();
+    assert_eq!(answer["decision"]["run"], run, "{answer}");
+    assert!(answer["run"].is_null(), "{answer}");
+    assert!(answer["run_id"].is_null(), "{answer}");
+    assert!(answer["unwind"].is_null(), "{answer}");
+}
+
+#[test]
+fn review_noop_receipt_does_not_borrow_a_supplied_run() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let run = structured(&server.call("change_run_start", json!({"description":"No lyrics"})))
+        ["id"]
+        .clone();
+    let result = structured(&server.call(
+        "change_lyrics_import_embedded",
+        json!({"tracks":["10001"], "run":run}),
+    ))
+    .clone();
+    assert_eq!(result["found"], 0);
+    assert!(result["run"].is_null(), "{result}");
+    assert!(result["run_id"].is_null(), "{result}");
+    assert!(result["unwind"].is_null(), "{result}");
+}
+
+#[test]
+fn review_playlist_create_refuses_an_empty_filter_but_allows_an_empty_playlist() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        refused(&server.call(
+            "change_playlist_create",
+            json!({"name":"Typo", "selection":{"genre":"Technno"}})
+        ))["code"],
+        "empty_selection"
+    );
+    structured(&server.call(
+        "change_playlist_create",
+        json!({"name":"Intentionally empty"}),
+    ));
+}
+
+#[test]
+fn review_set_plan_refuses_an_empty_filter() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        refused(&server.call(
+            "change_set_plan_build",
+            json!({"recipe":"version = 1", "selection":{"genre":"Technno"}})
+        ))["code"],
+        "empty_selection"
+    );
+}
+
+#[test]
+fn review_compact_read_schemas_match_the_page_limits() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let listed = server.request("tools/list", json!({}));
+    for name in [
+        "read_tracks",
+        "read_tracks_query",
+        "read_playlist_tracks",
+        "read_mytag_tracks",
+        "read_history_tracks",
+        "read_intake",
+        "read_problems",
+    ] {
+        let tool = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        let limit = &tool["inputSchema"]["properties"]["limit"];
+        assert_eq!(limit["minimum"], 1, "{name}: {limit}");
+        assert_eq!(limit["maximum"], 200, "{name}: {limit}");
+    }
+}
+
+#[test]
+fn review_unwind_counts_only_distinct_tracks_it_will_reverse() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let run =
+        structured(&server.call("change_run_start", json!({"description":"Small selection"})))
+            ["id"]
+            .clone();
+    for (id, rating) in [("10001", 2), ("10001", 3), ("10002", 4)] {
+        structured(&server.call(
+            "change_track_rating",
+            json!({"id":id,"rating":rating,"run":run}),
+        ));
+    }
+    structured(&server.call("change_run_finish", json!({"id":run})));
+    let preview = structured(&server.call(
+        "change_run_unwind",
+        json!({"id":run,"max":2,"dry_run":true}),
+    ))
+    .clone();
+    assert_eq!(preview["affected_count"], 2);
+    structured(&server.call("change_run_unwind", json!({"id":run,"max":2})));
+    assert_eq!(rating_of(&mut sandbox.client(), "10001"), 0);
+    assert_eq!(rating_of(&mut sandbox.client(), "10002"), 0);
+    assert_eq!(
+        structured(&server.call(
+            "change_run_unwind",
+            json!({"id":run,"max":0,"dry_run":true})
+        ))["affected_count"],
+        0
+    );
+}
+
+#[test]
+fn review_rebuild_count_uses_its_matches() {
+    let sandbox = Sandbox::new();
+    let mut args = empty_rebuild(&sandbox);
+    args["max"] = json!(0);
+    args["dry_run"] = json!(true);
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        structured(&server.call("change_rebuild_from_stick", args))["affected_count"],
+        0
+    );
+}
+
+#[test]
+fn review_remaining_compact_reads_return_pages() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    for (tool, args) in [
+        (
+            "read_mytag_tracks",
+            json!({"id":fixture::MY_TAG_PEAK,"limit":1}),
+        ),
+        (
+            "read_history_tracks",
+            json!({"id":fixture::history_id(0),"limit":1}),
+        ),
+        ("read_problems", json!({"limit":1})),
+    ] {
+        let page = structured(&server.call(tool, args)).clone();
+        assert_eq!(page["limit"], 1, "{page}");
+        assert!(page["tracks"].as_array().unwrap().len() <= 1, "{page}");
+        for row in page["tracks"].as_array().unwrap() {
+            assert!(row.get("duration_seconds").is_some(), "{row}");
+            assert!(row.get("location").is_none(), "{row}");
+        }
+    }
 }
