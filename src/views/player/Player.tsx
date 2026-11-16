@@ -49,7 +49,6 @@ import {
   type JumpSize,
   jumpSizeById,
   jumpStepSeconds,
-  shiftByGridBeats,
   movedLoopByBeats,
   zoomBy,
   createWheelZoomGate,
@@ -1421,17 +1420,9 @@ export const Player = memo(function Player({
           (moved.headMs - now * 1000) / 1000, Array.from(grid.times), beats);
         return;
       }
-      // The compact player does not jump past the track's end: a jump that
-      // would land there is not made (#51). The old deck is unchanged.
-      if (compact && size.beats > 0 && direction > 0 && total > 0) {
-        const targetMs = grid.times.length >= 2
-          ? shiftByGridBeats(grid, now * 1000, beats)
-          : (now + jumpStepSeconds(size, bpmX100)) * 1000;
-        if (targetMs !== null && targetMs / 1000 > total) return;
-      }
       jumpHead(playback, grid, size, bpmX100, now, direction, phaseLocked, seekInPhase);
     },
-    [bpmX100, playback, seekInPhase, grid, beatLoop, phaseLocked, compact, total],
+    [bpmX100, playback, seekInPhase, grid, beatLoop, phaseLocked],
   );
   const jump = useCallback(
     (direction: number) => jumpBySize(jumpSizeById(jumpSizeId), direction),

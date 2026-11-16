@@ -2361,7 +2361,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   const deckA = {
     frames: 0, totalFrames: 0, generation: 0, playing: false, loaded: false, loadId: 0,
     tempo: 1, masterTempo: false, keyShift: 0, startInFrames: 0,
-    loopInFrames: 0, loopOutFrames: 0, looping: false, startsAt: 0,
+    loopInFrames: 0, loopOutFrames: 0, looping: false, startsAt: 0, ended: false,
   };
   // Deck B holds its own tempo and key lock even though a browser has no
   // audio to apply them to: a control that snapped back on the next tick would
@@ -2369,7 +2369,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   const deckB = {
     frames: 0, totalFrames: 0, generation: 0, playing: false, loaded: false, loadId: 0,
     tempo: 1, masterTempo: false, keyShift: 0, startInFrames: 0,
-    loopInFrames: 0, loopOutFrames: 0, looping: false, startsAt: 0,
+    loopInFrames: 0, loopOutFrames: 0, looping: false, startsAt: 0, ended: false,
   };
   /** The deck that a command names. */
   const deckOf = (deck: DeckId) => (deck === "a" ? deckA : deckB);
@@ -2432,13 +2432,14 @@ export function createMockBackend(options: MockOptions = {}): Backend {
 
   const preferencesRequestListeners = new Set<(what: PreferencesRequest) => void>();
 
-  // The mock's head stops exactly on the last frame, so standing there
-  // stopped is having played to the end.
-  const ended = (deck: typeof deckA): boolean =>
-    !deck.playing && deck.loaded && deck.totalFrames > 0 && deck.frames >= deck.totalFrames;
+  const seekDeck = (deck: typeof deckA, frames: number) => {
+    deck.frames = Math.min(Math.max(0, frames), deck.totalFrames || Infinity);
+    deck.ended = false;
+    if (deck.totalFrames > 0 && deck.frames >= deck.totalFrames) deck.playing = false;
+  };
   const tick = (): Tick => ({
-    a: { ...deckA, ended: ended(deckA) },
-    b: { ...deckB, ended: ended(deckB) },
+    a: { ...deckA },
+    b: { ...deckB },
     sampleRate: SAMPLE_RATE,
     // A browser has no audio callback, so there is nothing to meter. Zero is
     // the truth here rather than a placeholder: nothing is coming out.
@@ -2476,7 +2477,10 @@ export function createMockBackend(options: MockOptions = {}): Backend {
         if (deck.looping && deck.loopOutFrames > deck.loopInFrames && deck.frames >= deck.loopOutFrames) {
           deck.frames = deck.loopInFrames + ((deck.frames - deck.loopOutFrames) % (deck.loopOutFrames - deck.loopInFrames));
         }
-        if (deck.frames >= deck.totalFrames) deck.playing = false;
+        if (deck.frames >= deck.totalFrames) {
+          deck.playing = false;
+          deck.ended = true;
+        }
       }
       clockAt = now;
       sendTick();
@@ -3282,6 +3286,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       // A missing file is refused before the deck changes, as the app's is.
       if ((fileMissing.get(trackId) ?? row?.missing) === true) return notFound("Load error. The file could not be found.");
       d.frames = 0;
+      d.ended = false;
       d.totalFrames = row ? row.durationSec * SAMPLE_RATE : 0;
       deckBeat[deck] = row && row.bpmX100 > 0 ? 6000 / row.bpmX100 : 0;
       d.playing = false;
@@ -3316,6 +3321,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       stopPreviewed();
       const d = deckOf(deck);
       if (!d.loaded) return wait(undefined);
+      if (d.totalFrames > 0 && d.frames >= d.totalFrames) d.frames = 0;
+      d.ended = false;
       d.playing = true;
       // From now, not from the clock's last step: a deck that starts between
       // two steps has not been playing since the earlier one.
@@ -3330,6 +3337,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       stopPreviewed();
       const d = deckOf(deck);
       if (!d.loaded) return wait(undefined);
+      if (d.totalFrames > 0 && d.frames >= d.totalFrames) d.frames = 0;
+      d.ended = false;
       d.playing = true;
       d.startsAt = performance.now() + Math.max(0, delayMs);
       startClock();
@@ -3344,7 +3353,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     },
     deckSeek: (deck, positionMs) => {
       const d = deckOf(deck);
-      d.frames = Math.max(-5 * SAMPLE_RATE, Math.round((positionMs / 1000) * SAMPLE_RATE));
+      seekDeck(d, Math.round((positionMs / 1000) * SAMPLE_RATE));
       d.generation += 1;
       d.startsAt = Math.max(d.startsAt, performance.now());
       sendTick();
@@ -3352,7 +3361,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     },
     deckMove: (deck, byMs) => {
       const d = deckOf(deck);
-      d.frames = Math.max(-5 * SAMPLE_RATE, d.frames + Math.round((byMs / 1000) * SAMPLE_RATE));
+      seekDeck(d, d.frames + Math.round((byMs / 1000) * SAMPLE_RATE));
       d.generation += 1;
       sendTick();
       return wait(undefined);
@@ -3362,7 +3371,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       const grid = { times: Uint32Array.from(gridTimesMs), numbers: new Uint8Array(), tempos: new Uint16Array() };
       const targetMs = shiftByGridBeats(grid, d.frames / SAMPLE_RATE * 1000, beats);
       if (targetMs !== null) {
-        d.frames = Math.round(targetMs / 1000 * SAMPLE_RATE);
+        seekDeck(d, Math.round(targetMs / 1000 * SAMPLE_RATE));
         d.generation += 1;
         sendTick();
       }
@@ -3442,7 +3451,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     deckScrubBegin: () => wait(undefined),
     deckScrubTo: (deck, positionMs) => {
       const d = deckOf(deck);
-      d.frames = Math.max(-5 * SAMPLE_RATE, Math.round((positionMs / 1000) * SAMPLE_RATE));
+      seekDeck(d, Math.round((positionMs / 1000) * SAMPLE_RATE));
       d.startsAt = Math.max(d.startsAt, performance.now());
       sendTick();
       return wait(undefined);
