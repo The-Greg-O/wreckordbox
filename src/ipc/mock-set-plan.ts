@@ -9,8 +9,10 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
   const levels = [0.25, 0.31, 0.38, 0.43, 0.50, 0.60, 0.70, 0.76, 0.84, 0.88, 0.65, 0.40, 0.58, 0.48];
   const fixture = typeof location !== "undefined" && new URLSearchParams(location.search).has("setPlanFixture");
   const rows = fixture ? all.slice(0, 14) : all.length >= 100 ? all.slice(-14) : [];
-  // Use the tail for the normal demo so existing mock examples keep their opening rows.
-  rows.forEach((r, i) => Object.assign(r, { title: names[i], artist: artists[i % artists.length], key: keys[i], bpmX100: (122 + Math.min(i, 8)) * 100, durationSec: 280 + (i * 37) % 135, rating: i === 3 ? 3 : r.rating }));
+  // Only the explicit visual fixture changes Library metadata. The normal
+  // demo must keep imported tracks (including those restored at the tail)
+  // intact, and its plan must describe the rows the Library actually holds.
+  if (fixture) rows.forEach((r, i) => Object.assign(r, { title: names[i], artist: artists[i % artists.length], key: keys[i], bpmX100: (122 + Math.min(i, 8)) * 100, durationSec: 280 + (i * 37) % 135, rating: i === 3 ? 3 : r.rating }));
   const recipe: Recipe = { intensity: { max_step: 0.3, missing: "energy", shape: [{ at: 0, intensity: 0.25 }, { at: 0.8, intensity: 0.88 }, { at: 1, intensity: 0.4 }] }, tempo: { max_change: 4 }, key: { max_moves: 2, key_lock: true } };
   const stored: SetPlan = {
     id: 1, name: "Friday · slow burn", recipe: 'version = 1\nname = "Friday · slow burn"\ntracks = 12\n[intensity]\nmissing = "energy"\nmax_step = 0.3\nshape = [{at=0, intensity=0.25}, {at=0.8, intensity=0.88}, {at=1, intensity=0.4}]\n[tempo]\nmax_change = 4\n[key]\nmax_moves = 2', recipe_file: "slow-burn.recipe", pool: rows.map(r => r.id),
