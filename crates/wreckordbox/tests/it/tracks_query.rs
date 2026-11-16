@@ -472,3 +472,14 @@ fn compact_json_is_opt_in_and_supports_extra_fields() {
         "bad_request"
     );
 }
+
+#[test]
+fn review_compact_requires_json() {
+    let sandbox = Sandbox::new();
+    let run = sandbox.cli(&["tracks", "query", "--compact"]);
+    assert!(
+        !run.status.success(),
+        "compact must not be silently ignored"
+    );
+    assert!(run.stderr.contains("--json"), "{}", run.stderr);
+}

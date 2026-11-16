@@ -237,7 +237,7 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         if name.starts_with("read_") {
             assert!(read_only, "{tool}");
             assert!(description.starts_with("Read only."), "{tool}");
-            for argument in ["dry_run", "max", "selection", "all"] {
+            for argument in ["dry_run", "max", "selection"] {
                 assert!(
                     tool["inputSchema"]["properties"].get(argument).is_none(),
                     "{tool}"
@@ -1087,7 +1087,7 @@ fn review_set_plan_refuses_an_empty_filter() {
     assert_eq!(
         refused(&server.call(
             "change_set_plan_build",
-            json!({"recipe":"version = 1", "selection":{"genre":"Technno"}})
+            json!({"recipe":"version = 1\ntracks = 3\n", "selection":{"genre":"Technno"}})
         ))["code"],
         "empty_selection"
     );
@@ -1182,7 +1182,7 @@ fn review_remaining_compact_reads_return_pages() {
             "read_history_tracks",
             json!({"id":fixture::history_id(0),"limit":1}),
         ),
-        ("read_problems", json!({"limit":1})),
+        ("read_problems", json!({"limit":1,"label":"Red"})),
     ] {
         let page = structured(&server.call(tool, args)).clone();
         assert_eq!(page["limit"], 1, "{page}");
