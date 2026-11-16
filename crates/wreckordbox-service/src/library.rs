@@ -222,9 +222,13 @@ impl OpenLibrary {
         write: impl FnOnce(&LibraryCore, &dyn Host) -> Result<(T, rbl_library::Change), DbError>,
     ) -> Result<(T, LibraryChanged), ServiceError> {
         let _gate = crate::large_run::before_joined_write(self, planned)?;
-        write(&self.core, &*self.host)
+        let _count_gate = self.core.edit_gate().lock();
+        crate::mcp_guard::check(self.generation())?;
+        let result = write(&self.core, &*self.host)
             .map(|(value, change)| (value, change.into()))
-            .map_err(|e| edit_error(&e))
+            .map_err(|e| edit_error(&e));
+        crate::mcp_guard::advance(self.generation());
+        result
     }
 
     /// Gives the core's edit history `ledger` to tell of every edit from

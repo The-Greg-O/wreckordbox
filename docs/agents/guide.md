@@ -48,11 +48,11 @@ protected. They are not suggestions.
 - When something fails, tell the DJ the error's `message`; do not retry the
   same change in another way to get round a refusal.
 
-### Commands that are the DJ's own decision (CLI only)
+### Commands that are the DJ's own decision
 
-These are deliberately **not** tools of the MCP server. An agent may run them
-from the CLI only when the DJ has asked, in so many words, for that exact
-decision:
+An agent may run these only when the DJ has asked, in so many words, for that
+exact decision. Only Library Protection off is also available as an MCP tool;
+the other decisions remain CLI only:
 
 | Command | What it decides |
 |---|---|
@@ -65,9 +65,9 @@ decision:
 | `wreckordbox backup restore <BACKUP> --yes` | that the Library and Sidecar are replaced (also not a tool: no service) |
 | `wreckordbox protection off` | that the Library may be changed at all |
 
-The last two are not the DJ's *judgement* about content, but they are as
-destructive, so the MCP server leaves them out too. `protection on` and
-reading protection are tools.
+Backup restore remains CLI only. `read_protection`, `change_protection_on` and
+`change_protection_off` expose the switch; the last still requires the DJ's
+explicit request to turn Library Protection off.
 
 ## How the command works
 
@@ -394,7 +394,8 @@ hold. Options: `--search`, `--title`, `--artist`, `--album`, `--genre`,
 (1 to 5, 0 for none, repeatable), `--bpm-range` (repeatable), `--prep-colour`
 (repeatable, or `none`), `--analysed yes|no`, `--mytag NAME` (repeatable: all
 of), `--mytag-in CATEGORY TAG` with `--mytag-any CATEGORY`, `--playlist NAME|ID`,
-`--limit` (50), `--offset` (0).
+`--limit` (50), `--offset` (0), `--compact` (requires `--json`),
+`--fields genre,album` (additional fields; requires `--compact`).
 
 ```sh
 wreckordbox --json tracks query --bpm 128..128.05 --limit 2
@@ -689,8 +690,8 @@ refused, here and in the window, until it is turned off. Always safe to run.
 ### `wreckordbox protection off`
 
 Changes the protection switch: lets the Library be changed. **Only when the
-DJ asks.** Unlike the window, it does not ask whether a backup exists. Not an
-MCP tool.
+DJ asks for exactly that.** Unlike the window, it does not ask whether a backup
+exists. MCP: `change_protection_off`, with the same explicit DJ-request rule.
 
 ### `wreckordbox stick`
 
@@ -1680,7 +1681,8 @@ name (or `RBXPORT_OPTIONS`), `WRECKORDBOX_RUNTIME_DIR`,
   at every level before anything reaches the service: an argument it does not
   advertise, at the top or nested (such as a `source` inside one Fact), or a
   value of the wrong type, is refused with `bad_request` naming its path
-  (`facts[0].source`). What passes is sent to the service as it is.
+  (`facts[0].source`). Presentation options stay in MCP; bulk selections resolve
+  to explicit identifiers before the service receives the command.
 - A result is the service's JSON, in `structuredContent` and as text, with a
   `run` key when the call's changes are in a Run, as the CLI's `--json`. A
   refusal is a tool result with `isError: true` and the text
@@ -1731,8 +1733,44 @@ web source are the service's),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).
 
-Changes to Library Protection: `change_protection_on` (only on; off is the
-DJ's).
+Changes to Library Protection: `change_protection_on` and `change_protection_off`;
+`read_protection` reports status. An agent calls `change_protection_off` only when
+the DJ explicitly asked for exactly that: turning Library Protection off. A request
+to edit tracks is not permission to turn it off.
+
+MCP track lists and queries default to 20 compact rows (id, title, artist, BPM,
+key, Energy/rating, duration_seconds), with total and next_offset (null at the end).
+Pass offset to continue, fields (an array of TrackRecord field names) for additional
+fields, or full=true for complete records. Limits must be 1..200. Intake and
+Problems use the same compact pages, keeping needs; request grid, suggestions
+or empty_dimensions explicitly for their detail.
+CLI `tracks query --json --compact` opts into the same rows; `--fields genre,album`
+adds fields. Existing CLI JSON defaults, including its 50-row query page, stay unchanged.
+CLI `tracks list` keeps its existing six-field output; use query for compact pages
+with length and explicit pagination.
+
+Bulk tools taking tracks also accept selection (the read_tracks_query filters)
+instead. Selection pagination is ignored: the entire match is the write target.
+Use dry_run=true to see affected_count before writing, and max to refuse a larger
+selection. Whole-Library targets require all=true, including omitted or empty
+tracks for Projection and embedded lyrics. Facts count distinct tracks, not Facts.
+Selections are resolved to explicit IDs before sending the write; Projection also
+requires its existing expect plan. Counts are conservative target counts, including
+tracks whose value already agrees. No match is refused, never treated as all.
+Playlist copy/reorder, MyTag rename, Set plan build, Unwind and rebuild also
+accept max and dry_run. Unwind and rebuild report count_is_upper_bound=true:
+Unwind counts distinct tracks in reversible entries (including Facts), using
+the Library count only for non-track inverses; rebuild counts matched tracks. They name
+a Run/Stick rather than a whole-Library filter and do not require all.
+Bulk preflights are bound to the Library generation: if another client edits
+before the write, selection_changed refuses it. Rebuild checks its ceiling
+again against its actual plan before making its backup.
+
+Every successful changing tool returns run_id and unwind (`wreckordbox runs unwind
+<id>`). Finish an open Run first; preview with `--dry-run` before unwinding. Some
+Ledger kinds cannot be reversed; the Unwind preview explains those. Protection
+switches have no Ledger Run: run_id and unwind are null, with unwind_note explaining
+why. A result that made no Run likewise never invents one.
 
 A recipe in tools, rating a selection in one Run:
 
@@ -1748,7 +1786,7 @@ read_run              {"id": 7}
 
 Not tools, by design: the DJ's own decisions (`stick unlock`,
 `projection acknowledge`, `review accept`, `review reject`, `review reopen`,
-`protection off`, `runs spills discard`), and what is destructive or long
+`runs spills discard`), and what is destructive or long
 enough to need a person watching: `backup restore`, `tracks remove`, `playlists delete`,
 `mytags merge`, `mytags delete`, `stick load`, `stems separate`,
 `stems write`, `intensity measure`, `schema convert`, `runs spills replay`

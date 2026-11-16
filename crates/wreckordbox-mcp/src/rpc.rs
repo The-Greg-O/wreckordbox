@@ -24,7 +24,7 @@ nothing; tools starting change_ change the Library or its Sidecar through the sa
 and the wreckordbox command use, honour Library Protection and are recorded in the Ledger. Group a \
 piece of work in a Run (change_run_start, pass `run`, change_run_finish). Never claim to be the DJ. \
 Unlocking a Stick, clearing a Projection barrier, accepting, rejecting or reopening a waiting Fact, \
-turning Library Protection off and restoring a backup are the DJ's own decisions: they are not tools. \
+restoring a backup are the DJ's own decisions: they are not tools. Only call change_protection_off when the DJ explicitly asked for exactly that. \
 Read docs/agents/guide.md in the wreckordbox repository for every command and recipe.";
 
 /// Serves one client: reads requests from `input` until it ends, writing
@@ -165,6 +165,18 @@ impl Session {
         if tool.command == crate::tools::SET_PLANNING_GUIDE {
             return Ok(wreckordbox_setplan::guide::sections());
         }
+        if matches!(
+            tool.name,
+            "read_tracks"
+                | "read_tracks_query"
+                | "read_mytag_tracks"
+                | "read_playlist_tracks"
+                | "read_history_tracks"
+                | "read_intake"
+                | "read_problems"
+        ) {
+            return crate::guardrails::read(tool, arguments, &mut connect()?);
+        }
         let run = arguments.remove("run");
         // `runs.start` takes its description as its own argument.
         let description = if tool.who == Who::Starts {
@@ -180,11 +192,25 @@ impl Session {
         // Without a Run or a source, a change is this agent's own work.
         let by_us = || json!({"kind": "agent", "name": self.agent});
         let source = source.or_else(|| run.is_none().then(by_us));
-        let mut args = tool.fixed.clone();
-        args.extend(arguments);
+        let mut args = arguments;
+        args.extend(tool.fixed.clone());
         let mut client = connect()?;
         if let Some(id) = run.as_ref().and_then(Value::as_i64) {
             refuse_the_djs_run(&mut client, id)?;
+        }
+        let snapshot: Option<Value> = if tool.changes()
+            && (crate::tools::bulk_tracks(tool.command) || crate::tools::bulk_other(tool.command))
+        {
+            Some(client.call("mcp.snapshot", json!({}))?)
+        } else {
+            None
+        };
+        let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
+        let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
+        if let Some((count, true)) = affected {
+            return Ok(json!({"dry_run": true, "affected_count": count,
+                "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
+                "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."}));
         }
         match tool.who {
             Who::Nobody => {}
@@ -211,9 +237,25 @@ impl Session {
             Who::Starts => insert(&mut args, "source", source.or_else(|| Some(by_us()))),
             Who::Run => insert(&mut args, "run", run),
         }
-        let mut result: Value = client.call(tool.command, Value::Object(args))?;
+        if let Some(snapshot) = snapshot {
+            args.insert(
+                "_mcp_guard".into(),
+                json!({"generation":snapshot["generation"], "max":ceiling}),
+            );
+        }
+        let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
+        }
+        if tool.changes() {
+            crate::guardrails::receipt(tool, &args, &mut result);
+            if let Some((count, _)) = affected {
+                result["affected_count"] = json!(count);
+                result["count_is_upper_bound"] = json!(matches!(
+                    tool.command,
+                    "runs.unwind" | "library.rebuild_from_stick"
+                ));
+            }
         }
         Ok(result)
     }

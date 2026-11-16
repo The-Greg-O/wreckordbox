@@ -237,6 +237,13 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         if name.starts_with("read_") {
             assert!(read_only, "{tool}");
             assert!(description.starts_with("Read only."), "{tool}");
+            for argument in ["dry_run", "max", "selection"] {
+                assert!(
+                    tool["inputSchema"]["properties"].get(argument).is_none(),
+                    "{tool}"
+                );
+            }
+            assert!(!description.contains("Whole-Library selections"), "{tool}");
         } else {
             assert!(name.starts_with("change_"), "{tool}");
             assert!(!read_only, "{tool}");
@@ -252,13 +259,16 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         "change_track_rating",
         "change_run_start",
         "change_record_facts",
+        "read_protection",
+        "change_protection_on",
+        "change_protection_off",
     ] {
         assert!(
             names.iter().any(|n| n == wanted),
             "{wanted} not in {names:?}"
         );
     }
-    // No tool makes one of the DJ's own decisions, or turns protection off.
+    // Other DJ-only decisions remain unavailable as tools.
     for forbidden in [
         "unlock",
         "acknowledge",
@@ -267,7 +277,6 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         "reopen",
         "discard",
         "restore",
-        "protection_off",
     ] {
         assert!(
             !names
@@ -750,4 +759,456 @@ fn the_set_planning_guide_is_read_without_a_service() {
     // Nothing was started for it: no service, no runtime folder.
     assert!(Client::connect(&server.socket).is_err());
     assert!(!sandbox.path("run").exists());
+}
+
+#[test]
+fn compact_pages_fields_and_full_are_explicit() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    for tool in ["read_tracks", "read_tracks_query", "read_intake"] {
+        let first = structured(&server.call(tool, json!({}))).clone();
+        assert_eq!(first["limit"], 20);
+        assert_eq!(first["tracks"].as_array().unwrap().len(), 20);
+        assert_eq!(first["next_offset"], 20);
+        let row = &first["tracks"][0];
+        assert!(row.get("duration_seconds").is_some());
+        assert!(row.get("energy").is_some());
+        assert!(row.get("location").is_none());
+        assert!(row.get("playlists").is_none());
+        let second =
+            structured(&server.call(tool, json!({"offset":20,"fields":["genre"]}))).clone();
+        assert_ne!(row["id"], second["tracks"][0]["id"]);
+        assert_eq!(first["total"], second["total"]);
+        assert!(second["tracks"][0].get("genre").is_some());
+        let full = structured(&server.call(tool, json!({"full":true,"limit":1}))).clone();
+        assert!(full["tracks"][0].get("location").is_some());
+        assert_eq!(
+            refused(&server.call(tool, json!({"fields":["typo"]})))["code"],
+            "bad_request"
+        );
+    }
+}
+
+#[test]
+fn protection_off_is_explicit_and_receipts_explain_switches() {
+    let sandbox = Sandbox::new();
+    sandbox.protect(true);
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        structured(&server.call("read_protection", json!({})))["protect_library"],
+        true
+    );
+    let off = structured(&server.call("change_protection_off", json!({}))).clone();
+    assert_eq!(off["protect_library"], false);
+    assert!(off["run_id"].is_null());
+    assert!(off["unwind_note"].as_str().unwrap().contains("switch"));
+    let changed =
+        structured(&server.call("change_track_rating", json!({"id":"10001","rating":3}))).clone();
+    assert_eq!(
+        changed["unwind"],
+        format!("wreckordbox runs unwind {}", changed["run_id"])
+    );
+    structured(&server.call("change_protection_on", json!({})));
+    assert_eq!(
+        refused(&server.call("change_track_rating", json!({"id":"10001","rating":4})))["code"],
+        "library_protected"
+    );
+}
+
+#[test]
+fn bulk_selection_requires_all_and_checks_ceiling_before_any_write() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let tool = "change_mytag_assign";
+    let whole = json!({"id": fixture::MY_TAG_PEAK, "selection": {"search":""}});
+    assert_eq!(
+        refused(&server.call(tool, whole.clone()))["code"],
+        "whole_library_refused"
+    );
+    let mut allowed = whole;
+    allowed["all"] = json!(true);
+    allowed["max"] = json!(1);
+    assert_eq!(
+        refused(&server.call(tool, allowed.clone()))["code"],
+        "max_exceeded"
+    );
+    allowed["max"] = json!(10000);
+    allowed["dry_run"] = json!(true);
+    let preview = structured(&server.call(tool, allowed)).clone();
+    assert!(preview["affected_count"].as_u64().unwrap() > 1);
+    assert_eq!(
+        structured(&server.call("read_track_mytags", json!({"id":"10003"})))["my_tags"],
+        json!([])
+    );
+    let chosen = json!({"id":fixture::MY_TAG_PEAK,"tracks":["10003","10004","10003"],"max":1});
+    assert_eq!(refused(&server.call(tool, chosen))["code"], "max_exceeded");
+    let applied = structured(&server.call(
+        tool,
+        json!({"id":fixture::MY_TAG_PEAK,"tracks":["10003","10004"],"max":2}),
+    ))
+    .clone();
+    assert_eq!(applied["affected_count"], 2);
+    assert!(applied["run_id"].is_number());
+    assert!(applied["unwind"]
+        .as_str()
+        .unwrap()
+        .starts_with("wreckordbox runs unwind "));
+    assert_eq!(
+        refused(&server.call("change_lyrics_import_embedded", json!({"tracks":[]})))["code"],
+        "whole_library_refused"
+    );
+}
+
+#[test]
+fn playlist_compact_pages_preserve_entry_identity_and_position() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let made = structured(&server.call(
+        "change_playlist_create",
+        json!({"name":"Page test", "tracks":["10003","10004","10005"]}),
+    ))
+    .clone();
+    let playlist = made["playlist"].clone();
+    let first =
+        structured(&server.call("read_playlist_tracks", json!({"id":playlist,"limit":1}))).clone();
+    let second = structured(&server.call(
+        "read_playlist_tracks",
+        json!({"id":playlist,"limit":1,"offset":first["next_offset"]}),
+    ))
+    .clone();
+    assert_eq!(first["total"], 3);
+    assert_eq!(second["tracks"][0]["position"], 2);
+    assert_eq!(second["tracks"][0]["id"], "10004");
+    assert!(second["tracks"][0]["entry_id"].is_string());
+    assert_eq!(
+        refused(&server.call("change_playlist_copy", json!({"playlist":playlist,"max":2})))["code"],
+        "max_exceeded"
+    );
+    assert_eq!(
+        structured(&server.call(
+            "change_playlist_copy",
+            json!({"playlist":playlist,"max":3,"dry_run":true})
+        ))["affected_count"],
+        3
+    );
+}
+
+#[test]
+fn a_bulk_count_cannot_be_used_after_another_client_changes_the_library() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    structured(&server.call("read_status", json!({})));
+    let mut client = sandbox.client();
+    let snapshot: Value = client.call("mcp.snapshot", json!({})).unwrap();
+    structured(&server.call("change_track_rating", json!({"id":"10001","rating":2})));
+    let error = client.call::<Value>("mytags.assign",json!({"id":fixture::MY_TAG_PEAK,"tracks":["10003"],"_mcp_guard":{"generation":snapshot["generation"],"max":1}})).unwrap_err();
+    assert_eq!(error.code, "selection_changed");
+    assert_eq!(
+        structured(&server.call("read_track_mytags", json!({"id":"10003"})))["my_tags"],
+        json!([])
+    );
+    // The request-local guard must not leak into the next request on this connection.
+    let status: Value = client.call("status", json!({})).unwrap();
+    assert_eq!(status["running"], true);
+}
+
+#[test]
+fn unwind_ceiling_is_explicitly_conservative_and_refuses_before_changing() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let changed =
+        structured(&server.call("change_track_rating", json!({"id":"10003","rating":4}))).clone();
+    let run = changed["run_id"].clone();
+    assert_eq!(
+        refused(&server.call("change_run_unwind", json!({"id":run,"max":0})))["code"],
+        "max_exceeded"
+    );
+    assert_eq!(rating_of(&mut sandbox.client(), "10003"), 4);
+    let preview =
+        structured(&server.call("change_run_unwind", json!({"id":run,"dry_run":true}))).clone();
+    assert_eq!(preview["count_is_upper_bound"], true);
+    let applied = structured(&server.call(
+        "change_run_unwind",
+        json!({"id":run,"max":preview["affected_count"]}),
+    ))
+    .clone();
+    assert_eq!(applied["reversed"], 1);
+    assert_eq!(rating_of(&mut sandbox.client(), "10003"), 0);
+}
+
+#[test]
+fn review_embedded_lyrics_reads_keep_the_service_report() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    for args in [json!({}), json!({"tracks":["10001"]})] {
+        let report = structured(&server.call("read_lyrics_embedded", args.clone())).clone();
+        let mut native = args;
+        native["dry_run"] = json!(true);
+        let expected: Value = sandbox
+            .client()
+            .call("lyrics.import_embedded", native)
+            .unwrap();
+        assert_eq!(report, expected);
+        assert!(report["tracks"].is_array(), "{report}");
+    }
+}
+
+fn empty_rebuild(sandbox: &Sandbox) -> Value {
+    let stick = sandbox.path("fixture-stick");
+    let music = sandbox.path("fixture-music");
+    std::fs::create_dir_all(&stick).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    rbl_export::export_full(&stick, &[], &[], &[], None, None, &mut |_| {}).unwrap();
+    json!({"stick":stick, "music":music})
+}
+
+#[test]
+fn review_rebuild_read_keeps_the_complete_dry_run_report() {
+    let sandbox = Sandbox::new();
+    let args = empty_rebuild(&sandbox);
+    let mut server = sandbox.server();
+    server.start();
+    let report = structured(&server.call("read_rebuild_from_stick", args.clone())).clone();
+    let mut native = args;
+    native["dry_run"] = json!(true);
+    let expected: Value = sandbox
+        .client()
+        .call("library.rebuild_from_stick", native)
+        .unwrap();
+    assert_eq!(report, expected);
+    for key in [
+        "matched",
+        "unmatched",
+        "playlists",
+        "my_tags",
+        "values",
+        "settings",
+    ] {
+        assert!(report.get(key).is_some(), "{key}: {report}");
+    }
+}
+
+#[test]
+fn review_read_tools_refuse_a_caller_supplied_write_switch() {
+    let sandbox = Sandbox::new();
+    let mut rebuild = empty_rebuild(&sandbox);
+    rebuild["dry_run"] = json!(false);
+    let before = std::fs::read(&sandbox.location.master_db).unwrap();
+    let mut server = sandbox.server();
+    server.start();
+    for (tool, args) in [
+        ("read_rebuild_from_stick", rebuild),
+        (
+            "read_lyrics_embedded",
+            json!({"tracks":["10001"], "dry_run":false}),
+        ),
+    ] {
+        assert_eq!(refused(&server.call(tool, args))["code"], "bad_request");
+    }
+    assert_eq!(std::fs::read(&sandbox.location.master_db).unwrap(), before);
+}
+
+#[test]
+fn review_answer_receipt_does_not_borrow_the_questions_run() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let run = structured(&server.call("change_run_start", json!({"description":"Question"})))["id"]
+        .clone();
+    let question = structured(&server.call(
+        "change_decision_create",
+        json!({
+            "question_type":"yes_no", "question":"Use this track?", "run":run
+        }),
+    ))
+    .clone();
+    let answer = structured(&server.call(
+        "change_decision_answer",
+        json!({
+            "id":question["id"], "choice":"yes", "probability":0.9
+        }),
+    ))
+    .clone();
+    assert_eq!(answer["decision"]["run"], run, "{answer}");
+    assert!(answer["run"].is_null(), "{answer}");
+    assert!(answer["run_id"].is_null(), "{answer}");
+    assert!(answer["unwind"].is_null(), "{answer}");
+}
+
+#[test]
+fn review_noop_receipt_does_not_borrow_a_supplied_run() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let run = structured(&server.call("change_run_start", json!({"description":"No lyrics"})))
+        ["id"]
+        .clone();
+    let result = structured(&server.call(
+        "change_lyrics_import_embedded",
+        json!({"tracks":["10001"], "run":run}),
+    ))
+    .clone();
+    assert_eq!(result["found"], 0);
+    assert!(result["run"].is_null(), "{result}");
+    assert!(result["run_id"].is_null(), "{result}");
+    assert!(result["unwind"].is_null(), "{result}");
+}
+
+#[test]
+fn review_playlist_create_refuses_an_empty_filter_but_allows_an_empty_playlist() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        refused(&server.call(
+            "change_playlist_create",
+            json!({"name":"Typo", "selection":{"genre":"Technno"}})
+        ))["code"],
+        "empty_selection"
+    );
+    structured(&server.call(
+        "change_playlist_create",
+        json!({"name":"Intentionally empty"}),
+    ));
+}
+
+#[test]
+fn review_set_plan_refuses_an_empty_filter() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        refused(&server.call(
+            "change_set_plan_build",
+            json!({"recipe":"version = 1\ntracks = 3\n", "selection":{"genre":"Technno"}})
+        ))["code"],
+        "empty_selection"
+    );
+}
+
+#[test]
+fn review_compact_read_schemas_match_the_page_limits() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let listed = server.request("tools/list", json!({}));
+    for name in [
+        "read_tracks",
+        "read_tracks_query",
+        "read_playlist_tracks",
+        "read_mytag_tracks",
+        "read_history_tracks",
+        "read_intake",
+        "read_problems",
+    ] {
+        let tool = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        let limit = &tool["inputSchema"]["properties"]["limit"];
+        assert_eq!(limit["minimum"], 1, "{name}: {limit}");
+        assert_eq!(limit["maximum"], 200, "{name}: {limit}");
+    }
+}
+
+#[test]
+fn review_unwind_counts_only_distinct_tracks_it_will_reverse() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let run =
+        structured(&server.call("change_run_start", json!({"description":"Small selection"})))
+            ["id"]
+            .clone();
+    for (id, rating) in [("10001", 2), ("10001", 3), ("10002", 4)] {
+        structured(&server.call(
+            "change_track_rating",
+            json!({"id":id,"rating":rating,"run":run}),
+        ));
+    }
+    structured(&server.call(
+        "change_record_facts",
+        json!({"facts":[
+        {"track":"10001","kind":"mood","value":["Dark"]},
+        {"track":"10002","kind":"energy","value":4}
+    ],"run":run,"confidence":0.9}),
+    ));
+    structured(&server.call("change_run_finish", json!({"id":run})));
+    let preview = structured(&server.call(
+        "change_run_unwind",
+        json!({"id":run,"max":2,"dry_run":true}),
+    ))
+    .clone();
+    assert_eq!(preview["affected_count"], 2);
+    structured(&server.call("change_run_unwind", json!({"id":run,"max":2})));
+    assert_eq!(rating_of(&mut sandbox.client(), "10001"), 0);
+    assert_eq!(rating_of(&mut sandbox.client(), "10002"), 0);
+    assert_eq!(
+        structured(&server.call(
+            "change_run_unwind",
+            json!({"id":run,"max":0,"dry_run":true})
+        ))["affected_count"],
+        0
+    );
+}
+
+#[test]
+fn review_rebuild_count_uses_its_matches() {
+    let sandbox = Sandbox::new();
+    let mut args = empty_rebuild(&sandbox);
+    args["max"] = json!(0);
+    args["dry_run"] = json!(true);
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        structured(&server.call("change_rebuild_from_stick", args))["affected_count"],
+        0
+    );
+}
+
+#[test]
+fn review_remaining_compact_reads_return_pages() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    structured(&server.call(
+        "change_mytag_assign",
+        json!({"id":fixture::MY_TAG_PEAK,"tracks":["10001","10002"]}),
+    ));
+    for id in ["10001", "10002"] {
+        structured(&server.call("change_prep_colour", json!({"id":id,"prep_colour":"Red"})));
+    }
+    for (tool, mut args) in [
+        (
+            "read_mytag_tracks",
+            json!({"id":fixture::MY_TAG_PEAK,"limit":1}),
+        ),
+        (
+            "read_history_tracks",
+            json!({"id":fixture::history_id(0),"limit":1}),
+        ),
+        ("read_problems", json!({"limit":1,"label":"Red"})),
+    ] {
+        let page = structured(&server.call(tool, args.clone())).clone();
+        assert_eq!(page["limit"], 1, "{page}");
+        assert_eq!(page["tracks"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["next_offset"], 1, "{page}");
+        args["offset"] = page["next_offset"].clone();
+        let next = structured(&server.call(tool, args)).clone();
+        assert_ne!(page["tracks"][0]["id"], next["tracks"][0]["id"]);
+        assert_eq!(page["total"], next["total"]);
+        for row in page["tracks"].as_array().unwrap() {
+            assert!(row.get("duration_seconds").is_some(), "{row}");
+            assert!(row.get("location").is_none(), "{row}");
+        }
+    }
 }
