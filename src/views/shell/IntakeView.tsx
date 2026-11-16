@@ -519,7 +519,7 @@ export function IntakeView(props: IntakeViewProps) {
     return () => window.removeEventListener("keydown", onWindowKey, true);
   }, [onWindowKey]);
 
-  const picker = picking && selected ? <TagPicker store={tagStore} trackId={selected.id} onClose={() => setPicking(false)} /> : null;
+  const picker = picking && selected ? <TagPicker key={selected.id} store={tagStore} trackId={selected.id} suggestions={selected.suggestions} onAccept={(suggestion) => { void acceptSuggestion(suggestion); }} onClose={() => setPicking(false)} /> : null;
   const titleOf = (id: string) => page?.tracks.find((track) => track.id === id)?.title ?? id;
   const tagFailures = (
     <>
@@ -676,7 +676,7 @@ export function IntakeView(props: IntakeViewProps) {
           }}
           platform={platform}
           suggestionsUnavailable={page.suggestionsUnavailable}
-          tags={<IntakeTagPanel store={tagStore} trackId={selected.id} suggestions={selected.suggestions} onAccept={(suggestion) => { void acceptSuggestion(suggestion); }} />}
+          tags={<IntakeTagPanel onPick={() => setPicking(true)} store={tagStore} trackId={selected.id} suggestions={selected.suggestions} onAccept={(suggestion) => { void acceptSuggestion(suggestion); }} />}
           onAcceptSuggestion={(suggestion) => { void acceptSuggestion(suggestion); }}
           accepting={accepting}
           protectLibrary={protectLibrary}

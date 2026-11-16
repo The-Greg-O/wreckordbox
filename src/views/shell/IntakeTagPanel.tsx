@@ -1,6 +1,6 @@
 /**
  * The Intake tag panel (wbx-65, `docs/design/screens/intake`): every
- * dimension of the DJ's tags as chips clicked to toggle, drawn from the
+ * dimension of the DJ's tags as rows clicked to toggle, drawn from the
  * description the Library service reports. The dimensions that reach the
  * deck as MyTag categories carry a diamond and come first. Nothing here
  * knows how many dimensions there are or what they are called.
@@ -11,27 +11,28 @@
  * Sidecar change, when the Library is ready, and every few seconds while
  * visible (so a Tag schema edited on disk shows without a click).
  *
- * A chip toggles by pointer, Space or Enter; a held key toggles once.
- * Every key on a chip is the chip's (`data-own-activation`, and stopped
+ * A row toggles by pointer, Space or Enter; a held key toggles once.
+ * Every key on a row is the row's (`data-own-activation`, and stopped
  * here), so it never reaches the deck. In the genre tree a child implies
  * its parents, deck-facing or not; turning a parent off narrows to it. A
  * single-tag dimension replaces its tag. Values no tag stands for are
- * dashed chips marked "not in the schema"; clicking one takes it off.
+ * dashed rows marked "not in the schema"; clicking one takes it off.
  *
- * An agent's proposed tag (wbx-45.26) is a different chip: dashed in the
- * key-boost yellow, marked "proposed", never a toggle. A click accepts the
- * whole proposal, which becomes the dimension's whole value: the chip's
+ * An agent's proposed tag (wbx-45.26) is a different row: dashed in the
+ * theme proposal colour, marked "proposed", never a toggle. A click accepts the
+ * whole proposal, which becomes the dimension's whole value: the row's
  * title and name say what that replaces. A tag the track already holds
- * keeps its set chip, and its toggle, even when the proposal names it. Y,
+ * keeps its set row, and its toggle, even when the proposal names it. Y,
  * Enter and Space are the track panel's guarded path (the same one as a
- * proposed title), so this chip does not stop them.
+ * proposed title), so this row does not stop them.
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 
 import { useTranslation } from "@/i18n";
 import { getBackend } from "@/ipc/client";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
 import { tagState, type PanelDimension } from "@/lib/tagPanel";
+import { tagHue } from "@/lib/tagHue";
 import { proposalFor } from "@/lib/tagSuggestions";
 import type { TagStore } from "@/lib/tagStore";
 import styles from "./IntakeTagPanel.module.css";
@@ -74,19 +75,39 @@ export interface IntakeTagPanelProps {
   suggestions?: readonly IntakeSuggestion[];
   /** Accepts one proposal with Review's own decision. */
   onAccept?: (suggestion: IntakeSuggestion) => void;
+  onPick?: () => void;
 }
 
-export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept }: IntakeTagPanelProps) {
+export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept, onPick }: IntakeTagPanelProps) {
   const t = useTranslation();
   useStore(store);
   useTagReads(store, trackId);
   const { panel, failed } = store.panel(trackId);
+  const host = useRef<HTMLElement>(null);
+  const [columns, setColumns] = useState(6);
+  const [splitRows, setSplitRows] = useState(false);
+  const [bank, setBank] = useState(0);
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const resize = (width: number) => {
+      const split = width < 900;
+      setSplitRows(split);
+      setColumns(Math.max(1, Math.min(6, Math.floor(width / (split ? 300 : 150)))));
+    };
+    resize(element.clientWidth);
+    const observer = new ResizeObserver(([entry]) => { if (entry) resize(entry.contentRect.width); });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const count = panel?.dimensions.length ?? 0;
+  const first = Math.min(bank, Math.max(0, Math.ceil(count / columns) - 1)) * columns;
   const anyDeck = panel?.dimensions.some((d) => d.deck) ?? false;
   const factsUnavailable = panel?.track?.factsUnavailable ?? null;
   const failures = store.failures().filter((failure) => failure.track === trackId);
 
   return (
-    <section className={styles.tags} aria-label={t("Tags")} data-testid="intake-tags" data-track={trackId} data-own-activation>
+    <section ref={host} className={styles.tags} aria-label={t("Tags")} data-testid="intake-tags" data-track={trackId} data-own-activation>
       {failed !== null ? (
         <p className={styles.hint} data-testid="intake-tags-unavailable">
           {panel ? t("The tags could not be refreshed") : t("The tags could not be read")}: {failed}{" "}
@@ -106,19 +127,29 @@ export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept }: I
           ))}
         </ul>
       ) : null}
+      <div className={styles.toolbar}>
       {anyDeck ? <p className={styles.legend}><span className={styles.diamond} aria-hidden="true">◆</span> {t("Shows in the Track Filter on the deck")}</p> : null}
+      {onPick ? <button type="button" className={styles.small} onClick={onPick}>{t("Find a tag")} <kbd>T</kbd></button> : null}
+      </div>
+      {count > columns ? <nav className={styles.dimensionNav} aria-label={t("Tag dimensions")}>
+        {panel?.dimensions.map((dimension, at) => <button key={dimension.id} type="button"
+          aria-pressed={at >= first && at < first + columns}
+          onClick={() => setBank(Math.floor(at / columns))}>{dimension.label}</button>)}
+      </nav> : null}
+      {panel?.source === "my_tags" && panel.dimensions.some((d) => d.tags.some((tag) => tag.unused))
+        ? <p className={styles.hint}>{t("Dimmed tags are unused in the Library.")}</p> : null}
       {panel && panel.dimensions.length === 0 ? <p className={styles.hint}>{t("There are no tags to set: the Library has no MyTags and there is no Tag schema.")}</p> : null}
-      <div className={styles.dimensions}>
+      <div className={styles.dimensions} style={{ gridTemplateColumns: `repeat(${Math.min(columns, count) || 1}, minmax(0, 1fr))` }}>
         {panel?.dimensions.map((dimension, at) => (
-          <DimensionChips key={dimension.id} store={store} trackId={trackId} dimension={dimension} hue={at % 6} disabled={dimension.edit === "fact" && factsUnavailable !== null} suggestions={suggestions} onAccept={onAccept} />
+          <DimensionRows key={dimension.id} store={store} trackId={trackId} dimension={dimension} splitRows={splitRows} hidden={at < first || at >= first + columns} disabled={dimension.edit === "fact" && factsUnavailable !== null} suggestions={suggestions} onAccept={onAccept} />
         ))}
       </div>
     </section>
   );
 }
 
-function DimensionChips({ store, trackId, dimension, hue, disabled, suggestions, onAccept }: {
-  store: TagStore; trackId: string; dimension: PanelDimension; hue: number; disabled: boolean;
+function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled, suggestions, onAccept }: {
+  store: TagStore; trackId: string; dimension: PanelDimension; hidden: boolean; splitRows: boolean; disabled: boolean;
   suggestions: readonly IntakeSuggestion[];
   onAccept: ((suggestion: IntakeSuggestion) => void) | undefined;
 }) {
@@ -127,7 +158,7 @@ function DimensionChips({ store, trackId, dimension, hue, disabled, suggestions,
   const unmapped = store.unmapped(trackId, dimension);
   const own = (act: () => void) => (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== "Enter" && event.key !== " ") return;
-    // The chip's own: never the deck's or the view's, and once per press.
+    // The row's own: never the deck's or the view's, and once per press.
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) act();
@@ -139,16 +170,17 @@ function DimensionChips({ store, trackId, dimension, hue, disabled, suggestions,
     onAccept(suggestion);
   };
   return (
-    <div className={styles.dimension} role="group" aria-label={dimension.label} data-deck={dimension.deck ? "true" : "false"} data-single={dimension.single ? "true" : undefined} data-hue={hue}>
+    <div hidden={hidden} style={{ "--tag-hue": tagHue(dimension.label) } as CSSProperties} className={styles.dimension} role="group" aria-label={dimension.label} data-deck={dimension.deck ? "true" : "false"} data-single={dimension.single ? "true" : undefined}>
       <span className={styles.label} aria-hidden="true">
         {dimension.label}
         {dimension.deck ? <span className={styles.diamond} title={t("Reaches the deck as a MyTag category")}> ◆</span> : null}
         {dimension.single ? <span className={styles.single}> · {t("one")}</span> : null}
       </span>
-      <div className={styles.chips}>
+      <div className={styles.rows} data-split={splitRows && dimension.tags.length + unmapped.length > 10 || undefined}
+        style={splitRows && dimension.tags.length + unmapped.length > 10 ? { gridTemplateRows: `repeat(${Math.ceil((dimension.tags.length + unmapped.length) / 2)}, auto)` } : undefined}>
         {dimension.tags.map((tag) => {
           const state = tagState(dimension, set, tag.id);
-          // A tag already set is shown as set: the proposal's chips are the ones it would add.
+          // A tag already set is shown as set: the proposal's rows are the ones it would add.
           const proposal = onAccept && state !== "set" ? proposalFor(suggestions, dimension.id, tag.id) : null;
           if (proposal) {
             const confidence = proposal.confidence.toFixed(2);
@@ -159,10 +191,11 @@ function DimensionChips({ store, trackId, dimension, hue, disabled, suggestions,
               <button
                 key={tag.id}
                 type="button"
-                className={styles.chip}
+                className={styles.tagRow}
                 data-tag={tag.id}
                 data-state="proposed"
                 data-suggestion={proposal.fact}
+                data-proposal-token={proposal.token}
                 data-own-activation=""
                 aria-pressed={false}
                 data-replaces={replaces === "" ? undefined : proposal.before}
@@ -181,20 +214,21 @@ function DimensionChips({ store, trackId, dimension, hue, disabled, suggestions,
             <button
               key={tag.id}
               type="button"
-              className={styles.chip}
+              className={styles.tagRow}
               data-tag={tag.id}
               data-my-tag={tag.myTag ?? undefined}
               data-state={state}
               data-depth={tag.depth}
+              data-unused={tag.unused && state === "off" ? "true" : undefined}
               aria-pressed={state === "set"}
               disabled={notOnDeck || disabled}
               title={notOnDeck
                 ? t("Not on the deck yet: the Library has no MyTag for this tag until the Tag schema is projected.")
-                : state === "implied" ? t("Implied by a more specific tag; click to narrow to this one") : undefined}
+                : state === "implied" ? t("Implied by a more specific tag; click to narrow to this one") : tag.unused ? t("Unused in the Library") : undefined}
               onClick={() => store.toggle(trackId, dimension, tag.id)}
               onKeyDown={own(() => store.toggle(trackId, dimension, tag.id))}
             >
-              {tag.name}
+              <span className={styles.stateMark} aria-hidden="true" />{tag.name}
             </button>
           );
         })}
@@ -202,7 +236,7 @@ function DimensionChips({ store, trackId, dimension, hue, disabled, suggestions,
           <button
             key={`unmapped:${value.id}`}
             type="button"
-            className={styles.chip}
+            className={styles.tagRow}
             data-unmapped={value.id}
             data-state="unmapped"
             aria-label={`${value.name} (${t("not in the Tag schema")}; ${t("click to take it off")})`}
@@ -243,7 +277,7 @@ export function TagFailures({ store, titleOf, shownTrack }: { store: TagStore; t
  * toggles the chosen tag and closes, Escape closes. Focus goes back to
  * where it was when the picker opened.
  */
-export function TagPicker({ store, trackId, onClose }: { store: TagStore; trackId: string; onClose: () => void }) {
+export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept }: IntakeTagPanelProps & { onClose: () => void }) {
   const t = useTranslation();
   useStore(store);
   useTagReads(store, trackId);
@@ -258,6 +292,8 @@ export function TagPicker({ store, trackId, onClose }: { store: TagStore; trackI
       .map((tag) => ({ dimension, tag, text: `${dimension.label}: ${tag.name}` })))
       .filter((option) => words.every((word) => option.text.toLowerCase().includes(word)));
   }, [panel, query]);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at, query]);
   const close = () => {
     onClose();
     const back = returnTo.current;
@@ -266,11 +302,16 @@ export function TagPicker({ store, trackId, onClose }: { store: TagStore; trackI
   const choose = (index: number) => {
     const option = options[index];
     if (!option) return;
-    store.toggle(trackId, option.dimension, option.tag.id);
+    if (option.dimension.edit === "fact" && panel?.track?.factsUnavailable) return;
+    const state = tagState(option.dimension, store.shown(trackId, option.dimension), option.tag.id);
+    const proposal = state !== "set" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
+    if (proposal && onAccept) onAccept(proposal);
+    else store.toggle(trackId, option.dimension, option.tag.id);
     close();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    if (event.key === "Tab") { event.preventDefault(); return; }
     if (event.key === "Escape") { event.preventDefault(); close(); }
     else if (event.key === "ArrowDown") { event.preventDefault(); setAt((i) => Math.min(i + 1, Math.max(options.length - 1, 0))); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setAt((i) => Math.max(i - 1, 0)); }
@@ -284,22 +325,29 @@ export function TagPicker({ store, trackId, onClose }: { store: TagStore; trackI
           aria-label={t("Find a tag")}
           placeholder={t("Find a tag: dimension or tag")}
           autoFocus
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="intake-tag-options"
+          aria-activedescendant={options[at] ? `intake-tag-option-${at}` : undefined}
           value={query}
           onChange={(event) => { setQuery(event.target.value); setAt(0); }}
         />
-        <ul className={styles.options} role="listbox" aria-label={t("Tags")}>
+        <p className={styles.hint}>{t("↑ ↓ move · Enter toggles or accepts · Esc closes")}</p>
+        {options.length === 0 ? <p role="status">{t("No matching tags")}</p> : null}
+        <ul ref={list} id="intake-tag-options" className={styles.options} role="listbox" aria-label={t("Tags")}>
           {options.map((option, index) => {
             const state = tagState(option.dimension, store.shown(trackId, option.dimension), option.tag.id);
             return (
               <li
                 key={`${option.dimension.id}:${option.tag.id}`}
+                id={`intake-tag-option-${index}`}
                 role="option"
                 aria-selected={index === at}
                 data-state={state}
                 className={styles.option}
                 onPointerDown={(event) => { event.preventDefault(); choose(index); }}
               >
-                {option.text}{state === "set" ? ` ✓` : state === "implied" ? ` (${t("implied")})` : ""}
+                {option.text}{state !== "set" && proposalFor(suggestions, option.dimension.id, option.tag.id) ? ` (${t("proposed")})` : ""}{state === "set" ? ` ✓` : state === "implied" ? ` (${t("implied")})` : ""}
               </li>
             );
           })}

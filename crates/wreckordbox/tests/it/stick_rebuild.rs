@@ -1248,3 +1248,53 @@ fn an_apply_cut_off_after_any_step_is_finished_by_running_it_again() {
         );
     }
 }
+
+#[test]
+fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
+    let rig = Rig::with_library(|writer, _| {
+        let categories = rbl_db::export_info::my_tags(writer.library().connection()).unwrap();
+        let category = categories.iter().find(|row| row.attribute == 1).unwrap();
+        let tag = writer.create_my_tag(&category.id).unwrap();
+        writer.rename_my_tag(&tag.id, "Unused starter").unwrap();
+    });
+    rig.rebuilt(&[]);
+    let panel = rig.call("intake.tag_panel", json!({}));
+    let tags = panel["dimensions"][0]["tags"].as_array().unwrap();
+    let names: Vec<_> = tags.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        &names[..3],
+        &["Peak", "Warm-up", "Dark"],
+        "source sequence, not alphabetic or map iteration order"
+    );
+    assert!(
+        tags.last()
+            .is_some_and(|t| t["unused"] == true && t["name"] == "Unused starter"),
+        "Library-only unused vocabulary is identified"
+    );
+    rig.rebuilt(&[]);
+    assert_eq!(
+        rig.call("intake.tag_panel", json!({}))["dimensions"][0]["tags"],
+        panel["dimensions"][0]["tags"]
+    );
+    let collection = rig.collection();
+    let first = collection.values().next().unwrap()["id"].as_str().unwrap();
+    let other = collection.values().last().unwrap()["id"].as_str().unwrap();
+    let before = rig.call("intake.tag_panel", json!({"id": other}));
+    let dimension = panel["dimensions"][0]["id"].as_str().unwrap();
+    let unused = tags.last().unwrap()["id"].as_str().unwrap();
+    let edit = rig.sandbox.cli(&[
+        "--json", "intake", "tag", first, dimension, unused, "--source", "dj",
+    ]);
+    assert!(edit.status.success(), "{}", edit.stderr);
+    let after = rig.call("intake.tag_panel", json!({"id": other}));
+    assert_eq!(before["schema_version"], after["schema_version"]);
+    assert_eq!(before["track"]["versions"], after["track"]["versions"]);
+    assert_eq!(
+        after["dimensions"][0]["tags"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["unused"],
+        false
+    );
+}

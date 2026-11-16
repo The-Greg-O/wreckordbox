@@ -100,7 +100,13 @@ interface RawDimension { id: string; label: string; deck: boolean; tree: boolean
 export function createMockTagPanel(source: MockTagPanelSource) {
   const url = readUrl();
   const which = url.get("tagSchema");
+  if (url.has("unusedTags")) source.categories[0]?.tags.push({ id: "unused-starter", name: "Starter tag" });
   let schema: Schema | null = which === "five" ? { ...FIVE, deck: [...FIVE.deck] } : which === "deckTree" ? DECK_TREE(url.get("tagParents") !== "0") : null;
+  if (which === "columns") {
+    schema = { tagParents: false, deck: [], dimensions: ["situation", "texture", "rhythm", "mood", "vocals", "era"].map((id) => ({
+      id, tree: false, terms: Array.from({ length: 15 }, (_, i) => ({ id: `${id}-${i}`, name: `${["Warm", "Deep", "Bright", "Late", "Open"][i % 5]} ${Math.floor(i / 5) + 1}` })),
+    })) };
+  }
   if (which === "deckTree" && !source.categories.some((c) => c.name === "Sub-genre")) {
     source.categories.push({ id: "9", name: "Sub-genre", tags: [
       { id: "t-house", name: "House" }, { id: "t-deep", name: "> Deep" }, { id: "t-acid", name: "> Acid" }, { id: "t-techno", name: "Techno" },
@@ -131,7 +137,7 @@ export function createMockTagPanel(source: MockTagPanelSource) {
         .filter((category) => category.tags.length > 0)
         .map((category) => ({
           id: category.id, label: category.name, deck: true, tree: false, tag_parents: false, single: false, edit: "my_tag" as const,
-          tags: category.tags.map((tag) => ({ id: tag.id, name: tag.name, parent: null, depth: 0, my_tag: tag.id })),
+          tags: category.tags.map((tag) => ({ id: tag.id, name: tag.name, parent: null, depth: 0, my_tag: tag.id, unused: !source.all.some((row) => source.tagsOf(row.id).includes(tag.id)) })),
           category: category.id,
         }));
     }

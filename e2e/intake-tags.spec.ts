@@ -73,7 +73,10 @@ async function offTag(page: Page, label: string): Promise<string> {
 /** Ctrl+Z with nothing focused: the window's Undo. */
 async function undo(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Control+z");
+  // macOS handles Undo in the native menu before the webview sees a key.
+  if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
+    await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu("undo"));
+  } else await page.keyboard.press("Control+z");
 }
 
 test("with no Tag schema the panel is the MyTag categories, all deck-facing; a click sets and clears the MyTag", async ({ page }) => {
@@ -350,7 +353,7 @@ test("the palette's Tag Track… picks any dimension's tag by search, and focus 
   const row = tag(page, "Era", "Modern");
   await row.focus();
 
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await expect(page.locator("[data-command-palette]")).toBeVisible();
   await page.keyboard.type("Tag Track");
   await page.keyboard.press("Enter");

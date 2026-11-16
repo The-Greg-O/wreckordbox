@@ -219,9 +219,11 @@ test("Space on a proposal that changed since it took focus does nothing and says
   const warm = proposed(page, "Warm-up");
   const fact = Number(await warm.getAttribute("data-suggestion"));
   await warm.focus();
+  const token = await warm.getAttribute("data-proposal-token");
   const reads = await hook<{ queue: number }>(page, "__intakeReads");
   await hook(page, "__reviewChange", fact, { dimension: "setting", terms: ["warm-up"], label: "Warm-up", dimension_label: "Situation" });
   await expect.poll(async () => (await hook<{ queue: number }>(page, "__intakeReads")).queue).toBeGreaterThan(reads.queue);
+  await expect(warm).not.toHaveAttribute("data-proposal-token", token!);
   await expect(warm).toBeFocused();
   await page.keyboard.press(" ");
   await expect(panel(page).getByTestId("intake-suggestion-key-refused")).toContainText("Space did nothing: this proposal changed since it took focus");

@@ -20,6 +20,8 @@ export interface PanelTag {
   depth: number;
   /** The Library's MyTag that stands for it (deck-facing dimensions); `null` when there is none yet. */
   myTag: string | null;
+  /** Fallback Library vocabulary with no live track memberships. */
+  unused?: boolean;
 }
 
 export interface PanelDimension {
@@ -91,6 +93,7 @@ export function fromServicePanel(raw: unknown): TagPanel {
           parent: strOrNull(tag.parent),
           depth: typeof tag.depth === "number" ? tag.depth : 0,
           myTag: strOrNull(tag.my_tag),
+          unused: tag.unused === true,
         };
       }),
     };
