@@ -1,4 +1,5 @@
 import { setShellFolderOpen } from "@/lib/shellTreeActions";
+import { libraryAbsentNote, libraryActivity, libraryPresence } from "@/lib/libraryPresence";
 import { useLibraryEnergy } from "@/views/shell/useLibraryEnergy";
 import { audioEvidenceStamp, noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
@@ -268,6 +269,9 @@ function AppBody() {
   /** File › Display All Missing Files: the Missing File Manager is open. */
   const [missingFilesOpen, setMissingFilesOpen] = useState(false);
   const [summary, setSummary] = useState<LibrarySummary | null>(null);
+  // Whether there is a Library to show at all (wbx-m4v): with none, the
+  // views say so quietly instead of each reporting a failure to read it.
+  const libraryState = libraryPresence({ open: summary !== null, failed: loadError !== null, asking: missingLibrary !== null || welcome !== null });
   // Do not write the empty bootstrap selection over the session while the
   // backend is still restoring the node that was open at exit. WebKit gets
   // to the effect before the mock backend answers, which exposed the same
@@ -1028,7 +1032,7 @@ function AppBody() {
   // change ("Maximum update depth exceeded"): the typed character was lost.
   const deferredQuery = useDeferredValue(query);
   const listQuery = shellOn ? deferredQuery : query;
-  const shellFilter = useShellTrackFilter({ enabled: shellOn, base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
+  const shellFilter = useShellTrackFilter({ enabled: shellOn, libraryOpen: libraryState === "open", base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
   // Selected tracks the filter hid and the list deselected, as last told;
   // said until the filter is cleared.
   const [filterDeselected, setFilterDeselected] = useState(0);
@@ -4161,7 +4165,7 @@ function AppBody() {
           total: analysis.total,
           waiting: analysis.waiting,
         } : undefined}
-        activity={statusActivity || (summary ? "" : "Loading the library…")}
+        activity={statusActivity || libraryActivity(libraryState)}
         // Everything that went wrong, in one place and in red: the deck's
         // refusals, a library that would not open, and a write the library
         // turned down.
@@ -4211,6 +4215,7 @@ function AppBody() {
           tree={shellTree.tree}
           intakeQueue={shellTree.intakeQueue}
           tabCounts={{ intake: intakeCounts?.intake ?? null, review: reviewCount }}
+          libraryAbsent={libraryState === "open" ? null : libraryAbsentNote(libraryState)}
           review={<ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
           intake={(queue) => (
             <IntakeOnDemand.View

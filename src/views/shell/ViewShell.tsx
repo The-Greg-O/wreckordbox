@@ -93,6 +93,13 @@ export interface ViewShellProps {
   review?: ReactNode | undefined;
   /** The Intake view: given the queue it shows, so the shell stays out of its data. */
   intake?: ((queue: IntakeQueue) => ReactNode) | undefined;
+  /**
+   * Said in place of Intake and Review while no Library is open (wbx-m4v):
+   * none yet, the chosen copy missing, or still loading. Those views read
+   * the Library and would show its absence as their own failure; absent
+   * data is an empty state, not an error (spec #45). `null` once one is open.
+   */
+  libraryAbsent?: string | null | undefined;
 }
 
 function tabId(view: ShellView): string {
@@ -100,7 +107,7 @@ function tabId(view: ShellView): string {
 }
 
 export function ViewShell({
-  view, onViewChange, tree, player, status, library, libraryTarget, libraryCrumb, libraryTally, topBarEnd, platform, keyOverrides, intakeQueue, stick, stickHoldsLibrary, tabCounts, intake, review,
+  view, onViewChange, tree, player, status, library, libraryTarget, libraryCrumb, libraryTally, topBarEnd, platform, keyOverrides, intakeQueue, stick, stickHoldsLibrary, tabCounts, intake, review, libraryAbsent = null,
 }: ViewShellProps) {
   const t = useTranslation();
   const { preferences, update } = usePreferencesContext();
@@ -262,8 +269,10 @@ export function ViewShell({
               <LibraryView list={library} target={libraryTarget} crumb={libraryCrumb} tally={libraryTally} />
             </div>
           ) : null}
-          {view === "intake" ? intake?.(intakeQueue ?? "intake") ?? null : null}
-          {view === "review" ? review ?? <EmptyView title="Review" note="Nothing to show here." /> : null}
+          {view === "intake" ? libraryAbsent !== null ? <EmptyView title="Intake" note={libraryAbsent} />
+            : intake?.(intakeQueue ?? "intake") ?? null : null}
+          {view === "review" ? libraryAbsent !== null ? <EmptyView title="Review" note={libraryAbsent} />
+            : review ?? <EmptyView title="Review" note="Nothing to show here." /> : null}
           {view === "stick" ? <StickView stick={stick} /> : null}
         </main>
         <footer className={styles.status} data-testid="shell-status">{status}</footer>

@@ -253,6 +253,8 @@ function countText(count: FilterCount, filtering: boolean): string {
       return "Counting…";
     case "failed":
       return `Count unavailable: ${count.message}`;
+    case "noLibrary":
+      return "No Library open";
     case "known":
       return filtering ? `${count.matching} of ${count.total} tracks` : `${count.total} ${count.total === 1 ? "track" : "tracks"}`;
   }
