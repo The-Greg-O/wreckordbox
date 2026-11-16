@@ -617,6 +617,7 @@ pub fn run() {
             assistant::assistant_plan,
             assistant::assistant_set_up,
             assistant::assistant_launch,
+            assistant::assistant_register,
             new_library::library_problem,
             service_host::service_problem,
             intake_stems::intake_stems_separate,

@@ -15,8 +15,8 @@ pub mod lookup;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -78,23 +78,35 @@ fn agent_command(agent: Agent, custom: Option<&str>) -> String {
     match agent {
         Agent::Claude => "claude".into(),
         Agent::Codex => "codex".into(),
+        Agent::Antigravity => "agy".into(),
+        Agent::Grok => "grok".into(),
         Agent::Custom => custom.unwrap_or("").trim().to_owned(),
     }
 }
 
 fn forbidden(state: &AppState) -> Forbidden {
-    let library = state
+    // The loaded Library, and the one rekordbox is set to use (also when
+    // none is loaded yet, or loading failed): never write in either.
+    let mut libraries: Vec<PathBuf> = state
         .location()
         .ok()
-        .and_then(|l| l.master_db.parent().map(Path::to_path_buf));
-    let sidecar = std::env::var_os(rbl_backup::sidecar_part::DIR_ENV)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            library
-                .as_ref()
+        .and_then(|l| l.master_db.parent().map(Path::to_path_buf))
+        .into_iter()
+        .collect();
+    if let Ok(sources) = rbl_db::locate::Sources::installed() {
+        if let Some(dir) = sources.configured_master_db().parent() {
+            libraries.push(dir.to_path_buf());
+        }
+        libraries.push(sources.default_dir);
+    }
+    let sidecars =
+        match std::env::var_os(rbl_backup::sidecar_part::DIR_ENV).filter(|v| !v.is_empty()) {
+            Some(dir) => vec![PathBuf::from(dir)],
+            None => libraries
+                .iter()
                 .map(|l| l.join(rbl_backup::sidecar_part::FOLDER_NAME))
-        });
+                .collect(),
+        };
     let mut app = vec![rbl_backup::state_dir()];
     if let Some(data) = dirs::data_dir() {
         app.push(data.join("wreckordbox"));
@@ -103,8 +115,8 @@ fn forbidden(state: &AppState) -> Forbidden {
         app.push(config.runtime_dir);
     }
     Forbidden {
-        library,
-        sidecar,
+        libraries,
+        sidecars,
         app,
         home: dirs::home_dir(),
     }
@@ -155,6 +167,59 @@ pub struct AssistantStatus {
     /// What the MCP configuration will carry.
     pub env: Vec<EnvVar>,
     pub terminals: Vec<TerminalChoice>,
+    /// For Antigravity: the command that adds the server to its own
+    /// user-wide settings, offered beside the folder's plugin.
+    pub register: Option<Registration>,
+}
+
+/// A command that adds the wreckordbox server to an agent's own settings
+/// for every folder, run only when the DJ clicks the button that says so.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Registration {
+    pub argv: Vec<String>,
+    /// `argv` as one line to read or copy.
+    pub shown: String,
+    /// The file it changes.
+    pub changes: String,
+}
+
+/// `agy mcp add` for `server`, from `agy mcp add --help`: flags before the
+/// name, `--` before the command.
+#[must_use]
+pub fn antigravity_registration(agy: &Path, server: &files::Server) -> Registration {
+    let mut argv = vec![
+        agy.to_string_lossy().into_owned(),
+        "mcp".into(),
+        "add".into(),
+    ];
+    for (name, value) in &server.env {
+        argv.push("-e".into());
+        argv.push(format!("{name}={value}"));
+    }
+    argv.push(files::SERVER_NAME.into());
+    argv.push("--".into());
+    argv.push(server.command.to_string_lossy().into_owned());
+    let shown = argv
+        .iter()
+        .map(|word| {
+            if !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/._-=+:@".contains(c))
+            {
+                word.clone()
+            } else {
+                launch::single_quoted(word)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    Registration {
+        argv,
+        shown,
+        changes: "~/.gemini/config/mcp_config.json".into(),
+    }
 }
 
 fn terminals(os: Os) -> Vec<TerminalChoice> {
@@ -197,13 +262,24 @@ pub async fn assistant_status(
     agent: Agent,
     custom_command: Option<String>,
     folder: Option<String>,
+    fresh: Option<bool>,
 ) -> AppResult<AssistantStatus> {
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_status", move || {
+        if fresh == Some(true) {
+            // Check again: ask the login shell afresh.
+            lookup::forget_shell_answers();
+        }
         let os = Os::current();
         let command = agent_command(agent, custom_command.as_deref());
-        let agent_path =
-            lookup::find(lookup::program_of(&command)).map(|p| p.to_string_lossy().into_owned());
+        let found = lookup::find(&lookup::program_of(&command));
+        let register = match (agent, &found) {
+            (Agent::Antigravity, Some(agy)) => server()
+                .ok()
+                .map(|server| antigravity_registration(agy, &server)),
+            _ => None,
+        };
+        let agent_path = found.map(|p| p.to_string_lossy().into_owned());
         let folder = folder_or_default(folder)?;
         Ok(AssistantStatus {
             platform: if os == Os::Mac { "macos" } else { "linux" },
@@ -219,6 +295,7 @@ pub async fn assistant_status(
                 .map(|(name, value)| EnvVar { name, value })
                 .collect(),
             terminals: terminals(os),
+            register,
         })
     })
     .await
@@ -234,13 +311,28 @@ fn server() -> AppResult<Server> {
     })
 }
 
-fn usable_folder(state: &AppState, folder: Option<String>) -> AppResult<PathBuf> {
+/// The folder, resolved (so plan, write and launch all use the place that
+/// was checked), when it may be used and none of `names` in it is a link.
+fn usable_folder<'a>(
+    state: &AppState,
+    folder: Option<String>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> AppResult<PathBuf> {
     let folder = folder_or_default(folder)?;
-    match folder_refusal(state, &folder) {
-        Some(why) => Err(AppError::new(ErrorKind::ReadOnly, why)),
-        None => Ok(folder),
+    if let Some(why) = folder_refusal(state, &folder) {
+        return Err(AppError::new(ErrorKind::ReadOnly, why));
     }
+    let resolved = files::resolved(&folder)
+        .ok_or_else(|| AppError::new(ErrorKind::ReadOnly, "Choose a folder by its full path."))?;
+    files::no_links(&resolved, names).map_err(|why| AppError::new(ErrorKind::ReadOnly, why))?;
+    Ok(resolved)
 }
+
+/// The launcher's files, relative to the folder.
+const LAUNCH_NAMES: [&str; 2] = [
+    ".wreckordbox/start-assistant.command",
+    ".wreckordbox/first-message.txt",
+];
 
 /// What Set up folder would write, for the DJ to see first.
 #[tauri::command]
@@ -251,7 +343,7 @@ pub async fn assistant_plan(
 ) -> AppResult<Vec<PlannedFile>> {
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_plan", move || {
-        let folder = usable_folder(&state, folder)?;
+        let folder = usable_folder(&state, folder, files::written_names(agent))?;
         files::plan_folder(&folder, agent, &server()?)
             .map_err(|why| AppError::new(ErrorKind::Malformed, why))
     })
@@ -269,7 +361,7 @@ pub async fn assistant_set_up(
 ) -> AppResult<Vec<PlannedFile>> {
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_set_up", move || {
-        let folder = usable_folder(&state, folder)?;
+        let folder = usable_folder(&state, folder, files::written_names(agent))?;
         let done = files::set_up_folder(&folder, agent, &server()?, &seen)
             .map_err(|why| AppError::new(ErrorKind::Conflict, why))?;
         tracing::info!(agent = ?agent, folder = %folder.display(), "assistant folder set up");
@@ -288,7 +380,8 @@ pub struct Launched {
 
 /// Writes the launcher and the starter prompt in the folder's `.wreckordbox`
 /// and answers the terminal's argument vector (`argv_for` the launcher),
-/// without starting anything.
+/// without starting anything. `path_dirs` go on the launcher's `PATH`. A
+/// link among those files is refused, never written through.
 ///
 /// # Errors
 ///
@@ -297,16 +390,19 @@ pub fn prepare_launch(
     folder: &Path,
     agent: Agent,
     runs: &Runs,
+    path_dirs: &[PathBuf],
     prompt: &str,
     argv_for: impl FnOnce(&Path) -> Result<Vec<String>, String>,
 ) -> Result<Launched, String> {
-    let text = launch::launcher_script(runs, agent)?;
+    let text = launch::launcher_script(runs, agent, path_dirs)?;
+    files::no_links(folder, LAUNCH_NAMES)?;
     let dir = folder.join(launch::FOLDER);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make {}: {e}", launch::FOLDER))?;
     let script = dir.join(launch::SCRIPT);
-    std::fs::write(dir.join(launch::PROMPT), prompt)
+    files::replace_folder_file(&dir.join(launch::PROMPT), prompt)
         .map_err(|e| format!("Could not write the starter prompt: {e}"))?;
-    std::fs::write(&script, text).map_err(|e| format!("Could not write the launcher: {e}"))?;
+    files::replace_folder_file(&script, &text)
+        .map_err(|e| format!("Could not write the launcher: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -318,6 +414,18 @@ pub fn prepare_launch(
         argv,
         script: script.to_string_lossy().into_owned(),
     })
+}
+
+/// The folders the launcher puts on `PATH`: where the agent was found,
+/// then the usual install folders.
+fn launch_path(agent_path: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = agent_path
+        .parent()
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    dirs.extend(lookup::usual_dirs(dirs::home_dir().as_deref()));
+    dirs
 }
 
 /// Opens a terminal in the working folder running the agent with `prompt`
@@ -337,29 +445,32 @@ pub async fn assistant_launch(
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_launch", move || {
         let refuse = |why: String| AppError::new(ErrorKind::NotFound, why);
-        let folder = usable_folder(&state, folder)?;
-        // Without its MCP configuration the agent could not reach the Library.
-        if !folder.join(files::config_name(agent)).is_file() {
+        let mut names = files::written_names(agent);
+        names.extend(LAUNCH_NAMES);
+        let folder = usable_folder(&state, folder, names)?;
+        // Every file Set up writes must be there: without its MCP
+        // configuration the agent could not reach the Library, and without
+        // its notes it would not know the DJ's rules.
+        let plan = files::plan_folder(&folder, agent, &server()?).map_err(refuse)?;
+        if !files::is_set_up(&plan) {
             return Err(refuse(format!(
                 "Set up the folder for {} first.",
                 agent.label()
             )));
         }
         let command = agent_command(agent, custom_command.as_deref());
+        let program = lookup::program_of(&command);
+        let found = lookup::find(&program).ok_or_else(|| {
+            refuse(if agent == Agent::Custom {
+                format!("{program} was not found.")
+            } else {
+                format!("{command} was not found. Install it first.")
+            })
+        })?;
+        let path_dirs = launch_path(&found);
         let runs = match agent {
-            Agent::Custom => {
-                if lookup::find(lookup::program_of(&command)).is_none() {
-                    return Err(refuse(format!(
-                        "{} was not found.",
-                        lookup::program_of(&command)
-                    )));
-                }
-                Runs::CommandLine(command)
-            }
-            _ => Runs::Program(
-                lookup::find(&command)
-                    .ok_or_else(|| refuse(format!("{command} was not found. Install it first.")))?,
-            ),
+            Agent::Custom => Runs::CommandLine(command),
+            _ => Runs::Program(found),
         };
         let os = Os::current();
         let terminal_command = terminal_command.unwrap_or_default();
@@ -371,7 +482,7 @@ pub async fn assistant_launch(
                 (t, Some(p))
             }
             (_, Terminal::Custom) => {
-                let name = lookup::program_of(&terminal_command).to_owned();
+                let name = lookup::program_of(&terminal_command);
                 (
                     Terminal::Custom,
                     Some(
@@ -388,30 +499,65 @@ pub async fn assistant_launch(
                         .ok_or_else(|| refuse(format!("{} was not found.", t.label())))?,
                 ),
             ),
+            (Os::Mac, Terminal::Iterm) if !launch::iterm_installed(dirs::home_dir().as_deref()) => {
+                return Err(refuse(
+                    "iTerm was not found. Choose another terminal.".into(),
+                ));
+            }
             (Os::Mac, t) => (t, None),
         };
-        let launched = prepare_launch(&folder, agent, &runs, &prompt, |script| {
+        let launched = prepare_launch(&folder, agent, &runs, &path_dirs, &prompt, |script| {
             launch::terminal_argv(os, terminal, program.as_deref(), &terminal_command, script)
         })
         .map_err(refuse)?;
         tracing::info!(argv = ?launched.argv, "opening the assistant in a terminal");
-        let (program, args) = launched
+        // macOS `open` answers at once (non-zero when the app is missing);
+        // a Linux terminal or the DJ's own keeps running while it is open.
+        let budget = if os == Os::Mac && terminal != Terminal::Custom {
+            Duration::from_secs(10)
+        } else {
+            Duration::from_secs(1)
+        };
+        launch::start_terminal(&launched.argv, &folder, budget).map_err(refuse)?;
+        Ok(launched)
+    })
+    .await
+}
+
+/// Adds the wreckordbox server to Antigravity's own settings, for every
+/// folder (`agy mcp add`): only when the DJ clicks the button that says so.
+/// Answers what `agy` printed.
+#[tauri::command]
+pub async fn assistant_register(agent: Agent) -> AppResult<String> {
+    crate::commands::blocking("assistant_register", move || {
+        let refuse = |why: String| AppError::new(ErrorKind::NotFound, why);
+        if agent != Agent::Antigravity {
+            return Err(refuse(format!("{} is set up in the folder only.", agent.label())));
+        }
+        let agy = lookup::find("agy").ok_or_else(|| refuse("agy was not found. Install it first.".into()))?;
+        let registration = antigravity_registration(&agy, &server()?);
+        let (program, args) = registration
             .argv
             .split_first()
-            .ok_or_else(|| refuse("Nothing to start.".into()))?;
-        let mut child = Command::new(program)
+            .ok_or_else(|| refuse("Nothing to run.".into()))?;
+        let output = std::process::Command::new(program)
             .args(args)
-            .current_dir(&folder)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| refuse(format!("Could not open the terminal: {e}")))?;
-        // Reaped when it exits (`open` at once; a Linux terminal when closed).
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(launched)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| refuse(format!("Could not run agy: {e}")))?;
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .trim()
+        .to_owned();
+        tracing::info!(argv = ?registration.argv, ok = output.status.success(), "added the wreckordbox server to Antigravity's settings");
+        if output.status.success() {
+            Ok(said)
+        } else {
+            Err(AppError::new(ErrorKind::Internal, format!("agy mcp add failed: {said}")))
+        }
     })
     .await
 }
@@ -446,6 +592,8 @@ mod tests {
     fn the_agents_run_their_own_commands() {
         assert_eq!(agent_command(Agent::Claude, Some("ignored")), "claude");
         assert_eq!(agent_command(Agent::Codex, None), "codex");
+        assert_eq!(agent_command(Agent::Antigravity, None), "agy");
+        assert_eq!(agent_command(Agent::Grok, None), "grok");
         assert_eq!(
             agent_command(Agent::Custom, Some("  aider --x ")),
             "aider --x"
@@ -472,6 +620,7 @@ mod tests {
                 &folder,
                 Agent::Claude,
                 &Runs::Program("/opt/claude".into()),
+                &[PathBuf::from("/opt")],
                 prompt,
                 |script| launch::terminal_argv(os, terminal, program, "", script),
             )
@@ -496,5 +645,60 @@ mod tests {
             !script.contains("assistant'"),
             "the folder is not written into the launcher"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launcher_file_that_is_a_link_is_refused_and_its_target_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("work");
+        std::fs::create_dir_all(folder.join(".wreckordbox")).unwrap();
+        let target = dir.path().join("library-file");
+        std::fs::write(&target, "the DJ's").unwrap();
+        std::os::unix::fs::symlink(&target, folder.join(".wreckordbox/first-message.txt")).unwrap();
+        let why = prepare_launch(
+            &folder,
+            Agent::Claude,
+            &Runs::Program("/opt/claude".into()),
+            &[],
+            "hi",
+            |_| Ok(vec!["/usr/bin/true".into()]),
+        )
+        .unwrap_err();
+        assert!(why.contains("link"), "{why}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "the DJ's");
+    }
+
+    #[test]
+    fn antigravitys_own_settings_get_the_server_by_agy_mcp_add_with_flags_before_the_name() {
+        let server = files::Server {
+            command: PathBuf::from("/Apps/wreckordbox.app/Contents/MacOS/wreckordbox-mcp"),
+            env: BTreeMap::from([("RBXPORT_TEST".to_owned(), "1".to_owned())]),
+        };
+        let r = antigravity_registration(Path::new("/opt/bin/agy"), &server);
+        assert_eq!(
+            r.argv,
+            [
+                "/opt/bin/agy",
+                "mcp",
+                "add",
+                "-e",
+                "RBXPORT_TEST=1",
+                "wreckordbox",
+                "--",
+                "/Apps/wreckordbox.app/Contents/MacOS/wreckordbox-mcp"
+            ]
+        );
+        assert_eq!(
+            r.shown,
+            "/opt/bin/agy mcp add -e RBXPORT_TEST=1 wreckordbox -- /Apps/wreckordbox.app/Contents/MacOS/wreckordbox-mcp"
+        );
+        let spaced = files::Server {
+            command: PathBuf::from("/My Apps/wreckordbox-mcp"),
+            env: BTreeMap::new(),
+        };
+        assert!(antigravity_registration(Path::new("/agy"), &spaced)
+            .shown
+            .ends_with("-- '/My Apps/wreckordbox-mcp'"));
     }
 }

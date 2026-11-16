@@ -123,28 +123,61 @@ pub fn path_from_shell_output(output: &str) -> Option<PathBuf> {
         .find(|path| is_executable(path))
 }
 
-/// Asks the DJ's login shell where `name` is, once per name for the life of
-/// the app, within [`SHELL_BUDGET`].
+/// What the login shell answered, by name. An answer is kept until Check
+/// again ([`ShellAnswers::forget_all`]), so the pane does not ask the shell
+/// again for each terminal and each keystroke; a path kept is used only
+/// while it can still be run.
+#[derive(Debug, Default)]
+pub struct ShellAnswers {
+    known: HashMap<String, Option<PathBuf>>,
+}
+
+impl ShellAnswers {
+    /// `name`'s answer, asking `ask` when there is none (or the path kept
+    /// cannot be run any more).
+    pub fn answer_for(
+        &mut self,
+        name: &str,
+        ask: impl FnOnce(&str) -> Option<PathBuf>,
+    ) -> Option<PathBuf> {
+        match self.known.get(name) {
+            Some(Some(path)) if is_executable(path) => return Some(path.clone()),
+            Some(None) => return None,
+            _ => {}
+        }
+        let found = ask(name);
+        self.known.insert(name.to_owned(), found.clone());
+        found
+    }
+
+    /// Forgets every answer: the next lookup asks the shell again.
+    pub fn forget_all(&mut self) {
+        self.known.clear();
+    }
+}
+
+static ASKED: Mutex<Option<ShellAnswers>> = Mutex::new(None);
+
+/// Asks the DJ's login shell where `name` is, within [`SHELL_BUDGET`],
+/// once until [`forget_shell_answers`].
 fn from_login_shell(name: &str) -> Option<PathBuf> {
-    static ASKED: Mutex<Option<HashMap<String, Option<PathBuf>>>> = Mutex::new(None);
     if !is_plain_name(name) {
         return None;
     }
-    if let Some(known) = ASKED
-        .lock()
-        .ok()?
-        .get_or_insert_with(HashMap::new)
-        .get(name)
-    {
-        return known.clone();
-    }
-    let found = ask_shell(name, SHELL_BUDGET);
+    let mut asked = ASKED.lock().ok()?;
+    asked
+        .get_or_insert_with(ShellAnswers::default)
+        .answer_for(name, |name| ask_shell(name, SHELL_BUDGET))
+}
+
+/// Check again: the login shell is asked afresh, so a program installed
+/// since the pane first looked is found.
+pub fn forget_shell_answers() {
     if let Ok(mut asked) = ASKED.lock() {
-        asked
-            .get_or_insert_with(HashMap::new)
-            .insert(name.to_owned(), found.clone());
+        if let Some(answers) = asked.as_mut() {
+            answers.forget_all();
+        }
     }
-    found
 }
 
 fn ask_shell(name: &str, budget: Duration) -> Option<PathBuf> {
@@ -177,13 +210,19 @@ fn ask_shell(name: &str, budget: Duration) -> Option<PathBuf> {
             }
         }
     }
-    let mut out = String::new();
-    child
-        .stdout
-        .take()?
-        .take(64 * 1024)
-        .read_to_string(&mut out)
-        .ok()?;
+    // Read on a thread with what is left of the budget: a background job
+    // the start-up files left running may hold the pipe open.
+    let mut stdout = child.stdout.take()?;
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = (&mut stdout).take(64 * 1024).read_to_string(&mut out);
+        let _ = send.send(out);
+    });
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(200));
+    let out = receive.recv_timeout(left).ok()?;
     path_from_shell_output(&out)
 }
 
@@ -214,10 +253,14 @@ fn beside_current_exe(name: &str) -> Option<PathBuf> {
     is_executable(&beside).then_some(beside)
 }
 
-/// The first word of a command line the DJ typed: the program it runs.
+/// The first word of a command line the DJ typed: the program it runs,
+/// quotes read as the launcher's terminal command reads them.
 #[must_use]
-pub fn program_of(command: &str) -> &str {
-    command.split_whitespace().next().unwrap_or("")
+pub fn program_of(command: &str) -> String {
+    super::launch::split_words(command)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -340,5 +383,46 @@ mod tests {
     fn a_command_lines_program_is_its_first_word() {
         assert_eq!(program_of("  aider --model x "), "aider");
         assert_eq!(program_of(""), "");
+        assert_eq!(
+            program_of("'/Applications/My Agent/agent' --x"),
+            "/Applications/My Agent/agent"
+        );
+    }
+
+    #[test]
+    fn a_shell_answer_of_not_found_is_asked_again_after_check_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut answers = ShellAnswers::default();
+        let mut asked = 0;
+        assert_eq!(
+            answers.answer_for("claude", |_| {
+                asked += 1;
+                None
+            }),
+            None
+        );
+        // Kept until Check again: the pane looks often.
+        assert_eq!(
+            answers.answer_for("claude", |_| {
+                asked += 1;
+                None
+            }),
+            None
+        );
+        assert_eq!(asked, 1);
+        // Installed meanwhile, then Check again.
+        let installed = executable(dir.path(), "claude");
+        answers.forget_all();
+        assert_eq!(
+            answers.answer_for("claude", |_| Some(installed.clone())),
+            Some(installed.clone())
+        );
+        assert_eq!(
+            answers.answer_for("claude", |_| panic!("kept")),
+            Some(installed.clone())
+        );
+        // A path kept that cannot be run any more is asked about again.
+        std::fs::remove_file(&installed).unwrap();
+        assert_eq!(answers.answer_for("claude", |_| None), None);
     }
 }

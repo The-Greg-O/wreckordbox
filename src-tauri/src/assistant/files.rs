@@ -2,7 +2,8 @@
 //! agent's MCP configuration, pointing at this installation's
 //! `wreckordbox-mcp` with the environment that reaches the window's own
 //! Library, and a short `AGENTS.md` (with a `CLAUDE.md` importing it for
-//! Claude Code). Nothing else.
+//! Claude Code). Nothing else. Each agent's file and format are the ones
+//! its own `--help` and documentation give (see [`config_names`]).
 //!
 //! A plan is made first and shown; writing repeats the plan and refuses
 //! when a file changed since it was shown. An existing file is never
@@ -24,6 +25,10 @@ use serde::{Deserialize, Serialize};
 pub enum Agent {
     Claude,
     Codex,
+    /// Google's Antigravity CLI, `agy`.
+    Antigravity,
+    /// xAI's Grok CLI, `grok`.
+    Grok,
     Custom,
 }
 
@@ -33,6 +38,8 @@ impl Agent {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+            Self::Grok => "Grok",
             Self::Custom => "your agent",
         }
     }
@@ -77,9 +84,11 @@ pub struct PlannedFile {
 /// The folders Set up refuses to write in, as this running app has them.
 #[derive(Debug, Clone, Default)]
 pub struct Forbidden {
-    /// The Library's folder (the one `master.db` is in).
-    pub library: Option<PathBuf>,
-    pub sidecar: Option<PathBuf>,
+    /// The Library's folders (the one `master.db` is in): the loaded one,
+    /// and the one rekordbox is set to use, so a Library not loaded yet is
+    /// refused as well.
+    pub libraries: Vec<PathBuf>,
+    pub sidecars: Vec<PathBuf>,
     /// The app's own folders: backup state, data, the service's socket folder.
     pub app: Vec<PathBuf>,
     /// The home folder itself (an `AGENTS.md` there speaks for every project in it).
@@ -133,17 +142,20 @@ pub fn refusal(
     {
         return Some("Choose a folder inside your home folder, not the home folder itself: the agent's notes there would apply to everything in it.".into());
     }
+    if forbidden.libraries.is_empty() {
+        return Some("No Library is known yet, so wreckordbox cannot tell whether that folder is in it. Open the Library first.".into());
+    }
     if forbidden
-        .library
-        .as_deref()
-        .is_some_and(|library| within(&path, library))
+        .libraries
+        .iter()
+        .any(|library| within(&path, library))
     {
         return Some("That folder is inside the Library. Choose one outside it: the agent's files never go in the Library.".into());
     }
     if forbidden
-        .sidecar
-        .as_deref()
-        .is_some_and(|sidecar| within(&path, sidecar))
+        .sidecars
+        .iter()
+        .any(|sidecar| within(&path, sidecar))
     {
         return Some("That folder is inside the Sidecar. Choose one outside it.".into());
     }
@@ -156,14 +168,59 @@ pub fn refusal(
     None
 }
 
-/// `.mcp.json`'s entry for the server, as Claude Code reads it.
-fn json_entry(server: &Server) -> serde_json::Value {
-    serde_json::json!({
-        "type": "stdio",
+/// Why wreckordbox will not write `name` (relative, `/`-separated) in
+/// `folder`: a part of it that is there is a link, which a write would
+/// follow out of the folder (into the Library or onto a Stick, say).
+#[must_use]
+pub fn link_refusal(folder: &Path, name: &str) -> Option<String> {
+    let mut path = folder.to_path_buf();
+    let mut shown = String::new();
+    for part in name.split('/') {
+        path.push(part);
+        if !shown.is_empty() {
+            shown.push('/');
+        }
+        shown.push_str(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Some(format!("{shown} in that folder is a link to somewhere else, and wreckordbox does not write through links. Remove the link, or choose another folder."));
+            }
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// The first of `names` in `folder` that [`link_refusal`] refuses.
+///
+/// # Errors
+///
+/// Why, for the DJ.
+pub fn no_links<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    match names
+        .into_iter()
+        .find_map(|name| link_refusal(folder, name))
+    {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+/// An MCP JSON file's entry for the server: `.mcp.json` as Claude Code
+/// reads it (with `type`), or Antigravity's `mcp_config.json` (without).
+fn json_entry(server: &Server, typed: bool) -> serde_json::Value {
+    let mut entry = serde_json::json!({
         "command": server.command.to_string_lossy(),
         "args": [],
         "env": server.env,
-    })
+    });
+    if typed {
+        if let Some(map) = entry.as_object_mut() {
+            map.insert("type".into(), "stdio".into());
+        }
+    }
+    entry
 }
 
 /// `.mcp.json` with the server in it: `before`'s other servers and keys kept.
@@ -172,34 +229,46 @@ fn json_entry(server: &Server) -> serde_json::Value {
 ///
 /// `before` is not a JSON object with an object of servers.
 pub fn merged_mcp_json(before: Option<&str>, server: &Server) -> Result<String, String> {
+    merged_json(before, ".mcp.json", json_entry(server, true))
+}
+
+fn merged_json(
+    before: Option<&str>,
+    file: &str,
+    entry: serde_json::Value,
+) -> Result<String, String> {
     let mut root = match before {
         None => serde_json::Map::new(),
         Some(text) if text.trim().is_empty() => serde_json::Map::new(),
         Some(text) => match serde_json::from_str::<serde_json::Value>(text) {
             Ok(serde_json::Value::Object(map)) => map,
-            _ => return Err("The folder's .mcp.json is not a JSON object, so it was left alone. Fix or move it, then set up again.".into()),
+            _ => return Err(format!("The folder's {file} is not a JSON object, so it was left alone. Fix or move it, then set up again.")),
         },
     };
     let servers = root
         .entry("mcpServers")
         .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
     let Some(servers) = servers.as_object_mut() else {
-        return Err("The folder's .mcp.json has an \"mcpServers\" that is not an object, so it was left alone.".into());
+        return Err(format!("The folder's {file} has an \"mcpServers\" that is not an object, so it was left alone."));
     };
-    servers.insert(SERVER_NAME.into(), json_entry(server));
+    servers.insert(SERVER_NAME.into(), entry);
     let mut text = serde_json::to_string_pretty(&serde_json::Value::Object(root))
         .map_err(|e| e.to_string())?;
     text.push('\n');
     Ok(text)
 }
 
-fn toml_entry(server: &Server) -> toml::Table {
+fn toml_entry(server: &Server, enabled: bool) -> toml::Table {
     let mut entry = toml::Table::new();
     entry.insert(
         "command".into(),
         toml::Value::String(server.command.to_string_lossy().into_owned()),
     );
     entry.insert("args".into(), toml::Value::Array(Vec::new()));
+    if enabled {
+        // Grok writes `enabled = true` itself (`grok mcp add --scope project`).
+        entry.insert("enabled".into(), toml::Value::Boolean(true));
+    }
     if !server.env.is_empty() {
         let env: toml::Table = server
             .env
@@ -219,50 +288,108 @@ fn wrapped(entry: toml::Table) -> toml::Table {
     root
 }
 
-/// Codex's project `.codex/config.toml` with the server in it. A file
-/// without the server keeps its text and gets the server's tables added at
-/// the end; one with a different `wreckordbox` server is written again
-/// with that entry replaced (shown before it is written).
+/// Codex's project `.codex/config.toml` with the server in it.
 ///
 /// # Errors
 ///
-/// `before` is not TOML Codex could read, or its `mcp_servers` is not a table.
+/// As [`merged_toml`].
 pub fn merged_codex_toml(before: Option<&str>, server: &Server) -> Result<String, String> {
-    let ours = toml_entry(server);
+    merged_toml(before, ".codex/config.toml", &toml_entry(server, false))
+}
+
+/// A TOML file with `[mcp_servers.wreckordbox]` (Codex's and Grok's
+/// project configuration). A file without the server keeps its text and
+/// comments and gets the server's tables added at the end; when that would
+/// not be TOML (an inline `mcp_servers = { ... }` cannot take more tables)
+/// or the file has a different `wreckordbox` server, it is written again
+/// from what it holds, with the server in it (shown before it is written,
+/// and losing its comments). What is answered always parses, holds every
+/// other key and server the file had, and holds the server exactly.
+///
+/// # Errors
+///
+/// `before` is not TOML, its `mcp_servers` is not a table, or no valid
+/// file could be made (nothing is written then).
+pub fn merged_toml(before: Option<&str>, file: &str, ours: &toml::Table) -> Result<String, String> {
     let Some(text) = before.filter(|t| !t.trim().is_empty()) else {
-        return toml::to_string(&wrapped(ours)).map_err(|e| e.to_string());
+        let out = toml::to_string(&wrapped(ours.clone())).map_err(|e| e.to_string())?;
+        return checked_toml(out, &toml::Table::new(), ours, file);
     };
-    let mut root: toml::Table = text
+    let original: toml::Table = text
         .parse()
-        .map_err(|_| "The folder's .codex/config.toml is not valid TOML, so it was left alone. Fix or move it, then set up again.".to_owned())?;
+        .map_err(|_| format!("The folder's {file} is not valid TOML, so it was left alone. Fix or move it, then set up again."))?;
+    let mut root = original.clone();
     let servers = root
         .entry("mcp_servers")
         .or_insert_with(|| toml::Value::Table(toml::Table::new()));
     let Some(servers) = servers.as_table_mut() else {
-        return Err("The folder's .codex/config.toml has an mcp_servers that is not a table, so it was left alone.".into());
+        return Err(format!(
+            "The folder's {file} has an mcp_servers that is not a table, so it was left alone."
+        ));
     };
-    match servers.get(SERVER_NAME) {
-        Some(existing) if existing.as_table() == Some(&ours) => Ok(text.to_owned()),
-        Some(_) => {
-            servers.insert(SERVER_NAME.into(), toml::Value::Table(ours));
-            toml::to_string(&root).map_err(|e| e.to_string())
-        }
-        None => {
-            let addition = toml::to_string(&wrapped(ours)).map_err(|e| e.to_string())?;
-            let mut out = text.to_owned();
-            if !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push('\n');
-            out.push_str(&addition);
-            Ok(out)
+    let existing = servers.insert(SERVER_NAME.into(), toml::Value::Table(ours.clone()));
+    if existing.as_ref().and_then(toml::Value::as_table) == Some(ours) {
+        return Ok(text.to_owned());
+    }
+    // Written again from what it holds, with the server replaced or added.
+    let rewritten = || {
+        let out = toml::to_string(&root).map_err(|e| e.to_string())?;
+        checked_toml(out, &original, ours, file)
+    };
+    if existing.is_some() {
+        return rewritten();
+    }
+    // No server of ours yet: the text kept, our tables added at the end.
+    let addition = toml::to_string(&wrapped(ours.clone())).map_err(|e| e.to_string())?;
+    let mut appended = text.to_owned();
+    if !appended.ends_with('\n') {
+        appended.push('\n');
+    }
+    appended.push('\n');
+    appended.push_str(&addition);
+    checked_toml(appended, &original, ours, file).or_else(|_| rewritten())
+}
+
+/// `out` when it parses as TOML, keeps every key of `original` but our
+/// server as it was, and holds our server exactly; else a refusal.
+fn checked_toml(
+    out: String,
+    original: &toml::Table,
+    ours: &toml::Table,
+    file: &str,
+) -> Result<String, String> {
+    let refused = || {
+        format!("wreckordbox could not add its server to the folder's {file} and keep the file readable, so nothing was written. Add it by hand, or move the file and set up again.")
+    };
+    let parsed: toml::Table = out.parse().map_err(|_| refused())?;
+    let servers = parsed.get("mcp_servers").and_then(toml::Value::as_table);
+    if servers
+        .and_then(|s| s.get(SERVER_NAME))
+        .and_then(toml::Value::as_table)
+        != Some(ours)
+    {
+        return Err(refused());
+    }
+    for (key, value) in original {
+        let kept = if key == "mcp_servers" {
+            value.as_table().is_some_and(|before| {
+                before.iter().all(|(name, server)| {
+                    name == SERVER_NAME || servers.and_then(|s| s.get(name)) == Some(server)
+                })
+            })
+        } else {
+            parsed.get(key) == Some(value)
+        };
+        if !kept {
+            return Err(refused());
         }
     }
+    Ok(out)
 }
 
 /// Where the agent guide is published.
 pub const GUIDE_URL: &str =
-    "https://github.com/The-Greg-O/wreckordbox/blob/foundation/docs/agents/guide.md";
+    "https://github.com/The-Greg-O/wreckordbox/blob/main/docs/agents/guide.md";
 
 /// The working folder's `AGENTS.md`: the rules of `docs/agents/guide.md`,
 /// in short, for an agent driving the Library through the MCP tools.
@@ -279,33 +406,46 @@ The full guide for agents is at {GUIDE_URL}.
 
 ## How to work
 
-- Start every piece of work with a read or a dry run, and tell the DJ what
-  will change before you change anything. Wait for the DJ to say yes.
-- Group your changes in a Run (start one, pass its id, finish it), so the DJ
-  can see in one place what you changed and take it back.
-- Record your work with your own agent source (`agent:<your name>`). Never
-  claim to be the DJ: the DJ source is the DJ's own hand.
-- When a tool refuses, tell the DJ the error's message. Do not try the same
-  change another way to get round a refusal.
+- Propose first. Read what you need, then tell the DJ what you would change:
+  show the dry run when the tool has one, or describe the change. Wait for
+  the DJ's yes before you change anything.
+- Make the change as one Run (start one, pass its id to every change,
+  finish it), so the DJ sees in one place what you changed, with every value
+  before and after, and can undo the whole Run (Unwind).
+- The DJ may tell you to go ahead with a kind of change from then on (\"tag
+  the rest of Intake the same way\"). Then do that kind without asking each
+  time, still as Runs, and say what you did. This never covers the DJ's own
+  decisions below: ask for each of those every time.
+- Record your work with your own agent source (`agent:<your name>`).
+  Never claim to be the DJ: `--source dj` records a change as the DJ's own
+  hand.
+- When a tool refuses, tell the DJ the error's message. Do not retry the
+  same change in another way to get round a refusal.
 
 ## Library Protection
 
 Library Protection is on by default. While it is on, every change to the
 Library is refused: that is the DJ saying \"not now\". Reading still works.
-Turning it back on is always safe. Turning it off is the DJ's decision.
+Never turn Library Protection off unless the DJ asked you to. Turning it
+back on is always safe.
 
 ## The DJ's decisions, never yours
 
-Do these only when the DJ asks, in so many words, for exactly that:
-
-- unlock a Stick (and only the Stick the DJ named);
-- clear a Projection barrier;
-- accept, reject or reopen a waiting Fact;
-- turn Library Protection off;
-- remove tracks, or delete or merge MyTags (these cannot be undone);
-- restore a backup, discard Ledger records, or run a real stem separation.
-
-Before anything is written to a Stick, show the DJ the dry run of that load.
+- Never unlock a Stick unless the DJ asked for that Stick, by name, to be
+  unlocked.
+- Never clear a Projection barrier unless the DJ asked for that barrier to
+  be cleared.
+- Never accept, reject or reopen a waiting Fact unless the DJ asked for that
+  decision.
+- Never discard a Ledger spill (`runs spills discard`), and never replay one
+  with a manifest you made up: a replay manifest must repeat the source, Run
+  and kind the Ledger already recorded; never substitute the DJ or guess.
+- Never run a real stem separation without the DJ asking: it takes over
+  twenty minutes a track.
+- Never restore a backup, remove tracks, or delete or merge MyTags without
+  the DJ asking: these are destructive.
+- Preview before you write to a Stick: show the DJ the dry run of that load
+  first.
 "
     )
 }
@@ -313,12 +453,82 @@ Before anything is written to a Stick, show the DJ the dry run of that load.
 /// `CLAUDE.md`: Claude Code reads it, and it reads `AGENTS.md`.
 pub const CLAUDE_MD: &str = "@AGENTS.md\n";
 
-/// The MCP configuration's file for `agent`, relative to the folder.
+/// Antigravity's plugin folder in the working folder. `agy` documents
+/// `.agents/plugins/<name>/` (a `plugin.json` and an `mcp_config.json`) as
+/// a workspace customization; its own MCP file is user-wide only.
+pub const ANTIGRAVITY_PLUGIN: &str = ".agents/plugins/wreckordbox";
+
+/// The files that carry the MCP configuration for `agent`, relative to the
+/// folder, each from the agent's own help or documentation:
+/// - Claude Code (and Custom): `.mcp.json`, `mcpServers` with `type`.
+/// - Codex: `.codex/config.toml`, `[mcp_servers.<name>]`, read for a
+///   folder Codex was told to trust.
+/// - Antigravity: a workspace plugin, `plugin.json` and `mcp_config.json`
+///   (`mcpServers`: `command`, `args`, `env`).
+/// - Grok: `.grok/config.toml`, as `grok mcp add --scope project` writes it.
 #[must_use]
-pub fn config_name(agent: Agent) -> &'static str {
+pub fn config_names(agent: Agent) -> &'static [&'static str] {
     match agent {
-        Agent::Claude | Agent::Custom => ".mcp.json",
-        Agent::Codex => ".codex/config.toml",
+        Agent::Claude | Agent::Custom => &[".mcp.json"],
+        Agent::Codex => &[".codex/config.toml"],
+        Agent::Antigravity => &[
+            ".agents/plugins/wreckordbox/plugin.json",
+            ".agents/plugins/wreckordbox/mcp_config.json",
+        ],
+        Agent::Grok => &[".grok/config.toml"],
+    }
+}
+
+/// The notes files Set up writes for `agent`, with what they hold.
+fn notes_files(agent: Agent) -> Vec<(&'static str, String)> {
+    let mut notes = vec![("AGENTS.md", agents_md())];
+    if agent == Agent::Claude {
+        notes.push(("CLAUDE.md", CLAUDE_MD.to_owned()));
+    }
+    notes
+}
+
+/// Every file Set up writes for `agent`.
+#[must_use]
+pub fn written_names(agent: Agent) -> Vec<&'static str> {
+    let mut names = config_names(agent).to_vec();
+    names.extend(notes_files(agent).into_iter().map(|(name, _)| name));
+    names
+}
+
+/// The plugin manifest Antigravity needs beside its `mcp_config.json`.
+fn antigravity_manifest() -> String {
+    let mut text = serde_json::to_string_pretty(&serde_json::json!({
+        "name": SERVER_NAME,
+        "version": "1.0.0",
+    }))
+    .unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// What the configuration file `name` should hold for `agent`, from what
+/// it holds now.
+fn config_after(
+    agent: Agent,
+    name: &str,
+    before: Option<&str>,
+    server: &Server,
+) -> Result<String, String> {
+    match (agent, name.rsplit('/').next().unwrap_or(name)) {
+        (Agent::Claude | Agent::Custom, _) => merged_mcp_json(before, server),
+        (Agent::Codex, _) => merged_codex_toml(before, server),
+        (Agent::Grok, _) => merged_toml(before, name, &toml_entry(server, true)),
+        (Agent::Antigravity, "plugin.json") => Ok(match before {
+            // The DJ's own manifest for this plugin, if they wrote one, stays.
+            Some(text)
+                if serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object()) =>
+            {
+                text.to_owned()
+            }
+            _ => antigravity_manifest(),
+        }),
+        (Agent::Antigravity, _) => merged_json(before, name, json_entry(server, false)),
     }
 }
 
@@ -343,29 +553,24 @@ pub fn plan_folder(
     agent: Agent,
     server: &Server,
 ) -> Result<Vec<PlannedFile>, String> {
+    no_links(folder, written_names(agent))?;
     let mut files = Vec::new();
-    let config = config_name(agent);
-    let before = read_folder_file(folder, config)?;
-    let after = match agent {
-        Agent::Claude | Agent::Custom => merged_mcp_json(before.as_deref(), server)?,
-        Agent::Codex => merged_codex_toml(before.as_deref(), server)?,
-    };
-    let action = match &before {
-        None => Action::Create,
-        Some(text) if *text == after => Action::Unchanged,
-        Some(_) => Action::Merge,
-    };
-    files.push(PlannedFile {
-        name: config.into(),
-        action,
-        before,
-        after,
-    });
-    let mut notes = vec![("AGENTS.md", agents_md())];
-    if agent == Agent::Claude {
-        notes.push(("CLAUDE.md", CLAUDE_MD.to_owned()));
+    for &name in config_names(agent) {
+        let before = read_folder_file(folder, name)?;
+        let after = config_after(agent, name, before.as_deref(), server)?;
+        let action = match &before {
+            None => Action::Create,
+            Some(text) if *text == after => Action::Unchanged,
+            Some(_) => Action::Merge,
+        };
+        files.push(PlannedFile {
+            name: name.into(),
+            action,
+            before,
+            after,
+        });
     }
-    for (name, text) in notes {
+    for (name, text) in notes_files(agent) {
         let before = read_folder_file(folder, name)?;
         let (action, after) = match &before {
             None => (Action::Create, text),
@@ -380,6 +585,16 @@ pub fn plan_folder(
         });
     }
     Ok(files)
+}
+
+/// Whether `plan` leaves nothing to write: every file Set up writes is
+/// there and says what it should (a notes file the DJ wrote counts).
+#[must_use]
+pub fn is_set_up(plan: &[PlannedFile]) -> bool {
+    !plan.is_empty()
+        && plan
+            .iter()
+            .all(|f| matches!(f.action, Action::Unchanged | Action::Keep))
 }
 
 /// The DJ's view of a file when the plan was shown: its name and what it held.
@@ -412,6 +627,10 @@ pub fn set_up_folder(
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("Could not make the folder: {e}"))?;
     for file in &files {
+        // Again right before writing: a link made since the plan is refused.
+        if let Some(why) = link_refusal(folder, &file.name) {
+            return Err(why);
+        }
         let path = folder.join(&file.name);
         match file.action {
             Action::Create => {
@@ -438,12 +657,15 @@ pub fn set_up_folder(
 
 /// Writes `text` beside `path` and moves it into place, so a reader never
 /// sees half a file.
-fn replace_folder_file(path: &Path, text: &str) -> std::io::Result<()> {
+/// A link at `path` is replaced, never followed.
+pub fn replace_folder_file(path: &Path, text: &str) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
     temporary.write_all(text.as_bytes())?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        let _ = std::fs::set_permissions(temporary.path(), meta.permissions());
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.is_file() {
+            let _ = std::fs::set_permissions(temporary.path(), meta.permissions());
+        }
     }
     temporary.persist(path).map(|_| ()).map_err(|e| e.error)
 }
@@ -507,6 +729,16 @@ mod tests {
             "agent:",
             "dry run",
             "on by default",
+            "Propose first",
+            "Wait for",
+            "one Run",
+            "undo the whole Run (Unwind)",
+            "go ahead with a kind of change from then on",
+            "ask for each of those every time",
+            "runs spills discard",
+            "a manifest you made up",
+            "Never claim to be the DJ",
+            "stem separation",
             GUIDE_URL,
         ] {
             assert!(agents.contains(rule), "AGENTS.md says {rule}");
@@ -649,6 +881,56 @@ mod tests {
         );
     }
 
+    /// An inline `mcp_servers = { ... }` cannot take a `[mcp_servers.x]`
+    /// table after it: the merge must still be TOML Codex can read.
+    #[test]
+    fn a_codex_config_with_an_inline_mcp_servers_table_stays_valid_toml() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".codex")).unwrap();
+        std::fs::write(
+            dir.path().join(".codex/config.toml"),
+            "model = \"x\"\nmcp_servers = { other = { command = \"other\" } }\n",
+        )
+        .unwrap();
+        let planned = plan_folder(dir.path(), Agent::Codex, &server()).unwrap();
+        assert_eq!(planned[0].action, Action::Merge);
+        let parsed: toml::Table = planned[0]
+            .after
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}\n{}", planned[0].after));
+        assert_eq!(
+            parsed["mcp_servers"]["other"]["command"].as_str(),
+            Some("other")
+        );
+        assert!(parsed["mcp_servers"]["wreckordbox"]["command"].is_str());
+        assert_eq!(parsed["model"].as_str(), Some("x"));
+    }
+
+    /// A link inside the folder (here `.codex` pointing at another folder)
+    /// is never written through: Set up refuses before reading or writing.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_the_folder_is_refused_and_nothing_is_written_through_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let folder = dir.path().join("assistant");
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, folder.join(".codex")).unwrap();
+        let why = plan_folder(&folder, Agent::Codex, &server()).unwrap_err();
+        assert!(why.contains(".codex") && why.contains("link"), "{why}");
+        // A linked notes file is refused too.
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("AGENTS.md"), other.join("AGENTS.md")).unwrap();
+        assert!(plan_folder(&other, Agent::Claude, &server()).is_err());
+        assert!(
+            set_up_folder(&other, Agent::Claude, &server(), &[]).is_err(),
+            "nothing is written through a link"
+        );
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    }
+
     #[test]
     fn a_codex_config_with_an_old_wreckordbox_server_has_it_replaced() {
         let dir = tempfile::tempdir().unwrap();
@@ -709,8 +991,8 @@ mod tests {
 
     fn forbidden(root: &Path) -> Forbidden {
         Forbidden {
-            library: Some(root.join("Pioneer/rekordbox")),
-            sidecar: Some(root.join("sidecar")),
+            libraries: vec![root.join("Pioneer/rekordbox")],
+            sidecars: vec![root.join("sidecar")],
             app: vec![root.join("state")],
             home: Some(root.to_path_buf()),
         }
@@ -768,5 +1050,123 @@ mod tests {
         })
         .unwrap_or_default();
         assert!(why.contains("inside the Library"), "{why}");
+    }
+
+    #[test]
+    fn the_guide_link_is_the_published_guide_on_main() {
+        assert_eq!(
+            GUIDE_URL,
+            "https://github.com/The-Greg-O/wreckordbox/blob/main/docs/agents/guide.md"
+        );
+    }
+
+    /// Grok's project file, as `grok mcp add --scope project` writes it
+    /// (`[mcp_servers.<name>]` with `command`, `args`, `enabled`, `env`).
+    #[test]
+    fn grok_gets_a_project_grok_config_toml_with_the_server_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut with_env = server();
+        with_env.env.insert("RBXPORT_TEST".into(), "1".into());
+        let planned = plan_folder(dir.path(), Agent::Grok, &with_env).unwrap();
+        assert_eq!(
+            planned.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            [".grok/config.toml", "AGENTS.md"]
+        );
+        set_up_folder(dir.path(), Agent::Grok, &with_env, &seen(&planned)).unwrap();
+        let config: toml::Table = text(&dir.path().join(".grok/config.toml")).parse().unwrap();
+        let entry = &config["mcp_servers"]["wreckordbox"];
+        assert!(entry["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("wreckordbox-mcp"));
+        assert_eq!(entry["enabled"].as_bool(), Some(true));
+        assert_eq!(entry["env"]["RBXPORT_TEST"].as_str(), Some("1"));
+        let again = plan_folder(dir.path(), Agent::Grok, &with_env).unwrap();
+        assert!(is_set_up(&again), "{again:?}");
+    }
+
+    /// Antigravity's workspace plugin: `.agents/plugins/wreckordbox/`, a
+    /// `plugin.json` and an `mcp_config.json` in the shape `agy mcp add`
+    /// writes (`mcpServers`, `command`, `env`).
+    #[test]
+    fn antigravity_gets_a_workspace_plugin_with_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let planned = plan_folder(dir.path(), Agent::Antigravity, &server()).unwrap();
+        assert_eq!(
+            planned.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            [
+                ".agents/plugins/wreckordbox/plugin.json",
+                ".agents/plugins/wreckordbox/mcp_config.json",
+                "AGENTS.md"
+            ]
+        );
+        set_up_folder(dir.path(), Agent::Antigravity, &server(), &seen(&planned)).unwrap();
+        let plugin = dir.path().join(ANTIGRAVITY_PLUGIN);
+        let manifest: serde_json::Value =
+            serde_json::from_str(&text(&plugin.join("plugin.json"))).unwrap();
+        assert_eq!(manifest["name"], "wreckordbox");
+        let config: serde_json::Value =
+            serde_json::from_str(&text(&plugin.join("mcp_config.json"))).unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({"mcpServers": {"wreckordbox": {
+                "command": "/Applications/wreckordbox.app/Contents/MacOS/wreckordbox-mcp",
+                "args": [], "env": {}}}})
+        );
+        assert!(is_set_up(
+            &plan_folder(dir.path(), Agent::Antigravity, &server()).unwrap()
+        ));
+        // When `WBX_KEEP_AGENT_FOLDERS` names a folder, a copy is kept there
+        // for checking with the agents' own tools (`agy plugin validate`,
+        // `grok mcp list`), outside the test run.
+        if let Some(keep) = std::env::var_os("WBX_KEEP_AGENT_FOLDERS") {
+            let keep = PathBuf::from(keep);
+            for agent in [Agent::Antigravity, Agent::Grok, Agent::Codex, Agent::Claude] {
+                let folder = keep.join(agent.label().replace(' ', "-"));
+                let planned = plan_folder(&folder, agent, &server()).unwrap();
+                set_up_folder(&folder, agent, &server(), &seen(&planned)).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn set_up_is_done_only_when_every_file_it_writes_is_there() {
+        let file = |name: &str, action| PlannedFile {
+            name: name.into(),
+            action,
+            before: None,
+            after: String::new(),
+        };
+        assert!(!is_set_up(&[]));
+        assert!(!is_set_up(&[
+            file(".mcp.json", Action::Unchanged),
+            file("AGENTS.md", Action::Unchanged),
+            file("CLAUDE.md", Action::Create),
+        ]));
+        assert!(is_set_up(&[
+            file(".mcp.json", Action::Unchanged),
+            file("AGENTS.md", Action::Keep),
+        ]));
+        // A folder set up for Custom is not set up for Claude Code (no CLAUDE.md).
+        let dir = tempfile::tempdir().unwrap();
+        let planned = plan_folder(dir.path(), Agent::Custom, &server()).unwrap();
+        set_up_folder(dir.path(), Agent::Custom, &server(), &seen(&planned)).unwrap();
+        assert!(is_set_up(
+            &plan_folder(dir.path(), Agent::Custom, &server()).unwrap()
+        ));
+        assert!(!is_set_up(
+            &plan_folder(dir.path(), Agent::Claude, &server()).unwrap()
+        ));
+    }
+
+    #[test]
+    fn with_no_library_known_every_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = Forbidden {
+            libraries: Vec::new(),
+            ..forbidden(dir.path())
+        };
+        let why = refusal(&dir.path().join("assistant"), &none, |_| false).unwrap_or_default();
+        assert!(why.contains("No Library is known"), "{why}");
     }
 }

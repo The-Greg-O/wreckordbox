@@ -128,15 +128,60 @@ pub enum Runs {
     CommandLine(String),
 }
 
+/// How `agent` is given its first message, `$first_message` standing for
+/// it, so that a prompt starting with `-` is never read as an option. Each
+/// from the agent's own help on this machine:
+/// - `claude [options] [prompt]`: `claude -- "-x"` takes `-x` as the
+///   prompt (`claude "-x"` is "unknown option").
+/// - `grok [OPTIONS] [PROMPT]`: the same; `grok mcp add --help` documents
+///   `--` for the same parser.
+/// - `codex [OPTIONS] [PROMPT]`: the same argument parser as Grok's
+///   (`codex --help` itself did not start on the build Mac).
+/// - `agy` has no prompt argument: `--prompt-interactive` ("run an initial
+///   prompt interactively and continue the session"), given as one
+///   `--flag=value` word, which its flag parser never reads as a flag.
+/// - A Custom agent: its own command line, the prompt last.
+#[must_use]
+pub fn prompt_words(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude | Agent::Codex | Agent::Grok => "-- \"$first_message\"",
+        Agent::Antigravity => "--prompt-interactive=\"$first_message\"",
+        Agent::Custom => "\"$first_message\"",
+    }
+}
+
+/// The `PATH` line of the launcher: `dirs` (the agent's own folder first,
+/// then the usual install folders) before whatever `PATH` the terminal
+/// gives, so an agent found outside an app's `PATH` (Homebrew, `~/.local/bin`,
+/// an `npm` or version-manager folder, and the `node` beside it) also runs
+/// in a terminal that does not start a login shell. A folder whose name
+/// would break `PATH` (a `:`) is left out.
+#[must_use]
+pub fn path_line(dirs: &[PathBuf]) -> Option<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let joined: Vec<String> = dirs
+        .iter()
+        .filter(|d| d.is_absolute())
+        .map(|d| d.to_string_lossy().into_owned())
+        .filter(|d| !d.contains([':', '\n', '\r', '\0']) && seen.insert(d.clone()))
+        .collect();
+    (!joined.is_empty()).then(|| {
+        format!(
+            "PATH={}\"${{PATH:+:$PATH}}\"\nexport PATH\n",
+            single_quoted(&joined.join(":"))
+        )
+    })
+}
+
 /// The launcher script. It changes to the folder it sits in (one up from
-/// its own), reads the starter prompt from its file and runs the agent
-/// with it as one argument, then waits for Return so a failure stays on
-/// screen.
+/// its own), puts the folders in `path_dirs` on `PATH`, reads the starter
+/// prompt from its file and runs the agent with it as one argument (see
+/// [`prompt_words`]), then waits for Return so a failure stays on screen.
 ///
 /// # Errors
 ///
 /// A Custom command line on more than one line, or empty.
-pub fn launcher_script(runs: &Runs, agent: Agent) -> Result<String, String> {
+pub fn launcher_script(runs: &Runs, agent: Agent, path_dirs: &[PathBuf]) -> Result<String, String> {
     let agent_command = match runs {
         Runs::Program(path) => single_quoted(&path.to_string_lossy()),
         Runs::CommandLine(line) => {
@@ -148,14 +193,16 @@ pub fn launcher_script(runs: &Runs, agent: Agent) -> Result<String, String> {
         }
     };
     let label = single_quoted(agent.label());
+    let path = path_line(path_dirs).unwrap_or_default();
+    let prompt = prompt_words(agent);
     Ok(format!(
         "#!/bin/sh
 # Written by wreckordbox when you clicked Open in terminal (Preferences >
 # Assistant). It is written again every time; you may delete it.
 cd -- \"$(dirname -- \"$0\")/..\" || exit 1
-first_message=$(cat ./{FOLDER}/{PROMPT} 2>/dev/null)
+{path}first_message=$(cat ./{FOLDER}/{PROMPT} 2>/dev/null)
 if [ -n \"$first_message\" ]; then
-  {agent_command} \"$first_message\"
+  {agent_command} {prompt}
 else
   {agent_command}
 fi
@@ -284,17 +331,80 @@ pub fn auto_linux(
 ) -> Option<(Terminal, PathBuf)> {
     if let Some(var) = terminal_var {
         let name = lookup::program_of(var);
-        if let Some(path) = find(name) {
-            let base = Path::new(name)
+        if let Some(path) = find(&name) {
+            let base = Path::new(&name)
                 .file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or(name);
+                .unwrap_or(&name);
             return Some((Terminal::of_program(base).unwrap_or(Terminal::Auto), path));
         }
     }
     Terminal::LINUX
         .into_iter()
         .find_map(|t| t.program().and_then(&find).map(|p| (t, p)))
+}
+
+/// Starts the terminal `argv` in `folder` and waits up to `budget` for it
+/// to fail: `open` answers at once, non-zero when the app is not there, so
+/// on a Mac that is reported instead of a window that never opened. A
+/// terminal still running after `budget` is taken as opened, and reaped
+/// when it exits.
+///
+/// # Errors
+///
+/// It could not be started, or it stopped with a failure within `budget`
+/// (what it printed on its error output is in the message).
+pub fn start_terminal(
+    argv: &[String],
+    folder: &Path,
+    budget: std::time::Duration,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let (program, rest) = argv.split_first().ok_or("Nothing to start.")?;
+    let mut child = Command::new(program)
+        .args(rest)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not open the terminal: {e}"))?;
+    // Read the error output on its own thread, so a chatty terminal never
+    // blocks on a full pipe.
+    let mut stderr = child.stderr.take();
+    let said = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(stderr) = stderr.as_mut() {
+            let _ = stderr.take(16 * 1024).read_to_string(&mut text);
+        }
+        text
+    });
+    let deadline = std::time::Instant::now() + budget;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                let said = said.join().unwrap_or_default();
+                let said = said.trim();
+                return Err(if said.is_empty() {
+                    format!("The terminal did not open ({status}).")
+                } else {
+                    format!("The terminal did not open: {said}")
+                });
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Ok(None) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(());
+            }
+            Err(e) => return Err(format!("Could not open the terminal: {e}")),
+        }
+    }
 }
 
 /// Whether iTerm is installed.
@@ -453,11 +563,12 @@ mod tests {
         let text = launcher_script(
             &Runs::Program("/Users/dj/it's here/claude".into()),
             Agent::Claude,
+            &[],
         )
         .unwrap();
         assert!(text.starts_with("#!/bin/sh\n"));
         assert!(
-            text.contains(r#"'/Users/dj/it'\''s here/claude' "$first_message""#),
+            text.contains(r#"'/Users/dj/it'\''s here/claude' -- "$first_message""#),
             "{text}"
         );
         assert!(text.contains("cd -- \"$(dirname -- \"$0\")/..\""));
@@ -470,16 +581,20 @@ mod tests {
         let text = launcher_script(
             &Runs::CommandLine("aider --model local".into()),
             Agent::Custom,
+            &[],
         )
         .unwrap();
         assert!(
             text.contains("  aider --model local \"$first_message\"\n"),
             "{text}"
         );
-        assert!(
-            launcher_script(&Runs::CommandLine("aider\nrm -rf x".into()), Agent::Custom).is_err()
-        );
-        assert!(launcher_script(&Runs::CommandLine("  ".into()), Agent::Custom).is_err());
+        assert!(launcher_script(
+            &Runs::CommandLine("aider\nrm -rf x".into()),
+            Agent::Custom,
+            &[]
+        )
+        .is_err());
+        assert!(launcher_script(&Runs::CommandLine("  ".into()), Agent::Custom, &[]).is_err());
     }
 
     #[test]
@@ -518,12 +633,13 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let prompt = "Hi! Say \"what's\" `here` $(touch /tmp/never) & ;\nsecond line ñ";
+        // A prompt written as a list starts with "-": it is still the prompt.
+        let prompt = "- Hi! Say \"what's\" `here` $(touch /tmp/never) & ;\nsecond line ñ";
         std::fs::write(folder.join(FOLDER).join(PROMPT), prompt).unwrap();
         let launcher = folder.join(FOLDER).join(SCRIPT);
         std::fs::write(
             &launcher,
-            launcher_script(&Runs::Program(agent), Agent::Claude).unwrap(),
+            launcher_script(&Runs::Program(agent), Agent::Claude, &[]).unwrap(),
         )
         .unwrap();
         let status = std::process::Command::new("/bin/sh")
@@ -535,6 +651,103 @@ mod tests {
         assert!(status.success());
         let printed = std::fs::read_to_string(&out).unwrap();
         let real = folder.canonicalize().unwrap();
-        assert_eq!(printed, format!("1|{}|{prompt}|", real.display()));
+        assert_eq!(printed, format!("2|{}|--|{prompt}|", real.display()));
+    }
+
+    #[test]
+    fn each_agent_takes_its_first_message_so_a_leading_dash_is_never_an_option() {
+        let line = |agent| {
+            launcher_script(&Runs::Program("/bin/agent".into()), agent, &[])
+                .unwrap()
+                .lines()
+                .find(|l| l.contains("$first_message\"") && l.contains("/bin/agent"))
+                .unwrap()
+                .trim()
+                .to_owned()
+        };
+        assert_eq!(line(Agent::Claude), r#"'/bin/agent' -- "$first_message""#);
+        assert_eq!(line(Agent::Codex), r#"'/bin/agent' -- "$first_message""#);
+        assert_eq!(line(Agent::Grok), r#"'/bin/agent' -- "$first_message""#);
+        assert_eq!(
+            line(Agent::Antigravity),
+            r#"'/bin/agent' --prompt-interactive="$first_message""#
+        );
+    }
+
+    /// An app started from Finder has `PATH=/usr/bin:/bin`; the launcher
+    /// puts the folder the agent was found in first, so a Custom command
+    /// by name, or an agent that needs the `node` beside it, still runs.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_the_agent_was_found_in_reaches_the_terminal() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("work");
+        std::fs::create_dir_all(folder.join(FOLDER)).unwrap();
+        let bin = dir.path().join("my bin");
+        std::fs::create_dir(&bin).unwrap();
+        let out = dir.path().join("ran.txt");
+        let agent = bin.join("my-agent");
+        std::fs::write(
+            &agent,
+            format!(
+                "#!/bin/sh\nprintf '%s|' \"$@\" > {}\n",
+                single_quoted(&out.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(folder.join(FOLDER).join(PROMPT), "hello").unwrap();
+        let launcher = folder.join(FOLDER).join(SCRIPT);
+        std::fs::write(
+            &launcher,
+            launcher_script(
+                &Runs::CommandLine("my-agent --flag".into()),
+                Agent::Custom,
+                &[
+                    bin.clone(),
+                    PathBuf::from("/odd:folder"),
+                    PathBuf::from("relative"),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&launcher).unwrap();
+        assert!(!text.contains("odd:folder") && !text.contains("relative"));
+        let status = std::process::Command::new("/bin/sh")
+            .arg(&launcher)
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "--flag|hello|");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_that_fails_at_once_is_reported_and_one_still_running_is_opened() {
+        let here = std::env::temp_dir();
+        let failing: Vec<String> = [
+            "/bin/sh",
+            "-c",
+            "echo 'Unable to find application named iTerm' >&2; exit 1",
+        ]
+        .map(String::from)
+        .into();
+        let why = start_terminal(&failing, &here, std::time::Duration::from_secs(5)).unwrap_err();
+        assert!(
+            why.contains("Unable to find application named iTerm"),
+            "{why}"
+        );
+        let fine: Vec<String> = ["/bin/sh", "-c", "exit 0"].map(String::from).into();
+        start_terminal(&fine, &here, std::time::Duration::from_secs(5)).unwrap();
+        let running: Vec<String> = ["/bin/sh", "-c", "sleep 3"].map(String::from).into();
+        let started = std::time::Instant::now();
+        start_terminal(&running, &here, std::time::Duration::from_millis(200)).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(start_terminal(&[], &here, std::time::Duration::ZERO).is_err());
     }
 }

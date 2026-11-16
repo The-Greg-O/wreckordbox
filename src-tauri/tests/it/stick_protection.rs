@@ -555,6 +555,123 @@ fn receipt(rig: &Rig) -> i64 {
 /// a track's values, its tags, a Sidecar-only dimension), whether the
 /// Stick holding the audio is locked or not, and nothing on the Stick or in
 /// the Library changes. The plain Undo then takes it back.
+/// The Assistant's commands refuse a working folder on a protected Stick,
+/// in the Library, or one whose files are links onto the Stick, before
+/// they write anything (wbx-daa), through the app's own checks
+/// (`assistant::forbidden` and `assistant::removable`), not stand-ins.
+#[test]
+fn the_assistant_refuses_a_folder_on_a_stick_in_the_library_or_linked_onto_a_stick() {
+    use rbxport_lib::assistant::{self, files::Agent, launch::Terminal};
+    let rig = rig();
+    let before = bytes(&rig.stick);
+    let library = rig
+        .state()
+        .location()
+        .unwrap()
+        .master_db
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let library_before = bytes(&library);
+    let text = |p: &Path| Some(p.to_string_lossy().into_owned());
+    let refused = |name: &str, result: Result<_, rbxport_lib::AppError>, says: &str| {
+        let error = result.expect_err(name);
+        assert!(error.message.contains(says), "{name}: {}", error.message);
+    };
+    let launch = |agent: Agent, folder: &Path| {
+        run(assistant::assistant_launch(
+            rig.app.state(),
+            agent,
+            None,
+            text(folder),
+            "hi".into(),
+            Terminal::Custom,
+            Some("/usr/bin/true".into()),
+        ))
+    };
+    for (folder, says) in [
+        (rig.stick.join("assistant"), "Stick"),
+        (rig.stick.clone(), "Stick"),
+        (library.join("assistant"), "inside the Library"),
+    ] {
+        for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::Grok] {
+            refused(
+                "assistant_plan",
+                run(assistant::assistant_plan(
+                    rig.app.state(),
+                    agent,
+                    text(&folder),
+                )),
+                says,
+            );
+            refused(
+                "assistant_set_up",
+                run(assistant::assistant_set_up(
+                    rig.app.state(),
+                    agent,
+                    text(&folder),
+                    Vec::new(),
+                )),
+                says,
+            );
+            refused("assistant_launch", launch(agent, &folder), says);
+        }
+    }
+    // A folder of its own whose managed files are links onto the Stick.
+    let work = tempfile::tempdir().unwrap();
+    let linked = work.path().join("assistant");
+    std::fs::create_dir(&linked).unwrap();
+    std::os::unix::fs::symlink(&rig.stick, linked.join(".codex")).unwrap();
+    std::os::unix::fs::symlink(&rig.stick, linked.join(".wreckordbox")).unwrap();
+    std::os::unix::fs::symlink(
+        rig.stick.join("Contents/keep.txt"),
+        linked.join("AGENTS.md"),
+    )
+    .unwrap();
+    refused(
+        "assistant_plan",
+        run(assistant::assistant_plan(
+            rig.app.state(),
+            Agent::Codex,
+            text(&linked),
+        )),
+        "link",
+    );
+    refused(
+        "assistant_set_up",
+        run(assistant::assistant_set_up(
+            rig.app.state(),
+            Agent::Codex,
+            text(&linked),
+            Vec::new(),
+        )),
+        "link",
+    );
+    refused("assistant_launch", launch(Agent::Claude, &linked), "link");
+    // A link to the Stick as the folder itself is refused as the Stick.
+    let shortcut = work.path().join("shortcut");
+    std::os::unix::fs::symlink(&rig.stick, &shortcut).unwrap();
+    refused(
+        "assistant_plan",
+        run(assistant::assistant_plan(
+            rig.app.state(),
+            Agent::Claude,
+            text(&shortcut),
+        )),
+        "Stick",
+    );
+    assert_eq!(
+        bytes(&rig.stick),
+        before,
+        "nothing was written to the Stick"
+    );
+    assert_eq!(
+        bytes(&library),
+        library_before,
+        "nothing was written in the Library"
+    );
+}
+
 #[test]
 fn row_undo_with_a_real_receipt_refuses_a_key_edit_and_writes_nothing_to_the_stick() {
     let rig = hosted_rig("library");
@@ -1223,6 +1340,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     // Refuse a folder on a Stick or removable drive before writing (assistant/files.rs).
     "assistant_launch",
     "assistant_plan",
+    "assistant_register",
     "assistant_set_up",
     "assistant_status",
     "begin_ledger_operation",
