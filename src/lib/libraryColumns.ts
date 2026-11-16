@@ -26,7 +26,7 @@ export const LIBRARY_CATALOGUE: readonly ColumnSpec[] = [
   { key: "artwork", label: "Artwork", width: 28, sortable: false },
   { key: "title", label: "Title", width: 260, sortable: true },
   { key: "artist", label: "Artist", width: 160, sortable: true },
-  { key: "preview", label: "Preview waveform", width: 128, sortable: false },
+  { key: "preview", label: "Preview waveform", width: 144, sortable: false },
   { key: "album", label: "Album", width: 180, sortable: true },
   { key: "label", label: "Label", width: 140, sortable: true },
   { key: "bpm", label: "BPM", width: 52, align: "right", sortable: true },
