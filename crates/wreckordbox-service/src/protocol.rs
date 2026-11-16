@@ -85,6 +85,11 @@ pub mod codes {
     pub const LIBRARY_LOADING: &str = "library_loading";
     /// The service is hosted by the window, which stops it by closing.
     pub const STOP_REFUSED: &str = "stop_refused";
+    /// A stop asked only for an idle service (`stop` with `if_idle`, before
+    /// a copy of the Library is made, wbx-689) found it working: a Run,
+    /// a separation or a Stick load is under way, or another client is
+    /// connected. Nothing was stopped.
+    pub const SERVICE_BUSY: &str = "service_busy";
     /// A restore that stopped midway could not be finished or rolled back,
     /// so neither the Library nor the Sidecar is opened. The message says
     /// why.
