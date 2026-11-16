@@ -17,6 +17,15 @@ import {
 } from "./preferences";
 
 describe("sanitisePreferences", () => {
+  it("starts with a closed drawer and bounds remembered shell dimensions", () => {
+    expect(sanitisePreferences({}).view).toMatchObject({ libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 } }).view)
+      .toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 });
+    expect(sanitisePreferences({ view: { libraryWaveformHeight: -10, shellTreeWidth: 900 } }).view)
+      .toMatchObject({ libraryWaveformHeight: 140, shellTreeWidth: 420 });
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: "true", libraryWaveformHeight: NaN, shellTreeWidth: "wide" } }).view)
+      .toMatchObject({ libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+  });
   it("keeps the chosen output device and treats anything else as the system default (#799)", () => {
     expect(DEFAULT_PREFERENCES.audio.outputDevice).toBeNull();
     expect(sanitisePreferences({ audio: {} }).audio.outputDevice).toBeNull();

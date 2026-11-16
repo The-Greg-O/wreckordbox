@@ -21,6 +21,10 @@
  * The layout answers to the shell's own width through a container query (see
  * the stylesheet): at the breakpoint and below, the tree gives way.
  */
+import { usePreferencesContext } from "@/store/usePreferences";
+import { TREE_WIDTH } from "@/lib/shellDimensions";
+import { ResizeHandle } from "@/views/shared/ResizeHandle";
+
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
 import { useTranslation } from "@/i18n";
@@ -98,6 +102,7 @@ export function ViewShell({
   view, onViewChange, tree, player, status, library, libraryTarget, libraryCrumb, libraryTally, topBarEnd, platform, keyOverrides, intakeQueue, stick, stickHoldsLibrary, tabCounts, intake, review,
 }: ViewShellProps) {
   const t = useTranslation();
+  const { preferences, update } = usePreferencesContext();
 
   // Showing a view is a command, so a tab, a key and (later) the command
   // palette all ask for it the same way.
@@ -198,7 +203,7 @@ export function ViewShell({
 
   return (
     <div className={styles.shell} data-testid="shell" data-shell-roles="" data-view={view} ref={observeShellWidth}>
-      <div className={styles.frame} data-tree-open={(treeOpen && narrow) || undefined}>
+      <div className={styles.frame} style={{ "--shell-tree-width": `${preferences.view.shellTreeWidth}px` } as React.CSSProperties} data-tree-open={(treeOpen && narrow) || undefined}>
         <header className={styles.topBar} data-testid="shell-top-bar">
           <div className={styles.tabs} role="tablist" aria-label={t("Views")}>
             {SHELL_VIEWS.map((entry) => {
@@ -231,6 +236,7 @@ export function ViewShell({
         </header>
         <section className={styles.player} data-testid="shell-player" aria-label={t("Player")}>{player}</section>
         <aside className={styles.tree} data-testid="shell-tree" aria-label={t("Tree")} ref={treeRef} {...treeProps}>{tree}</aside>
+        <ResizeHandle className={styles.treeResize} label="Tree width" axis="x" value={preferences.view.shellTreeWidth} bounds={TREE_WIDTH} onChange={shellTreeWidth => update("view", { shellTreeWidth })} />
         <main
           className={styles.working}
           id="shell-working"
