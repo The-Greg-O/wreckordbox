@@ -167,6 +167,9 @@ struct Held {
     highest: u64,
     /// Turned on, not recorded: on until a change is.
     unsaved_on: bool,
+    /// The revision watchers were last told; a later one, found by a
+    /// [`Switch::follow`], is told then.
+    told: u64,
 }
 
 type Watcher = Box<dyn FnMut(ProtectionState) -> bool + Send>;
@@ -185,21 +188,32 @@ impl Switch {
     }
 
     /// Keeps the switch in `dir` from now on, telling watchers the state
-    /// there when it is another folder. Call under the core's edit gate.
+    /// there when it is another folder, or when the same folder's record
+    /// was changed outside this core since (`store`, as a switch to the
+    /// rekordbox Library does before loading it). Call under the core's
+    /// edit gate.
     pub(crate) fn follow(&self, dir: PathBuf) {
         let mut held = self.held.lock();
-        {
+        let moved = {
             let mut current = self.dir.lock();
-            if *current == dir {
-                return;
-            }
+            let moved = *current != dir;
             *current = dir;
+            moved
+        };
+        if moved {
+            // An unrecorded "on" belonged to the other folder's Library.
+            held.unsaved_on = false;
         }
-        // An unrecorded "on" belonged to the other folder's Library.
-        held.unsaved_on = false;
         let now = self.current_with(&mut held);
-        drop(held);
-        self.tell(now);
+        if moved || now.revision > held.told {
+            held.told = now.revision;
+            drop(held);
+            self.tell(now);
+        }
+    }
+
+    pub(crate) fn dir_now(&self) -> PathBuf {
+        self.dir()
     }
 
     fn current_with(&self, held: &mut Held) -> ProtectionState {
@@ -252,6 +266,7 @@ impl Switch {
             Ok(Ok((previous, now))) => {
                 held.highest = held.highest.max(now.revision);
                 held.unsaved_on = false;
+                held.told = now.revision;
                 self.tell(now);
                 Ok(Turned { previous, now })
             }
@@ -261,6 +276,7 @@ impl Switch {
                     held.highest += 1;
                     held.unsaved_on = true;
                     let now = self.current_with(&mut held);
+                    held.told = now.revision;
                     self.tell(now);
                 }
                 Err(error)
@@ -386,6 +402,20 @@ impl LibraryCore {
     pub fn adopt_protection(&self, on: bool) -> std::io::Result<ProtectionState> {
         let _gate = self.edit_gate().lock();
         self.protection.turn(on, true).map(|turned| turned.now)
+    }
+
+    /// Keeps Library Protection where the Library at `location` keeps it
+    /// ([`dir_for`]) from now on, before that Library is loaded: the window
+    /// hosting the service for it first, so no turn meanwhile lands in
+    /// another Library's folder. Watchers hear the state there.
+    pub fn follow_protection(&self, location: &rbl_db::LibraryLocation) {
+        let _gate = self.edit_gate().lock();
+        self.protection.follow(dir_for(&self.recovery_dir, location));
+    }
+
+    /// The folder Library Protection is kept in now.
+    pub fn protection_dir(&self) -> PathBuf {
+        self.protection.dir_now()
     }
 
     /// Tells `watcher` of every change of Library Protection made through
