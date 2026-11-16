@@ -30,7 +30,8 @@ pub(crate) fn answer(
         let read = || -> Result<Vec<(String, String, String)>, rusqlite::Error> {
             let mut stmt = db.connection().prepare(
                 "SELECT ID, COALESCE(FolderPath, ''), COALESCE(ImagePath, '') FROM djmdContent WHERE rb_local_deleted = 0 ORDER BY ID")?;
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect();
+            rows
         };
         read().map_err(|e| ServiceError::new(codes::LIBRARY_DAMAGED, e.to_string()))
     })?;
