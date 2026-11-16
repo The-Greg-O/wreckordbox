@@ -10,6 +10,7 @@ import { StatusStemSplits } from "./StatusStemSplits";
 import { isShownSplitRun } from "@/lib/stemSplits";
 import { useStemSplits } from "@/store/stemSplits";
 import { UnderrunCount } from "@/views/topbar/UnderrunCount";
+import { useLibraryCopy } from "@/store/libraryCopy";
 
 /** Shared by all four views, so a view switch never resets background work. */
 export function StatusLine(props: StatusBarProps) {
@@ -26,12 +27,21 @@ export function StatusLine(props: StatusBarProps) {
   const exports = props.exports ?? [];
   const jobs = props.jobs ?? [];
   const error = props.error === problem ? null : props.error;
+  const copy = useLibraryCopy();
   return (
     <div className={styles.line} data-testid="status-line" data-i18n-ignore>
       <span className={styles.version} title={t("Right-click to open the application log")}
         onContextMenu={props.onOpenLog ? (event) => { event.preventDefault(); props.onOpenLog?.(); } : undefined}>
         wreckordbox{props.version ? ` ${props.version}` : ""}
       </span>
+      {copy?.copyOpen && <button type="button" className={styles.copy} data-testid="library-copy-marker"
+        data-copy-rules={copy.copyRules ? "on" : "off"}
+        title={copy.copyRules
+          ? t("You are working on a copy of your Library. Nothing outside the copy is written. Switch Libraries in Preferences.")
+          : t("This Library was made from a copy and is yours now. It is in wreckordbox's folder, and rekordbox does not see it.")}
+        onClick={props.onOpenLibraryCopy}>
+        {copy.copyRules ? t("Copy of your Library") : t("wreckordbox Library")}
+      </button>}
       <span className={styles.service} role="status" aria-label={t("Library service")} aria-live="polite">
       {!problem && <span className={styles.connection}>
         {service?.statusUnavailable ? t("Service status unavailable") : service?.connected ? t("Service connected") : service ? t("Service not connected") : t("Connecting to service…")}

@@ -453,6 +453,15 @@
 /* A button under a switch keeps the same gap above it. */
 .actions[data-gap-above] { margin-top: var(--s-pref-button-gap); }
 
+/* A folder named in full (the copy of the Library), selectable. */
+.path {
+  margin: 4px 0 0 calc(var(--s-pref-control-inset) - var(--s-pref-section-pad-x));
+  color: var(--c-text);
+  font-size: var(--f-size-pref-small);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* Facts: the library's counts. */
 .facts {
   display: grid;

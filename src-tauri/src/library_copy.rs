@@ -132,12 +132,24 @@ pub async fn library_copy_state(state: tauri::State<'_, Arc<AppState>>) -> AppRe
 
 fn describe(location: Option<&rbl_db::LibraryLocation>, sources: &rbl_db::locate::Sources) -> LibraryCopyDto {
     let data = data_dir(sources);
-    let marker = location.and_then(library_copy::marker);
+    let open = location.and_then(library_copy::marker);
+    let existing = data.as_deref().and_then(library_copy::existing_copy);
+    // Whether the DJ made it theirs: the open copy's word, else the kept one's.
+    let marker = open.clone().or_else(|| {
+        existing.as_ref().and_then(|master_db| {
+            library_copy::marker(&rbl_db::LibraryLocation {
+                master_db: master_db.clone(),
+                share_root: PathBuf::new(),
+                passphrase: String::new(),
+                is_real_install: false,
+            })
+        })
+    });
     LibraryCopyDto {
-        copy_open: marker.is_some(),
+        copy_open: open.is_some(),
         copy_rules: location.is_some_and(library_copy::copy_rules_apply),
         made_mine: matches!(marker, Some(Some(library_copy::Marker { made_mine: Some(_), .. }))),
-        copy_exists: data.as_deref().and_then(library_copy::existing_copy).is_some(),
+        copy_exists: existing.is_some(),
         copy_dir: data.as_deref().map(|data| library_copy::copy_dir(data).display().to_string()),
         can_switch: data.is_some(),
     }

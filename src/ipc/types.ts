@@ -199,8 +199,19 @@ export interface TreeNode {
 
 /** Why the library did not load at startup. */
 export type LibraryProblem =
-  /** No library configured anywhere; one can be made at `masterDb`. */
-  | { kind: "missing"; masterDb: string }
+  /**
+   * No library configured anywhere; one can be made at `masterDb`.
+   * `firstRun` when the window has never chosen a Library: the welcome
+   * says there is no rekordbox Library to copy.
+   */
+  | { kind: "missing"; masterDb: string; firstRun?: boolean }
+  /**
+   * The first start (wbx-689): the window has never chosen a Library and
+   * there is a rekordbox Library at `masterDb`. The welcome offers to copy
+   * it (`sizeBytes`, null when it could not be measured) into `copyDir` and
+   * work on that, or to open it protected.
+   */
+  | { kind: "welcome"; masterDb: string; sizeBytes: number | null; copyDir: string }
   /**
    * A library is configured at `masterDb`, not the default folder, and is
    * not there, most often because its drive is not connected: rekordbox's
@@ -210,6 +221,28 @@ export type LibraryProblem =
   | { kind: "unavailable"; masterDb: string; defaultMasterDb: string }
   /** A library, or something in its place, that would not open. */
   | { kind: "failed"; message: string };
+
+/** Which Library the window has open: the rekordbox Library or a copy of it (wbx-689). */
+export interface LibraryCopyState {
+  /** The open Library is a copy wreckordbox made. */
+  copyOpen: boolean;
+  /** The copy's rules hold: nothing outside the copy is written. */
+  copyRules: boolean;
+  /** The DJ made the copy their Library. */
+  madeMine: boolean;
+  /** A complete copy is on disk, so the window can switch to it. */
+  copyExists: boolean;
+  /** Where the copy is, or would be. */
+  copyDir: string | null;
+  /** Whether the window can switch at all (not under a test harness). */
+  canSwitch: boolean;
+}
+
+/** How far a copy of the Library has got. */
+export interface LibraryCopyProgress {
+  copiedBytes: number;
+  totalBytes: number;
+}
 
 /** One entry of Database management's drive list. */
 export interface DatabaseDrive {
@@ -470,6 +503,32 @@ export interface Backend {
    * it. Rejects with the reason when it cannot.
    */
   switchLibrary(masterDb: string): Promise<void>;
+
+  /** Which Library is open: the rekordbox Library or the copy (wbx-689). */
+  libraryCopyState(): Promise<LibraryCopyState>;
+  /** Fires when which Library is open, or what it is, changed. */
+  onLibraryCopyChanged(listener: () => void): () => void;
+  /**
+   * The welcome's "Make a copy of my Library and start": copies the
+   * rekordbox Library into the app's own folder and opens the copy
+   * (`library:ready` follows). Rejects with the reason, or when cancelled;
+   * nothing of a failed or cancelled copy is kept.
+   */
+  makeLibraryCopy(): Promise<void>;
+  /** The copy's progress while `makeLibraryCopy` runs. */
+  onLibraryCopyProgress(listener: (progress: LibraryCopyProgress) => void): () => void;
+  /** Stops the copy being made. */
+  cancelLibraryCopy(): Promise<void>;
+  /** The welcome's "Open my real Library instead": opened with Library Protection on. */
+  openRealLibrary(): Promise<void>;
+  /**
+   * "Switch to the copy" (`toCopy`) or "Switch to my real Library": the app
+   * starts again on it. The copy is kept on disk; the rekordbox Library
+   * opens with Library Protection on.
+   */
+  switchLibraryCopy(toCopy: boolean): Promise<void>;
+  /** "Make this copy my Library", once confirmed: answers the new state. */
+  makeLibraryCopyMine(): Promise<LibraryCopyState>;
 
   /**
    * Fires after a cue edit with the id of the track whose cues changed.

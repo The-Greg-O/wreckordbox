@@ -108,6 +108,7 @@ import { useAnalysis } from "@/store/useAnalysis";
 import type { AnalysisChoice } from "@/views/analysis/AnalysisDialog";
 import { autoAnalysisOffer, takeRemainingPages } from "@/lib/autoAnalysis";
 import type { LibraryQuestion } from "@/views/library/NewLibraryDialog";
+import type { WelcomeProblem } from "@/views/library/Welcome";
 import type { QueueItem } from "@/lib/queue";
 import { EMPTY_SHELL_FILTER } from "@/lib/shellTrackFilter";
 import { FilterImpact, LibraryRows } from "@/views/shell/LibraryListControls";
@@ -145,6 +146,7 @@ const FolderClashDialog = lazy(() => import("@/components/FolderClashDialog").th
 const DeviceImportCopyDialog = lazy(() => import("@/components/DeviceImportCopyDialog").then(m => ({ default: m.DeviceImportCopyDialog })));
 const AnalysisDialog = lazy(() => import("@/views/analysis/AnalysisDialog").then(m => ({ default: m.AnalysisDialog })));
 const NewLibraryDialog = lazy(() => import("@/views/library/NewLibraryDialog").then(m => ({ default: m.NewLibraryDialog })));
+const Welcome = lazy(() => import("@/views/library/Welcome").then(m => ({ default: m.Welcome })));
 /** No Sticks: what the shell's tree reads while the shell is off. */
 // The LINK strip draws nothing until a player or mixer is heard: loaded then.
 const LinkDeckStrip = lazy(() => import("@/views/statusbar/LinkDeckStrip").then(m => ({ default: m.LinkDeckStrip })));
@@ -261,6 +263,8 @@ function AppBody() {
   // What to ask when there is no library to load: none anywhere, or one
   // configured on a drive that is not connected.
   const [missingLibrary, setMissingLibrary] = useState<LibraryQuestion | null>(null);
+  /** The first start's welcome (wbx-689), kept up past the copy's load for its next step. */
+  const [welcome, setWelcome] = useState<WelcomeProblem | null>(null);
   /** File › Display All Missing Files: the Missing File Manager is open. */
   const [missingFilesOpen, setMissingFilesOpen] = useState(false);
   const [summary, setSummary] = useState<LibrarySummary | null>(null);
@@ -880,6 +884,9 @@ function AppBody() {
           // A library that is there and would not open is reported, not asked about.
           setMissingLibrary(null);
           setLoadError(problem.message);
+        } else if (problem.kind === "welcome" || (problem.kind === "missing" && problem.firstRun === true)) {
+          setMissingLibrary(null);
+          setWelcome(problem);
         } else {
           setMissingLibrary(problem);
         }
@@ -4038,6 +4045,12 @@ function AppBody() {
           }}
         />
       ) : null}
+      {welcome !== null ? (
+        <Welcome problem={welcome}
+          onCreate={async () => { await (await getBackend()).createLibrary(); }}
+          onQuit={() => { void getBackend().then(backend => backend.closeWindow()); }}
+          onClose={() => setWelcome(null)} />
+      ) : null}
       {missingLibrary !== null ? (
         <NewLibraryDialog key={missingLibrary.kind} problem={missingLibrary}
           onCreate={async () => {
@@ -4154,6 +4167,7 @@ function AppBody() {
         error={statusError}
         onOpenProtection={!playerError && !loadError && note?.failed && note.text === refusal(true) && advancedPrefs.protectLibrary
           ? () => openPreferences("libraryProtection") : undefined}
+        onOpenLibraryCopy={() => openPreferences("libraryCopy")}
         onDismissError={!playerError && !loadError && note?.failed ? () => setNote(null) : undefined}
         onUndo={note !== null && !note.failed && /undoes it\.$/.test(note.text) ? () => { runMenu("undo"); } : undefined}
         onCancelAnalysis={analysis.running ? analysis.cancel : undefined}

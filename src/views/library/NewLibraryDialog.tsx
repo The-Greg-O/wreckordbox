@@ -4,7 +4,7 @@ import type { LibraryProblem } from "@/ipc/types";
 import styles from "./NewLibraryDialog.module.css";
 
 /** The startup problems the window asks about rather than reports. */
-export type LibraryQuestion = Exclude<LibraryProblem, { kind: "failed" }>;
+export type LibraryQuestion = Exclude<LibraryProblem, { kind: "failed" } | { kind: "welcome" }>;
 
 /**
  * The question asked when there is no library to open. Nothing else in the

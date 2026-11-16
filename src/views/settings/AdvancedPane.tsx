@@ -20,6 +20,8 @@ import { useEffect, useRef, useState } from "react";
 import { IntakeColourSettings } from "../shell/IntakeColourSettings";
 import { getBackend } from "@/ipc/client";
 import type { DatabaseDrive, LibrarySummary } from "@/ipc/types";
+import { makeMineQuestion, switchLibraryCopy } from "@/lib/libraryCopy";
+import { refreshLibraryCopy, useLibraryCopy } from "@/store/libraryCopy";
 import { useTranslation } from "@/i18n";
 import { errorMessage } from "@/lib/errorMessage";
 import { PLAYBACK_TIME, QUANTIZE_BEATS } from "@/lib/preferences";
@@ -305,9 +307,80 @@ export function AdvancedPane({ tab, summary }: {
           </dd>
         </dl>
       </Section>
+      <LibraryCopySection />
       {/* Last, as in rekordbox, under the external-drive settings. */}
       <DatabaseManagementSection readOnly={summary?.readOnly ?? false} />
     </>
+  );
+}
+
+/** The section a Preferences target opens at (`libraryCopy`). */
+export const LIBRARY_COPY_SECTION = "library-copy";
+
+/**
+ * Working on a copy of the Library (wbx-689): which one is open, switching
+ * both ways (the app starts again on the other; the copy is kept), and
+ * "Make this copy my Library". Shown only once there is a copy.
+ */
+function LibraryCopySection() {
+  const t = useTranslation();
+  const copy = useLibraryCopy();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!copy?.canSwitch || !(copy.copyOpen || copy.copyExists)) return null;
+
+  const run = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await action();
+    } catch (error) {
+      setFailed(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const switchTo = (toCopy: boolean) => run(async () => {
+    await switchLibraryCopy(await getBackend(), toCopy, t);
+  });
+  const makeMine = () => run(async () => {
+    const backend = await getBackend();
+    const sure = await backend.confirm(makeMineQuestion(t), { yes: t("Make it my Library"), no: t("Cancel") });
+    if (!sure) return;
+    await backend.makeLibraryCopyMine();
+    await refreshLibraryCopy();
+  });
+
+  const folder = copy.copyDir ?? "";
+  return (
+    <Section title="Copy of your Library" id={LIBRARY_COPY_SECTION}>
+      {copy.copyOpen && copy.copyRules ? <>
+        <Note>{t("You are working on a copy of your Library, kept in wreckordbox's folder:")}</Note>
+        <p className={styles.path} title={folder}>{folder}</p>
+        <Note>{t("Library Protection is off on the copy, so you and an assistant can try things. Nothing outside the copy is written: no tags go into your audio files. Stick loads work as usual; use a spare stick.")}</Note>
+        <div className={styles.actions} data-gap-above="">
+          <Button disabled={busy} onClick={() => { void switchTo(false); }}>{t("Switch to my real Library")}</Button>
+          <Button disabled={busy} onClick={() => { void makeMine(); }}>{t("Make this copy my Library…")}</Button>
+        </div>
+      </> : copy.copyOpen ? <>
+        <Note>{t("This Library was made from a copy and is yours now. It stays in wreckordbox's folder, and rekordbox does not see it:")}</Note>
+        <p className={styles.path} title={folder}>{folder}</p>
+        <div className={styles.actions} data-gap-above="">
+          <Button disabled={busy} onClick={() => { void switchTo(false); }}>{t("Switch to my rekordbox Library")}</Button>
+        </div>
+      </> : <>
+        <Note>{copy.madeMine
+          ? t("You are working on your rekordbox Library. The Library you made from a copy is kept in wreckordbox's folder:")
+          : t("You are working on your real Library. The copy of it is kept in wreckordbox's folder:")}</Note>
+        <p className={styles.path} title={folder}>{folder}</p>
+        <div className={styles.actions} data-gap-above="">
+          <Button disabled={busy} onClick={() => { void switchTo(true); }}>
+            {copy.madeMine ? t("Switch to the wreckordbox Library") : t("Switch to the copy")}
+          </Button>
+        </div>
+      </>}
+      {failed ? <Note failed>{failed}</Note> : null}
+    </Section>
   );
 }
 

@@ -62,6 +62,11 @@ export type PaletteRun =
    * Advanced › Browse), from the window's palette only.
    */
   | { kind: "protection"; on: boolean }
+  /**
+   * Switch to the rekordbox Library or to the copy of it (wbx-689): asked
+   * first, then the app starts again on it.
+   */
+  | { kind: "libraryCopy"; to: "real" | "copy" }
   /** The Preferences window at a pane (`PreferencesTarget`). */
   | { kind: "preferences"; pane: string }
   /** A text field's own clipboard and selection, as the Edit menu's were. */
@@ -404,6 +409,17 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["protect", "unprotect", "lock", "unlock", "read-only", "readonly", "edit"],
     run: { kind: "protection", on: false },
   },
+  // Both ways, the copy kept on disk (wbx-689).
+  {
+    id: "library-copy-real", label: "Switch to my real Library", group: "Library",
+    keywords: ["copy", "rekordbox", "real", "original", "switch", "library"],
+    run: { kind: "libraryCopy", to: "real" },
+  },
+  {
+    id: "library-copy-copy", label: "Switch to the copy", group: "Library",
+    keywords: ["copy", "try", "sandbox", "switch", "library"],
+    run: { kind: "libraryCopy", to: "copy" },
+  },
   {
     id: "backups", label: "Backups", group: "Preferences", keywords: ["restore", "archive"],
     run: { kind: "preferences", pane: "backups" },
@@ -589,6 +605,8 @@ export interface PaletteContext {
   skin?: SkinChoice;
   /** Whether Library Protection is on; absent where the caller does not know it. */
   protection?: boolean;
+  /** Which Library is open, and whether a copy is there (wbx-689); absent where the caller does not know it. */
+  libraryCopy?: { copyOpen: boolean; copyExists: boolean; canSwitch: boolean };
 }
 
 /** Whether an entry can run now, and if not, why, in words for the DJ. */
@@ -619,6 +637,15 @@ export function paletteAvailability(entry: PaletteEntry, context: PaletteContext
     return context.protection === run.on
       ? { available: false, why: run.on ? "Library Protection is already on" : "Library Protection is already off" }
       : { available: true };
+  }
+  if (run.kind === "libraryCopy") {
+    const copy = context.libraryCopy;
+    if (!copy?.canSwitch) return { available: false, why: "There is no copy of your Library" };
+    if (run.to === "copy") {
+      if (copy.copyOpen) return { available: false, why: "The copy is already open" };
+      return copy.copyExists ? { available: true } : { available: false, why: "There is no copy of your Library" };
+    }
+    return copy.copyOpen ? { available: true } : { available: false, why: "Your real Library is already open" };
   }
   if (entry.writes === true && context.readOnly) {
     return { available: false, why: "The Library is locked for editing" };

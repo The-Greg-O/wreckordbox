@@ -25,7 +25,7 @@ import { usePreferencesContext } from "@/store/usePreferences";
 import type { PreferencePane } from "@/lib/preferences";
 import { startWindowDrag, toggleWindowMaximise } from "@/lib/windowDrag";
 import { AboutPane } from "./AboutPane";
-import { AdvancedPane, ADVANCED_TABS, type AdvancedTab } from "./AdvancedPane";
+import { AdvancedPane, ADVANCED_TABS, LIBRARY_COPY_SECTION, type AdvancedTab } from "./AdvancedPane";
 import { AnalysisPane, ANALYSIS_TABS, type AnalysisTab } from "./AnalysisPane";
 import { AudioPane, AUDIO_TABS, type AudioTab } from "./AudioPane";
 import { DjSystemPane, DJ_SYSTEM_TABS, type DjSystemTab } from "./DjSystemPane";
@@ -46,7 +46,7 @@ import { ViewPane, VIEW_TABS, type ViewTab } from "./ViewPane";
 export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "about";
 
 /** A place in Preferences that opens a pane at one of its sections. */
-type SectionTarget = "usbExportSync" | "usbExportImport";
+type SectionTarget = "usbExportSync" | "usbExportImport" | "libraryCopy";
 
 export type PreferencesTarget = Pane | "libraryProtection" | SectionTarget;
 
@@ -54,6 +54,8 @@ export type PreferencesTarget = Pane | "libraryProtection" | SectionTarget;
 const SECTION_TARGETS: Record<SectionTarget, { pane: Pane; section: string }> = {
   usbExportSync: { pane: "usbExport", section: USB_EXPORT_SECTIONS.sync },
   usbExportImport: { pane: "usbExport", section: USB_EXPORT_SECTIONS.import },
+  // Advanced › Database's Copy of your Library (wbx-689).
+  libraryCopy: { pane: "advanced", section: LIBRARY_COPY_SECTION },
 };
 
 const isSectionTarget = (value: string | undefined): value is SectionTarget =>
@@ -159,6 +161,10 @@ export function Preferences({
     setPane(paneOf(initialPane));
     if (initialPane === "libraryProtection") {
       setTabs((current) => ({ ...current, advanced: "browse" }));
+      setQuery("");
+    }
+    if (initialPane === "libraryCopy") {
+      setTabs((current) => ({ ...current, advanced: "database" }));
       setQuery("");
     }
   }, [initialPane]);

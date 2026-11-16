@@ -35,6 +35,8 @@ export interface StatusBarProps {
   onExplainReadOnly?: (() => void) | undefined;
   onDisableReadOnly?: (() => void) | undefined;
   onOpenProtection?: (() => void) | undefined;
+  /** Opens Preferences where the copy of the Library is switched (wbx-689). */
+  onOpenLibraryCopy?: (() => void) | undefined;
   /** The view shell's status line: takes the error away (a Library Protection refusal stays until then). */
   onDismissError?: (() => void) | undefined;
   /** The view shell's status line: Undo, beside a message that says an edit can be undone. */
