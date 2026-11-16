@@ -157,6 +157,12 @@ const mismatches = versionMismatches(readVersions(tree), version);
 if (mismatches.length) die(`the app at ${tag} does not report ${version}:\n  ${mismatches.join("\n  ")}\nSet it with node scripts/sync-version.mjs --version ${version}, merge that, and tag again.`);
 say(`every version file says ${version}`);
 
+if (!opts.skipMacos) {
+  const scripts = JSON.parse(readFileSync(join(tree, "package.json"), "utf8")).scripts ?? {};
+  const lacking = [!scripts["build:macos"] && "the build:macos script in package.json",
+    !existsSync(join(tree, "scripts", "macos", "check-bundle.sh")) && "scripts/macos/check-bundle.sh"].filter(Boolean);
+  if (lacking.length) die(`${tag} has no ${lacking.join(" and no ")}: it predates the macOS app that carries the CLI and MCP server. Release a later tag, or pass --skip-macos.`);
+}
 const mise = (args, what, cwd = tree) => run("mise", ["exec", "--", ...args], { cwd, env: buildEnv, what });
 run("mise", ["trust", "--quiet", join(tree, "mise.toml")], { cwd: tree, what: "mise trust" });
 
