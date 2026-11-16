@@ -49,9 +49,7 @@ pub(crate) fn answer(
         if !request.ids.is_empty() && !request.ids.contains(&id) {
             continue;
         }
-        let (outcome, reason) = if !image.is_empty() {
-            ("kept", None)
-        } else {
+        let (outcome, reason) = if image.is_empty() {
             match rbl_db::import::read_artwork(std::path::Path::new(&path)) {
                 Ok(Some(_)) => {
                     pending.push(id.clone());
@@ -60,6 +58,8 @@ pub(crate) fn answer(
                 Ok(None) => ("no_cover", None),
                 Err(e) => ("failed", Some(e.to_string())),
             }
+        } else {
+            ("kept", None)
         };
         results.push(json!({"id": id, "outcome": outcome, "reason": reason}));
     }

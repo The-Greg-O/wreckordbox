@@ -982,6 +982,32 @@ fn outcome_of(value: &str, to: Value, held: bool, before: Option<Value>) -> Opti
     })
 }
 
+fn plan_artwork(
+    path: &str,
+    existing: Option<&Existing>,
+    outcomes: &mut Vec<ValueOutcome>,
+    values: &mut BTreeMap<String, usize>,
+) -> Option<String> {
+    let keeps_art = existing.is_some_and(|e| !e.artwork.is_empty());
+    let artwork = (!path.is_empty() && !keeps_art).then(|| path.to_owned());
+    if !path.is_empty() {
+        outcomes.push(ValueOutcome {
+            value: "artwork".into(),
+            outcome: if keeps_art { "kept" } else { "set" }.into(),
+            from: None,
+            to: json!(if keeps_art {
+                "the Library's own artwork"
+            } else {
+                "the Stick's artwork"
+            }),
+        });
+        if !keeps_art {
+            *values.entry("artwork".into()).or_default() += 1;
+        }
+    }
+    artwork
+}
+
 /// Plans each matched track's values (see the module's rules).
 fn plan_tracks(
     stick: &StickState,
@@ -1084,24 +1110,12 @@ fn plan_tracks(
             }
         }
         let analysis = analysis.filter(|_| !keeps_own);
-        let keeps_art = existing.as_ref().is_some_and(|e| !e.artwork.is_empty());
-        let artwork =
-            (!track.artwork_path.is_empty() && !keeps_art).then(|| track.artwork_path.clone());
-        if !track.artwork_path.is_empty() {
-            outcomes.push(ValueOutcome {
-                value: "artwork".into(),
-                outcome: if keeps_art { "kept" } else { "set" }.into(),
-                from: None,
-                to: json!(if keeps_art {
-                    "the Library's own artwork"
-                } else {
-                    "the Stick's artwork"
-                }),
-            });
-            if !keeps_art {
-                *values.entry("artwork".into()).or_default() += 1;
-            }
-        }
+        let artwork = plan_artwork(
+            &track.artwork_path,
+            existing.as_ref(),
+            &mut outcomes,
+            &mut values,
+        );
         let names: Vec<String> = carried_tags.iter().filter_map(|id| tag_name(*id)).collect();
         if !carried_tags.is_empty() {
             *values.entry("my_tags".into()).or_default() += 1;
@@ -1687,7 +1701,7 @@ fn apply_track(
         match result {
             Ok(()) => changed.push(json!({"field": "artwork", "carried": true})),
             Err(e) => {
-                let reason = e.to_string();
+                let reason = e;
                 applied
                     .artwork_failed
                     .insert(track.stick_id, reason.clone());
