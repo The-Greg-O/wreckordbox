@@ -3593,13 +3593,15 @@ async fn run_history<R: tauri::Runtime>(
     let editor = tauri::Manager::try_state::<Arc<crate::grid::GridEditor>>(&app).map(|editor| Arc::clone(&*editor));
     let name = if undo { "undo_edit" } else { "redo_edit" };
     let result = blocking(name, move || {
-        // Review accepts only metadata, so a bound step never stages audio.
+        // Review accepts only metadata (a track's values, its MyTags, or the
+        // DJ's Fact of a Sidecar-only dimension), so a bound step never
+        // stages audio.
         // Hold the same reentrant gate through the check and the existing Undo.
         let _bound = entry.map(|_| worker.edit_gate().lock());
         if let Some(entry) = entry {
             let history = worker.edit_history().lock();
             if history.latest_ledger_entry() != Some(entry)
-                || !history.next(true).is_some_and(|top| matches!(top.edit, LibraryEdit::Track(_) | LibraryEdit::TrackTags { .. })) {
+                || !history.next(true).is_some_and(|top| matches!(top.edit, LibraryEdit::Track(_) | LibraryEdit::TrackTags { .. } | LibraryEdit::Judgements(_))) {
                 return Err(AppError::new(ErrorKind::Conflict,
                     "A newer edit is now first in Undo. Use Edit > Undo to review it; nothing was undone."));
             }

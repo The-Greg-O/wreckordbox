@@ -792,6 +792,10 @@ fn accept(
     // edit made through the edit path comes between them; the backup, if
     // one was taken, is checked still of the moment before (wbx-25).
     let _gate = crate::large_run::bound(library, stems, &outside).map_err(early)?;
+    // What Undo would take back before this accept, read under the gate: a
+    // single row's Undo receipt is the entry this accept makes, never an
+    // older edit's when the accept made none (review 2.2).
+    let before = library.latest_ledger_entry();
     let (chosen, watermark) = to_accept(library, stems, asked).map_err(early)?;
     // Tags are applied after the native asserting edit, each as the tag
     // panel's own edit (wbx-45.26): nesting that writer inside this one
@@ -830,6 +834,7 @@ fn accept(
         &tags,
         native_changed,
         native_applied,
+        before,
     )
 }
 
@@ -987,6 +992,7 @@ fn settle_tags(
     tags: &[Held],
     mut changed: Option<LibraryChanged>,
     mut applied: Vec<i64>,
+    before: Option<i64>,
 ) -> Result<(Decided, Option<LibraryChanged>), Failure> {
     match crate::review_tags::apply(library, stems, tags) {
         Ok(next) => {
@@ -1026,7 +1032,9 @@ fn settle_tags(
     Ok((
         Decided {
             undo_entry: if decided.len() == 1 && changed.is_some() {
-                library.latest_ledger_entry()
+                library
+                    .latest_ledger_entry()
+                    .filter(|entry| Some(*entry) != before)
             } else {
                 None
             },
