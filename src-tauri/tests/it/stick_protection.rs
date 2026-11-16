@@ -1216,6 +1216,14 @@ const APP_FILE_WRITERS: &[&str] = &[
 /// Every registered command that cannot write to a Stick: a new command
 /// must be added here or to `STICK_WRITERS`, after deciding which it is.
 const NOT_STICK_WRITERS: &[&str] = &[
+    // The copy of the Library (wbx-689): the app's own data folder and the
+    // choice in it, read from the rekordbox Library; never a Stick.
+    "cancel_library_copy",
+    "library_copy_state",
+    "make_library_copy",
+    "make_library_copy_mine",
+    "open_real_library",
+    "switch_library_copy",
     "begin_ledger_operation",
     "finish_ledger_operation",
     "add_artwork",

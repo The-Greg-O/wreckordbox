@@ -501,6 +501,53 @@ mod tests {
         }
     }
 
+    /// wbx-689: on a copy of the Library, a key is never written into audio
+    /// files (they are outside the copy), from an edit or an analysis; once
+    /// the DJ made the copy their Library, it is again.
+    #[test]
+    fn a_copy_of_the_library_writes_no_key_into_audio_files_until_it_is_made_the_djs() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = rbl_db::fixture::build(&dir.path().join("real"), rbl_db::fixture::Shape::default()).unwrap();
+        let copy = rbl_db::library_copy::make_copy(
+            &real,
+            &dir.path().join("data"),
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+            |folder| rbl_library::protection::store(folder, false).map(drop).map_err(rbl_db::DbError::from),
+        )
+        .unwrap();
+        let state = Arc::new(AppState::with_backups(dir.path().join("state")));
+        let db = rbl_db::Library::open(copy.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+        let (library, _) = rbl_index::load(&db).unwrap();
+        state.set_library(library, false, db.schema().db_version, 0, copy.clone());
+        assert!(!state.core().protection().protect_library, "a new copy opens unprotected");
+        let music = dir.path().join("music");
+        std::fs::create_dir(&music).unwrap();
+        let audio = music.join("tag.mp3");
+        let mut mp3 = Vec::new();
+        for _ in 0..40 {
+            mp3.extend([0xFF, 0xFB, 0x90, 0x64]);
+            mp3.extend([0; 413]);
+        }
+        std::fs::write(&audio, mp3).unwrap();
+        rbl_db::key_tag::write_key(&audio, "Cm").unwrap();
+        let before = std::fs::read(&audio).unwrap();
+
+        let library = state.library().unwrap();
+        let refused = prepare_key_edit(&state, &library, &[rbl_db::fixture::track_id(1)], "Fm").unwrap_err();
+        assert!(refused.message.contains("copy of your Library"), "{}", refused.message);
+        let (written, warning) = write_analysis_key_tag(&state, "fixture", audio.to_str().unwrap(), "Fm");
+        assert!(written.is_none());
+        assert!(warning.is_some_and(|why| why.contains("copy of your Library")));
+        assert_eq!(std::fs::read(&audio).unwrap(), before, "the audio file is untouched");
+        assert_eq!(std::fs::read_dir(&music).unwrap().count(), 1, "nothing was staged beside it");
+
+        rbl_db::library_copy::make_mine(&copy, "dj").unwrap();
+        let (_, warning) = write_analysis_key_tag(&state, "fixture", audio.to_str().unwrap(), "Fm");
+        assert!(warning.is_none(), "{warning:?}");
+        assert_eq!(rbl_db::key_tag::read_key(&audio).unwrap().as_deref(), Some("Fm"));
+    }
+
     #[test]
     fn analysis_tag_takes_stick_authorization_before_the_analysis_lock() {
         let dir = tempfile::tempdir().unwrap();
