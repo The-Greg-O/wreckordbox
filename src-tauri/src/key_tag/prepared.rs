@@ -534,7 +534,9 @@ mod tests {
         let before = std::fs::read(&audio).unwrap();
 
         let library = state.library().unwrap();
-        let refused = prepare_key_edit(&state, &library, &[rbl_db::fixture::track_id(1)], "Fm").unwrap_err();
+        let Err(refused) = prepare_key_edit(&state, &library, &[rbl_db::fixture::track_id(1)], "Fm") else {
+            panic!("a key edit that writes audio files was prepared on a copy");
+        };
         assert!(refused.message.contains("copy of your Library"), "{}", refused.message);
         let (written, warning) = write_analysis_key_tag(&state, "fixture", audio.to_str().unwrap(), "Fm");
         assert!(written.is_none());
