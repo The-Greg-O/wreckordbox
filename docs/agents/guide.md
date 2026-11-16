@@ -1767,7 +1767,11 @@ tool retains the calling agent's source and returns the new Run. A dry run
 has no Run attribution and cannot write. These use the same service behavior
 as `wreckordbox runs unwind`, including protection and conflict reporting.
 
-### `tracks artwork fill`: missing covers from local audio
+### `wreckordbox tracks artwork`
+
+Local artwork repair commands.
+
+#### `wreckordbox tracks artwork fill`: missing covers from local audio
 
 `wreckordbox tracks artwork fill [ID ...] --dry-run` (also the default without a flag)
 reads embedded covers from the selected tracks' audio files. Omit IDs for the whole

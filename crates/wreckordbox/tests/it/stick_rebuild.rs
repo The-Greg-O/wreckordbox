@@ -1364,9 +1364,13 @@ fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() 
         include_bytes!("../../../rbl-db/examples/e2e_fixture_artwork.jpg").to_vec(),
     ));
     tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+    let second_audio = dir.path().join("second.wav");
+    std::fs::copy(&audio, &second_audio).unwrap();
+    let mut second_id = String::new();
     let mut id = String::new();
     sandbox.edit(|w| {
         id = w.import_file(&audio).unwrap();
+        second_id = w.import_file(&second_audio).unwrap();
     });
     let image = || {
         let db =
@@ -1379,12 +1383,14 @@ fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() 
             )
             .unwrap()
     };
-    let dry = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id]);
+    let dry = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id, &second_id]);
     assert!(dry.status.success(), "{}", dry.stderr);
     assert_eq!(dry.json()["tracks"][0]["outcome"], "would_fill");
     assert!(image().is_empty());
     sandbox.protect(true);
-    let refused = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"]);
+    let refused = sandbox.cli(&[
+        "--json", "tracks", "artwork", "fill", &id, &second_id, "--apply",
+    ]);
     assert!(!refused.status.success());
     assert!(image().is_empty());
     sandbox.protect(false);
@@ -1398,20 +1404,28 @@ fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() 
         "artwork",
         "fill",
         &id,
+        &second_id,
         "--apply",
     ]);
     assert!(done.status.success(), "{}", done.stderr);
-    assert_eq!(done.json()["filled"], 1);
+    assert_eq!(done.json()["filled"], 2);
     assert!(watcher
         .next_event(Duration::from_secs(2))
         .unwrap()
         .is_some());
     let path = image();
     assert!(rbl_anlz::resolve(&sandbox.location().share_root, &path).is_file());
-    let repeated = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"]);
+    let repeated = sandbox.cli(&[
+        "--json", "tracks", "artwork", "fill", &id, &second_id, "--apply",
+    ]);
     assert!(repeated.status.success());
     assert_eq!(repeated.json()["tracks"][0]["outcome"], "kept");
     assert_eq!(image(), path);
     let runs: Value = sandbox.client().call("runs.list", json!({})).unwrap();
     assert!(runs.to_string().contains("cover-test"), "{runs}");
+    assert_eq!(
+        runs["runs"].as_array().unwrap().len(),
+        1,
+        "one Run for the batch; dry-run and repeats record nothing"
+    );
 }
