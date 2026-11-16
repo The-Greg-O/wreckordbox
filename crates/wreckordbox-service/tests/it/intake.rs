@@ -196,12 +196,12 @@ fn problems_says_so_when_no_colour_label_is_named_problem() {
 
     assert_eq!(refused.code, "problem_colour_not_found");
     assert!(
-        refused.message.contains("\"Problem\""),
+        refused.message.contains("Choose the colour label"),
         "{}",
         refused.message
     );
     assert!(
-        refused.message.contains("Clean (Green)"),
+        refused.message.contains("intake configure"),
         "{}",
         refused.message
     );

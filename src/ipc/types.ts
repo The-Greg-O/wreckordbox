@@ -1196,6 +1196,7 @@ export interface Backend {
   /** How many tracks wait in Intake and in Problems (the Intake tab). */
   intakeCounts(): Promise<import("@/lib/intakeQueue").IntakeCounts>;
   /** The DJ's eight Prep colours, and which mean Clean and Problem (wbx-63; the service's `intake.colours`). */
+  intakeConfigure(done: number, problem: number): Promise<import("@/lib/intakeEdits").IntakeColours>;
   intakeColours(): Promise<import("@/lib/intakeEdits").IntakeColours>;
   /**
    * Sets a track's Prep colour by colour label number (1 to 8), or clears

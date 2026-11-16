@@ -89,15 +89,15 @@ test("Split starts a separation shown as a Run with progress in the status line,
   expect(await runs(page, track.id)).toBe(1);
 });
 
-test("a split blocks nothing: Mark Clean and next moves on, and the split carries on across views and tracks", async ({ page }) => {
+test("a split blocks nothing: Mark done and next moves on, and the split carries on across views and tracks", async ({ page }) => {
   await openIntake(page);
   await call(page, "__holdStems");
   const track = await chooseSplittable(page);
   await splitButton(page).click();
   await expect(stems(page)).toHaveAttribute("data-state", "running");
 
-  // Mark Clean and next does not wait for it.
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  // Mark done and next does not wait for it.
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect(loadedTitle(page)).not.toHaveText(track.title);
   await expect(queue(page).locator(`[data-track="${track.id}"]`)).toHaveCount(0);
   // Another track's control is its own; the status line still shows the split.

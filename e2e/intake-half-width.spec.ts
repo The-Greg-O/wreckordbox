@@ -207,7 +207,7 @@ for (const width of [640, 436]) {
       const clipped = await page.getByTestId(id).evaluate((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== "ellipsis");
       expect(clipped, id).toBe(false);
     }
-    await expect(page.getByRole("button", { name: /Mark Clean and next/ })).toBeInViewport();
+    await expect(page.getByRole("button", { name: /Mark done and next/ })).toBeInViewport();
   });
 }
 

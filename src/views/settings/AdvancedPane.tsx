@@ -17,6 +17,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 
+import { IntakeColourSettings } from "../shell/IntakeColourSettings";
 import { getBackend } from "@/ipc/client";
 import type { DatabaseDrive, LibrarySummary } from "@/ipc/types";
 import { useTranslation } from "@/i18n";
@@ -129,6 +130,7 @@ export function AdvancedPane({ tab, summary }: {
           {writingMyTags ? <Note>{t("Please wait for a while")}</Note> : null}
           {myTagFailure ? <Note failed>{myTagFailure}</Note> : null}
         </Section>
+        <Section title="Intake"><IntakeColourSettings /></Section>
         <Section title="Library Protection">
           <Toggle
             label="Protect library edit."

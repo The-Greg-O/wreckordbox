@@ -394,7 +394,7 @@ test("pads act only on the loaded track's own cues: a slow read after Mark Clean
   // The next track's cue read is held: the previous track's cues must not
   // stand in for it.
   await call(page, "__holdCueReads", null);
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect(loadedTitle(page)).not.toHaveText(firstTitle);
   await expect(pads(page)).not.toHaveAttribute("data-ready");
   for (const letter of "ABCDEFGH") {
@@ -444,7 +444,7 @@ test("a refused grid write stops Mark Clean and stays with its track after movin
   const title = await loadedTitle(page).innerText();
   await call(page, "__failGridWrites", "The beat grid is locked.");
   await later(page).click();
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect(panel(page).getByText(/Not saved: grid: The beat grid is locked\./)).toBeVisible();
   await expect(loadedTitle(page)).toHaveText(title);
   expect(await call(page, "__prepColourOf", track!.id)).toBe(0);

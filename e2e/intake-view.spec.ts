@@ -164,7 +164,7 @@ test("Problems from the tree uses the same view; with no colour named Problem it
 
   await openIntake(page, "?noProblemColour");
   await treeItem(page, "Problems").click();
-  await expect(page.getByTestId("intake-empty")).toContainText("No colour label is named Problem");
+  await expect(page.getByTestId("intake-empty")).toContainText("Choose which of your colour labels");
   await page.getByRole("button", { name: "Show Intake" }).click();
   await expect(page.getByTestId("intake-view")).toHaveAttribute("data-queue", "intake");
 });

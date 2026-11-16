@@ -45,10 +45,13 @@ export function useIntakeColours(): IntakeColoursState {
     void (async () => {
       const backend = await getBackend();
       if (!live) return;
+      stops.push(backend.onSidecarChanged(() => refresh.request()));
       stops.push(backend.onLibraryReady(() => refresh.request()));
       refresh.request();
     })();
+    const poll = window.setInterval(() => { if (document.visibilityState === "visible") refresh.request(); }, 3000);
     return () => {
+      window.clearInterval(poll);
       live = false;
       refresh.stop();
       for (const stop of stops) stop();

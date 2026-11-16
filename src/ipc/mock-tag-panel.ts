@@ -284,7 +284,7 @@ export function createMockTagPanel(source: MockTagPanelSource) {
       };
       await source.recordEdit("Track Edit", () => put(after), () => put(before));
     }
-    return { changed: true, panel: panel(track), facts_not_recorded: [] };
+    return { changed: true, panel: panel(track), facts_not_recorded: schema ? [] : ["Tag schema unavailable: no Tag schema is set up, so these MyTags cannot also be kept as Facts"] };
   };
 
   if (typeof window !== "undefined") {

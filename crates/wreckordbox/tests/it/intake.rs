@@ -261,7 +261,7 @@ fn problems_is_refused_clearly_when_no_colour_label_is_named_problem() {
 
     let plain = sandbox.cli(&["intake", "problems"]);
     assert!(!plain.status.success());
-    assert!(plain.stderr.contains("Kaputt (Yellow)"), "{}", plain.stderr);
+    assert!(plain.stderr.contains("intake configure"), "{}", plain.stderr);
 
     // Intake is still counted, and the count says why Problems is not.
     let counts = ok(&sandbox, &["intake", "count"]);
@@ -385,7 +385,7 @@ fn intake_colours_lists_the_djs_labels_and_which_mean_clean_and_problem() {
          2   Red     Problem  Problem\n\
          3   Orange  Orange\n\
          4   Yellow  Sample\n\
-         5   Green   Clean    Clean\n\
+         5   Green   Clean    Done\n\
          6   Aqua    Aqua\n\
          7   Blue    Blue\n\
          8   Purple  Delete"
@@ -431,6 +431,10 @@ fn chosen_colours_are_shared_without_renaming_library_labels() {
     assert_eq!(set["clean"]["id"], 4);
     assert_eq!(set["problem"]["id"], 8);
     assert_eq!(set["colours"], before["colours"]);
+    ok(&sandbox, &["stop"]);
+    let restarted = ok(&sandbox, &["intake", "colours"]);
+    assert_eq!(restarted["clean"]["id"], 4);
+    assert_eq!(restarted["problem"]["id"], 8);
     let file = sandbox.sidecar_dir().join("intake.toml");
     assert!(file.exists());
     ok(&sandbox, &["intake", "colour", "10000", "--colour-id", "8"]);

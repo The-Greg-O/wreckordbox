@@ -76,12 +76,12 @@ button.pip:focus-visible {
 .pip[data-on] { background: var(--c-pip); }
 
 /* Quiet names, complete tags only; the count exposes the rest on hover. */
-.tags { display: flex; width: 100%; min-width: 0; overflow: hidden; position: relative; align-items: center; color: var(--role-text-dim); }
+.tags { white-space: nowrap; flex-wrap: nowrap; height: 18px; line-height: 18px; display: flex; width: 100%; min-width: 0; overflow: hidden; position: relative; align-items: center; color: var(--role-text-dim); }
 .tag { flex: none; white-space: nowrap; line-height: 18px; padding-right: 6px; }
 .tag::before { content: ""; display: inline-block; width: 4px; height: 4px; border-radius: 50%; background: var(--tag-hue); margin-right: 4px; vertical-align: middle; }
 .tag::after { content: " ·"; color: var(--role-text-dim); padding-left: 4px; }
 .tag[data-last]::after { visibility: hidden; }
-.moreTags { flex: none; padding-left: 2px; min-width: 3ch; }
+.moreTags { white-space: nowrap; line-height: 18px; flex: none; padding-left: 2px; min-width: 3ch; }
 .tags [data-hidden] { position: absolute; visibility: hidden; pointer-events: none; }
 
 /* The list's title stays on one line at narrow widths (it wrapped at 640). */

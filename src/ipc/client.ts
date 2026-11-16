@@ -666,6 +666,7 @@ async function realBackend(): Promise<Backend> {
       const counts = await invoke<{ intake: number; problems: number | null }>("intake_counts");
       return { intake: counts.intake, problems: counts.problems };
     },
+    intakeConfigure: async (done, problem) => fromServiceColours(await invoke<ServiceColours>("intake_configure", { done, problem })),
     intakeColours: async () => fromServiceColours(await invoke<ServiceColours>("intake_colours")),
     intakeSetPrepColour: async (id, colour) => {
       await invoke<unknown>("intake_set_prep_colour", { id, colour });

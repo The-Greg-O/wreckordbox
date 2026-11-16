@@ -4,10 +4,11 @@
 .panel {
   display: flex;
   flex-direction: column;
-  gap: var(--s-shell-space-6);
+  gap: 0;
   min-width: 0;
-  overflow: auto;
-  padding: var(--s-shell-space-6);
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
   background: var(--role-working);
   font-family: var(--f-shell);
   color: var(--role-text);
@@ -182,3 +183,10 @@
   background: var(--c-comment-green);
   color: #000000;
 }
+
+/* Only the editor scrolls: completion stays visible at every window size. */
+.scroll { min-height: 0; overflow: auto; flex: 1; padding: var(--s-shell-space-6); display: flex; flex-direction: column; gap: var(--s-shell-space-6); }
+.scroll > * { flex-shrink: 0; }
+.footer { flex: none; padding: var(--s-shell-space-5) var(--s-shell-space-6); border-top: var(--s-shell-border) solid var(--role-hairline); background: var(--role-working); }
+.footer .actions { position: static; margin: 0; padding: 0; border: 0; }
+@container shell (max-width: 800px) { .panel { padding: 0; gap: 0; } }
