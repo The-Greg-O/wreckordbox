@@ -50,6 +50,13 @@ for (const layout of ["old layout", "view shell"] as const) {
       const ofMelodicVox = await titles(page);
       await item(page, "Melodic Vox").click({ button: "right" });
       await page.getByRole("menu", { name: "Playlist" }).getByRole("menuitem", { name: "Create New Playlist", exact: true }).click();
+      // The shell's tree opens the new playlist with its name ready to type
+      // over; Enter keeps the name, and is no edit of its own to undo.
+      if (layout === "view shell") {
+        await expect(page.getByRole("textbox", { name: "Rename New playlist" })).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("textbox", { name: "Rename New playlist" })).toHaveCount(0);
+      }
       const made = item(page, "New playlist");
       await expect(made).toBeVisible();
       await made.click();
