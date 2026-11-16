@@ -58,3 +58,7 @@
    list) are tinted with the accent and drawn for the skin's mode. */
 :root[data-skin] [data-shell-roles] { accent-color: var(--role-accent); }
 :root[data-skin][data-theme-mode="dark"] [data-shell-roles] input[type="checkbox"] { color-scheme: dark; }
+
+/* What a field says before anything is typed: the secondary ink, which the
+   contrast rule keeps readable on every ground of every skin. */
+:root[data-skin] [data-shell-roles] ::placeholder { color: var(--role-text-dim); }

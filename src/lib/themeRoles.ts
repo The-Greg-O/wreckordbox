@@ -13,6 +13,10 @@
  *
  * In a browser tab (the mock build) there is no app shell, so nothing is
  * set and the stylesheet's fallbacks, upstream's own colours, apply.
+ *
+ * A skin the DJ chose (`view.skin`, `skins.ts`) is laid over whatever the
+ * app shell reports: its roles replace the theme's, through the same path,
+ * and `system` shows the theme again.
  */
 
 import { useMemo, useSyncExternalStore } from "react";

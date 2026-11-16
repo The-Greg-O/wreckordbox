@@ -6,9 +6,10 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
-import { open } from "./compactPlayer";
+import { load, open } from "./compactPlayer";
+import { audit, shortfalls } from "./lightAudit";
 import { TOKYO_NIGHT, announce, rgb } from "./lightPalettes";
-import { SKINS } from "../src/lib/skins";
+import { SKIN_IDS, SKINS } from "../src/lib/skins";
 
 const shell = (page: Page) => page.getByTestId("shell");
 const palette = (page: Page) => page.getByRole("dialog", { name: "Command palette" });
@@ -141,3 +142,34 @@ test("meaning colours are the same under every skin", async ({ page }) => {
     expect(await read(), name).toEqual(before);
   }
 });
+
+const VIEWS = ["Library", "Intake", "Review", "Stick"] as const;
+
+async function showView(page: Page, view: (typeof VIEWS)[number]): Promise<void> {
+  const tab = page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name: view });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+  if (view === "Intake") {
+    const first = page.getByRole("listbox", { name: "Intake queue" }).getByRole("option").first();
+    await expect(first).toBeVisible();
+    if (await first.getAttribute("aria-selected") !== "true") await first.click();
+    await expect(page.getByRole("region", { name: "Tags" }).getByRole("group").first()).toBeVisible();
+  }
+  if (view === "Review") await expect(page.getByTestId("review-view").locator('[role="row"][data-low]').first()).toBeVisible();
+  if (view === "Stick") await expect(page.getByTestId("stick-view").getByTestId("stick-name")).toBeVisible();
+}
+
+for (const id of SKIN_IDS) {
+  test(`under ${SKINS[id].name} every view's text and icons can be read on the ground behind them`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await load(page, "", 3, { skin: id });
+    await expect(page.locator("html")).toHaveAttribute("data-skin", id);
+    await page.locator('[role="gridcell"][data-col="title"]').nth(1).click();
+    for (const view of VIEWS) {
+      await showView(page, view);
+      const { seen } = await audit(shell(page));
+      expect(seen.length, view).toBeGreaterThan(10);
+      expect([...new Set(shortfalls(seen))], `${id} ${view}`).toEqual([]);
+    }
+  });
+}
