@@ -50,7 +50,11 @@ set -euo pipefail
 stage="$1"; build="$2/$3"; jobs="$4"; target="${5:-}"
 export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
 export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_BUILD_JOBS="$jobs" CI=true
-unset RBXPORT_TEST RBL_MOCK
+# Nothing from a test shell reaches the release build.
+unset RBXPORT_TEST RB_LITE_TEST RBL_MOCK RBXPORT_PERF RBX_REAL_USB RBX_USB_STICK CARGO_TARGET_DIR \
+  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS
+for v in $(compgen -e | grep -E '^(RBXPORT_TEST|WRECKORDBOX_TEST)' || true); do unset "$v"; done
+mkdir -p "$2"
 free_gb=$(df -Pk "$2" | awk 'NR==2 {print int($4/1048576)}')
 echo "linux: ${free_gb} GB free in $2"
 [ "$free_gb" -ge 20 ] || { echo "linux: under 20 GB free in $2; not building" >&2; exit 1; }
@@ -68,8 +72,8 @@ for bin in wreckordbox wreckordbox-mcp wreckordbox-desktop; do cp "$target/relea
 "$target/release/wreckordbox" --version > "$stage/out/version.txt"
 {
   if [ -r /etc/os-release ]; then . /etc/os-release; echo "${PRETTY_NAME:-$ID} ($(uname -m))"; fi
-  ldd --version 2>&1 | head -1
-  if command -v pacman >/dev/null; then pacman -Q glibc webkit2gtk-4.1 gtk3 2>/dev/null; fi
+  ldd --version 2>&1 | head -1 || true
+  if command -v pacman >/dev/null; then pacman -Q glibc webkit2gtk-4.1 gtk3 2>/dev/null || true; fi
 } > "$stage/out/build-env.txt"
 echo "linux: built $(cat "$stage/out/version.txt")"
 GUEST

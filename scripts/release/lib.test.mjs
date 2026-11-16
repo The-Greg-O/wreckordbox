@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  beadIds, compareVersions, githubRepo, linuxReadme, missingSigning, parseArgs, parseNotes, previousRelease,
-  readVersions, renderNotes, testEnvironment, testFeatures, versionFromTag, versionMismatches,
+  DRY_RUN_BANNER, beadIds, compareVersions, githubRepo, isDryRunNotes, linuxReadme, missingSigning, parseArgs, parseNotes,
+  previousRelease, readVersions, releaseCandidates, renderNotes, sha256Line, testEnvironment, testFeatures, versionFromTag,
+  versionMismatches,
 } from "./lib.mjs";
 
 test("a release tag is vX.Y.Z or vX.Y.Z-pre, nothing else", () => {
@@ -69,6 +70,8 @@ test("a shell set up for tests or mocks is refused", () => {
   assert.deepEqual(testEnvironment({ RBXPORT_TEST: "" }), ["RBXPORT_TEST"], "set but empty still counts");
   assert.deepEqual(testEnvironment({ CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true", CARGO_PROFILE_RELEASE_DEBUG: "0" }),
     ["CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS"]);
+  assert.deepEqual(testEnvironment({ RB_LITE_TEST: "1", CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true", WRECKORDBOX_TEST_X: "1" }),
+    ["CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "RB_LITE_TEST", "WRECKORDBOX_TEST_X"], "upstream's legacy RB_LITE_TEST too");
 });
 
 test("test-only features on workspace crates are found; third-party features are not", () => {
@@ -91,13 +94,35 @@ test("version order follows semver, pre-releases before their release", () => {
   assert.deepEqual(sorted, ["0.1.0", "0.2.0-rc.2", "0.2.0-rc.10", "0.2.0", "0.10.0", "1.9.0", "1.10.0"]);
 });
 
-test("previous release: upstream's tags without a release here are ignored", () => {
-  const tags = ["v1.8.0", "v1.9.0", "v0.1.0", "v0.2.0", "not-a-version"];
-  assert.equal(previousRelease("v0.1.0", tags, []), null, "the first release has none");
-  assert.equal(previousRelease("v0.2.0", tags, ["v0.1.0"]), "v0.1.0");
-  assert.equal(previousRelease("v0.3.0", tags, ["v0.1.0", "v0.2.0"]), "v0.2.0");
-  assert.equal(previousRelease("v1.10.0", tags, ["v0.1.0", "v0.2.0"]), "v0.2.0", "not upstream's v1.9.0");
-  assert.equal(previousRelease("v0.3.0", tags, null), "v0.2.0", "releases unknown: lower tags count");
+// The remote as it is: upstream rbxport's own tags v0.1.0 to v1.10.0 on main's history (trees without
+// crates/wreckordbox), then wreckordbox's, numbered above them (the owner's option 2), plus one not yet merged.
+const UPSTREAM = ["v0.1.0", "v0.2.0", "v0.9.0", "v1.0.0", "v1.9.0", "v1.10.0"];
+const remoteTags = new Map([
+  ...UPSTREAM.map((t, i) => [t, `up${i}`]),
+  ["v2.0.0", "wb0"], ["v2.1.0-rc.1", "wb1"], ["v2.1.0", "wb2"], ["v3.0.0", "wb-later"], ["not-a-version", "wb0"],
+]);
+const repoFacts = { isAncestor: sha => sha !== "wb-later", isWreckordbox: sha => sha.startsWith("wb") };
+
+test("release candidates: upstream's tags never count, nor tags not below this one", () => {
+  const candidates = releaseCandidates(remoteTags, repoFacts);
+  assert.deepEqual(candidates.sort(), ["v2.0.0", "v2.1.0", "v2.1.0-rc.1"]);
+});
+
+test("previous release with realistic upstream and wreckordbox tags, releases listed or not", () => {
+  const candidates = releaseCandidates(remoteTags, repoFacts);
+  // Releases not listed (a dry run against a local remote): every lower wreckordbox tag counts, upstream's never.
+  assert.equal(previousRelease("v2.0.0", candidates, null), null, "the first wreckordbox release has none, not upstream's v1.10.0");
+  assert.equal(previousRelease("v2.1.0", candidates, null), "v2.1.0-rc.1");
+  // Releases listed: only those with a GitHub release.
+  assert.equal(previousRelease("v2.0.0", candidates, []), null);
+  assert.equal(previousRelease("v2.1.0", candidates, ["v2.0.0"]), "v2.0.0", "the rc had no release");
+  assert.equal(previousRelease("v2.1.0", candidates, ["v2.0.0", "v2.1.0-rc.1"]), "v2.1.0-rc.1");
+  // Even if a GitHub release existed for an upstream tag, it is not a candidate.
+  assert.equal(previousRelease("v2.0.0", candidates, ["v1.10.0"]), null);
+  // Option 1 (upstream's tags removed), wreckordbox's own v0.x: ordinary semver order.
+  const own = releaseCandidates(new Map([["v0.1.0", "wa"], ["v0.2.0", "wb"], ["v0.10.0", "wc"]]), { isAncestor: () => true, isWreckordbox: () => true });
+  assert.equal(previousRelease("v0.10.0", own, null), "v0.2.0");
+  assert.equal(previousRelease("v0.1.0", own, null), null);
 });
 
 test("bead ids come from commit messages", () => {
@@ -133,6 +158,24 @@ test("release notes carry the summary, install steps, merged work and checksums"
   assert.ok(!md.includes("Dry run"));
 });
 
+test("a dry run's notes are recognised, so they are never fed back as --notes", () => {
+  const md = renderNotes({ ...base, dryRun: true });
+  assert.ok(md.startsWith(DRY_RUN_BANNER));
+  assert.ok(isDryRunNotes(md));
+  assert.ok(!isDryRunNotes(renderNotes(base)));
+  assert.ok(!isDryRunNotes("Summary.\n## What is new\n- a dry run of the export\n"));
+});
+
+test("sha256Line is a sha256sum line: the hash, two spaces, the name", () => {
+  const dir = mkdtempSync(join(tmpdir(), "wbx-release-sum-"));
+  writeFileSync(join(dir, "a.zip"), "abc");
+  assert.equal(sha256Line(join(dir, "a.zip"), "wreckordbox-0.1.0-macos-arm64.zip"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  wreckordbox-0.1.0-macos-arm64.zip");
+  writeFileSync(join(dir, "empty"), "");
+  assert.equal(sha256Line(join(dir, "empty"), "e"), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  e");
+  rmSync(dir, { recursive: true });
+});
+
 test("release notes leave out what was not built, and say when they come from a dry run", () => {
   const md = renderNotes({ ...base, artifacts: { macos: "m.zip", linux: null }, prerelease: false, dryRun: true, prs: [], beads: [], notes: parseNotes("") });
   assert.ok(!md.includes("Install on Linux"));
@@ -158,12 +201,17 @@ test("signing needs all three settings and has no defaults", () => {
   assert.deepEqual(missingSigning({ WBX_SIGN_IDENTITY: "x", WBX_SIGN_KEYCHAIN: " ", WBX_NOTARY_PROFILE: "p" }), ["WBX_SIGN_KEYCHAIN"]);
 });
 
-test("no script in scripts/release names a person, an identity or a keychain password", () => {
+test("nothing in scripts/release or releases.md names a person, an identity, a keychain or a password", () => {
   const dir = fileURLToPath(new URL("./", import.meta.url));
-  for (const file of ["release.mjs", "lib.mjs", "sign-macos.sh", "linux-build-lima.sh"]) {
-    const text = readFileSync(join(dir, file), "utf8");
-    assert.doesNotMatch(text, /Developer ID Application: [A-Z][a-z]+ [A-Z]/, file);
+  const files = [...readdirSync(dir).map(f => join(dir, f)), fileURLToPath(new URL("../../docs/development/releases.md", import.meta.url))];
+  assert.ok(files.length >= 7, "every file in scripts/release, plus the release doc");
+  // Built from pieces so these patterns do not match this file's own text.
+  const identity = new RegExp("Developer ID " + "Application: *(?!<)\\S"); // any value but a <placeholder>
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(text, identity, `${file}: a signing identity`);
     assert.doesNotMatch(text, /\([A-Z0-9]{10}\)/, `${file}: a team id`);
-    assert.doesNotMatch(text, /keychain\.pass|unlock-keychain -p|\/Users\/|\/home\//, file);
+    assert.doesNotMatch(text, /\b[0-9A-F]{40}\b/, `${file}: a certificate fingerprint`);
+    assert.doesNotMatch(text, /keychain\.pass|unlock-keychain +-[p]|\/Users\/|\/home\/|[a-z0-9._-]+@(?!github\.com)[a-z0-9-]+\.(com|net|org)\b/, `${file}: a path, a password or an email address`);
   }
 });

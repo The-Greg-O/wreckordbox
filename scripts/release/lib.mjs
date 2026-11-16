@@ -129,7 +129,7 @@ export function versionMismatches(versions, expected, workspacePackages = ["wrec
  */
 export function testEnvironment(env) {
   return Object.keys(env).filter(name =>
-    /^RBXPORT_TEST/.test(name) || name === "RBL_MOCK" || name === "RBXPORT_PERF" ||
+    /^RBXPORT_TEST/.test(name) || name === "RB_LITE_TEST" || name === "RBL_MOCK" || name === "RBXPORT_PERF" ||
     name === "RBX_REAL_USB" || name === "RBX_USB_STICK" ||
     /^WRECKORDBOX_TEST/.test(name) || /^CARGO_PROFILE_RELEASE_(DEBUG_ASSERTIONS|OVERFLOW_CHECKS)$/.test(name),
   ).sort();
@@ -170,11 +170,24 @@ function compareVersions(a, b) {
 export { compareVersions };
 
 /**
- * The previous release: the newest tag with a lower version among the tags
- * reachable from this one that are wreckordbox releases on GitHub. Upstream's
- * own tags (v1.x, which have no release in this repository) are ignored, so
- * the first wreckordbox release has no previous one. When the releases could
- * not be listed (`released` is null), every lower tag counts.
+ * The version tags that can be a previous release of the tag being released:
+ * from `remoteTags` (name -> commit), those whose commit is an ancestor of the
+ * release (`isAncestor`) and is a wreckordbox commit (`isWreckordbox`: the
+ * tree has crates/wreckordbox). Upstream rbxport's own tags (v0.1.0 to
+ * v1.10.0 on this repository) fail the second test, so they never count, even
+ * when the GitHub releases cannot be listed.
+ */
+export function releaseCandidates(remoteTags, { isAncestor, isWreckordbox }) {
+  return [...remoteTags]
+    .filter(([name, sha]) => versionFromTag(name) && isAncestor(sha) && isWreckordbox(sha))
+    .map(([name]) => name);
+}
+
+/**
+ * The previous release: the newest tag with a lower version among
+ * `reachableTags` (see releaseCandidates) that has a GitHub release here
+ * (not a draft). When the releases could not be listed (`released` is null,
+ * only in a dry run), every lower candidate counts.
  */
 export function previousRelease(tag, reachableTags, released) {
   const version = versionFromTag(tag);
@@ -215,6 +228,7 @@ export function artifactNames(version) {
     macos: `wreckordbox-${version}-macos-arm64.zip`,
     linux: `wreckordbox-${version}-linux-aarch64.tar.gz`,
     linuxDir: `wreckordbox-${version}-linux-aarch64`,
+    macosDir: `wreckordbox-${version}-macos-arm64`,
   };
 }
 
@@ -230,10 +244,21 @@ const oneLine = (text, max = 110) => {
  *   notes (parseNotes result), prs [{number,title,url}], beads [{id,title,issue_type}],
  *   artifacts {macos: name|null, linux: name|null}, sums (SHA256SUMS text), dryRun
  */
+/** The first line of notes a dry run makes; a notes file carrying it is a dry run's output, not the owner's notes. */
+export const DRY_RUN_BANNER = "> **Dry run.**";
+export const isDryRunNotes = text => text.includes(DRY_RUN_BANNER);
+
+/** The licence files every artifact carries (GPL: the text, and where it comes from), as [path in the checkout, name in the artifact]. */
+export const LICENCE_FILES = [
+  ["LICENSE", "LICENSE"],
+  ["LICENSING.md", "LICENSING.md"],
+  ["crates/rbl-deck/vendor/rubberband/COPYING", "COPYING"],
+];
+
 export function renderNotes(r) {
   const out = [];
   const names = artifactNames(r.version);
-  if (r.dryRun) out.push("> **Dry run.** These notes come from a dry run: the macOS app in it is not signed or notarised, and nothing was published.\n");
+  if (r.dryRun) out.push(`${DRY_RUN_BANNER} These notes come from a dry run: the macOS app in it is not signed or notarised, and nothing was published.\n`);
   out.push(r.notes.summary || `wreckordbox ${r.version}.`);
   if (r.prerelease) out.push(`\nThis is a **pre-release**, a test build: it may have rough edges. wreckordbox never writes to your rekordbox Library until you allow it (see *Library Protection* below), so it is safe to try.`);
 
@@ -250,7 +275,7 @@ export function renderNotes(r) {
   if (r.artifacts.macos) {
     out.push(`\n## Install on macOS (Apple silicon)
 
-1. Download \`${names.macos}\` and open it: Finder unpacks \`wreckordbox.app\`.
+1. Download \`${names.macos}\` and open it: Finder unpacks a folder, \`${names.macosDir}\`, holding \`wreckordbox.app\` and the licence files.
 2. **Move \`wreckordbox.app\` to Applications before you open it.** Opened straight from Downloads, macOS runs it from a hidden temporary place, and the command-line tool cannot be installed from there.
 3. Open it from Applications. It is signed and notarised by Apple; macOS asks once whether to open an app downloaded from the internet.
 4. **First start: work on a copy.** When a rekordbox Library is found, wreckordbox offers to make a copy of it and work on the copy, or to open your rekordbox Library protected. On the copy nothing outside the copy is written (no audio file is touched) until you choose *Make this copy my Library*. rekordbox itself must be closed while the copy is made; its menu-bar helper can stay open.
@@ -289,7 +314,8 @@ export function linuxReadme({ version, commit, buildEnv }) {
   return `# wreckordbox ${version} for Linux (aarch64)
 
 wreckordbox is a rekordbox-compatible DJ library and USB export app.
-Built from commit ${commit}. Licence: GPL-2.0-or-later (see LICENSE).
+Built from commit ${commit}. Licence: GPL-2.0-or-later (see LICENSE; the
+licence text is COPYING, and LICENSING.md says what each part is under).
 
 ## What is here
 
