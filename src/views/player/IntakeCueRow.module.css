@@ -143,9 +143,7 @@
 /* A slot whose write is on its way. */
 .pad[data-pending] { border-style: dashed; }
 
-/* Half width: the pads take the row; the grid tools move behind the command
-   palette (docs/design/screens/intake "Sizes", wbx-69: Shift Beatgrid
-   left/right and Tap Tempo are the deck's palette entries). */
+/* Half width: the pads take a row and tempo correction wraps beneath them. */
 @container shell (max-width: 800px) {
   .row { padding: var(--s-shell-space-2) var(--s-shell-space-3); }
   .grid { flex-wrap: wrap; }

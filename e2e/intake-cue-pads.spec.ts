@@ -593,7 +593,7 @@ test("the palette's Tap Tempo is greyed under Library Protection, as the button 
     .toHaveAttribute("aria-disabled", "true");
 });
 
-test("640px: the pads fit without spilling, and the grid tools are behind the palette", async ({ page }) => {
+test("640px: the pads and visible grid tools fit without spilling", async ({ page }) => {
   // Chosen in the queue's list at full width; at 640 the queue is a counter.
   await openIntake(page);
   await chooseTrack(page, () => true);
@@ -606,6 +606,12 @@ test("640px: the pads fit without spilling, and the grid tools are behind the pa
     const b = (await pad(page, letter).boundingBox())!;
     expect(b.x + b.width).toBeLessThanOrEqual(640);
   }
-  // docs/design/screens/intake "Sizes" (wbx-69): see intake-half-width.spec.ts.
-  await expect(grid(page)).toBeHidden();
+  // Tempo correction now stays visible at narrow widths too.
+  await expect(grid(page)).toBeVisible();
+  for (const control of await grid(page).locator("button, input").all()) {
+    await expect(control).toBeInViewport();
+    const bounds = (await control.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(640);
+  }
 });

@@ -146,7 +146,7 @@ test("a Stick's name is not cut short in the tree while there is room, and its f
   await page.screenshot({ path: test.info().outputPath("stick-name.png") });
 });
 
-test("a Mark Clean with no Clean to mark is drawn unlit, and says why", async ({ page }) => {
+test("Mark done without a chosen colour stays unlit and offers the choice", async ({ page }) => {
   await page.addInitScript(() => {
     if (sessionStorage.getItem("defects-seeded")) return;
     sessionStorage.setItem("defects-seeded", "1");
@@ -157,20 +157,27 @@ test("a Mark Clean with no Clean to mark is drawn unlit, and says why", async ({
   await page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name: "Intake" }).click();
   await page.getByRole("listbox", { name: "Intake queue" }).getByRole("option").first().click();
   const panel = page.getByRole("region", { name: "Track" });
-  const markClean = panel.getByRole("button", { name: "Mark Clean and next" });
-  await expect(markClean).toBeDisabled();
+  const markClean = panel.getByRole("button", { name: "Mark done and next" });
+  await expect(markClean).toBeEnabled();
   // Drawn as the ordinary controls beside it are, not as a lit green button.
   const look = (locator: typeof markClean) => locator.evaluate((el) => {
     const style = getComputedStyle(el);
     return { background: style.backgroundColor, border: style.borderTopColor };
   });
   const skip = panel.getByRole("button", { name: "Skip", exact: true });
-  const [disabled, plain] = [await look(markClean), await look(skip)];
-  expect(disabled.background).toBe(plain.background);
-  expect(disabled.border).not.toBe("rgb(0, 128, 0)");
+  const [unlit, plain] = [await look(markClean), await look(skip)];
+  expect(unlit.background).toBe(plain.background);
+  expect(unlit.border).toBe(plain.border);
   // The reason is on the panel, not only in a tooltip.
-  await expect(panel.getByTestId("intake-no-clean")).toHaveText("No colour label is named Clean, so there is no Clean to mark.");
-  await page.screenshot({ path: test.info().outputPath("mark-clean-disabled.png") });
+  await expect(panel.getByTestId("intake-colour-settings")).toContainText("Choose which of your colour labels means done");
+  // The deliberate replacement for a disabled action guides configuration,
+  // without marking or advancing a track before the DJ chooses a colour.
+  const before = await panel.getByRole("textbox", { name: "Title", exact: true }).inputValue();
+  await markClean.click();
+  await expect(panel.getByLabel("Done colour", { exact: true })).toBeFocused();
+  await expect(panel.getByRole("textbox", { name: "Title", exact: true })).toHaveValue(before);
+  expect(await page.evaluate(() => (window as unknown as { __prepWrites: () => unknown[] }).__prepWrites())).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("mark-done-choose-colour.png") });
 });
 
 /** WCAG contrast of two computed `rgb(...)` colours. */
