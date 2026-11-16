@@ -226,19 +226,26 @@ test("CUE answers the keyboard as it does the pointer: held, it previews from th
   await expect.poll(async () => Math.abs((await engine(page)).a - cuePoint)).toBeLessThan(0.05);
 });
 
-test("a jump back from the start shows the pre-roll as a signed position, as the engine has it", async ({ page }) => {
+// Seeks and beat jumps stay inside the track (wbx-3cm F8, F31): the old
+// five-second silent pre-roll before zero is gone, in the engine and here.
+test("a jump back from the start stops at zero, with no pre-roll, as the engine has it", async ({ page }) => {
   await load(page);
-  await seekTo(page, 0);
-  await expect.poll(async () => (await engine(page)).a).toBeLessThan(0.5);
-  const start = (await engine(page)).a;
-  await size(page, 4).click();
-  const four = await secondsOf(page, 4);
+  await seekTo(page, 0.01);
+  await expect.poll(async () => (await engine(page)).a).toBeGreaterThan(0);
+  const near = (await engine(page)).a;
+  // A jump longer than what lies before the head.
+  await size(page, 16).click();
+  expect(near).toBeLessThan(await secondsOf(page, 16));
   await jumpBack(page).click();
-  const landed = await engineMovedFrom(page, start);
-  expect(landed).toBeLessThan(0);
-  expect(landed).toBeCloseTo(start - four, 1);
-  await expect(player(page).getByTestId("compact-player-elapsed")).toHaveText(/^-0:0\d\.\d$/);
-  await expectHeadAt(page, landed);
+  const landed = await engineMovedFrom(page, near);
+  expect(landed).toBe(0);
+  await expect(player(page).getByTestId("compact-player-elapsed")).toHaveText(/^0:00\.0$/);
+  await expectHeadAt(page, 0);
+  // And again from zero: it stays there, never a signed position.
+  await jumpBack(page).click();
+  await page.waitForTimeout(300);
+  expect((await engine(page)).a).toBe(0);
+  await expect(player(page).getByTestId("compact-player-elapsed")).toHaveText(/^0:00\.0$/);
 });
 
 test("the tempo readout is the grid's tempo under the playhead, across a tempo change", async ({ page }) => {

@@ -1882,15 +1882,18 @@ export const Player = memo(function Player({
     // PLAY while a CUE preview is held: the preview becomes real playback, so
     // letting go of CUE no longer snaps back to the cue point. A running deck
     // stays running; pausing it here would defeat the gesture. One whose
-    // preview ran out at the end of the track is started, as any stopped deck
-    // is, and stays where it is when CUE comes up. rekordbox 7 does both
-    // [OBS chris-win11, parity/issue-202].
+    // preview ran out at the end of the track stays at the end, here and
+    // when CUE comes up: rekordbox 7 does both [OBS chris-win11,
+    // parity/issue-202]. It is not started: PLAY on a deck standing at its
+    // end starts the track again from zero (wbx-3cm F8), which is not what
+    // keeping a preview asks for.
     // PLAY lines the deck up itself, so a load still waiting to be is done.
     alignAfterLoad.current = null;
     globalThis.clearTimeout(alignTimer.current);
     if (previewing.current) {
       previewing.current = false;
       if (playback.playing) return;
+      if (playback.duration > 0 && playback.positionRef.current >= playback.duration - 0.05) return;
     }
     if (!playback.playing && synced) {
       const leader = peerSync?.();
