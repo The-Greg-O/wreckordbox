@@ -252,7 +252,7 @@ pub async fn assistant_plan(
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_plan", move || {
         let folder = usable_folder(&state, folder)?;
-        files::plan(&folder, agent, &server()?)
+        files::plan_folder(&folder, agent, &server()?)
             .map_err(|why| AppError::new(ErrorKind::Malformed, why))
     })
     .await
@@ -270,7 +270,7 @@ pub async fn assistant_set_up(
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_set_up", move || {
         let folder = usable_folder(&state, folder)?;
-        let done = files::set_up(&folder, agent, &server()?, &seen)
+        let done = files::set_up_folder(&folder, agent, &server()?, &seen)
             .map_err(|why| AppError::new(ErrorKind::Conflict, why))?;
         tracing::info!(agent = ?agent, folder = %folder.display(), "assistant folder set up");
         Ok(done)
@@ -300,7 +300,7 @@ pub fn prepare_launch(
     prompt: &str,
     argv_for: impl FnOnce(&Path) -> Result<Vec<String>, String>,
 ) -> Result<Launched, String> {
-    let text = launch::script(runs, agent)?;
+    let text = launch::launcher_script(runs, agent)?;
     let dir = folder.join(launch::FOLDER);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make {}: {e}", launch::FOLDER))?;
     let script = dir.join(launch::SCRIPT);

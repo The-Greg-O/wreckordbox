@@ -136,7 +136,7 @@ pub enum Runs {
 /// # Errors
 ///
 /// A Custom command line on more than one line, or empty.
-pub fn script(runs: &Runs, agent: Agent) -> Result<String, String> {
+pub fn launcher_script(runs: &Runs, agent: Agent) -> Result<String, String> {
     let agent_command = match runs {
         Runs::Program(path) => single_quoted(&path.to_string_lossy()),
         Runs::CommandLine(line) => {
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn the_launcher_never_holds_the_prompt_or_the_folder_and_quotes_the_agent() {
-        let text = script(
+        let text = launcher_script(
             &Runs::Program("/Users/dj/it's here/claude".into()),
             Agent::Claude,
         )
@@ -467,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_custom_agent_runs_its_own_command_line_which_must_be_one_line() {
-        let text = script(
+        let text = launcher_script(
             &Runs::CommandLine("aider --model local".into()),
             Agent::Custom,
         )
@@ -476,8 +476,10 @@ mod tests {
             text.contains("  aider --model local \"$first_message\"\n"),
             "{text}"
         );
-        assert!(script(&Runs::CommandLine("aider\nrm -rf x".into()), Agent::Custom).is_err());
-        assert!(script(&Runs::CommandLine("  ".into()), Agent::Custom).is_err());
+        assert!(
+            launcher_script(&Runs::CommandLine("aider\nrm -rf x".into()), Agent::Custom).is_err()
+        );
+        assert!(launcher_script(&Runs::CommandLine("  ".into()), Agent::Custom).is_err());
     }
 
     #[test]
@@ -521,7 +523,7 @@ mod tests {
         let launcher = folder.join(FOLDER).join(SCRIPT);
         std::fs::write(
             &launcher,
-            script(&Runs::Program(agent), Agent::Claude).unwrap(),
+            launcher_script(&Runs::Program(agent), Agent::Claude).unwrap(),
         )
         .unwrap();
         let status = std::process::Command::new("/bin/sh")

@@ -322,7 +322,7 @@ pub fn config_name(agent: Agent) -> &'static str {
     }
 }
 
-fn read(folder: &Path, name: &str) -> Result<Option<String>, String> {
+fn read_folder_file(folder: &Path, name: &str) -> Result<Option<String>, String> {
     match std::fs::read(folder.join(name)) {
         Ok(bytes) => String::from_utf8(bytes)
             .map(Some)
@@ -338,10 +338,14 @@ fn read(folder: &Path, name: &str) -> Result<Option<String>, String> {
 ///
 /// A file there could not be read, or a configuration there could not be
 /// understood (it is then left alone).
-pub fn plan(folder: &Path, agent: Agent, server: &Server) -> Result<Vec<PlannedFile>, String> {
+pub fn plan_folder(
+    folder: &Path,
+    agent: Agent,
+    server: &Server,
+) -> Result<Vec<PlannedFile>, String> {
     let mut files = Vec::new();
     let config = config_name(agent);
-    let before = read(folder, config)?;
+    let before = read_folder_file(folder, config)?;
     let after = match agent {
         Agent::Claude | Agent::Custom => merged_mcp_json(before.as_deref(), server)?,
         Agent::Codex => merged_codex_toml(before.as_deref(), server)?,
@@ -362,7 +366,7 @@ pub fn plan(folder: &Path, agent: Agent, server: &Server) -> Result<Vec<PlannedF
         notes.push(("CLAUDE.md", CLAUDE_MD.to_owned()));
     }
     for (name, text) in notes {
-        let before = read(folder, name)?;
+        let before = read_folder_file(folder, name)?;
         let (action, after) = match &before {
             None => (Action::Create, text),
             Some(existing) if *existing == text => (Action::Unchanged, text),
@@ -393,13 +397,13 @@ pub struct Seen {
 ///
 /// A file changed since it was shown, or a write failed. A file made in
 /// the meantime is never replaced.
-pub fn set_up(
+pub fn set_up_folder(
     folder: &Path,
     agent: Agent,
     server: &Server,
     seen: &[Seen],
 ) -> Result<Vec<PlannedFile>, String> {
-    let files = plan(folder, agent, server)?;
+    let files = plan_folder(folder, agent, server)?;
     for file in &files {
         let shown = seen.iter().find(|s| s.name == file.name);
         if shown.is_none_or(|s| s.before != file.before) {
@@ -424,7 +428,7 @@ pub fn set_up(
                 out.write_all(file.after.as_bytes())
                     .map_err(|e| format!("Could not write {}: {e}", file.name))?;
             }
-            Action::Merge => replace(&path, &file.after)
+            Action::Merge => replace_folder_file(&path, &file.after)
                 .map_err(|e| format!("Could not write {}: {e}", file.name))?,
             Action::Unchanged | Action::Keep => {}
         }
@@ -434,7 +438,7 @@ pub fn set_up(
 
 /// Writes `text` beside `path` and moves it into place, so a reader never
 /// sees half a file.
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+fn replace_folder_file(path: &Path, text: &str) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or_else(|| Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
     temporary.write_all(text.as_bytes())?;
@@ -474,9 +478,9 @@ mod tests {
     fn a_fresh_folder_gets_the_mcp_json_agents_md_and_claude_md_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("wreckordbox-assistant");
-        let planned = plan(&folder, Agent::Claude, &server()).unwrap();
+        let planned = plan_folder(&folder, Agent::Claude, &server()).unwrap();
         assert!(planned.iter().all(|f| f.action == Action::Create));
-        set_up(&folder, Agent::Claude, &server(), &seen(&planned)).unwrap();
+        set_up_folder(&folder, Agent::Claude, &server(), &seen(&planned)).unwrap();
         let mut names: Vec<_> = std::fs::read_dir(&folder)
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -508,7 +512,7 @@ mod tests {
             assert!(agents.contains(rule), "AGENTS.md says {rule}");
         }
         // A second Set up changes nothing.
-        let again = plan(&folder, Agent::Claude, &server()).unwrap();
+        let again = plan_folder(&folder, Agent::Claude, &server()).unwrap();
         assert!(
             again.iter().all(|f| f.action == Action::Unchanged),
             "{again:?}"
@@ -525,7 +529,7 @@ mod tests {
         with_env
             .env
             .insert("WRECKORDBOX_RUNTIME_DIR".into(), "/tmp/rt".into());
-        let planned = plan(dir.path(), Agent::Claude, &with_env).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Claude, &with_env).unwrap();
         let config: serde_json::Value = serde_json::from_str(&planned[0].after).unwrap();
         assert_eq!(
             config["mcpServers"]["wreckordbox"]["env"],
@@ -538,10 +542,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let existing = r#"{"mcpServers": {"other": {"command": "other-mcp"}}, "extra": 1}"#;
         std::fs::write(dir.path().join(".mcp.json"), existing).unwrap();
-        let planned = plan(dir.path(), Agent::Claude, &server()).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Claude, &server()).unwrap();
         assert_eq!(planned[0].action, Action::Merge);
         assert_eq!(planned[0].before.as_deref(), Some(existing));
-        set_up(dir.path(), Agent::Claude, &server(), &seen(&planned)).unwrap();
+        set_up_folder(dir.path(), Agent::Claude, &server(), &seen(&planned)).unwrap();
         let config: serde_json::Value =
             serde_json::from_str(&text(&dir.path().join(".mcp.json"))).unwrap();
         assert_eq!(
@@ -561,7 +565,7 @@ mod tests {
         for broken in ["{not json", "[1, 2]", r#"{"mcpServers": 3}"#] {
             std::fs::write(dir.path().join(".mcp.json"), broken).unwrap();
             assert!(
-                plan(dir.path(), Agent::Claude, &server()).is_err(),
+                plan_folder(dir.path(), Agent::Claude, &server()).is_err(),
                 "{broken}"
             );
             assert_eq!(text(&dir.path().join(".mcp.json")), broken);
@@ -573,10 +577,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("AGENTS.md"), "my own notes\n").unwrap();
         std::fs::write(dir.path().join("CLAUDE.md"), "mine too\n").unwrap();
-        let planned = plan(dir.path(), Agent::Claude, &server()).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Claude, &server()).unwrap();
         assert_eq!(planned[1].action, Action::Keep);
         assert_eq!(planned[2].action, Action::Keep);
-        set_up(dir.path(), Agent::Claude, &server(), &seen(&planned)).unwrap();
+        set_up_folder(dir.path(), Agent::Claude, &server(), &seen(&planned)).unwrap();
         assert_eq!(text(&dir.path().join("AGENTS.md")), "my own notes\n");
         assert_eq!(text(&dir.path().join("CLAUDE.md")), "mine too\n");
     }
@@ -584,9 +588,10 @@ mod tests {
     #[test]
     fn a_file_changed_since_the_plan_was_shown_stops_set_up_before_anything_is_written() {
         let dir = tempfile::tempdir().unwrap();
-        let planned = plan(dir.path(), Agent::Claude, &server()).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Claude, &server()).unwrap();
         std::fs::write(dir.path().join(".mcp.json"), "{}").unwrap();
-        let error = set_up(dir.path(), Agent::Claude, &server(), &seen(&planned)).unwrap_err();
+        let error =
+            set_up_folder(dir.path(), Agent::Claude, &server(), &seen(&planned)).unwrap_err();
         assert!(error.contains("changed since"), "{error}");
         assert_eq!(text(&dir.path().join(".mcp.json")), "{}");
         assert!(!dir.path().join("AGENTS.md").exists());
@@ -600,12 +605,12 @@ mod tests {
             "WRECKORDBOX_SIDECAR_DIR".into(),
             "/tmp/side car/\"q\"".into(),
         );
-        let planned = plan(dir.path(), Agent::Codex, &with_env).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Codex, &with_env).unwrap();
         assert_eq!(
             planned.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             [".codex/config.toml", "AGENTS.md"]
         );
-        set_up(dir.path(), Agent::Codex, &with_env, &seen(&planned)).unwrap();
+        set_up_folder(dir.path(), Agent::Codex, &with_env, &seen(&planned)).unwrap();
         let config: toml::Table = text(&dir.path().join(".codex/config.toml"))
             .parse()
             .unwrap();
@@ -627,7 +632,7 @@ mod tests {
         std::fs::create_dir(dir.path().join(".codex")).unwrap();
         let existing = "# my settings\nmodel = \"x\"\n\n[mcp_servers.other]\ncommand = \"other\"\n";
         std::fs::write(dir.path().join(".codex/config.toml"), existing).unwrap();
-        let planned = plan(dir.path(), Agent::Codex, &server()).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Codex, &server()).unwrap();
         assert_eq!(planned[0].action, Action::Merge);
         assert!(planned[0].after.starts_with(existing));
         let parsed: toml::Table = planned[0].after.parse().unwrap();
@@ -637,9 +642,9 @@ mod tests {
         );
         assert!(parsed["mcp_servers"]["wreckordbox"]["command"].is_str());
         // Once merged, the same Set up again is unchanged.
-        set_up(dir.path(), Agent::Codex, &server(), &seen(&planned)).unwrap();
+        set_up_folder(dir.path(), Agent::Codex, &server(), &seen(&planned)).unwrap();
         assert_eq!(
-            plan(dir.path(), Agent::Codex, &server()).unwrap()[0].action,
+            plan_folder(dir.path(), Agent::Codex, &server()).unwrap()[0].action,
             Action::Unchanged
         );
     }
@@ -653,7 +658,7 @@ mod tests {
             "[mcp_servers.wreckordbox]\ncommand = \"/old/wreckordbox-mcp\"\n",
         )
         .unwrap();
-        let planned = plan(dir.path(), Agent::Codex, &server()).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Codex, &server()).unwrap();
         assert_eq!(planned[0].action, Action::Merge);
         let parsed: toml::Table = planned[0].after.parse().unwrap();
         assert!(parsed["mcp_servers"]["wreckordbox"]["command"]
@@ -661,20 +666,20 @@ mod tests {
             .unwrap()
             .starts_with("/Applications"));
         std::fs::write(dir.path().join(".codex/config.toml"), "not = [toml").unwrap();
-        assert!(plan(dir.path(), Agent::Codex, &server()).is_err());
+        assert!(plan_folder(dir.path(), Agent::Codex, &server()).is_err());
     }
 
     #[test]
     fn custom_gets_the_same_mcp_json_as_claude_code() {
         let dir = tempfile::tempdir().unwrap();
-        let planned = plan(dir.path(), Agent::Custom, &server()).unwrap();
+        let planned = plan_folder(dir.path(), Agent::Custom, &server()).unwrap();
         assert_eq!(
             planned.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             [".mcp.json", "AGENTS.md"]
         );
         assert_eq!(
             planned[0].after,
-            plan(dir.path(), Agent::Claude, &server()).unwrap()[0].after
+            plan_folder(dir.path(), Agent::Claude, &server()).unwrap()[0].after
         );
     }
 
@@ -686,15 +691,15 @@ mod tests {
             command: dir.path().join("my apps/it's \"mcp\"\\x"),
             env: BTreeMap::new(),
         };
-        let planned = plan(&folder, Agent::Claude, &odd).unwrap();
-        set_up(&folder, Agent::Claude, &odd, &seen(&planned)).unwrap();
+        let planned = plan_folder(&folder, Agent::Claude, &odd).unwrap();
+        set_up_folder(&folder, Agent::Claude, &odd, &seen(&planned)).unwrap();
         let config: serde_json::Value =
             serde_json::from_str(&text(&folder.join(".mcp.json"))).unwrap();
         assert_eq!(
             config["mcpServers"]["wreckordbox"]["command"].as_str(),
             Some(odd.command.to_str().unwrap())
         );
-        let planned = plan(&folder, Agent::Codex, &odd).unwrap();
+        let planned = plan_folder(&folder, Agent::Codex, &odd).unwrap();
         let parsed: toml::Table = planned[0].after.parse().unwrap();
         assert_eq!(
             parsed["mcp_servers"]["wreckordbox"]["command"].as_str(),
