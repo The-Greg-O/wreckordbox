@@ -280,20 +280,31 @@ test("an older saved layout gains media once and keeps a later decision to hide 
   expect(await headingNames(page)).toEqual(["#", "title", "artist", "mytags"]);
 });
 
-test("long MyTags stay on one line with the same baseline as short summaries", async ({ page }) => {
+test("MyTags and their overflow count stay on one line with the same baseline", async ({ page }) => {
   await open(page);
-  const cells = rows(page).locator('[data-col="myTag"] > span');
-  await expect(cells.first()).toBeVisible();
-  const metrics = await cells.evaluateAll(elements => elements.slice(0, 2).map((el, i) => {
-    el.textContent = i ? "Short" : "A very long tag summary ".repeat(30);
-    const style = getComputedStyle(el);
+  const cells = rows(page).locator('[data-col="myTag"]').filter({ has: page.locator('[data-tag]') });
+  await expect(cells.nth(1)).toBeVisible();
+  // Whole tag names and +N deliberately replace truncated summary strings.
+  // Resize real cells: replacing their textContent would erase that renderer.
+  await cells.first().locator('[data-tag]').first().evaluate(el => { el.textContent = "A very long tag name ".repeat(30); });
+  await cells.first().evaluate(el => { (el as HTMLElement).style.width = "30px"; });
+  await cells.nth(1).evaluate(el => { (el as HTMLElement).style.width = "500px"; });
+  const more = cells.first().locator('[data-more]:not([data-hidden])');
+  const tag = cells.nth(1).locator('[data-tag]:not([data-hidden])').first();
+  await expect(more).toBeVisible();
+  await expect(tag).toBeVisible();
+  const measure = (element: Locator) => element.evaluate(el => {
     const range = document.createRange();
     range.selectNodeContents(el);
-    return { height: el.getBoundingClientRect().height, lines: new Set([...range.getClientRects()].map(rect => rect.top)).size,
-      offset: range.getBoundingClientRect().top - el.getBoundingClientRect().top,
-      whiteSpace: style.whiteSpace, overflow: style.textOverflow };
-  }));
-  expect(metrics).toHaveLength(2);
-  expect(metrics[0]).toEqual(metrics[1]);
-  expect(metrics[0]).toMatchObject({ lines: 1, whiteSpace: "nowrap", overflow: "ellipsis" });
+    const cell = el.closest('[role="gridcell"]')!;
+    return { height: el.getBoundingClientRect().height,
+      lines: new Set([...range.getClientRects()].map(rect => rect.top)).size,
+      offset: range.getBoundingClientRect().top - cell.getBoundingClientRect().top,
+      whiteSpace: getComputedStyle(el).whiteSpace };
+  });
+  expect(await measure(more)).toEqual(await measure(tag));
+  expect(await measure(tag)).toMatchObject({ lines: 1, whiteSpace: "nowrap" });
+  for (const item of [more, tag]) {
+    expect(await item.evaluate(el => el.getBoundingClientRect().right <= el.closest('[role="gridcell"]')!.getBoundingClientRect().right)).toBe(true);
+  }
 });

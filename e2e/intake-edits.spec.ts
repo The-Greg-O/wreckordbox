@@ -52,7 +52,9 @@ async function openIntake(page: Page, protect = false): Promise<void> {
 
 /** Chooses the queue's row at `at` and waits for the player to hold it; answers its id and title. */
 async function choose(page: Page, at = 0): Promise<{ id: string; title: string }> {
-  const row = options(page).nth(at);
+  // Queue media is virtualised: scroll the requested page row into the DOM.
+  await queue(page).evaluate((el, index) => { el.scrollTop = index * 58; }, at);
+  const row = queue(page).locator(`[data-index="${at}"]`).getByRole("option");
   const id = (await row.getAttribute("data-track"))!;
   const title = await row.locator("span").first().innerText();
   await row.click();
@@ -217,6 +219,14 @@ test("what is still empty is shown and blocks nothing", async ({ page }) => {
   await openIntake(page);
   // A track that needs everything is marked Clean all the same.
   const needy = options(page).filter({ has: page.getByTestId("intake-needs").filter({ hasText: "needs everything" }) }).first();
+  // Search the page by scrolling, as a DJ does; off-screen rows are unmounted.
+  while (await needy.count() === 0) {
+    const first = queue(page).locator("[data-index]").first();
+    const before = await first.getAttribute("data-index");
+    await queue(page).evaluate(el => { el.scrollTop += el.clientHeight; });
+    // Wait for the virtual range to render, not merely for scrollTop to move.
+    await expect(first).not.toHaveAttribute("data-index", before!);
+  }
   const id = (await needy.getAttribute("data-track"))!;
   await needy.click();
   await expect(panel(page).getByTestId("intake-panel-needs")).toHaveText("needs everything");
@@ -421,7 +431,7 @@ test("a Ctrl+Enter whose save finishes after the DJ chose another track saves bu
 test("a next page read that finishes after the DJ chose another track does not move or load", async ({ page }) => {
   await openIntake(page);
   const { id } = await choose(page, 199);
-  const other = options(page).nth(197);
+  const other = queue(page).locator('[data-index="197"]').getByRole("option");
   const otherTitle = await other.locator("span").first().innerText();
   await hold(page, "__holdIntakeReads");
 

@@ -312,14 +312,16 @@ test("a track that cannot load leaves the queue on the track that did, and says 
   await expect(loadedTitle(page)).toHaveText(title);
   const broken = analysedRow(page, 1);
   const brokenId = await broken.getAttribute("data-track");
+  const brokenTitle = await rowTitle(broken);
   await call(page, "__setFileMissing", brokenId, true);
 
   await broken.click();
 
-  await expect(page.getByTestId("intake-load-failed")).toContainText(await rowTitle(broken));
+  await expect(page.getByTestId("intake-load-failed")).toContainText(brokenTitle);
   await expect(loadedTitle(page)).toHaveText(title);
   await expect(loaded).toHaveAttribute("aria-selected", "true");
   await expect(broken).toHaveAttribute("aria-selected", "false");
+  await expect(broken.getByRole("img", { name: "File is Missing" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Track" }).getByRole("textbox", { name: "Title" })).toHaveValue(title);
   await expect(page.getByTestId("shell-status")).toContainText(/could not be found/i);
 });
