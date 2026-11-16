@@ -422,7 +422,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         Commands::Tracks {
             command: TrackCommands::Artwork { command },
             ..
-        } => print(&tracks::artwork(&mut connect(&config)?, command)?),
+        } => print(&tracks::artwork(&mut connect(&config)?, command, cli.json)?),
         Commands::Tracks {
             command: TrackCommands::Show(args),
             ..

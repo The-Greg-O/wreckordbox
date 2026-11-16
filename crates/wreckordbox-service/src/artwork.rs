@@ -1,4 +1,6 @@
 //! Fill missing Library sleeves from local audio tags, through one recorded edit.
+use std::collections::{HashMap, HashSet};
+
 use rbl_library::Touched;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -30,23 +32,28 @@ pub(crate) fn answer(
         let read = || -> Result<Vec<(String, String, String)>, rusqlite::Error> {
             let mut stmt = db.connection().prepare(
                 "SELECT ID, COALESCE(FolderPath, ''), COALESCE(ImagePath, '') FROM djmdContent WHERE rb_local_deleted = 0 ORDER BY ID")?;
-            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect();
+            let rows = stmt.query_map([], |r| {
+                let path: String = r.get(1)?;
+                Ok((r.get(0)?, db.real_folder_path(&path), r.get(2)?))
+            })?.collect();
             rows
         };
         read().map_err(|e| ServiceError::new(codes::LIBRARY_DAMAGED, e.to_string()))
     })?;
+    let known: HashSet<&str> = tracks.iter().map(|t| t.0.as_str()).collect();
     for id in &request.ids {
-        if !tracks.iter().any(|t| &t.0 == id) {
+        if !known.contains(id.as_str()) {
             return Err(ServiceError::new(
                 codes::TRACK_NOT_FOUND,
                 format!("track {id} is not in the Library"),
             ));
         }
     }
+    let wanted: HashSet<&str> = request.ids.iter().map(String::as_str).collect();
     let mut results = Vec::new();
     let mut pending = Vec::new();
     for (id, path, image) in tracks {
-        if !request.ids.is_empty() && !request.ids.contains(&id) {
+        if !wanted.is_empty() && !wanted.contains(id.as_str()) {
             continue;
         }
         let (outcome, reason) = if image.is_empty() {
@@ -91,8 +98,12 @@ pub(crate) fn answer(
     );
     let warning = operation.finish();
     let (records, changed) = result?;
-    for record in records {
-        if let Some(row) = results.iter_mut().find(|row| row["id"] == record["id"]) {
+    let mut by_id: HashMap<String, Value> = records
+        .into_iter()
+        .map(|record| (record["id"].as_str().unwrap_or_default().to_owned(), record))
+        .collect();
+    for row in &mut results {
+        if let Some(record) = by_id.remove(row["id"].as_str().unwrap_or_default()) {
             *row = record;
         }
     }

@@ -414,11 +414,31 @@ pub enum ArtworkCommands {
     },
 }
 
-pub fn artwork(client: &mut Client, command: &ArtworkCommands) -> Result<String, ServiceError> {
+pub fn artwork(
+    client: &mut Client,
+    command: &ArtworkCommands,
+    as_json: bool,
+) -> Result<String, ServiceError> {
     let ArtworkCommands::Fill { ids, apply, .. } = command;
     let result: serde_json::Value = client.call(
         wreckordbox_service::artwork::TRACKS_ARTWORK_FILL,
         json!({"ids": ids, "dry_run": !apply}),
     )?;
-    Ok(result.to_string())
+    if as_json {
+        return Ok(result.to_string());
+    }
+    let mut rows = vec![["ID".to_owned(), "ARTWORK".to_owned(), "REASON".to_owned()]];
+    for row in result["tracks"].as_array().into_iter().flatten() {
+        rows.push([
+            row["id"].as_str().unwrap_or_default().to_owned(),
+            row["outcome"].as_str().unwrap_or_default().to_owned(),
+            row["reason"].as_str().unwrap_or_default().to_owned(),
+        ]);
+    }
+    let heading = if *apply {
+        format!("{} artwork filled", result["filled"])
+    } else {
+        "Dry run: no artwork changed. Use --apply after reviewing this plan.".to_owned()
+    };
+    Ok(format!("{heading}\n{}", table(&rows)))
 }
