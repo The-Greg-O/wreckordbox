@@ -36,6 +36,8 @@ export interface ListLook {
    * the row's rating edit, absent when the list cannot write.
    */
   cell?: (key: ColumnKey, row: RowDto, rate: ((stars: number) => void) | undefined) => ReactNode | undefined;
+  /** Compact headings such as artwork; the column label remains its accessible name. */
+  heading?: (key: ColumnKey) => ReactNode | undefined;
   /** Key display inside the existing editable cell; replaces the old traffic light. */
   keyCell?: (stored: string, loaded: string | null, text: string) => ReactNode;
   /**

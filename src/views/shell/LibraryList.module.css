@@ -103,3 +103,6 @@ button.pip:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* The sleeve column stays 28px even when the text size grows. */
+.artworkHeading { width: 11px; height: 11px; flex: none; }

@@ -22,6 +22,7 @@
  * the stylesheet): at the breakpoint and below, the tree gives way.
  */
 import { usePreferencesContext } from "@/store/usePreferences";
+import { useFontScales } from "@/lib/themeRoles";
 import { TREE_WIDTH } from "@/lib/shellDimensions";
 import { ResizeHandle } from "@/views/shared/ResizeHandle";
 
@@ -103,6 +104,15 @@ export function ViewShell({
 }: ViewShellProps) {
   const t = useTranslation();
   const { preferences, update } = usePreferencesContext();
+  // Store the DJ's width at the base text size, so a theme's larger type
+  // keeps the same room for tree labels without losing the resize choice.
+  const { text: textScale } = useFontScales();
+  const treeWidth = Math.round(preferences.view.shellTreeWidth * textScale);
+  const treeBounds = {
+    min: Math.round(TREE_WIDTH.min * textScale),
+    max: Math.round(TREE_WIDTH.max * textScale),
+    initial: Math.round(TREE_WIDTH.initial * textScale),
+  };
 
   // Showing a view is a command, so a tab, a key and (later) the command
   // palette all ask for it the same way.
@@ -203,7 +213,7 @@ export function ViewShell({
 
   return (
     <div className={styles.shell} data-testid="shell" data-shell-roles="" data-view={view} ref={observeShellWidth}>
-      <div className={styles.frame} style={{ "--shell-tree-width": `${preferences.view.shellTreeWidth}px` } as React.CSSProperties} data-tree-open={(treeOpen && narrow) || undefined}>
+      <div className={styles.frame} style={{ "--shell-tree-width": `${treeWidth}px` } as React.CSSProperties} data-tree-open={(treeOpen && narrow) || undefined}>
         <header className={styles.topBar} data-testid="shell-top-bar">
           <div className={styles.tabs} role="tablist" aria-label={t("Views")}>
             {SHELL_VIEWS.map((entry) => {
@@ -236,7 +246,7 @@ export function ViewShell({
         </header>
         <section className={styles.player} data-testid="shell-player" aria-label={t("Player")}>{player}</section>
         <aside className={styles.tree} data-testid="shell-tree" aria-label={t("Tree")} ref={treeRef} {...treeProps}>{tree}</aside>
-        <ResizeHandle className={styles.treeResize} label="Tree width" axis="x" value={preferences.view.shellTreeWidth} bounds={TREE_WIDTH} onChange={shellTreeWidth => update("view", { shellTreeWidth })} />
+        <ResizeHandle className={styles.treeResize} label="Tree width" axis="x" value={treeWidth} bounds={treeBounds} onChange={width => update("view", { shellTreeWidth: Math.round(width / textScale) })} />
         <main
           className={styles.working}
           id="shell-working"

@@ -2358,8 +2358,10 @@ export const TrackTable = memo(function TrackTable({
             setMenu({ x: e.clientX, y: e.clientY, target: col.key });
           }}
           role="columnheader"
+          aria-label={look?.heading ? col.label : undefined}
+          title={look?.heading ? col.label : undefined}
         >
-          {col.label}
+          {look?.heading?.(col.key) ?? col.label}
           {sortIndicator(col)}
           {/*
             The resize grip. Its own mousedown stops the header's click, so
@@ -2384,7 +2386,7 @@ export const TrackTable = memo(function TrackTable({
           />}
         </div>
       )),
-    [columns, spec.sort, onSortChange, sortIndicator, dragKey, columnScale],
+    [columns, spec.sort, onSortChange, sortIndicator, dragKey, columnScale, look],
   );
 
   return (
@@ -2581,7 +2583,7 @@ export const TrackTable = memo(function TrackTable({
               data-testid="column-drag-ghost"
               aria-hidden
             >
-              {dragged.label}
+              {look?.heading?.(dragged.key) ?? dragged.label}
             </div>
           ) : null}
         </div>

@@ -18,7 +18,7 @@ const columnMenu = (page: Page) => page.getByRole("menu", { name: "Columns" });
 
 /** The headings as the DJ reads them, left to right. */
 async function headingNames(page: Page): Promise<string[]> {
-  return (await headings(page).allInnerTexts()).map((text) => text.replace(/[▲▼↑↓]/g, "").trim().toLowerCase());
+  return (await headings(page).evaluateAll(elements => elements.map(el => el.getAttribute("aria-label") ?? (el as HTMLElement).innerText))).map((text) => text.replace(/[▲▼↑↓]/g, "").trim().toLowerCase());
 }
 
 async function open(page: Page) {

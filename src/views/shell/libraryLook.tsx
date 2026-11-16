@@ -10,6 +10,7 @@ import { useMissingAudio } from "@/store/audioAvailability";
  * Energy five pips coloured by level, unset pips in the hairline colour.
  */
 import type { KeyboardEvent } from "react";
+import { ImageIcon } from "lucide-react";
 
 import { energyLevel, LIBRARY_MENU, LIBRARY_REQUIRED, prepColour, rowMyTags } from "@/lib/libraryColumns";
 import { EXTRA_COLUMNS, type ColumnKey } from "@/lib/columns";
@@ -107,6 +108,7 @@ export const LIBRARY_LOOK: ListLook = {
   fetch,
   menu: { columns: LIBRARY_MENU, required: LIBRARY_REQUIRED },
   cell,
+  heading: (key) => key === "artwork" ? <ImageIcon className={styles.artworkHeading} aria-hidden="true" /> : undefined,
   keyCell: (stored, loaded, text) => <LibraryKey stored={stored} loaded={loaded} text={text} />,
   columnFloor: (key) => (key === "key" ? measuredKeyColumnWidth() : undefined),
   edge,
