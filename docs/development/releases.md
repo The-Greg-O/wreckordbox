@@ -1,115 +1,281 @@
-# Releases
+# Releases and packaging
 
 [Documentation](../README.md) · [Contributing](../../CONTRIBUTING.md)
 
-The release entry point is `npm run deploy` from a clean, pushed `dev` checkout.
-A normal push does not publish a release. Read the deployment script and
-workflow before operating them; they create tags, promote branches, publish
-installers, and submit a Microsoft Store update.
+wreckordbox releases are GitHub releases on this repository: a signed and
+notarised macOS app (Apple silicon) and a Linux aarch64 tarball, with
+checksums and release notes. They start as **pre-releases** (test builds).
+There is no updater, no download index and no app store: the app never looks
+for a newer version (`src-tauri/tests/it/upstream_pointers.rs`). Upstream
+`rbxport`'s release automation (R2 CDN, Nix AppImage seeding, Microsoft Store)
+was removed and is not used.
 
-## Versions and release notes
+One script makes a release: `scripts/release/release.mjs`. It runs on the
+owner's Mac, which holds the signing identity and the notarisation
+credentials in its keychain; they never leave it (moving signing to GitHub
+Actions is a later, separate decision). Anyone can run it with `--dry-run`,
+which builds and checks everything but signs, notarises and publishes
+nothing.
 
-The version is recorded in `Cargo.toml` (`[workspace.package]`), `package.json`,
-and `src-tauri/tauri.conf.json`. `node scripts/sync-version.mjs --version X.Y.Z`
-updates these files and workspace crate versions in `Cargo.lock`.
-`release-notes.json` contains app-visible notes prefixed with `(New)`,
-`(Improved)`, or `(Fixed)`.
+## What needs what
 
-`pnpm dev` first synchronizes the version from the newest merged `v*` tag.
-It can reset an untagged version bump, so review incidental version changes
-before committing them. Existing release tags are immutable.
+| Step | Where | Needs |
+|---|---|---|
+| Set the version, merge to `main` by pull request | anywhere | write access |
+| Tag the version on `main` and push the tag | anywhere | write access (the owner decides when) |
+| Build and check the macOS app | an Apple silicon Mac | Xcode command-line tools, mise |
+| Sign, notarise, staple | **the owner's signing Mac** | the Developer ID identity, a notary profile, the build keychain |
+| Build the Linux aarch64 programs | a Linux aarch64 build environment (on the owner's Mac: a Lima VM) | a Linux build hook |
+| Publish the GitHub release | anywhere `gh` is signed in | write access |
 
-## Validation and release sequence
+## Cutting a release
 
-Same-repository PRs to `dev` and `main` use `.github/workflows/ci.yml` to call
-the release workflow in validation-only mode. CI can commit machine-applicable
-Clippy fixes and missing English locale fallbacks before validating the updated
-PR SHA. Fork PRs do not run on the self-hosted fleet.
+1. **Version.** On a branch, set the version everywhere the app takes it from
+   and open a pull request to `main`:
 
-The release validation gate covers Rust tests and Clippy, the Rust 1.89 minimum
-supported version, Windows compilation and desktop checks, Linux window smoke,
-and frontend lint/build/unit/budget/Playwright and Intel macOS runtime checks.
-See [Testing](testing.md) for local checks and their evidence boundaries.
+   ```sh
+   mise exec -- node scripts/sync-version.mjs --version 0.1.0
+   ```
 
-The deployment script checks the clean, pushed `dev` tip and that `main` is
-its ancestor. It asks the local Codex CLI to curate notes from the release diff
-with read-only checkout access, attaches the result to the source commit as a
-git note (`refs/notes/release-notes`), then dispatches the Release workflow,
-which reads the note (a dispatch input would be dropped while `main` does not
-declare it) and falls back to commit-derived notes when there is none. To give
-the curator extra instructions for one release, run
-`npm run deploy -- --notes-instructions "…"` or set
-`RELEASE_NOTES_INSTRUCTIONS`.
+   That writes `package.json`, `src-tauri/tauri.conf.json`, the Cargo
+   workspace version and the workspace crates in `Cargo.lock`. (The first
+   release resets upstream's 1.10.0 to 0.1.0 this way, in one commit.)
+2. **Tag.** After the pull request is merged, tag that commit of `main` and
+   push the tag. Release tags are `vX.Y.Z` or `vX.Y.Z-pre` and are never moved
+   or replaced; a broken release gets a new version.
 
-When it starts, the workflow records the version and notes in a
-`chore(release): cut X.Y.Z` commit on `dev` and validates that exact commit.
-Merges may keep landing on `dev` while it runs. After validation it tags the
-release commit (tags are immutable) and fast-forwards `main` to it, leaving
-later `dev` commits for the next release. Installer jobs build from that
-promoted commit. Validation failure creates no tag; the next release reverts
-the untagged cut before choosing its version.
+   ```sh
+   git fetch origin && git tag -a vX.Y.Z -m "wreckordbox X.Y.Z" origin/main && git push origin vX.Y.Z
+   ```
 
-Installers and the download index (`latest.json`) are published to R2; the workflow does not create
-a GitHub Release. Payloads precede the `latest.json` update. When `CDN_BASE_URL`
-is configured, publication checks the live feeds' versions and installer URLs.
-Only after publication succeeds does it prune old versioned artifacts, keeping
-the five newest versions. Wreckordbox has no updater: nothing in the app
-reads that index.
+   **Upstream's tags.** This repository still carries upstream `rbxport`'s
+   own tags, `v0.1.0` to `v1.10.0`, on commits that are in `main`'s history.
+   A wreckordbox release must not reuse one of those names (a tag is never
+   moved), and the script refuses a tag whose tree has no `crates/wreckordbox`.
+   They also make `pnpm dev` (`sync-version.mjs` without arguments) set the
+   version to upstream's newest, `1.10.0`, in any checkout that has them.
+   Until the owner decides what to do with them (remove them from this
+   repository and from local clones, or number wreckordbox releases above
+   them), pick a version that is not one of them.
+3. **Notes.** Write the human part of the release notes in a file outside the
+   checkout: a short summary first, then `## What is new` and `## Known
+   issues` (any other `## ` section is kept after them):
 
-When the repository ships the Nix packaging, the publish job also writes
-`packaging/nix/pin.json` (the published Linux AppImage's version and SRI hash,
-preserving the source-build hashes) and pushes `chore(nix): seed <version>` to
-`dev`, so the Nix package ships that release. That pin is the only way a Nix
-install updates.
+   ```markdown
+   The first wreckordbox test build.
 
-## Linux AppImage GTK hook
+   ## What is new
+   - ...
 
-The AppImage's AppRun hook exports `GTK_THEME=Adwaita:light` or
-`Adwaita:dark`, and that alone decides whether the native menu bar is light or
-dark. The hook comes from linuxdeploy-plugin-gtk, which `@tauri-apps/cli` 2.11
-downloads once per host and then keeps. The Linux build therefore runs
-`node scripts/appimage-gtk-hook.mjs install` to put the pinned copy in
-`packaging/appimage/` there, then `verify` checks the built AppImage carries
-its hook (#448). That copy reads the desktop's color-scheme preference from the
-settings portal. Change the hook only in that file, and keep
-`scripts/appimage-gtk-hook.test.mjs` passing. CLI 2.12 and later embed their
-own copy and overwrite this one on every build, so `verify` fails after that
-upgrade: check the embedded hook's theme handling, then remove the pin.
+   ## Known issues
+   - ...
+   ```
 
-## Microsoft Store
+4. **Dry run**, from a clean checkout (any branch; the script builds the tag,
+   not the checkout; to set one up on a Mac, see [Start here](start-here.md)):
 
-The `store-submit` job runs after the release publication job succeeds. It
-downloads the same run's Windows artifact and verifies the MSIX identity,
-publisher, x64 architecture, and language list before submission.
+   ```sh
+   node scripts/release/release.mjs v0.1.0 --dry-run --notes ~/notes-0.1.0.md
+   ```
 
-The `microsoft-store` environment supplies `MS_STORE_PRODUCT_ID` and Partner
-Center credentials. The job configures the Microsoft Store Developer CLI and
-publishes the package for certification, then queries submission status.
-Certification is asynchronous: successful submission does not establish that
-the update is available in the Store. The former manual draft workflow is
-replaced by this release job.
+   Read what it prints: the artifacts and their sizes, `check-bundle.sh`'s
+   output, the Linux tarball's contents, and the release notes in full. Bead
+   and pull-request titles are copied into the notes as they are, and the
+   notes are public: nothing private (track, playlist or tag names) may be in
+   them.
+5. **Release**, on the signing Mac, with the signing settings in the
+   environment (below):
 
-## Operation and verification
+   ```sh
+   node scripts/release/release.mjs v0.1.0 --notes ~/notes-0.1.0.md
+   ```
 
-Read `node scripts/deploy.mjs --help` for supported inputs. `SKIP_TESTS=true`
-skips validation; `SKIP_VERSION_BUMP=true` reuses the current tagged version.
-These options do not establish that omitted checks passed.
+   It prints what it will publish and asks for the tag to be typed before it
+   runs `gh release create` (`--yes` skips the question, for a script).
+   `--draft` publishes a draft to look at on GitHub first; `--no-prerelease`
+   makes a full release.
 
-Report local checks, CI, public-download verification, and Store certification
-separately. A workflow dispatch is the start of a release; confirm the exact
-published version and downloads before reporting completion.
+The artifacts stay in `target/releases/<tag>/` (`--out` changes it):
+`wreckordbox-<version>-macos-arm64.zip`, `wreckordbox-<version>-linux-aarch64.tar.gz`,
+`SHA256SUMS`, `release-notes.md`, `check-bundle.log` (and `check-bundle-signed.log`
+after signing), `macos-contents.txt` and `linux-contents.txt`. Do not pass a dry
+run's `release-notes.md` back as `--notes`: the script refuses it (it carries the
+"Dry run" banner).
 
-Production frontend builds obfuscate app JavaScript and omit source maps.
-Development builds remain readable. Obfuscation provides no protection for
-secrets; keep credentials out of the frontend.
+## What the script checks and does
 
-## Linux AppImage blank window
+Before building, it refuses when:
 
-The AppImage bundles the build host's `libwayland-client`. On rolling-release
-distributions the host's Mesa needs its own copy, and WebKitGTK shows a blank
-window with `Could not create default EGL display: EGL_BAD_PARAMETER` (#337).
-`src-tauri/src/appimage_wayland.rs` re-executes the app once with the host's
-`libwayland-client` in `LD_PRELOAD` on any AppImage launch (Wayland, KDE and
-Xorg/i3 all reported, #337) and sets `DESKTOPINTEGRATION=1` (a reporter found
-mouse and focus broken without it), keeping any value the user already set.
-Set `RBXPORT_WAYLAND_PRELOAD=1` to skip it.
+- the checkout it runs from has uncommitted or untracked files;
+- the tag is not on the remote (it never creates, moves or pushes a tag), the
+  tag is not on the remote's `main`, a local tag of that name points
+  elsewhere, or the tag's tree has no `crates/wreckordbox` (one of upstream's
+  tags);
+- the shell is set up for tests or mocks: `RBXPORT_TEST` (or any
+  `RBXPORT_TEST_*`), upstream's `RB_LITE_TEST`, `RBL_MOCK`, `RBXPORT_PERF`,
+  `RBX_REAL_USB`, `RBX_USB_STICK`, `WRECKORDBOX_TEST*`, or release-profile
+  overrides of debug assertions or overflow checks. It refuses rather than
+  unsetting them;
+- the `--notes` file is a dry run's generated notes;
+- `--previous` names a tag that is not below this one on the remote, or one of
+  upstream's tags;
+- (unless `--dry-run`) no notes file, no signing settings, or no Linux build
+  hook is given (`--skip-linux` publishes without Linux on purpose); or the
+  signing keychain is missing or unreadable, or does not hold the identity
+  (`sign-macos.sh --preflight`, after `WBX_KEYCHAIN_UNLOCK`), so a keychain
+  the session cannot read stops it before the long build;
+- (unless `--dry-run`) `gh release list` fails, so the previous release
+  cannot be known. Later, `gh pr list` failing, or `bd` failing in a
+  `--beads-dir` that was given, stops a real release too; a dry run warns and
+  carries on.
+
+Then, in a temporary `git worktree` at the tag (removed at the end;
+`--keep-worktree` keeps it):
+
+1. **Version.** `package.json`, `tauri.conf.json`, the Cargo workspace version
+   and `Cargo.lock`'s `wreckordbox`, `wreckordbox-mcp` and `rbxport` must all
+   say the tag's version. After the build the app's `Info.plist` and the
+   bundled `wreckordbox --version` (and the Linux one) must say it too.
+2. **No test features.** `cargo tree -e normal,build,features --target all`
+   over the shipped packages must show no workspace crate with a test-only
+   feature (`testing`, `test-faults` and the like); those are only ever
+   enabled by tests (dev-dependencies). The builds are release builds
+   (`tauri build` without `--debug`, `cargo build --release`), so the
+   debug-only test port is not in them, and the front end is the production
+   bundle (`pnpm build`, never the mock).
+3. **macOS.** `pnpm install --frozen-lockfile`, `pnpm build:macos` (the window
+   with the `wreckordbox` CLI and `wreckordbox-mcp` inside it, in
+   `Contents/MacOS`), then `scripts/macos/check-bundle.sh` (layout, versions,
+   the CLI and MCP running from the bundle against a throwaway fixture
+   Library). Then `scripts/release/sign-macos.sh`: every Mach-O inside is
+   signed with the hardened runtime, then the app with
+   `src-tauri/entitlements.plist`; a strict deep verify; notarisation (waits
+   for Apple; refuses unless accepted); stapling; and `spctl --assess` must
+   report a notarised Developer ID app (each tool's output is printed in full
+   when it fails). The signed app is then checked again: its `Info.plist`,
+   the bundled `wreckordbox --version` and `check-bundle.sh`, so the hardened
+   runtime is known not to stop the programs. Then a folder
+   `wreckordbox-<version>-macos-arm64/` holding the app, `LICENSE`,
+   `LICENSING.md` and Rubber Band's `COPYING` (the GPL text) is zipped with
+   `ditto`. A dry run zips the unsigned app (the output folder holds a
+   `DRY-RUN` file).
+4. **Linux.** A source archive of the tag goes to the Linux build hook, which
+   builds `wreckordbox`, `wreckordbox-mcp` and `wreckordbox-desktop` in the
+   release profile. They must be aarch64 ELF programs, and the hook's
+   `version.txt` must say the tag's version; they are packed with a
+   `README.md` (how to run them, what they were built on), `LICENSE`,
+   `LICENSING.md` and `COPYING`.
+5. **Notes and checksums.** `SHA256SUMS` for the artifacts, and
+   `release-notes.md`: the notes file, how to install on macOS and Linux
+   (Applications first, the first-start copy of the Library, Library
+   Protection), the pull requests merged into `main` since the previous
+   release (`gh pr list`), the closed beads named in the commits since then
+   (`--beads-dir`: a folder where `bd` finds the beads, read with
+   `--readonly`), and the checksums. The previous release is the newest lower
+   version tag on `main` whose tree has `crates/wreckordbox` and that has a
+   GitHub release here (in a dry run against a remote that is not on GitHub,
+   any such tag), so upstream's own tags never count; `--previous` overrides
+   it, and `--previous none` covers everything up to the tag.
+6. **Publish** (not in a dry run): `gh release create <tag> --verify-tag
+   --prerelease --title ... --notes-file release-notes.md <artifacts>
+   SHA256SUMS`. `--verify-tag` makes `gh` stop rather than create a missing
+   tag.
+
+Cargo uses 4 build jobs (`--jobs`), so a release can share the machine.
+
+## Signing settings
+
+All three are required to sign, and none has a default. They live on the
+signing Mac, for example in a file outside the repository that the operator
+sources before a release:
+
+| Variable | What |
+|---|---|
+| `WBX_SIGN_IDENTITY` | the codesign identity, `Developer ID Application: <name> (<team id>)` |
+| `WBX_SIGN_KEYCHAIN` | path of the keychain holding that identity and the notary profile |
+| `WBX_NOTARY_PROFILE` | the `xcrun notarytool store-credentials` profile name in that keychain |
+| `WBX_KEYCHAIN_UNLOCK` | optional: a command that unlocks that keychain (the script never handles a password) |
+
+Over SSH the login keychain is not readable on macOS; run the release from a
+desktop session or one that can read it.
+
+`scripts/release/sign-macos.sh --preflight` checks these settings, the
+keychain and the identity without signing anything.
+
+## Changing the script
+
+`node --test scripts/release/*.test.mjs` (CI runs every `scripts/**/*.test.mjs`):
+`lib.test.mjs` checks the logic; `release.test.mjs` runs `release.mjs` and
+`sign-macos.sh` against a throwaway local remote and clone and checks every
+refusal that happens before a build. Neither needs the network, a build or a
+keychain. A refusal you add belongs in `release.test.mjs`.
+
+## The Linux build hook
+
+`--linux-hook <program>` or `WBX_LINUX_BUILD_HOOK` names a program called as
+`<hook> <source.tar.gz> <out-dir>`. It must leave the three release programs
+in `<out-dir>` with `version.txt` (what `wreckordbox --version` prints; the
+release refuses without it), and should leave `build-env.txt` (distribution, glibc, webkit2gtk-4.1 and gtk3
+versions, copied into the tarball's README). It exits 3 when no Linux build
+environment is available: a dry run then skips Linux with a message, a real
+release refuses. The Linux build should match the distribution the programs
+are for (glibc, webkit2gtk-4.1, gtk3): build on the oldest one you support.
+
+`scripts/release/linux-build-lima.sh` is such a hook for a Lima VM. It needs
+`WBX_LIMA_VM` (the VM), `WBX_LIMA_SHARE` (`<host folder>:<the same folder as
+the build sees it>`, shared read-write), `WBX_LIMA_BUILD_DIR` (a writable
+folder in the build environment; the unpacked source and its `target/` are
+removed afterwards), optionally `WBX_LIMA_RUN` (a command prefix that enters
+the build environment inside the VM) and `WBX_LIMA_TARGET_DIR` (a cargo target
+folder kept between releases). It refuses to build with under 20 GB free, and
+unsets test and release-profile override variables inside the build
+environment.
+
+## Building for yourself
+
+Without a release, build release programs from a checkout:
+
+```sh
+mise exec -- pnpm install --frozen-lockfile
+mise exec -- cargo build --release -p wreckordbox -p wreckordbox-mcp
+mise exec -- pnpm tauri build --no-bundle      # the window, with the front end embedded
+mise exec -- pnpm build:macos                  # macOS: the app with the CLI and MCP inside
+```
+
+This produces `target/release/wreckordbox-desktop` (the window),
+`target/release/wreckordbox` (the CLI and on-demand Library service) and
+`target/release/wreckordbox-mcp` (the stdio MCP server), or on macOS
+`target/release/bundle/macos/wreckordbox.app`, unsigned.
+
+## Versions and `sync-version.mjs`
+
+`node scripts/sync-version.mjs --version X.Y.Z` updates the three version
+files plus the workspace crate entries in `Cargo.lock`, leaving third-party
+versions alone. `pnpm dev` runs it with no arguments, which sets the version
+from the newest `v*` tag merged into `HEAD`: review any incidental
+version-file changes before committing.
+
+Production front-end builds (`pnpm build`) obfuscate application JavaScript
+chunks (excluding `vendor`) and omit source maps, as upstream's Vite
+configuration does; development and mock builds stay readable.
+
+## Inherited Linux AppImage notes
+
+No AppImage is released now, but two AppImage workarounds from upstream remain
+tested in `scripts/` and `src-tauri/`:
+
+### Linux AppImage GTK hook
+
+An AppImage's `AppRun` hook exports `GTK_THEME=Adwaita:light` or
+`Adwaita:dark`. `scripts/appimage-gtk-hook.mjs` installs and verifies the
+pinned plugin in `packaging/appimage/linuxdeploy-plugin-gtk.sh`, which queries
+the desktop color-scheme portal first. Keep `scripts/appimage-gtk-hook.test.mjs`
+passing if touching `packaging/appimage/`.
+
+### Linux AppImage blank window
+
+Bundled `libwayland-client` inside an AppImage can conflict with rolling-release
+host Mesa drivers (`EGL_BAD_PARAMETER`). `src-tauri/src/appimage_wayland.rs`
+re-executes an AppImage launch once with the host's `libwayland-client` in
+`LD_PRELOAD` and `DESKTOPINTEGRATION=1` unless `RBXPORT_WAYLAND_PRELOAD=1` is
+set.

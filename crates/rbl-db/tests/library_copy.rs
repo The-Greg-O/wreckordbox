@@ -448,3 +448,35 @@ fn rekordboxs_setting_is_never_pointed_at_the_copy() {
     assert!(rbl_db::locate::switch_with(&sources, &moved.join("master.db")).is_err());
     assert!(!settings.exists());
 }
+
+/// The copy's `master.db` is in WAL mode, as rekordbox keeps its own and as
+/// wreckordbox expects: SQLite's backup leaves its destination in the
+/// rollback-journal mode it was opened in unless it is set on it.
+#[test]
+fn the_copys_database_is_in_wal_mode_like_rekordboxs() {
+    let root = tempfile::tempdir().unwrap();
+    let source = library_in(&root.path().join("real"));
+    // The source as rekordbox keeps it.
+    drop(wal_connection(&source));
+    let copy = make_copy(
+        &source,
+        &root.path().join("data"),
+        &AtomicBool::new(false),
+        |_| {},
+        never,
+    )
+    .unwrap();
+    // Asked of the file itself, before anything opens it as a Library
+    // (asking does not change the mode).
+    let raw = rusqlite::Connection::open(&copy.master_db).unwrap();
+    rbl_db::cipher::ready().unwrap();
+    raw.pragma_update(None, "cipher", "sqlcipher").unwrap();
+    raw.pragma_update(None, "legacy", 4).unwrap();
+    raw.pragma_update(None, "key", FIXTURE_PASSPHRASE).unwrap();
+    let mode: String = raw
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_lowercase(), "wal");
+    drop(raw);
+    assert_eq!(content_count(&copy), content_count(&source));
+}

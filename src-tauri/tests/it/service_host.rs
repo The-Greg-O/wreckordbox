@@ -831,6 +831,30 @@ fn a_turn_after_the_record_was_damaged_reaches_a_window_that_showed_a_higher_rev
     assert_eq!(*heard.lock().unwrap(), [off]);
 }
 
+/// wbx-689 re-review: "Open my real Library (protected)" in the same
+/// window turns the rekordbox Library's protection on in its file
+/// (`protect_real`), then loads it in the folder the window already
+/// followed. The window must show it on, and be told so.
+#[test]
+fn a_load_after_the_real_library_was_protected_outside_the_window_shows_it_on() {
+    let window = window();
+    window.host().unwrap();
+    assert!(!service_host::library_protection(window.state()).protect_library);
+    let heard = window.heard_protection();
+
+    let turned = rbl_library::protection::store(&window.dir.path().join("backups"), true).unwrap();
+    window.load();
+
+    let shown = service_host::library_protection(window.state());
+    assert!(shown.protect_library);
+    assert_eq!(shown.revision, turned.revision);
+    eventually("library-protection:changed", || !heard.lock().unwrap().is_empty());
+    let told = heard.lock().unwrap().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].protect_library);
+    assert_eq!(told[0].revision, turned.revision);
+}
+
 #[test]
 fn an_unreadable_record_keeps_protection_on_when_the_window_opens() {
     let window = window();

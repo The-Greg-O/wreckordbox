@@ -130,6 +130,9 @@ pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
         // Found even when a restore stopped with `master.db` set aside: its
         // owner recovers it before anything reads it.
         if let Ok(location) = wreckordbox_service::locate_library_with(&backup_dir) {
+            // Library Protection follows the chosen Library from now on, before
+            // it is hosted or read: a copy's is kept in the copy (wbx-689).
+            app.state::<Arc<state::AppState>>().core().follow_protection(&location);
             // Before anything is read or recovered: the window owns the
             // Library (hosting recovers an interrupted restore under its
             // lock), or reads it while another owner has it and nothing is

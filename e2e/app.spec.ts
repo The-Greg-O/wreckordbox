@@ -1549,7 +1549,7 @@ test("editing follows rekordbox opening and closing without reloading", async ({
   await cell.click();
   await cell.click();
   const warning = page.getByRole("contentinfo").getByRole("alert");
-  await expect(warning).toContainText("rekordbox is running");
+  await expect(warning).toContainText("Editing is locked while rekordbox or rekordboxAgent");
 
   // Change the mock process state without remounting the app.
   await page.evaluate(() => history.replaceState(null, "", "/?writable=1"));
@@ -1567,7 +1567,7 @@ test("editing follows rekordbox opening and closing without reloading", async ({
   await expect(cell).toHaveText(originalTitle);
   await cell.click();
   await expect(cell.locator("input")).toHaveCount(0);
-  await expect(warning).toContainText("rekordbox is running");
+  await expect(warning).toContainText("Editing is locked while rekordbox or rekordboxAgent");
 });
 
 test("with the library held by rekordbox the cells are not editable at all", async ({ page }) => {
