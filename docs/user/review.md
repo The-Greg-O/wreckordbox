@@ -57,3 +57,21 @@ Ledger as it was. The reopened Facts wait again.
 All three are yours alone: each request must name you (`--source dj`),
 every time, even inside a Run of yours, or it is refused. An agent must
 never accept, reject or reopen for you.
+
+In the view shell, **Now** and **Proposed** wrap to show the entire value;
+changed text is highlighted. Listen, Accept and Reject have separate targets
+and show their keys on hover (Space on Listen, Y to accept, N to reject).
+
+A single-row decision offers **Undo** for eight seconds. Reject Undo reopens
+that suggestion. Accept Undo reverses that exact edit through the shared
+history; if another edit is now first, it refuses without undoing that edit.
+Library Protection still blocks Undo of an acceptance. Starting another
+Review decision ends the previous row's quick Undo; Edit > Undo and Rejected
+suggestions remain the longer-lived paths.
+
+Bulk acceptance takes suggestions at or above its confidence threshold;
+bulk rejection takes those at or below its ceiling. Both buttons name the
+fields and exact count covered by the displayed rows. The field and minimum
+confidence filters still apply, so a rejection ceiling below the active
+minimum matches nothing. Title and Artist suggestions require individual
+selection for acceptance. Every bulk decision is recorded in one Run.

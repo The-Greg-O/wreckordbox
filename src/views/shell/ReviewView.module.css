@@ -83,7 +83,7 @@
 .runTitle { color: var(--role-text-bright); }
 .working { color: var(--role-text); }
 .bulk { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--s-shell-space-3); justify-self: stretch; }
-.bulk > button { min-width: 0; white-space: normal; min-height: 36px; }
+.bulk > button { min-width: 0; white-space: normal; min-height: 36px; height: 3lh; }
 .threshold { display: inline-flex; align-items: center; gap: var(--s-shell-space-2); color: var(--role-text-dim); }
 .threshold input {
   width: 8ch;
@@ -230,4 +230,12 @@
 /* Comparison values stay complete, including remix suffixes. */
 .row > .now, .row > .proposed { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
 .diff { color: var(--role-text-bright); background: var(--role-selection); border-bottom: 1px solid var(--role-accent); }
-.filters > button { white-space: normal; min-height: 36px; }
+.filters > button { white-space: normal; min-height: 36px; height: 3lh; }
+
+.filters > button { width: min(45ch, 100%); }
+.filters > [role="status"] { min-width: 23ch; }
+.filters select { min-width: 16ch; }
+@container shell (max-width: 1000px) {
+  .bulk { grid-template-columns: minmax(0, 1fr); }
+  .bulk > button { text-align: left; }
+}

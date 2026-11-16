@@ -15,3 +15,15 @@ Where the DJ deals with what agents proposed, and looks back at what changed. So
 - Nothing waiting.
 - A Run still in progress (rows arrive live).
 - A Run with held Facts and the reason.
+
+**Polish (wbx-3cm)**
+- Compare complete wrapped Now/Proposed values, with changed text marked.
+- Preserve the position of decided rows while the pointer or focus is on the
+  list; reconcile the DJ's own confirmed removals separately from outside changes.
+- Single-row decisions offer eight-second Undo. Accepted-row Undo is bound to
+  the exact history entry and refuses when a newer edit is first; rejection
+  Undo uses Reopen. A subsequent decision ends the previous quick Undo.
+- Bulk buttons state the row count, fields and confidence direction in words.
+  Accept is at or above; Reject is at or below, within the visible filters.
+- Empty Review explains its purpose and deliberate suggestion sources in two
+  lines, with no empty table or inactive bulk controls.

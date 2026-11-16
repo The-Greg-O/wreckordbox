@@ -67,6 +67,7 @@ test("long comparisons wrap, differences are marked, and actions have safe spaci
   await open(page, "?writable&reviewLong");
   const proposal = "A Long Journey Through The Stars (Northern Observatory Extended Instrumental Remix)";
   const id = 114;
+  await page.getByRole("combobox", { name: "Review field" }).selectOption("title");
   await page.mouse.move(0, 0);
   await expect(row(page, id)).toBeVisible();
   const value = row(page, id).getByRole("cell").nth(4);
@@ -83,10 +84,13 @@ test("long comparisons wrap, differences are marked, and actions have safe spaci
   const [a, b, c] = await Promise.all([listen.boundingBox(), accept.boundingBox(), reject.boundingBox()]);
   expect(b!.x - a!.x - a!.width).toBeGreaterThanOrEqual(24);
   expect(c!.x - b!.x - b!.width).toBeGreaterThanOrEqual(12);
+  const beforeDecision = await row(page, id).boundingBox();
   await listen.click();
   await expect(listen).toBeFocused();
   await page.keyboard.press("n");
   await expect(row(page, id)).toHaveAttribute("data-ghost", "rejected");
+  expect(await row(page, id).boundingBox()).toEqual(beforeDecision);
+  await expect(page.getByRole("combobox", { name: "Review field" })).toHaveValue("title");
 });
 
 test("empty Review explains the purpose and deliberate source of suggestions in two lines", async ({ page }) => {

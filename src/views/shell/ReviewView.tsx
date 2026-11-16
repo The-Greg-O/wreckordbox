@@ -301,15 +301,24 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
     setRowUndo(null);
     try {
       const backend = await getBackend();
-      await backend.reviewUndo(undo.entry!);
+      const undone = await within(backend.reviewUndo(undo.entry!), DECISION_DEADLINE_MS);
+      if (!undone) {
+        setBoard(refusedBoard);
+        throw new Error("The service gave no answer. Show the list as it is now before deciding again.");
+      }
       setSaid(null);
-      const fresh = await readReviewNow();
-      if (fresh.listing) {
-        seen.current = fresh.listing;
-        setBoard(b => restoredRow(b, fresh.listing!, undo.fact));
+      setBoard(b => decidedNow(b, [undo.fact], "undone"));
+      const fresh = await within(readReviewNow(), REFRESH_DEADLINE_MS);
+      if (fresh?.listing && fresh.error === null) {
+        const listing = fresh.listing;
+        seen.current = listing;
+        setBoard(b => restoredRow(b, listing, undo.fact));
+        setRefreshProblem(null);
+      } else {
+        setRefreshProblem(fresh?.error ?? "Undo completed, but the refreshed list has not arrived");
       }
     } catch (error) {
-      setSaid({ verb: "reopen", outcome: { kind: "refused", code: "undo_failed", message: `Undo was refused: ${error instanceof Error ? error.message : String(error)}` } });
+      setSaid({ verb: "reopen", outcome: { kind: "refused", code: "undo_failed", message: error instanceof Error ? error.message : String(error) } });
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -386,20 +395,20 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
       </header>
 
 
-      <div className={styles.filters} data-testid="review-filters">
+      {total > 0 || allGroups.length > 0 ? <div className={styles.filters} data-testid="review-filters">
         <label>Field <select aria-label="Review field" value={field} onChange={event => { setField(event.target.value); setBoard(clearSelected); }}>
           <option value="all">All fields</option>
-          {[...new Set(board.shown?.facts.map(fact => fact.field) ?? [])].map(value => <option key={value} value={value}>{fieldText(value)}</option>)}
+          {[...new Set([...allGroups.flatMap(group => group.rows.map(row => row.fact.field)), ...(field !== "all" ? [field] : [])])].map(value => <option key={value} value={value}>{fieldText(value)}</option>)}
         </select></label>
         <label>Minimum confidence <ConfidenceInput value={minimum} onChange={value => { setMinimum(value); setBoard(clearSelected); }} label="Minimum confidence" /></label>
-        <span role="status">{matching.length} matching suggestions</span>
+        <span role="status">{matching.length} matching suggestion{matching.length === 1 ? "" : "s"}</span>
         <button type="button" className={styles.accept} disabled={busy || confirming || stale || protectedLibrary || acceptFiltered.length === 0}
           onClick={firstOfGesture(() => void decideFiltered("accept"))}>{bulkLabel("accept", matching, acceptFiltered, minimum)}</button>
         <label>Reject ceiling <ConfidenceInput value={ceiling} onChange={setCeiling} label="Reject ceiling" /></label>
         <button type="button" className={styles.button} disabled={busy || confirming || stale || rejectFiltered.length === 0}
           onClick={firstOfGesture(() => void decideFiltered("reject"))}>{bulkLabel("reject", matching, rejectFiltered, ceiling)}</button>
-        {matching.some(fact => fact.field === "title" || fact.field === "artist") ? <span className={styles.dim}>Titles and artists are accepted individually.</span> : null}
-      </div>
+        {groups.some(group => group.rows.some(({ fact }) => fact.field === "title" || fact.field === "artist")) ? <span className={styles.dim}>Titles and artists are accepted individually.</span> : null}
+      </div> : null}
 
       {/* The list and its footer pin together: the chosen bar's count and the
           notices are part of what the DJ is acting on. Notices go below the
@@ -575,7 +584,8 @@ function Outcome({ said, onDismiss }: { said: Said; onDismiss: () => void }) {
   return (
     <div className={styles.failed} role="alert" data-testid="review-outcome" data-outcome="refused" data-code={outcome.code}>
       <strong>
-        {changed
+        {outcome.code === "undo_failed" ? "Undo could not be confirmed."
+          : changed
           ? `Nothing was ${PAST[verb]}: rows you were shown have changed. The list stays as you saw it; show it as it is now to decide again.`
           : outcome.code === "no_answer"
             ? `No answer: the decision may or may not have been made.`
