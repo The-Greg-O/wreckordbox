@@ -3,9 +3,9 @@ import { useCommands } from "@/store/useCommands";
 import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
-import { journey, movedCount, moveTrack, signed, time, trackProblems, transition, type PlanTrack, type SetPlanData } from "@/lib/setPlan";
+import { journey, movedCount, moveTrack, signed, time, trackProblems, transition, uncheckedTracks, type PlanTrack, type SetPlanData } from "@/lib/setPlan";
 import { SetPlanJourney } from "./SetPlanJourney";
-import { measured, readSetPlan } from "./useSetPlans";
+import { measured, readSetPlan, recheck, withSettled } from "./useSetPlans";
 import styles from "./SetPlanView.module.css";
 
 const NO_TRACKS: PlanTrack[] = [];
@@ -34,6 +34,37 @@ export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts 
     return () => { live = false; };
   }, [id, drafts, attempt]);
   const tracks = draft?.tracks ?? NO_TRACKS;
+  // Tracks whose Intensity the service has not compared with the audio file yet
+  // (it reads in the background, one file at a time) are asked about again,
+  // less and less often, while this view is the one shown.
+  const unchecked = uncheckedTracks(tracks).map(t => t.id).join(" ");
+  useEffect(() => {
+    if (!unchecked || !active) return;
+    let live = true, wait = 2000, timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      if (!live) return;
+      const settled = new Map<string, PlanTrack>();
+      try {
+        const backend = await getBackend();
+        for (const track of uncheckedTracks(drafts.get(id)?.tracks ?? [])) {
+          const now = await recheck(backend, track);
+          if (!live) return;
+          if (!now.unchecked) settled.set(track.id, now);
+        }
+      } catch { /* asked again below */ }
+      const held = drafts.get(id);
+      if (!live || !held) return;
+      if (settled.size) {
+        const next = { ...held, data: { ...held.data, tracks: withSettled(held.data.tracks, settled) }, tracks: withSettled(held.tracks, settled) };
+        drafts.set(id, next); setDraft(next);
+        if (!next.tracks.some(t => t.unchecked)) return;
+      }
+      wait = Math.min(wait * 1.5, 15000);
+      timer = setTimeout(() => { void ask(); }, wait);
+    };
+    timer = setTimeout(() => { void ask(); }, wait);
+    return () => { live = false; clearTimeout(timer); };
+  }, [unchecked, active, id, drafts]);
   const route = useMemo(() => journey(tracks), [tracks]);
   const checks = useMemo(() => tracks.slice(1).map((t, i) => transition(tracks[i]!, t, draft?.data.recipe ?? {}, i + 1, tracks.length)), [tracks, draft]);
   const broken = checks.filter(c => c.broken.length > 0).length;
@@ -88,7 +119,7 @@ export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts 
   const candidates = draft.data.pool.filter(r => r.id !== selected?.id && `${r.title} ${r.artist}`.toLowerCase().includes(filter.toLowerCase()));
   return <section className={styles.view} data-testid="set-plan-view" onKeyDown={e => { if (["ArrowUp", "ArrowDown", "Enter", " "].includes(e.key)) e.stopPropagation(); }}>
     <header className={styles.header}>
-      <div><span className={styles.eyebrow}>SET PLAN</span><h2>{draft.data.stored.name}</h2><span className={styles.dim}>{tracks.length} tracks · {time(route.total)}{route.estimated ? " estimated" : ""} · {draft.data.stored.recipe_file?.split(/[\\/]/).at(-1) ?? "Stored Recipe"}</span></div>
+      <div><span className={styles.eyebrow}>SET PLAN</span><h2>{draft.data.stored.name}</h2><span className={styles.dim}>{tracks.length} tracks · {time(route.total)}{route.estimated ? " estimated" : ""} · {draft.data.stored.recipe_file?.split(/[\\/]/).at(-1) ?? "Stored Recipe"}{unchecked ? ` · ${unchecked.split(" ").length} not checked against the audio yet` : ""}</span></div>
       <div className={styles.summary} role="status"><strong>{broken ? `⚠ ${broken} transitions break the Recipe` : "No known broken-rule transitions"}{checks.some(c => c.unknown.length) ? " · some data unknown" : ""}</strong><span>{moved} tracks moved{moved > 0 ? " · What-if · not saved" : " · As built"}</span></div>
     </header>
     {opening.length ? <p className={styles.notice}>⚠ Opening track: {opening.join("; ")}</p> : null}
@@ -109,7 +140,7 @@ export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts 
           if (e.key === "Enter") { e.preventDefault(); void load(track); }
           if (e.key === " ") { e.preventDefault(); choose(track); }
         }}>
-          <span className={styles.number}>{String(i + 1).padStart(2, "0")}</span><div className={styles.track}><strong>{track.title}</strong><span>{track.row?.artist ?? "Track unavailable"}{track.situations.length ? ` · ${track.situations.join(" / ")}` : ""}</span></div><span>{track.bpm?.toFixed(1) ?? "—"}</span><span>{track.key || "—"}</span><span title={track.curve ? "Measured mean used by the plan" : "No measured curve; run wreckordbox intensity measure"}>{track.intensity?.toFixed(2) ?? "—"}{!track.curve ? " ?" : ""}</span><span>{track.duration ? time(track.duration) : "—"}</span><button disabled={!track.row} aria-label={`Play ${track.title}`} onClick={e => { e.stopPropagation(); choose(track); void load(track); }}>▷</button>
+          <span className={styles.number}>{String(i + 1).padStart(2, "0")}</span><div className={styles.track}><strong>{track.title}</strong><span>{track.row?.artist ?? "Track unavailable"}{track.situations.length ? ` · ${track.situations.join(" / ")}` : ""}</span></div><span>{track.bpm?.toFixed(1) ?? "—"}</span><span>{track.key || "—"}</span><span title={track.unchecked ? "Intensity as last measured; not checked against the audio file yet" : track.curve ? "Measured mean used by the plan" : "No measured curve; run wreckordbox intensity measure"}>{track.intensity?.toFixed(2) ?? "—"}{track.unchecked ? " …" : !track.curve ? " ?" : ""}</span><span>{track.duration ? time(track.duration) : "—"}</span><button disabled={!track.row} aria-label={`Play ${track.title}`} onClick={e => { e.stopPropagation(); choose(track); void load(track); }}>▷</button>
         </div>{track.problem ? <div className={styles.notice}>{track.problem}</div> : null}
         {next && check ? <div className={styles.transition} data-broken={check.broken.length > 0 || undefined}>
           <span className={styles.transitionMain}>{check.broken.length ? "⚠" : "↳"} <b>{track.key || "?"} → {check.heard || "?"} · {check.key}</b><span>Tempo {check.change === null ? "unknown" : `${signed((next.bpm ?? 0) * check.factor - (track.bpm ?? 0))} BPM (${signed(check.change)}%)`}</span><span>Intensity {check.step === null ? "unknown" : signed(check.step, 2)}</span>{original?.mix_out_seconds != null || original?.mix_in_seconds != null ? <span className={styles.mix}>{[

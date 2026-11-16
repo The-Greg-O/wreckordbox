@@ -45,6 +45,9 @@ max_change = 4
 [key]
 max_moves = 2`;
   stored.plan.transitions = stored.plan.tracks.slice(1).map((b, i) => ({ from_track: rows[i]!.id, to_track: b.id, criteria: [{ criterion: "intensity", score: 0.8, reason: i < 5 ? "Build gradually toward the Recipe’s peak" : i < 9 ? "Hold the peak before easing the room down" : "Leave space for the closing tracks" }], ...(fixture && !crowded && i % 3 !== 0 ? { mix_out_seconds: rows[i]!.durationSec - 32, mix_in_seconds: 16 } : {}) }));
+  // `?setPlanUnchecked`: every third track is not yet compared with its audio
+  // file for its first two asks, as on a slow disk.
+  const asked = new Map<number, number>();
   return {
     onSetPlanBuilt: () => () => {},
     setPlanRows: ids => Promise.resolve(ids.flatMap(id => all.filter(r => r.id === id))),
@@ -58,7 +61,9 @@ max_moves = 2`;
       if (command === "facts.standing") return { standing: null };
       const at = rows.findIndex(r => r.id === args.id), row = rows[at];
       if (!row || (!crowded && at === 3)) return { intensity: null, previous: [] };
-      return { intensity: { stale: false, superseded: false, value: { summary: { intensity: means[at] }, curve: { offset_seconds: 0, step_seconds: 1, intensity: curves[at] } } }, previous: [] };
+      const times = (asked.get(at) ?? 0) + 1; asked.set(at, times);
+      const audio = flags.has("setPlanUnchecked") && at % 3 === 1 && times <= 2 ? "unchecked" : "checked";
+      return { intensity: { stale: false, superseded: false, value: { summary: { intensity: means[at] }, curve: { offset_seconds: 0, step_seconds: 1, intensity: curves[at] } } }, previous: [], audio };
     },
   };
 }
