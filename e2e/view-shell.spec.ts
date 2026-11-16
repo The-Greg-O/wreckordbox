@@ -1,13 +1,12 @@
 /**
  * The view shell (ticket #50): one frame, four views.
  *
- * Behind a switch that is off unless turned on (`view.viewShell` in the
- * stored preferences), the window draws a top bar with four view tabs
+ * By default (`view.viewShell` in the stored preferences), the window draws a top bar with four view tabs
  * (Library, Intake, Review, Stick), a tree area, a player area, a working
  * area and a status line. Only the working area changes between views, so
  * playback, the loaded track and the tree's selection survive a switch.
- * With the switch off the window is upstream's layout, untouched: every
- * other spec in this folder runs that way.
+ * With the switch off the window is upstream's layout, untouched: legacy-layout
+ * specs explicitly store false to keep exercising it.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { enableViewShell } from "./helpers";
@@ -23,6 +22,20 @@ const shellPlaylist = (page: Page, name: string) =>
 async function open(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
+}
+
+for (const stored of [null, { view: { skin: "graphite" } }]) {
+  test(`the shell is the default for ${stored === null ? "a fresh install" : "existing preferences without a layout choice"}`, async ({ page }) => {
+    await page.addInitScript((preferences) => {
+      if (preferences === null) localStorage.removeItem("rbl.preferences");
+      else localStorage.setItem("rbl.preferences", JSON.stringify(preferences));
+    }, stored);
+    await open(page);
+    await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("shell-player")).toBeVisible();
+    await page.reload();
+    await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
+  });
 }
 
 test("with the switch off the window is the old layout, with no view tabs", async ({ page }) => {

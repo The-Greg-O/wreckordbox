@@ -607,7 +607,7 @@ test("Show BPM changes controls waveform annotations and persists", async ({page
 
 test("Browse › FontSize and Line Space apply to the playlist tree", async ({ page }) => {
   await page.addInitScript(() =>
-    localStorage.setItem("rbl.preferences", JSON.stringify({ view: { browseFontSize: 4, browseLineSpace: 4 } })));
+    localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false, browseFontSize: 4, browseLineSpace: 4 } })));
   await open(page);
   const node = page.getByRole("treeitem").first();
   const { height, size } = await node.evaluate((el) => {

@@ -594,7 +594,7 @@ function AppBody() {
   const [chosenLayout, setLayout] = useState<PlayerLayout>(restored.layout);
   /**
    * The view shell (ticket #50): the four-view frame drawn in place of the
-   * layout below, behind a switch that is off unless turned on. Its player
+   * layout below, enabled by default with an explicit old-layout switch. Its player
    * area holds one deck at its smallest until ticket #51 builds the compact
    * player, so while the shell is on the deck layout is that one, whatever
    * the layout menu last chose; the choice itself is kept for the old layout.

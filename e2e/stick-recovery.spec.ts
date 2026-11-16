@@ -131,7 +131,7 @@ test("an answer for a Stick pulled out while it was read is dropped, so the Stic
 test("opening the panel of a Stick with an export but no DEVSETTING.DAT shows the DJ System defaults and writes nothing", async ({ page }) => {
   await page.addInitScript((path) => {
     (window as unknown as { __initialNoDevSetting: string[] }).__initialNoDevSetting = [path];
-    window.localStorage.setItem("rbl.preferences", JSON.stringify({ djSystem: { waveformColor: "rgb" } }));
+    window.localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, djSystem: { waveformColor: "rgb" } }));
   }, TEST);
   await page.goto("/");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");

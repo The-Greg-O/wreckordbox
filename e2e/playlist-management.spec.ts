@@ -407,7 +407,7 @@ test("clicking a selected playlist name edits it and clicking away saves", async
 });
 
 test("playlist names respect double-click to edit and F2 supports folders", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { doubleClickToEdit: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { doubleClickToEdit: true } })));
   await open(page);
   const name = item(page, "Melodic Vox").getByText("Melodic Vox", { exact: true });
   await name.click();
@@ -832,6 +832,7 @@ test("Renumber Track Order writes the sorted order as the playlist's track numbe
 test("Renumber Track Order answers the key the Keyboard pane gave it", async ({ page }) => {
   // rekordbox binds no key to it; this is one a person picked.
   await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({
+    view: { viewShell: false },
     advanced: { protectLibrary: false },
     keyboard: { overrides: { renumberTrackOrder: { key: "r", metaKey: true, altKey: true } } },
   })));

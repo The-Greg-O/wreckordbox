@@ -22,7 +22,7 @@ async function bpm(page: Page): Promise<number> {
 
 /** Loads the fourth row — analysed, so it has a grid — and opens GRID. */
 async function load(page: Page, query = "?writable=1") {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { tooltips: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false, tooltips: true } })));
   await page.goto(`/${query}`);
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
   await page.locator('[role="gridcell"][data-col="title"]').nth(3).dblclick();
@@ -237,7 +237,7 @@ test("a click with no pointer behind it still taps once", async ({ page }) => {
 });
 
 test("a read-only library greys edits and the lock but permits the metronome", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { tooltips: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false, tooltips: true } })));
   await load(page, "");
   await expect(button(page, "Double the tempo")).toBeDisabled();
   await expect(button(page, "Shift the grid earlier")).toBeDisabled();

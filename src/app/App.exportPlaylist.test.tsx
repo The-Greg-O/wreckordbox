@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Backend, Device, TreeNode } from "@/ipc/types";
+import { LEGACY_PREFERENCES } from "@/lib/legacyPreferences.fixture";
+import { PREFERENCES_KEY } from "@/lib/preferences";
 import { App } from "./App";
 
 declare global {
@@ -70,6 +72,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
+  localStorage.setItem(PREFERENCES_KEY, JSON.stringify(LEGACY_PREFERENCES));
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
@@ -98,6 +101,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

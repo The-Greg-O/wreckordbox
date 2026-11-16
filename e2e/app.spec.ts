@@ -564,7 +564,7 @@ test("Color can be edited from a selected collection row and cancelled", async (
 });
 
 test("Color follows the double-click editing preference", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { doubleClickToEdit: true, protectLibrary: false } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { doubleClickToEdit: true, protectLibrary: false } })));
   await page.goto("/?writable");
   await page.getByRole("columnheader", { name: "Track Title" }).click({ button: "right" });
   await page.getByRole("menu", { name: "Columns" })
@@ -838,7 +838,7 @@ test("a device shows what is on it, and a second write only syncs the difference
   // A stick with nothing on it: the DJ System switch that would give it an
   // empty database on open is off here, so the first write is a full export.
   await page.addInitScript(() => {
-    window.localStorage.setItem("rbl.preferences", JSON.stringify({ djSystem: { createDatabaseFolders: false } }));
+    window.localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, djSystem: { createDatabaseFolders: false } }));
   });
   await page.goto("/");
   await page.getByRole("tablist", { name: "Library sources" })
