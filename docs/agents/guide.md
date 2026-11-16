@@ -1747,7 +1747,17 @@ used.
 
 ### Register it with Claude Code
 
-Build both binaries (`cargo build --release -p wreckordbox -p wreckordbox-mcp`)
+From the window: **Preferences › Assistant** (or "Open an assistant in a
+terminal" in the command palette) finds Claude Code, Codex, Antigravity
+(`agy`) or Grok, writes this configuration (`.mcp.json`; Codex's project
+`.codex/config.toml`; Grok's project `.grok/config.toml`; for Antigravity a
+workspace plugin in `.agents/plugins/wreckordbox/`, with `agy mcp add` offered
+for its user-wide settings) with an `AGENTS.md` of these rules into a working
+folder outside the Library, and opens a terminal there with a starter prompt. It writes only the variables
+below that the window itself was started with, so the agent reaches the same
+Library.
+
+By hand: build both binaries (`cargo build --release -p wreckordbox -p wreckordbox-mcp`)
 and keep them in the same folder. Then, in the project's `.mcp.json` (or with
 `claude mcp add wreckordbox -- /path/to/wreckordbox-mcp`):
 

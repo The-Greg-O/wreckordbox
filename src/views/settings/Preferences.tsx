@@ -32,7 +32,8 @@ import { DjSystemPane, DJ_SYSTEM_TABS, type DjSystemTab } from "./DjSystemPane";
 import { KeyboardPane } from "./KeyboardPane";
 import { USB_EXPORT_SECTIONS, UsbExportPane } from "./UsbExportPane";
 import { BackupsPane } from "./BackupsPane";
-import { ArchiveRestore, RefreshCw } from "lucide-react";
+import { ArchiveRestore, RefreshCw, SquareTerminal } from "lucide-react";
+import { AssistantPane } from "./AssistantPane";
 import { LinkPane } from "./LinkPane";
 import { RekordboxPane } from "./RekordboxPane";
 import styles from "./Preferences.module.css";
@@ -43,7 +44,7 @@ import { ViewPane, VIEW_TABS, type ViewTab } from "./ViewPane";
  * The sidebar, in the capture's order and wording, less PLAN and CLOUD, and
  * with About at the end — ours, for the version, the credit and the licence.
  */
-export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "about";
+export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "assistant" | "about";
 
 /** A place in Preferences that opens a pane at one of its sections. */
 type SectionTarget = "usbExportSync" | "usbExportImport";
@@ -84,6 +85,7 @@ const PANES: readonly { id: Pane; label: string; Icon: ComponentType<SVGProps<SV
   { id: "link", label: "PRO DJ LINK", Icon: LinkIcon },
   { id: "usbExport", label: "USB Export", Icon: UsbStickIcon },
   { id: "backups", label: "Backups", Icon: ArchiveRestore },
+  { id: "assistant", label: "Assistant", Icon: SquareTerminal },
   { id: "about", label: "About", Icon: PrefAboutIcon },
 ];
 
@@ -96,6 +98,7 @@ const RESETS: Partial<Record<Pane, PreferencePane>> = {
   advanced: "advanced",
   usbExport: "usbExport",
   rekordbox: "rekordbox",
+  assistant: "assistant",
 };
 
 export interface PreferencesProps {
@@ -329,6 +332,8 @@ export function Preferences({
                   <BackupsPane />
                 ) : pane === "rekordbox" ? (
                   <RekordboxPane />
+                ) : pane === "assistant" ? (
+                  <AssistantPane />
                 ) : pane === "about" ? (
                   <AboutPane />
                 ) : (

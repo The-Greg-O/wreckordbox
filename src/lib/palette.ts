@@ -412,6 +412,14 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     id: "keyboard", label: "Keyboard", group: "Preferences", keywords: ["keys", "shortcuts"],
     run: { kind: "preferences", pane: "keyboard" },
   },
+  // Preferences › Assistant: set up and open an AI agent on this Library.
+  // The palette takes the DJ there, where the agent, folder and prompt are
+  // seen before anything starts.
+  {
+    id: "assistant", label: "Open an assistant in a terminal", group: "Preferences",
+    keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "mcp", "chat"],
+    run: { kind: "preferences", pane: "assistant" },
+  },
 ];
 
 /** The commands the explicit entries already run, so the key map's rows for them are not listed twice. */

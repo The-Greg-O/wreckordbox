@@ -18,6 +18,7 @@ mod file_ledger_tests;
 #[cfg(test)]
 mod grid_history_tests;
 pub mod analysis;
+pub mod assistant;
 pub mod bulk_writes;
 mod import_recording;
 mod player_ledger;
@@ -612,6 +613,12 @@ pub fn run() {
             menu::run_edit_command,
             commands::library_summary,
             commands::disable_read_only,
+            // Preferences › Assistant: an agent in a terminal on this Library.
+            assistant::assistant_status,
+            assistant::assistant_plan,
+            assistant::assistant_set_up,
+            assistant::assistant_launch,
+            assistant::assistant_register,
             new_library::library_problem,
             service_host::service_problem,
             intake_stems::intake_stems_separate,
