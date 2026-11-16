@@ -1248,3 +1248,26 @@ fn an_apply_cut_off_after_any_step_is_finished_by_running_it_again() {
         );
     }
 }
+
+#[test]
+fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
+    let rig = Rig::new();
+    rig.rebuilt(&[]);
+    let panel = rig.call("intake.tag_panel", json!({}));
+    let tags = panel["dimensions"][0]["tags"].as_array().unwrap();
+    let names: Vec<_> = tags.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        &names[..3],
+        &["Peak", "Warm-up", "Dark"],
+        "source sequence, not alphabetic or map iteration order"
+    );
+    assert!(
+        tags.iter().any(|t| t["unused"] == true),
+        "Library-only unused vocabulary is identified"
+    );
+    rig.rebuilt(&[]);
+    assert_eq!(
+        rig.call("intake.tag_panel", json!({}))["dimensions"][0]["tags"],
+        panel["dimensions"][0]["tags"]
+    );
+}

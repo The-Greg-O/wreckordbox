@@ -779,6 +779,7 @@ struct Plan {
     tracks: Vec<PlannedTrack>,
     nodes: Vec<PlannedNode>,
     tags: HashMap<u32, TagTarget>,
+    tag_order: Vec<Vec<u32>>,
     answer: Rebuilt,
 }
 
@@ -1209,6 +1210,12 @@ fn plan(
         tracks: planned,
         nodes,
         tags,
+        tag_order: stick
+            .my_tags
+            .categories
+            .iter()
+            .map(|c| c.tags.iter().map(|t| t.id).collect())
+            .collect(),
         answer: Rebuilt {
             dry_run: request.dry_run,
             stick: request.stick.to_string_lossy().into_owned(),
@@ -1428,18 +1435,47 @@ fn apply_steps(
         );
     }
     finished(plan, applied, "category_names")?;
-    for (stick_id, target) in &plan.tags {
-        let id = match target {
-            TagTarget::Exists(id) => id.clone(),
-            TagTarget::Create { category, name } => {
-                // As the window makes one: the stock name, then the rename.
-                let made = writer.create_my_tag(category).map_err(db)?;
-                writer.rename_my_tag(&made.id, name).map_err(db)?;
-                applied.records.push(json!({"operation": "rebuild_from_stick", "my_tag": made.id, "name": name, "category": category}));
-                made.id
-            }
+    for (category, source_order) in plan.answer.my_tags.iter().zip(&plan.tag_order) {
+        let Some(category_id) = &category.library_category else {
+            continue;
         };
-        applied.tags.insert(*stick_id, id);
+        let mut order = Vec::new();
+        for stick_id in source_order {
+            let Some(target) = plan.tags.get(stick_id) else {
+                continue;
+            };
+            let id = match target {
+                TagTarget::Exists(id) => id.clone(),
+                TagTarget::Create { category, name } => {
+                    let made = writer.create_my_tag(category).map_err(db)?;
+                    writer.rename_my_tag(&made.id, name).map_err(db)?;
+                    applied.records.push(json!({"operation": "rebuild_from_stick", "my_tag": made.id, "name": name, "category": category}));
+                    made.id
+                }
+            };
+            applied.tags.insert(*stick_id, id.clone());
+            order.push(id);
+        }
+        let mut statement = writer.library().connection().prepare(
+            "SELECT ID FROM djmdMyTag WHERE ParentID = ?1 AND rb_local_deleted = 0 ORDER BY Seq, ID",
+        ).map_err(|e| e.to_string())?;
+        let remaining = statement
+            .query_map([category_id], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(statement);
+        for id in remaining {
+            if !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        if !order.is_empty() {
+            let (changed, _) = writer.reorder_my_tags_with_undo(&order).map_err(db)?;
+            if changed.rows > 0 {
+                applied.records.push(json!({"operation": "rebuild_from_stick", "my_tag_category": category_id, "order": order}));
+            }
+        }
     }
     finished(plan, applied, "tags")?;
 

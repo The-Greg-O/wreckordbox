@@ -157,6 +157,9 @@ pub struct PanelTag {
     /// The Library's MyTag that stands for it, for a deck-facing dimension;
     /// `null` when the Library has none yet.
     pub my_tag: Option<String>,
+    /// No live Library track uses this MyTag (fallback vocabulary only).
+    #[serde(default)]
+    pub unused: bool,
 }
 
 /// A value a track holds that no tag of the dimension stands for.
@@ -289,7 +292,26 @@ impl Resolved {
                 )
             })
         })?;
-        Ok(Self::from_my_tags(my_tags, stems.sidecar_dir()))
+        let mut resolved = Self::from_my_tags(my_tags, stems.sidecar_dir());
+        if resolved.source == "my_tags" {
+            let used = library.with_db(|db| {
+                let mut statement = db.connection().prepare(
+                    "SELECT DISTINCT s.MyTagID FROM djmdSongMyTag s JOIN djmdContent c ON c.ID = s.ContentID
+                     WHERE s.rb_local_deleted = 0 AND c.rb_local_deleted = 0",
+                ).map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?;
+                let ids = statement.query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?
+                    .collect::<Result<std::collections::HashSet<_>, _>>()
+                    .map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))?;
+                Ok(ids)
+            })?;
+            for dimension in &mut resolved.dimensions {
+                for tag in &mut dimension.tags {
+                    tag.unused = !used.contains(&tag.id);
+                }
+            }
+        }
+        Ok(resolved)
     }
 
     fn from_my_tags(my_tags: Vec<MyTagRow>, sidecar_dir: &std::path::Path) -> Self {
@@ -577,6 +599,7 @@ fn from_my_tags(my_tags: &[MyTagRow]) -> Vec<PanelDimension> {
                     parent: None,
                     depth: 0,
                     my_tag: Some(tag.id.clone()),
+                    unused: false,
                 })
                 .collect(),
             category: Some(category.id.clone()),
@@ -666,6 +689,7 @@ fn panel_tag(dimension: &SchemaDimension, term: &Term, my_tag: Option<String>) -
         parent: term.parent.clone(),
         depth: dimension.depth(&term.id),
         my_tag,
+        unused: false,
     }
 }
 
