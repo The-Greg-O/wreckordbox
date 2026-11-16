@@ -59,6 +59,7 @@ test("the Playlists heading offers Sort Items, and an empty folder does not", as
 test("Sort Items from a key refuses over a searched tree, as the menu's does", async ({ page }) => {
   // Bind the unbound command (0x500d) to a key, as the Keyboard pane would.
   await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({
+    view: { viewShell: false },
     keyboard: { preset: "export", overrides: { sortItems: { key: "y", shiftKey: true, altKey: true } } },
   })));
   await open(page);
@@ -86,6 +87,7 @@ for (const { name, writable, protectLibrary, message } of [
 ]) {
   test(`Sort Items from a key refuses with ${name}`, async ({ page }) => {
     await page.addInitScript((protect) => localStorage.setItem("rbl.preferences", JSON.stringify({
+      view: { viewShell: false },
       advanced: { protectLibrary: protect },
       keyboard: { preset: "export", overrides: { sortItems: { key: "y", shiftKey: true, altKey: true } } },
     })), protectLibrary);

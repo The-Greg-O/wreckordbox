@@ -115,7 +115,7 @@ hotkeys stay off (`src-tauri/tests/window_config.rs`).
 ### View shell
 
 Only while the view shell is on (`view.viewShell` in the stored preferences,
-off by default; ticket #50). With it off these commands are not registered
+on by default; store false to use the old layout). With it off these commands are not registered
 and their keys are the deck's, as in the tables here.
 
 | Command | Key | rekordbox id | Menu bar | Entry points | Registered by |

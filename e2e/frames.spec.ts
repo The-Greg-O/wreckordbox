@@ -78,11 +78,9 @@ const DECK_CASES = [
 for (const deckCase of DECK_CASES) {
 test(`two decks playing cost no more per frame than none at all${deckCase.name}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1800, height: 1130 });
-  if (deckCase.waveformColor !== null) {
-    await page.addInitScript((waveformColor) => localStorage.setItem("rbl.preferences", JSON.stringify({
-      view: { waveformColor },
-    })), deckCase.waveformColor);
-  }
+  await page.addInitScript((waveformColor) => localStorage.setItem("rbl.preferences", JSON.stringify({
+    view: { viewShell: false, ...(waveformColor === null ? {} : { waveformColor }) },
+  })), deckCase.waveformColor);
   await page.goto(productionUrl);
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
 

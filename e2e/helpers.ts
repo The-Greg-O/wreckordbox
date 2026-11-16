@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
  * `grid-edit.spec.ts` does, rather than clicking through Settings each time.
  */
 export async function enableTooltips(page: Page): Promise<void> {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { tooltips: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false, tooltips: true } })));
 }
 
 /**

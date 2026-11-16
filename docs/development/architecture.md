@@ -57,14 +57,16 @@ README, code map, safety contracts, and focused checks.
 
 ## The view shell
 
-The window is being moved from upstream's single layout to a view shell
+The window defaults to a view shell
 (ADR 0007): one frame (top bar with view tabs, player, tree, status line)
 whose working area changes between the Library, Intake, Review and Stick
 views. The shell is `src/views/shell/ViewShell.tsx`; the views and their
 keys are listed in `src/lib/shellViews.ts`. It is built beside the old
-layout and drawn only when the stored preference `view.viewShell` is true
-(off by default, no Preferences control; in a browser test use
-`enableViewShell` from `e2e/helpers.ts`). `AppBody` in `src/app/App.tsx`
+layout. The preference `view.viewShell` defaults to true for new installs
+and existing preferences without an explicit value; a stored false keeps the
+old layout. There is no Preferences control. Legacy browser tests explicitly
+store false, while shell tests use
+`enableViewShell` from `e2e/helpers.ts`. `AppBody` in `src/app/App.tsx`
 makes the tree, the deck, the track list, the status bar and the dialogs
 once and places them in whichever layout is on, so it remains the owner of
 playback, the loaded track and the tree's selection in both. The shell has

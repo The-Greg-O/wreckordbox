@@ -232,10 +232,7 @@ test("review: shell omits the legacy traffic source selector", async ({ page }) 
 test("a fresh install gets Camelot without a seeded preferences object", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("rbl.preferences"));
   await page.goto("/?keyLights=1");
-  await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
-  await page.getByRole("button", { name: "Command palette", exact: true }).click();
-  await page.getByRole("combobox", { name: "Search actions" }).fill("Use the view shell");
-  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tablist", { name: "Views" })).toBeVisible();
   await page.getByRole("treeitem", { name: "All Tracks", exact: true }).click();
   await expect(key(page, 1).locator("[data-key-text]")).toHaveText("8A");
 });

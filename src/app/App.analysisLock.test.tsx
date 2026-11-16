@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createMockBackend } from "@/ipc/backend-mock";
 import type { Backend } from "@/ipc/types";
+import { LEGACY_PREFERENCES } from "@/lib/legacyPreferences.fixture";
 import { PREFERENCES_KEY } from "@/lib/preferences";
 import { App } from "./App";
 
@@ -34,7 +35,7 @@ beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-  localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ advanced: { protectLibrary: false } }));
+  localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...LEGACY_PREFERENCES, advanced: { protectLibrary: false } }));
   held.backend = createMockBackend({ trackCount: 3 });
   held.lock = null;
   host = document.createElement("div");

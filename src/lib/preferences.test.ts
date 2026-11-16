@@ -367,16 +367,24 @@ describe("the whole-interface scale", () => {
 });
 
 describe("the view shell switch", () => {
-  it("is off unless it was turned on", () => {
-    expect(DEFAULT_PREFERENCES.view.viewShell).toBe(false);
-    expect(sanitisePreferences({}).view.viewShell).toBe(false);
-    expect(sanitisePreferences({ view: {} }).view.viewShell).toBe(false);
+  it("defaults to the view shell without a stored value", () => {
+    expect(DEFAULT_PREFERENCES.view.viewShell).toBe(true);
+    for (const stored of [undefined, {}, { view: {} }]) {
+      expect(sanitisePreferences(stored).view.viewShell).toBe(true);
+    }
   });
 
-  it("keeps a stored on and reads anything that is not a yes or no as off", () => {
+  it("keeps an explicit stored true", () => {
     expect(sanitisePreferences({ view: { viewShell: true } }).view.viewShell).toBe(true);
+  });
+
+  it("keeps an explicit stored false for the old layout", () => {
+    expect(sanitisePreferences({ view: { viewShell: false } }).view.viewShell).toBe(false);
+  });
+
+  it("uses the default for values that are not booleans", () => {
     for (const stored of ["true", 1, null]) {
-      expect(sanitisePreferences({ view: { viewShell: stored } }).view.viewShell, String(stored)).toBe(false);
+      expect(sanitisePreferences({ view: { viewShell: stored } }).view.viewShell, String(stored)).toBe(true);
     }
   });
 });

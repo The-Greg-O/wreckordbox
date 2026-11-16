@@ -170,8 +170,8 @@ export interface ViewPreferences {
   uiScale: number;
   /**
    * The view shell (Library, Intake, Review and Stick on keys 1 to 4) drawn
-   * in place of upstream's single layout. Off unless turned on, while views
-   * move into the shell one at a time; ticket #77 removes the old layout and
+   * in place of upstream's single layout by default. A stored false keeps
+   * the old layout reachable; ticket #77 removes the old layout and
    * this switch with it. No Preferences pane offers it.
    */
   viewShell: boolean;
@@ -447,7 +447,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     browseBold: false,
     browseLineSpace: BROWSE_SCALE_DEFAULT,
     uiScale: UI_SCALE_DEFAULT,
-    viewShell: false,
+    viewShell: true,
     skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,

@@ -274,7 +274,7 @@ test.describe("while a modal dialog owns the keyboard the palette does not open"
 });
 
 test("Library Protection greys the Track and Playlist edits", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { protectLibrary: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { protectLibrary: true } })));
   await open(page, "?writable=1");
   await rows(page).nth(1).click();
   await openPalette(page);

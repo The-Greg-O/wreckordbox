@@ -654,7 +654,7 @@ const ON_BEAT = 0.025;
 async function syncedPair(page: Page, { quantize = false, syncType = "beat" } = {}) {
   if (syncType !== "beat") {
     await page.addInitScript((type) =>
-      localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { syncType: type } })), syncType);
+      localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { syncType: type } })), syncType);
   }
   await page.goto("/");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
