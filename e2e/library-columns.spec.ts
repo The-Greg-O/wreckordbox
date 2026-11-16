@@ -261,3 +261,39 @@ test("the old layout's columns are not changed by the Library view's", async ({ 
   await expect(page.getByRole("columnheader", { name: "Track Title" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Bitrate" })).toHaveCount(0);
 });
+
+test("an older saved layout gains media once and keeps a later decision to hide it", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("rbl.columns.v2.libraryView")) {
+      localStorage.setItem("rbl.columns.v2.libraryView", JSON.stringify({ order: ["title", "artist", "myTag"], widths: {} }));
+    }
+  });
+  await open(page);
+  expect(await headingNames(page)).toEqual(["#", "artwork", "title", "artist", "preview waveform", "mytags"]);
+  for (const label of ["Artwork", "Preview waveform"]) {
+    await headings(page).filter({ hasText: /^title/i }).click({ button: "right" });
+    await columnMenu(page).getByRole("menuitemcheckbox", { name: label, exact: true }).click();
+    await page.keyboard.press("Escape");
+  }
+  await page.reload();
+  await expect(rows(page).first()).toBeVisible();
+  expect(await headingNames(page)).toEqual(["#", "title", "artist", "mytags"]);
+});
+
+test("long MyTags stay on one line with the same baseline as short summaries", async ({ page }) => {
+  await open(page);
+  const cells = rows(page).locator('[data-col="myTag"] > span');
+  await expect(cells.first()).toBeVisible();
+  const metrics = await cells.evaluateAll(elements => elements.slice(0, 2).map((el, i) => {
+    el.textContent = i ? "Short" : "A very long tag summary ".repeat(30);
+    const style = getComputedStyle(el);
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return { height: el.getBoundingClientRect().height, lines: new Set([...range.getClientRects()].map(rect => rect.top)).size,
+      offset: range.getBoundingClientRect().top - el.getBoundingClientRect().top,
+      whiteSpace: style.whiteSpace, overflow: style.textOverflow };
+  }));
+  expect(metrics).toHaveLength(2);
+  expect(metrics[0]).toEqual(metrics[1]);
+  expect(metrics[0]).toMatchObject({ lines: 1, whiteSpace: "nowrap", overflow: "ellipsis" });
+});

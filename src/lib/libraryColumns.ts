@@ -60,6 +60,24 @@ const OFFERED = new Set(LIBRARY_MENU.map((column) => column.key));
 /** Where the Library view keeps its choice, apart from the old layout's tables. */
 export const LIBRARY_COLUMNS_STORAGE_KEY = "rbl.columns.v2.libraryView";
 
+/** Version of the default-on additions already offered to this profile. */
+export const LIBRARY_COLUMNS_VERSION = 1;
+
+/** Run additions only on older stored layouts; later hiding is a lasting choice. */
+export function migrateLibraryColumns(value: unknown): Layout {
+  const layout = sanitiseLibrary(value);
+  const version = typeof value === "object" && value !== null && "version" in value
+    ? value.version : 0;
+  if (typeof version === "number" && version >= LIBRARY_COLUMNS_VERSION) return layout;
+  const order = [...layout.order];
+  if (!order.includes("artwork")) order.splice(order.indexOf("title"), 0, "artwork");
+  if (!order.includes("preview")) {
+    const artist = order.indexOf("artist");
+    order.splice(artist < 0 ? slotOf(order, "preview") : artist + 1, 0, "preview");
+  }
+  return { ...layout, order };
+}
+
 export function libraryDefaultLayout(): Layout {
   return { order: [...DEFAULT_ORDER], widths: {} };
 }
