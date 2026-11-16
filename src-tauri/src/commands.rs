@@ -3553,12 +3553,22 @@ pub async fn delete_playlist<R: tauri::Runtime>(
     }).await
 }
 
+/// Undo the exact metadata entry returned by a single-row Review acceptance.
+#[tauri::command]
+pub async fn undo_edit_bound<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, Arc<AppState>>,
+    entry: i64,
+) -> AppResult<EditHistoryDto> {
+    run_history(app, Arc::clone(&state), true, Some(entry)).await
+}
+
 #[tauri::command]
 pub async fn undo_edit<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<EditHistoryDto> {
-    run_history(app, Arc::clone(&state), true).await
+    run_history(app, Arc::clone(&state), true, None).await
 }
 
 #[tauri::command]
@@ -3566,7 +3576,7 @@ pub async fn redo_edit<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<EditHistoryDto> {
-    run_history(app, Arc::clone(&state), false).await
+    run_history(app, Arc::clone(&state), false, None).await
 }
 
 /// Edit › Undo or Redo of the library history, and the window told what
@@ -3576,14 +3586,28 @@ async fn run_history<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: Arc<AppState>,
     undo: bool,
+    entry: Option<i64>,
 ) -> AppResult<EditHistoryDto> {
     let worker = Arc::clone(&state);
     // Every window manages one; an app built without it steps no grid entry.
     let editor = tauri::Manager::try_state::<Arc<crate::grid::GridEditor>>(&app).map(|editor| Arc::clone(&*editor));
     let name = if undo { "undo_edit" } else { "redo_edit" };
-    let result = blocking(name, move || match &editor {
-        Some(editor) => step_history(&worker, editor, undo),
-        None => step_history_without_grid(&worker, undo),
+    let result = blocking(name, move || {
+        // Review accepts only metadata, so a bound step never stages audio.
+        // Hold the same reentrant gate through the check and the existing Undo.
+        let _bound = entry.map(|_| worker.edit_gate().lock());
+        if let Some(entry) = entry {
+            let history = worker.edit_history().lock();
+            if history.latest_ledger_entry() != Some(entry)
+                || !history.next(true).is_some_and(|top| matches!(top.edit, LibraryEdit::Track(_) | LibraryEdit::TrackTags { .. })) {
+                return Err(AppError::new(ErrorKind::Conflict,
+                    "A newer edit is now first in Undo. Use Edit > Undo to review it; nothing was undone."));
+            }
+        }
+        match &editor {
+            Some(editor) => step_history(&worker, editor, undo),
+            None => step_history_without_grid(&worker, undo),
+        }
     }).await;
     match &result {
         Ok((dto, stepped)) => {

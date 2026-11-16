@@ -201,6 +201,9 @@ pub struct Waiting {
 /// The answer of `review.accept` and `review.reject`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Decided {
+    /// Exact Undo entry for a single accepted row, captured under the edit gate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_entry: Option<i64>,
     /// The large-Run check (wbx-25): tracks counted, the threshold in
     /// force and the backup taken first; only on an apply that wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -806,6 +809,7 @@ fn accept(
     if chosen.is_empty() && tags.is_empty() {
         return Ok((
             Decided {
+                undo_entry: None,
                 large_run: None,
                 decided: chosen,
                 count: 0,
@@ -1021,6 +1025,11 @@ fn settle_tags(
         .collect();
     Ok((
         Decided {
+            undo_entry: if decided.len() == 1 && changed.is_some() {
+                library.latest_ledger_entry()
+            } else {
+                None
+            },
             large_run: None,
             count: decided.len(),
             decided,
@@ -1245,6 +1254,7 @@ fn reject(
     };
     if chosen.is_empty() {
         return Ok(json!(Decided {
+            undo_entry: None,
             large_run: None,
             decided: chosen,
             count: 0,
@@ -1262,6 +1272,7 @@ fn reject(
             let facts: Vec<i64> = chosen.iter().map(|h| h.fact).collect();
             crate::review_runs::decided(stems, "rejected", &facts);
             Ok(json!(Decided {
+                undo_entry: None,
                 large_run: None,
                 count: chosen.len(),
                 decided: chosen,

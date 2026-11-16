@@ -755,6 +755,7 @@ pub fn run() {
             commands::sort_playlist_items,
             commands::delete_playlist,
             commands::undo_edit,
+            commands::undo_edit_bound,
             commands::redo_edit,
             commands::add_tracks_to_playlist,
             commands::playlist_duplicates,
