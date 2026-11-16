@@ -70,7 +70,7 @@ test("completion controls stay in view above long scrolling tag columns", async 
 
 test("Preferences offers the same shared colour choices", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: /^Commands/ }).click();
+  await page.getByRole("button", { name: "Command palette", exact: true }).click();
   await page.getByLabel("Search actions").fill("Preferences");
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Preferences" });
