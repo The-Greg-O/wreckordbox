@@ -574,10 +574,14 @@ fn the_assistant_refuses_a_folder_on_a_stick_in_the_library_or_linked_onto_a_sti
         .to_path_buf();
     let library_before = bytes(&library);
     let text = |p: &Path| Some(p.to_string_lossy().into_owned());
-    let refused = |name: &str, result: Result<_, rbxport_lib::AppError>, says: &str| {
+    fn refused<T: std::fmt::Debug>(
+        name: &str,
+        result: Result<T, rbxport_lib::AppError>,
+        says: &str,
+    ) {
         let error = result.expect_err(name);
         assert!(error.message.contains(says), "{name}: {}", error.message);
-    };
+    }
     let launch = |agent: Agent, folder: &Path| {
         run(assistant::assistant_launch(
             rig.app.state(),
