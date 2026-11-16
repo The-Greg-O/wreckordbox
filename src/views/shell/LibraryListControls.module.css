@@ -1,0 +1,7 @@
+.rows { display: flex; align-items: center; gap: 0.5em; margin-left: auto; flex: none; font: var(--f-size-shell) var(--f-shell); color: var(--role-text-dim); }
+.rows button, .impact button { font: inherit; color: var(--role-text); background: transparent; border: 1px solid var(--role-border); border-radius: var(--s-shell-radius); padding: 0.15em 0.5em; cursor: pointer; }
+.rows button[aria-pressed="true"] { color: var(--role-accent); border-color: var(--role-accent); background: var(--role-selection); }
+.rows button:focus-visible, .impact button:focus-visible { outline: 2px solid var(--role-accent); outline-offset: 1px; }
+.impact { padding: 0.5em 0.7em; font: var(--f-size-shell) var(--f-shell); color: var(--role-text); background: var(--role-panel); border-bottom: 1px solid var(--role-border); }
+.impact button { border: 0; padding: 0; color: var(--role-accent); text-decoration: underline; }
+.explanation { margin-left: 1em; color: var(--role-text-dim); }

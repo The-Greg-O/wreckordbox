@@ -73,7 +73,7 @@ export function useShellTrackFilter({
   loaded: LoadedTrack;
 }): ShellTrackFilter {
   const [picks, setPicks] = useState<ShellFilter>(EMPTY_SHELL_FILTER);
-  const model = useMemo(() => ({ ...picks, text: query }), [picks, query]);
+  const [allCategories, setAllCategories] = useState<string[]>([]);
   const [answered, setValues] = useState<{ base: string; values: FilterValues } | null>(null);
   const [valuesError, setValuesError] = useState<string | null>(null);
   const [library, setLibrary] = useState<FilterValues | null>(null);
@@ -89,15 +89,19 @@ export function useShellTrackFilter({
   const stickTags = onStick && values !== null && valuesError === null ? values.tags : null;
   const categories = useMemo(() => (onStick ? stickTags ?? [] : library?.tags ?? []), [onStick, stickTags, library]);
   const categoryNames = useMemo(() => categories.map((c) => c.name), [categories]);
+  // New dimensions use Any; explicit All choices survive playlist/Stick switches.
+  const model = useMemo(() => ({ ...picks, text: query,
+    anyCategories: categoryNames.filter((name) => !allCategories.includes(name)),
+  }), [picks, query, categoryNames, allCategories]);
   const loadedKey = loaded.key;
   const loadedBpm = loaded.bpmX100;
   // On a Stick, the picks it holds; the rest wait for the Library.
   const tagsPending = onStick && stickTags === null && picks.myTags.length > 0;
   const viewFilter = useMemo(() => {
-    const sent = !onStick ? picks : stickTags === null ? { ...picks, myTags: [] } : dropStale(picks, stickTags).filter;
+    const sent = !onStick ? model : stickTags === null ? { ...model, myTags: [] } : dropStale(model, stickTags).filter;
     // Picks only: the text reaches the list through `query`.
     return toViewFilter({ ...sent, text: "" }, categoryNames, { key: loadedKey, bpmX100: loadedBpm }).filter;
-  }, [picks, categoryNames, loadedKey, loadedBpm, onStick, stickTags]);
+  }, [model, categoryNames, loadedKey, loadedBpm, onStick, stickTags]);
   const filtering = query.trim() !== "" || viewFilter !== undefined;
 
   const filterKey = JSON.stringify(viewFilter ?? null);
@@ -205,10 +209,14 @@ export function useShellTrackFilter({
         : { state: "known", matching: narrowed.matching, total: total.total };
 
   const onChange = useMemo(() => (next: ShellFilter) => {
+    setAllCategories((previous) => next === EMPTY_SHELL_FILTER ? [] : [
+      ...previous.filter((name) => !categoryNames.includes(name)),
+      ...categoryNames.filter((name) => !next.anyCategories.includes(name)),
+    ]);
     setPicks({ ...next, text: "" });
     setDropped([]);
     if (next.text !== query) setQuery(next.text);
-  }, [query, setQuery]);
+  }, [query, setQuery, categoryNames]);
 
   return { model, onChange, viewFilter, values, valuesError, categories, dropped, onStick, filtering, count };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { FilterValues, KeyDisplay, TagCategory } from "@/ipc/types";
 import { formatKey } from "@/lib/preferences";
 import { OWN_ACTIVATION } from "@/lib/shortcuts";
@@ -11,7 +11,7 @@ import type { FilterCount } from "./useShellTrackFilter";
 import styles from "./TrackFilterBar.module.css";
 
 /** Which control's panel is open: a MyTag category by name, or a field. */
-type Panel = { kind: "tags"; category: string } | { kind: "energy" | "prep" | "bpm" | "key" };
+type Panel = { kind: "tags"; category: string } | { kind: "prep" | "bpm" | "key" };
 
 function panelId(panel: Panel): string {
   return panel.kind === "tags" ? `tags:${panel.category}` : panel.kind;
@@ -41,6 +41,7 @@ export interface TrackFilterBarProps {
   keySort: "auto" | "alphabetical" | "musical";
   /** "Save as intelligent playlist" (wbx-58): its button for the row, and what goes under it. */
   save?: { control: ReactNode; panel: ReactNode };
+  searchRef?: RefObject<HTMLInputElement | null>;
 }
 
 /**
@@ -48,12 +49,12 @@ export interface TrackFilterBarProps {
  * MyTag category, then Energy, Prep colour, BPM and key, Key match and
  * BPM ±6% against the loaded track, the text, the "n of m" count and Clear.
  * A control with something picked is outlined in the accent and says what is
- * picked; opening one shows its choices in a row under the bar. Every control
- * is a real button, select or field, so the bar works from the keyboard, and
+ * picked in a reserved summary line; opening one shows its choices below. Every control
+ * is a real button or field, so the bar works from the keyboard, and
  * the bar owns Space and Enter so they never reach the deck.
  */
 export function TrackFilterBar(props: TrackFilterBarProps) {
-  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save } = props;
+  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save, searchRef } = props;
   const [open, setOpen] = useState<Panel | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -102,11 +103,12 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         aria-expanded={expanded}
         aria-controls={expanded ? "track-filter-panel" : undefined}
         aria-disabled={unavailable !== undefined || undefined}
+        aria-label={picked === null ? name : `${name} ${picked}`}
         title={unavailable ?? (picked === null ? name : `${name}: ${picked}`)}
         onClick={() => { if (unavailable === undefined) setOpen(expanded ? null : panel); }}
       >
         <span className={styles.controlName}>{name}</span>
-        {picked !== null ? <> <span className={styles.picked}>{picked}</span></> : <span className={styles.caret} aria-hidden> ▾</span>}
+        <span className={styles.caret} aria-hidden> ▾</span>
       </button>
     );
   };
@@ -118,11 +120,11 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
       className={styles.control}
       aria-pressed={on}
       data-active={on && live !== null ? "" : undefined}
-      title={live === null ? reason : undefined}
+      aria-label={on ? `${name} ${live ?? "no track loaded"}` : name}
+      title={live === null ? reason : `${name}: ${live}`}
       onClick={flip}
     >
       <span className={styles.controlName}>{name}</span>
-      {on ? <> <span className={styles.picked}>{live ?? "no track loaded"}</span></> : null}
     </button>
   );
 
@@ -135,7 +137,7 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         <span className={styles.label} aria-hidden>Track Filter</span>
         <div className={styles.controls}>
           {categories.map((c) => control({ kind: "tags", category: c.name }, c.name, said.myTags[c.name] ?? null))}
-          {control({ kind: "energy" }, "Energy", said.energy)}
+          <EnergyFilter model={model} onChange={onChange} />
           {control({ kind: "prep" }, "Prep colour", said.prepColours)}
           {control({ kind: "bpm" }, "BPM", said.bpm)}
           {control({ kind: "key" }, "Key", said.keys)}
@@ -146,6 +148,7 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             () => onChange({ ...model, bpmMatch: !model.bpmMatch }),
             "Follows the loaded track's tempo: no track is loaded")}
           <input
+            ref={searchRef}
             className={styles.text}
             type="text"
             aria-label="Filter text"
@@ -154,26 +157,30 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             onChange={(event) => onChange({ ...model, text: event.target.value })}
           />
         </div>
-        <span className={styles.count} role="status" data-state={count.state}>{countText(count, filtering)}</span>
-        <button
-          type="button"
-          className={styles.clear}
-          disabled={!hasPicks(model) && model.text.trim() === ""}
-          onClick={() => {
-            onChange(EMPTY_SHELL_FILTER);
-            setOpen(null);
-          }}
-        >
-          Clear filter
-        </button>
-        {save?.control}
+        <div className={styles.actions}>
+          <span className={styles.count} role="status" data-state={count.state}>{countText(count, filtering)}</span>
+          <button
+            type="button"
+            className={styles.clear}
+            disabled={!hasPicks(model) && model.text.trim() === ""}
+            onClick={() => {
+              onChange(EMPTY_SHELL_FILTER);
+              setOpen(null);
+            }}
+          >
+            Clear filter
+          </button>
+          {save?.control}
+        </div>
       </div>
       <div className={styles.summary} aria-label="Chosen filters">{[
-        ...Object.entries(said.myTags).map(([name, value]) => `${name}: ${value}`),
+        ...Object.entries(said.myTags).map(([name, value]) => `${name} (${tagsAny(model, name) ? "Any" : "All"}): ${value}`),
         said.energy ? `Energy: ${said.energy}` : null,
         said.prepColours ? `Prep colour: ${said.prepColours}` : null,
         said.bpm ? `BPM: ${said.bpm}` : null,
         said.keys ? `Key: ${said.keys}` : null,
+        model.keyMatch ? `Key match: ${matched === null ? "no key loaded" : formatKey(loaded.key ?? "", keyDisplay)}` : null,
+        model.bpmMatch ? `BPM ±6%: ${band === null ? "no tempo loaded" : ((loaded.bpmX100 ?? 0) / 100).toFixed(2)}` : null,
       ].filter(Boolean).join(" · ")}</div>
       {save?.panel}
       {notOnStick.length > 0 ? <p className={styles.note} role="note">Not on this Stick, left out here: {notOnStick.join(", ")}</p> : null}
@@ -200,7 +207,7 @@ function countText(count: FilterCount, filtering: boolean): string {
     case "failed":
       return `Count unavailable: ${count.message}`;
     case "known":
-      return filtering ? `${count.matching} of ${count.total} tracks` : `${count.total} tracks`;
+      return filtering ? `${count.matching} of ${count.total} tracks` : `${count.total} ${count.total === 1 ? "track" : "tracks"}`;
   }
 }
 
@@ -245,27 +252,6 @@ function PanelBody({ panel, model, onChange, categories, keys, values }: {
         </>
       );
     }
-    case "energy": {
-      const levels = ENERGY_LEVELS.map((level) => <option key={level} value={level}>{level}</option>);
-      const from = model.energy?.min;
-      const to = model.energy?.max;
-      const pick = (a: string, b: string) => onChange(setEnergyRange(model, a === "" ? null : Number(a), b === "" ? null : Number(b)));
-      return (
-        <div className={styles.choices}>
-          <label className={styles.field}>From
-            <select aria-label="Energy from" value={from ?? ""} onChange={(e) => pick(e.target.value, e.target.value === "" ? "" : String(to ?? 5))}>
-              <option value="">Any</option>{levels}
-            </select>
-          </label>
-          <label className={styles.field}>To
-            <select aria-label="Energy to" value={to ?? ""} onChange={(e) => pick(e.target.value === "" ? "" : String(from ?? 1), e.target.value)}>
-              <option value="">Any</option>{levels}
-            </select>
-          </label>
-          <Toggle name="Unrated" pressed={model.unrated} onPress={() => onChange({ ...model, unrated: !model.unrated })} />
-        </div>
-      );
-    }
     case "prep":
       return (
         <div role="group" aria-label="Prep colours" className={styles.choices}>
@@ -288,6 +274,33 @@ function PanelBody({ panel, model, onChange, categories, keys, values }: {
         </div>
       );
   }
+}
+
+/** First click chooses one level; the second completes an inclusive range. */
+function EnergyFilter({ model, onChange }: { model: ShellFilter; onChange: (next: ShellFilter) => void }) {
+  const anchor = useRef<number | null>(null);
+  const previous = useRef(model.energy);
+  if (previous.current !== model.energy) {
+    if (model.energy === null) anchor.current = null;
+    previous.current = model.energy;
+  }
+  return <div className={styles.energy} role="group" aria-label="Energy filter"
+    title="Energy: click one level, then another for a range">
+    <span>Energy</span>
+    {ENERGY_LEVELS.map((level) => <button key={level} type="button" className={styles.choice}
+      aria-label={`Energy ${level}`} aria-pressed={model.energy !== null && level >= model.energy.min && level <= model.energy.max}
+      onClick={() => {
+        const from = anchor.current ?? level;
+        onChange(setEnergyRange(model, Math.min(from, level), Math.max(from, level)));
+        anchor.current = anchor.current === null ? level : null;
+      }}>{level}</button>)}
+    <button type="button" className={styles.choice} aria-label="Any Energy"
+      aria-pressed={model.energy === null && !model.unrated} onClick={() => {
+        anchor.current = null;
+        onChange({ ...model, energy: null, unrated: false });
+      }}>Any</button>
+    <Toggle name="Unrated" pressed={model.unrated} onPress={() => onChange({ ...model, unrated: !model.unrated })} />
+  </div>;
 }
 
 /** Two whole-BPM fields, applied on Enter or when focus leaves the panel's fields. */

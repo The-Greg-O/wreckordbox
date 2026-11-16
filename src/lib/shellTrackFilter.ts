@@ -178,7 +178,7 @@ export function isFiltering(f: ShellFilter, loaded: LoadedTrack): boolean {
 
 /** Whether anything at all is set, active or waiting for a loaded track. */
 export function hasPicks(f: ShellFilter): boolean {
-  return isFiltering(f, NO_TRACK) || f.keyMatch || f.bpmMatch || f.anyCategories.length > 0;
+  return isFiltering(f, NO_TRACK) || f.keyMatch || f.bpmMatch;
 }
 
 function toggled<T>(list: readonly T[], value: T): T[] {

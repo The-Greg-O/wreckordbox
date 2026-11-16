@@ -16,7 +16,11 @@ The view for curating and building playlists. Source: `../mock.html#library-1280
 
 **States**
 - One list (default) or two lists.
-- A filter active or not. A filtered list shows "n of m".
+- A filter active or not. Filters persist across lists. A filtered list shows "n of m" plus an inline hidden count and Clear filter; playlists explain that clearing the filter enables reordering.
+- Tags default to Any within each dimension and AND across dimensions; each dimension still offers Any/All. Full dimension labels stay stationary while picks appear in a reserved summary line. Count, Clear filter and Save as intelligent playlist travel together at the right.
+- Energy has five inline chips: click one for a single level, then another for an inclusive range. Any resets Energy; Unrated includes tracks with no Energy.
+- One Text field searches all fields; the search shortcut focuses it.
+- Rows: Compact (24 px, default) or Comfortable (40 px), remembered in View preferences. Sleeves and preview waveforms fill the row height. Title and Artist share spare width two-to-one without changing saved column widths.
 - A row can be selected, loaded, a Mutant, or missing its file.
 - A Stick load in progress shows in the status line (`../stick/tray-1280.png`).
 

@@ -87,16 +87,16 @@ async function pickOnTheLibrary() {
 it("on a Stick list the choices are the Stick's and a pick goes by the Stick's category order", async () => {
   await pickOnTheLibrary();
   expect(shown!.viewFilter?.tags).toEqual([
-    { category: 0, any: false, tags: ["Peak"] },
-    { category: 1, any: false, tags: ["Synth"] },
+    { category: 0, any: true, tags: ["Peak"] },
+    { category: 1, any: true, tags: ["Synth"] },
   ]);
 
   await act(async () => root.render(<Probe base={STICK} />));
   await settle();
   expect(shown!.categories).toEqual(STICK_TAGS);
   // Situation is second on the Stick; Components is not on it at all.
-  expect(shown!.viewFilter?.tags).toEqual([{ category: 1, any: false, tags: ["Peak"] }]);
-  expect(opened.at(-1)?.filter?.tags).toEqual([{ category: 1, any: false, tags: ["Peak"] }]);
+  expect(shown!.viewFilter?.tags).toEqual([{ category: 1, any: true, tags: ["Peak"] }]);
+  expect(opened.at(-1)?.filter?.tags).toEqual([{ category: 1, any: true, tags: ["Peak"] }]);
   expect(shown!.count).toEqual({ state: "known", matching: 2, total: 6 });
   expect(shown!.dropped).toEqual([]);
 
@@ -108,8 +108,8 @@ it("on a Stick list the choices are the Stick's and a pick goes by the Stick's c
     { category: "Components", tags: ["Synth"] },
   ]);
   expect(shown!.viewFilter?.tags).toEqual([
-    { category: 0, any: false, tags: ["Peak"] },
-    { category: 1, any: false, tags: ["Synth"] },
+    { category: 0, any: true, tags: ["Peak"] },
+    { category: 1, any: true, tags: ["Synth"] },
   ]);
 });
 

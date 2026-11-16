@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { FilterValues, ViewHandle, ViewSpec } from "@/ipc/types";
-import { NO_TRACK, setEnergyRange, toggleTag } from "@/lib/shellTrackFilter";
+import { EMPTY_SHELL_FILTER, NO_TRACK, setEnergyRange, setTagsAny, toggleTag } from "@/lib/shellTrackFilter";
 import { useShellTrackFilter, type ShellTrackFilter } from "./useShellTrackFilter";
 
 /** The Tag List the backend holds: what a list of it opens to. */
@@ -73,14 +73,14 @@ it("a picked tag the Library no longer holds is dropped from the filter and name
   await settle();
   await act(async () => shown!.onChange(toggleTag(toggleTag(shown!.model, "Situation", "Peak"), "Situation", "Warm-up")));
   await settle();
-  expect(shown!.viewFilter?.tags).toEqual([{ category: 0, any: false, tags: ["Peak", "Warm-up"] }]);
+  expect(shown!.viewFilter?.tags).toEqual([{ category: 0, any: true, tags: ["Peak", "Warm-up"] }]);
 
   // Warm-up is deleted elsewhere; the Library's tags are read again.
   tags = [{ name: "Situation", tags: ["Peak"] }];
   await act(async () => root.render(<Probe revision={2} />));
   await settle();
   expect(shown!.model.myTags).toEqual([{ category: "Situation", tags: ["Peak"] }]);
-  expect(shown!.viewFilter?.tags).toEqual([{ category: 0, any: false, tags: ["Peak"] }]);
+  expect(shown!.viewFilter?.tags).toEqual([{ category: 0, any: true, tags: ["Peak"] }]);
   expect(shown!.dropped).toEqual(["Situation: Warm-up"]);
 });
 
@@ -101,4 +101,30 @@ it("typing does not read the choices on every keystroke", async () => {
   await settle();
   // One read of the list's choices for the burst (the Library's are not re-read on typing).
   expect(filterValues.mock.calls.length - before).toBe(1);
+});
+
+
+it("defaults new dimensions to Any, keeps explicit All through clearing a category, and resets on Clear filter", async () => {
+  await act(async () => root.render(<Probe revision={1} />));
+  await settle();
+  expect(shown!.model.anyCategories).toContain("Situation");
+  await act(async () => shown!.onChange(setTagsAny(shown!.model, "Situation", false)));
+  await act(async () => shown!.onChange(toggleTag(shown!.model, "Situation", "Peak")));
+  expect(shown!.viewFilter?.tags?.[0]?.any).toBe(false);
+  await act(async () => shown!.onChange(toggleTag(shown!.model, "Situation", "Peak")));
+  expect(shown!.model.anyCategories).not.toContain("Situation");
+  tags = [...tags, { name: "Sound", tags: ["Synth"] }];
+  await act(async () => root.render(<Probe revision={2} />));
+  await settle();
+  expect(shown!.model.anyCategories).toEqual(["Sound"]);
+  await act(async () => shown!.onChange(EMPTY_SHELL_FILTER));
+  expect(shown!.model.anyCategories).toEqual(["Situation", "Sound"]);
+});
+
+it("default Any without selected tags is not a filter to clear or save", async () => {
+  await act(async () => root.render(<Probe revision={1} />));
+  await settle();
+  const { hasPicks } = await import("@/lib/shellTrackFilter");
+  expect(hasPicks(shown!.model)).toBe(false);
+  expect(shown!.filtering).toBe(false);
 });

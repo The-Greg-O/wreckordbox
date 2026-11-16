@@ -75,9 +75,11 @@ async function shows(page: Page, expected: string[], of: number) {
 }
 
 async function energy(page: Page, from: string, to?: string) {
-  if (await control(page, "Energy").getAttribute("aria-expanded") !== "true") await control(page, "Energy").click();
-  await bar(page).getByRole("combobox", { name: "Energy from" }).selectOption(from);
-  if (to !== undefined) await bar(page).getByRole("combobox", { name: "Energy to" }).selectOption(to);
+  const group = bar(page).getByRole("group", { name: "Energy filter", exact: true });
+  // Complete each pair so the next range starts with a fresh anchor.
+  if (from === "") { await group.getByRole("button", { name: "Any Energy", exact: true }).click(); return; }
+  await group.getByRole("button", { name: `Energy ${from}`, exact: true }).click();
+  await group.getByRole("button", { name: `Energy ${to ?? "5"}`, exact: true }).click();
 }
 
 async function bpm(page: Page, from: string, to: string) {
@@ -95,7 +97,7 @@ async function pick(page: Page, controlName: string, groupName: string, choice: 
 test("the bar offers MyTags by category, Energy, Prep colour, BPM, key, the loaded-track matches and text", async ({ page }) => {
   await open(page);
   await expect(count(page)).toHaveText("30 tracks");
-  for (const name of ["Situation", "Components", "Energy", "Prep colour", "BPM", "Key", "Key match", "BPM ±6%"]) {
+  for (const name of ["Situation", "Components", "Prep colour", "BPM", "Key", "Key match", "BPM ±6%"]) {
     await expect(control(page, name)).toBeVisible();
   }
   await expect(bar(page).getByRole("textbox", { name: "Filter text" })).toBeVisible();
@@ -114,7 +116,7 @@ test("Energy: any is everything, 1 to 5 is every rated track, unrated is its own
   // Unrated with Energy 5 is both.
   await energy(page, "5", "5");
   await shows(page, bars(0, 1, 10, 11, 12, 13, 22, 23, 24, 25), 30);
-  await expect(control(page, "Energy 5, unrated")).toBeVisible();
+  await expect(bar(page).getByLabel("Chosen filters")).toContainText("Energy: 5, unrated");
 });
 
 test("Prep colour None is the tracks with no colour, together with Green", async ({ page }) => {
@@ -176,6 +178,7 @@ test("MyTags: All and Any within a category, every category together", async ({ 
   await open(page);
   await pick(page, "Situation", "Situation tags", "Peak");
   await pick(page, "Situation", "Situation tags", "Warm-up");
+  await panelGroup(page, "Situation match").getByRole("button", { name: "All", exact: true }).click();
   await shows(page, bars(0, 10, 20), 30);
   await panelGroup(page, "Situation match").getByRole("button", { name: "Any" }).click();
   await shows(page, bars(0, 2, 4, 5, 6, 8, 10, 12, 14, 15, 16, 18, 20, 22, 24, 25, 26, 28), 30);
@@ -271,7 +274,7 @@ test("a Stick playlist is narrowed by the Stick's own fields", async ({ page }) 
 test("selected tracks the filter hides are deselected, said, and never acted on", async ({ page }) => {
   await open(page);
   await rows(page).first().locator('[data-col="title"]').click();
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await expect(working(page).locator('[role="row"][aria-selected="true"]')).not.toHaveCount(0);
 
   await energy(page, "5", "5");
@@ -305,12 +308,10 @@ test("the controls work from the keyboard, and Space and Enter never reach the d
   const deck = page.getByTestId("shell-player");
   await rows(page).nth(3).locator('[data-col="title"]').dblclick();
   await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
-  const energyControl = control(page, "Energy");
+  const energyControl = bar(page).getByRole("button", { name: "Energy 4", exact: true });
   await energyControl.focus();
   await page.keyboard.press("Enter");
-  await expect(energyControl).toHaveAttribute("aria-expanded", "true");
-  await page.keyboard.press("Escape");
-  await expect(energyControl).toHaveAttribute("aria-expanded", "false");
+  await expect(energyControl).toHaveAttribute("aria-pressed", "true");
   await expect(energyControl).toBeFocused();
 
   await control(page, "Situation").focus();
@@ -365,7 +366,7 @@ test("at half width the bar stays within the window and does not push the list's
   await page.setViewportSize({ width: 640, height: 800 });
   await energy(page, "3", "5");
   await expect(count(page)).toHaveText(/of 30 tracks/);
-  for (const part of [count(page), bar(page).getByRole("button", { name: "Clear filter" }), working(page).getByRole("searchbox")] as Locator[]) {
+  for (const part of [count(page), bar(page).getByRole("button", { name: "Clear filter" }), bar(page).getByRole("textbox", { name: "Filter text" })] as Locator[]) {
     const box = await part.boundingBox();
     expect(box, "drawn").not.toBeNull();
     expect(box!.x).toBeGreaterThanOrEqual(0);

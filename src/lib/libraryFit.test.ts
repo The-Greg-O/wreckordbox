@@ -20,9 +20,14 @@ describe("libraryWidthOf", () => {
 });
 
 describe("fitLibraryColumns", () => {
-  it("at full width with room keeps every chosen column, the title flexing only down", () => {
+  it("at full width with room keeps every chosen column, Title and Artist sharing spare room", () => {
     const fit = fitLibraryColumns(defaults(), 1100, { width: "full", twoLists: false });
     expect(keys(fit.columns)).toEqual(keys(defaults()));
+    const wide = fitLibraryColumns(defaults(), 1800, { width: "full", twoLists: false });
+    expect(sum(wide.columns)).toBeCloseTo(1800);
+    for (const key of ["title", "artist"]) {
+      expect(wide.columns.find((c) => c.key === key)!.width).toBeGreaterThan(defaults().find((c) => c.key === key)!.width);
+    }
     expect(fit.fill).toEqual({ key: "title", min: TITLE_MIN_PX, grow: false });
   });
 

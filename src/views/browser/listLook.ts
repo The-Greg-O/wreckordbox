@@ -16,6 +16,8 @@ export interface ListLook {
   className: string;
   /** A row's height at 100% line spacing; Browse › Line Space still scales it. */
   rowHeight: number;
+  /** Sleeve and preview fill the row height in the view shell. */
+  fullHeightArtwork?: boolean;
   /** The headings' row height. */
   headingHeight: number;
   /**

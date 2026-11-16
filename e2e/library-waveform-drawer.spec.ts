@@ -117,7 +117,7 @@ test("drawer stays within a narrow window and its shortcut leaves search alone",
   await expect(page.locator('[role="gridcell"][data-col="title"]').first()).toBeInViewport();
   await expect(page.getByRole("button", { name: "Hide detail waveform" })).toBeInViewport();
   await expect(drawer(page).getByRole("button", { name: "Shift the grid later" })).toBeInViewport();
-  const search = page.getByRole("searchbox", { name: "Search within this track list" });
+  const search = page.getByRole("textbox", { name: "Filter text" });
   await search.focus();
   await page.keyboard.press("Alt+w");
   await expect(drawer(page)).toBeVisible();
