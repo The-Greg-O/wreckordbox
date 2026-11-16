@@ -95,5 +95,5 @@ export function resolveMenu(
 export function refusal(protectedLibrary: boolean): string {
   return protectedLibrary
     ? "Editing is locked by Library Protection. Turn it off in Preferences to edit."
-    : "Editing is locked while rekordbox is running. Quit rekordbox to enable editing.";
+    : "Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing.";
 }

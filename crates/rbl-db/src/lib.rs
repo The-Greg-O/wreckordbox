@@ -224,8 +224,35 @@ pub fn is_rekordbox_app_running() -> bool {
     process_running(is_rekordbox_app)
 }
 
+/// Under [`test_mode`] only: the comma-separated process names a test
+/// pretends are running (`rekordboxAgent`, `rekordbox`), in place of this
+/// machine's processes. No test ever needs Pioneer's software running.
+pub const TEST_PROCESSES_ENV: &str = "RBXPORT_TEST_PROCESSES";
+
+/// True when rekordbox's agent, `rekordboxAgent`, is running. On macOS it
+/// stays in the menu bar after rekordbox quits.
+pub fn is_rekordbox_agent_running() -> bool {
+    process_running(is_rekordbox_agent)
+}
+
+/// Whether the loaded Library at `location` must be shown read-only now
+/// because rekordbox (or its agent) runs: only rekordbox's own Library.
+/// A copy wreckordbox made, or a fixture, is never seen by rekordbox
+/// (wbx-689), so rekordbox running does not lock it.
+pub fn rekordbox_locks(location: &LibraryLocation) -> bool {
+    location.is_real_install && is_rekordbox_running()
+}
+
 fn process_running(matches: impl Fn(&str) -> bool) -> bool {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    if test_mode() {
+        if let Some(names) = std::env::var_os(TEST_PROCESSES_ENV) {
+            return names
+                .to_string_lossy()
+                .split(',')
+                .any(|name| matches(&name.trim().to_ascii_lowercase()));
+        }
+    }
     let sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::new()),
     );
@@ -240,6 +267,12 @@ fn is_rekordbox_app(name: &str) -> bool {
 fn is_rekordbox_agent(name: &str) -> bool {
     name == "rekordboxagent" || name == "rekordboxagent.exe"
 }
+
+/// Why an edit of rekordbox's own Library waits: rekordbox, or its agent
+/// `rekordboxAgent`, which stays in the macOS menu bar after rekordbox
+/// quits, is running. Named both, so the DJ knows what to quit.
+pub const REKORDBOX_RUNNING: &str =
+    "rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them before making changes.";
 
 /// Why a read-write open must be refused, if it must.
 ///
@@ -262,7 +295,7 @@ pub fn write_refusal_reason(
         return Some("RBXPORT_TEST is set and this is the real library; tests must copy a fixture first");
     }
     if rekordbox_running && !unsafe_writes_enabled() {
-        return Some("rekordbox is running. Quit it before making changes.");
+        return Some(REKORDBOX_RUNNING);
     }
     None
 }

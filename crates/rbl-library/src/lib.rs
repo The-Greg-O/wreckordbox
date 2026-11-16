@@ -550,7 +550,7 @@ impl LibraryCore {
                 let started = std::time::Instant::now();
                 let (library, _) = rbl_index::load(db)?;
                 let load_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                self.set_library(host, library, rbl_db::is_rekordbox_running(), db.schema().db_version, load_ms, db.location().clone());
+                self.set_library(host, library, rbl_db::rekordbox_locks(db.location()), db.schema().db_version, load_ms, db.location().clone());
                 Ok(self.generation())
             }
             Touched::TagList => {

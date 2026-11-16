@@ -77,7 +77,8 @@ fn protection_is_off_on_a_new_copy_on_for_the_real_library_and_never_carried_bet
     );
     rate(&core, &track, 3).unwrap();
 
-    // Switched to the rekordbox Library: on, whatever the copy said.
+    // The rekordbox Library, never recorded: on by default. (Switching to
+    // it turns it on whatever it was: the window's `choose`, tested there.)
     let real_core = LibraryCore::new(&state);
     load(&real_core, &real);
     assert!(real_core.protection().protect_library);

@@ -6,5 +6,6 @@ mod in_process;
 mod intake;
 mod ledger_entry_reorder;
 mod one_edit_gate;
+mod release_for_copy;
 mod stop_closes_sidecar;
 mod tag_panel;

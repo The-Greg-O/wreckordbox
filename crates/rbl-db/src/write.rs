@@ -5633,7 +5633,7 @@ impl Writer {
         // WAL, and nothing else's.
         if self.library.location().is_real_install && is_rekordbox_running() {
             return Err(DbError::WriteRefused(
-                "rekordbox is running. Quit it before making changes.".to_owned(),
+                crate::REKORDBOX_RUNNING.to_owned(),
             ));
         }
         if self.automatic_backups && !self.backup_taken {

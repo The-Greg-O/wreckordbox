@@ -9,11 +9,16 @@ import styles from "./Welcome.module.css";
 /** The first start's question: a rekordbox Library to copy, or none at all. */
 export type WelcomeProblem =
   | Extract<LibraryProblem, { kind: "welcome" }>
-  | Extract<LibraryProblem, { kind: "missing" }>;
+  | Extract<LibraryProblem, { kind: "missing" }>
+  | Extract<LibraryProblem, { kind: "copyMissing" }>;
 
-/** Whether `problem` is the first start's, which the welcome asks. */
+/**
+ * Whether `problem` is one the welcome asks: the first start's, or the
+ * chosen copy of the Library gone missing.
+ */
 export function isWelcome(problem: LibraryProblem): problem is WelcomeProblem {
-  return problem.kind === "welcome" || (problem.kind === "missing" && problem.firstRun === true);
+  return problem.kind === "welcome" || problem.kind === "copyMissing"
+    || (problem.kind === "missing" && problem.firstRun === true);
 }
 
 type Step =
@@ -27,7 +32,9 @@ type Step =
  * (the size and where the copy goes are shown, then its progress) and opens
  * the copy; "Open an assistant" is offered next. "Open my real Library
  * instead" opens it with Library Protection on. With no rekordbox Library,
- * it says so and offers to make one, as the window does without it.
+ * it says so and offers to make one, as the window does without it. When
+ * the chosen copy is not there whole, it says so and asks: open the real
+ * Library (protected), make a new copy, or quit. Nothing was opened.
  *
  * Nothing else in the window works before this is answered, so Escape does
  * nothing.
@@ -104,6 +111,25 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
         <button type="button" className={styles.quiet} disabled={busy} onClick={onQuit}>{t("Quit")}</button>
       </div>
     </>;
+  } else if (problem.kind === "copyMissing" && step.at === "choose") {
+    body = <>
+      <p className={styles.lead}>{t("The copy of your Library is not there")}</p>
+      <p className={styles.text}>{t("wreckordbox was set to work on the copy of your Library, and that copy is missing or incomplete, so nothing was opened. Your real Library was not opened in its place.")}</p>
+      <p className={styles.path} title={problem.copyDir}>{problem.copyDir}</p>
+      <ul className={styles.points}>
+        <li>{t("Open my real Library: it opens with Library Protection on, so nothing in it is changed until you turn Protection off.")}</li>
+        <li>{t("Make a new copy: your real Library is copied again. Anything left of the old copy is kept beside it.")}</li>
+      </ul>
+      {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      <div className={styles.actions}>
+        <button type="button" className={styles.primary} disabled={busy} autoFocus
+          onClick={() => run(async () => { await backend?.openRealLibrary(); }, true)}>
+          {t("Open my real Library (protected)")}
+        </button>
+        <button type="button" className={styles.quiet} disabled={busy} onClick={copy}>{t("Make a new copy")}</button>
+        <button type="button" className={styles.quiet} disabled={busy} onClick={onQuit}>{t("Quit")}</button>
+      </div>
+    </>;
   } else if (step.at === "done") {
     body = <>
       <p className={styles.lead}>{t("Your copy is open. Library Protection is off on it, so you can try things.")}</p>
@@ -135,7 +161,7 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
         </button>
       </div>
     </>;
-  } else {
+  } else if (problem.kind === "welcome") {
     const size = copySize(problem.sizeBytes);
     const folder = problem.masterDb.replace(/[\\/]master\.db$/, "");
     body = <>
@@ -151,7 +177,7 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
         <li>{t("Library Protection is off on the copy, so you and an assistant can try things.")}</li>
         <li>{t("Nothing outside the copy is written: your real Library and your audio files stay as they are.")}</li>
         <li>{t("For Stick loads, use a spare stick.")}</li>
-        <li>{t("Quit rekordbox before copying. You can switch to your real Library later in Preferences.")}</li>
+        <li>{t("Quit rekordbox before copying. rekordboxAgent, its helper in the menu bar, can stay open. You can switch to your real Library later in Preferences.")}</li>
       </ul>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       <div className={styles.actions}>
@@ -170,7 +196,9 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="welcome-title" data-testid="welcome"
       onCancel={(event) => event.preventDefault()}
       onKeyDown={(event) => event.stopPropagation()}>
-      <h2 id="welcome-title" className={styles.title}>{t("Welcome to wreckordbox")}</h2>
+      <h2 id="welcome-title" className={styles.title}>
+        {problem.kind === "copyMissing" ? t("Your copy of the Library") : t("Welcome to wreckordbox")}
+      </h2>
       {problem.kind === "missing" && error ? <p className={styles.error} role="alert">{error}</p> : null}
       {body}
     </dialog>

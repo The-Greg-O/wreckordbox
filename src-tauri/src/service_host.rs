@@ -469,6 +469,11 @@ pub async fn adopt_library_protection(
 ) -> AppResult<ProtectionDto> {
     let state = Arc::clone(&state);
     crate::commands::blocking("adopt_library_protection", move || {
+        // The first start's welcome is up (wbx-689): nothing is recorded
+        // for any Library before the DJ chose one.
+        if crate::library_copy::never_chosen() {
+            return Ok(state.core().protection().into());
+        }
         state.as_protection_writer(|core| core.adopt_protection(window_preference)).map_or_else(
             // Not the writer: what stands, taken up from nobody.
             |_| Ok(state.core().protection().into()),

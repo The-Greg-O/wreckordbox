@@ -213,6 +213,13 @@ export type LibraryProblem =
    */
   | { kind: "welcome"; masterDb: string; sizeBytes: number | null; copyDir: string }
   /**
+   * The window chose the copy of the Library (wbx-689) and it is not there
+   * whole at `copyDir`: nothing was opened, the real Library least of all.
+   * The window asks whether to open the real Library (protected) or make a
+   * new copy. `message` is the reason as the command line gives it.
+   */
+  | { kind: "copyMissing"; copyDir: string; message: string }
+  /**
    * A library is configured at `masterDb`, not the default folder, and is
    * not there, most often because its drive is not connected: rekordbox's
    * "Cannot find Master Database" question. Nothing is made in its place;

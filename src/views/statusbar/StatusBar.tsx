@@ -6,6 +6,7 @@ import type { ExportProgress } from "@/ipc/types";
 import type { JobView } from "@/lib/jobQueue";
 import { useTranslation } from "@/i18n";
 import { stageLabel, stagePercent } from "@/lib/exportProgress";
+import { useLibraryCopy } from "@/store/libraryCopy";
 
 export interface StatusBarProps {
   /** Long library operations: the running one first, then those waiting. */
@@ -73,6 +74,7 @@ export function StatusBar({
   onExplainReadOnly,
   onDisableReadOnly,
   onOpenProtection,
+  onOpenLibraryCopy,
   onOpenLog,
   onShowLog,
   onCancelAnalysis,
@@ -81,6 +83,7 @@ export function StatusBar({
 }: StatusBarProps) {
   const tip = useTooltip();
   const t = useTranslation();
+  const copy = useLibraryCopy();
   const analysisPercent = analysisProgress && analysisProgress.total > 0
     ? Math.min(100, Math.max(0, Math.floor(analysisProgress.completed / analysisProgress.total * 100))) : 0;
   const backupPercent = backupProgress && backupProgress.totalBytes > 0
@@ -114,6 +117,17 @@ export function StatusBar({
       </span>
       {/* The theme file's mistakes (wbx-45.6). */}
       <ThemeFileStatus />
+      {/* Always shown while a copy of the Library is open (wbx-689), in both layouts. */}
+      {copy?.copyOpen ? (
+        <button type="button" className={styles.copy} data-testid="library-copy-marker"
+          data-copy-rules={copy.copyRules ? "on" : "off"}
+          title={copy.copyRules
+            ? t("You are working on a copy of your Library. Nothing outside the copy is written. Switch Libraries in Preferences.")
+            : t("This Library was made from a copy and is yours now. It is in wreckordbox's folder, and rekordbox does not see it.")}
+          onClick={onOpenLibraryCopy}>
+          {copy.copyRules ? t("Copy of your Library") : t("wreckordbox Library")}
+        </button>
+      ) : null}
       {readOnly ? (
         <button type="button" className={styles.readOnly} title={refusal(protectedLibrary)}
           onClick={onExplainReadOnly} onDoubleClick={onDisableReadOnly}>

@@ -190,7 +190,8 @@ pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
                         let load_ms =
                             u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                         tracing::debug!(tracks = library.len(), load_ms, "library from cache");
-                        let read_only = rbl_db::is_rekordbox_running();
+                        let read_only = rbl_db::rekordbox_locks(&location);
+                        if let Some(editor) = app.try_state::<Arc<grid::GridEditor>>() { editor.follow(&location); }
                         app.state::<Arc<AppState>>().set_library(
                             library, read_only, db_version, load_ms, location,
                         );
@@ -213,7 +214,8 @@ pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
                         );
                         // Writes are gated on rekordbox not running, which we
                         // re-check per transaction; the banner reflects it now.
-                        let read_only = rbl_db::is_rekordbox_running();
+                        let read_only = rbl_db::rekordbox_locks(&location);
+                        if let Some(editor) = app.try_state::<Arc<grid::GridEditor>>() { editor.follow(&location); }
                         app.state::<Arc<AppState>>()
                             .set_library(library, read_only, db_version, load_ms, location);
                         let _ = tauri::Emitter::emit(&app, "library:ready", ());

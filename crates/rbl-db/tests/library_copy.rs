@@ -64,6 +64,11 @@ fn library_in(dir: &Path) -> LibraryLocation {
     std::fs::create_dir_all(dir.join(SIDECAR_FOLDER).join("work")).unwrap();
     std::fs::write(dir.join(SIDECAR_FOLDER).join("sidecar.db"), b"sidecar").unwrap();
     std::fs::write(dir.join(SIDECAR_FOLDER).join("work/scratch"), b"scratch").unwrap();
+    for regenerable in ["renders", "cache"] {
+        std::fs::create_dir_all(dir.join(SIDECAR_FOLDER).join(regenerable)).unwrap();
+        std::fs::write(dir.join(SIDECAR_FOLDER).join(regenerable).join("made"), b"again").unwrap();
+    }
+    std::fs::write(dir.join(SIDECAR_FOLDER).join("sidecar.db-shm"), b"index").unwrap();
     location
 }
 
@@ -144,10 +149,15 @@ fn the_copy_holds_what_is_still_in_the_wal_with_the_analysis_and_the_sidecar() {
         std::fs::read(copied.join(SIDECAR_FOLDER).join("sidecar.db")).unwrap(),
         b"sidecar"
     );
-    assert!(
-        !copied.join(SIDECAR_FOLDER).join("work").exists(),
-        "a tool's scratch is not copied"
-    );
+    for skipped in ["work", "renders", "cache", "sidecar.db-shm"] {
+        assert!(
+            !copied.join(SIDECAR_FOLDER).join(skipped).exists(),
+            "{skipped} can be made again and is not copied"
+        );
+    }
+    // The database is copied as one file: what was in the -wal is in it.
+    assert!(!copied.join("master.db-journal").exists());
+    assert!(std::fs::metadata(copied.join("master.db-wal")).map_or(true, |meta| meta.len() == 0));
     let last = heard.last().unwrap();
     assert_eq!(last.copied, last.total);
     assert!(last.total > 3 << 20);
@@ -202,11 +212,14 @@ fn a_copy_that_does_not_open_is_never_published_or_located() {
     assert!(!data.join(COPY_FOLDER).exists());
     assert!(!data.join(PARTIAL_FOLDER).exists());
 
-    // Even with the copy chosen, the rekordbox Library is what opens.
+    // With the copy chosen and none there, the rekordbox Library is never
+    // opened in its place.
     record_choice(&data, Which::Copy).unwrap();
     match locate_with(&sources).unwrap() {
-        Located::Found { location } => assert_eq!(location.master_db, real.join("master.db")),
-        other => panic!("expected the rekordbox Library, got {other:?}"),
+        Located::CopyMissing { master_db } => {
+            assert_eq!(master_db, data.join(COPY_FOLDER).join("master.db"))
+        }
+        other => panic!("expected the copy to be reported missing, got {other:?}"),
     }
 }
 
@@ -277,4 +290,119 @@ fn a_second_copy_keeps_the_first() {
     let second = make_copy(&source, &data, &AtomicBool::new(false), |_| {}, never).unwrap();
     assert_eq!(first.master_db, second.master_db);
     assert!(second.master_db.with_file_name("kept").is_file());
+}
+
+/// A write still in progress when the copy is taken (another program's
+/// open transaction) is not in the copy, and does not stop it: the copy is
+/// SQLite's consistent snapshot, not the files as they lay mid-change.
+#[test]
+fn a_write_in_progress_is_not_in_the_copy_and_does_not_stop_it() {
+    let root = tempfile::tempdir().unwrap();
+    let source = library_in(&root.path().join("real"));
+    let before = content_count(&source);
+
+    // Another program (say rekordboxAgent) has the database open, mid-write.
+    let writer = wal_connection(&source);
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    writer
+        .execute("DELETE FROM djmdContent WHERE ID = (SELECT MAX(ID) FROM djmdContent)", [])
+        .unwrap();
+    let source_folder = std::fs::read_dir(source.master_db.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<std::collections::BTreeSet<_>>();
+
+    let data = root.path().join("data");
+    let copy = make_copy(&source, &data, &AtomicBool::new(false), |_| {}, never).unwrap();
+    assert_eq!(content_count(&copy), before, "the uncommitted delete is not in the copy");
+    writer.execute_batch("COMMIT").unwrap();
+    drop(writer);
+    assert_eq!(content_count(&source), before - 1);
+    assert_eq!(content_count(&copy), before, "the copy is apart from the Library");
+
+    // The copy wrote nothing of its own beside the rekordbox Library.
+    let after = std::fs::read_dir(source.master_db.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name != "master.db-shm" && name != "master.db-wal")
+        .collect::<std::collections::BTreeSet<_>>();
+    let before_names = source_folder
+        .into_iter()
+        .filter(|name| name != "master.db-shm" && name != "master.db-wal")
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(after, before_names);
+}
+
+/// The copy chosen and its database or its marker gone: reported as the
+/// copy missing, with a plain reason, never the rekordbox Library in its
+/// place; the copy's own location is never taken for rekordbox's install.
+#[test]
+fn a_chosen_copy_that_is_not_there_whole_is_reported_never_replaced_by_the_real_library() {
+    let root = tempfile::tempdir().unwrap();
+    let sources = Sources::under(root.path());
+    let real = library_in(&sources.default_dir);
+    let data = sources.app_data.clone().unwrap();
+    let copy = make_copy(&real, &data, &AtomicBool::new(false), |_| {}, never).unwrap();
+    record_choice(&data, Which::Copy).unwrap();
+    assert!(!sources.location_of(&copy.master_db).unwrap().is_real_install);
+
+    for gone in ["master.db", MARKER_FILE] {
+        let file = data.join(COPY_FOLDER).join(gone);
+        let aside = file.with_extension("aside");
+        std::fs::rename(&file, &aside).unwrap();
+        let located = locate_with(&sources).unwrap();
+        let Located::CopyMissing { master_db } = &located else {
+            panic!("{gone} gone: expected the copy reported missing, got {located:?}");
+        };
+        assert_eq!(*master_db, copy.master_db);
+        let why = located.into_location().unwrap_err().to_string();
+        assert!(why.contains("copy of your Library") && why.contains("real Library is not opened"), "{why}");
+        std::fs::rename(&aside, &file).unwrap();
+    }
+    assert!(matches!(locate_with(&sources).unwrap(), Located::Found { .. }));
+}
+
+/// "Make a copy" again after the copy went missing: the incomplete folder
+/// is set aside beside the new copy, never deleted, and the new copy opens.
+#[test]
+fn an_incomplete_copy_is_set_aside_not_deleted_when_a_new_one_is_made() {
+    let root = tempfile::tempdir().unwrap();
+    let source = library_in(&root.path().join("real"));
+    let data = root.path().join("data");
+    let first = make_copy(&source, &data, &AtomicBool::new(false), |_| {}, never).unwrap();
+    std::fs::remove_file(first.master_db.with_file_name(MARKER_FILE)).unwrap();
+    assert_eq!(existing_copy(&data), None);
+    let second = make_copy(&source, &data, &AtomicBool::new(false), |_| {}, never).unwrap();
+    assert_eq!(existing_copy(&data), Some(second.master_db.clone()));
+    let aside: Vec<_> = std::fs::read_dir(&data)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with("library-copy.set-aside"))
+        .collect();
+    assert_eq!(aside.len(), 1, "{aside:?}");
+    assert!(aside[0].join("master.db").is_file(), "the old copy's database is kept");
+}
+
+/// rekordbox's own setting is never pointed at the copy: Database
+/// management's switch refuses it, and the settings file stays as it was.
+#[test]
+fn rekordboxs_setting_is_never_pointed_at_the_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let sources = Sources::under(root.path());
+    let real = library_in(&sources.default_dir);
+    let data = sources.app_data.clone().unwrap();
+    let copy = make_copy(&real, &data, &AtomicBool::new(false), |_| {}, never).unwrap();
+    let settings = sources.rekordbox_settings.clone().unwrap();
+    let refused = rbl_db::locate::switch_with(&sources, &copy.master_db).unwrap_err();
+    assert!(refused.to_string().contains("never pointed at it"), "{refused}");
+    assert!(!settings.exists(), "rekordbox's settings were not written");
+    let refused = sources.set_master_db_directory(copy.master_db.parent().unwrap()).unwrap_err();
+    assert!(refused.to_string().contains("never pointed at it"), "{refused}");
+    assert!(!settings.exists());
+
+    // A copy moved elsewhere is still known by its marker.
+    let moved = root.path().join("moved");
+    std::fs::rename(data.join(COPY_FOLDER), &moved).unwrap();
+    assert!(rbl_db::locate::switch_with(&sources, &moved.join("master.db")).is_err());
+    assert!(!settings.exists());
 }

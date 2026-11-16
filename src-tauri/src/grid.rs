@@ -187,11 +187,14 @@ pub struct GridEditor {
     editing: parking_lot::Mutex<()>,
     journal_root: PathBuf,
     histories: parking_lot::Mutex<HashMap<String, History>>,
-    /// Loaded from `locks_path` on first use; `None` until then.
+    /// Loaded from the lock list's file on first use; `None` until then.
     locks: parking_lot::Mutex<Option<BTreeSet<String>>>,
-    locks_path: PathBuf,
-    /// Where analysis files are copied before their first rewrite.
-    backup_dir: PathBuf,
+    /// Where the lock list and the analysis backups are kept: the app's
+    /// own folder, or a copy of the Library's (wbx-689), following the
+    /// Library loaded ([`Self::follow`]).
+    files: parking_lot::Mutex<EditorFiles>,
+    /// The app's own folder, for every Library but a copy.
+    root: PathBuf,
     /// Files checked for a backup this session, so the check is one per file.
     backed_up: parking_lot::Mutex<HashSet<PathBuf>>,
 }
@@ -219,10 +222,35 @@ impl GridEditor {
             journal_root: root.join("backups"),
             histories: parking_lot::Mutex::new(HashMap::new()),
             locks: parking_lot::Mutex::new(None),
-            locks_path: root.join("grid-locks.json"),
-            backup_dir: root.join("backups/analysis"),
+            files: parking_lot::Mutex::new(EditorFiles::under(root)),
+            root: root.to_path_buf(),
             backed_up: parking_lot::Mutex::new(HashSet::new()),
         }
+    }
+
+    /// Keeps the lock list and the analysis backups of the Library at
+    /// `location` from now on: a copy of the Library (wbx-689) keeps its
+    /// own in its folder ([`COPY_FILES`]), so nothing done on the copy
+    /// changes or deletes the rekordbox Library's; every other Library
+    /// keeps them in the app's folder. Call when a Library is loaded.
+    pub fn follow(&self, location: &rbl_db::LibraryLocation) {
+        let root = if rbl_db::library_copy::is_copy(location) {
+            location.master_db.parent().map_or_else(|| self.root.clone(), |dir| dir.join(COPY_FILES))
+        } else {
+            self.root.clone()
+        };
+        let files = EditorFiles::under(&root);
+        let mut held = self.files.lock();
+        if *held != files {
+            *held = files;
+            *self.locks.lock() = None;
+            self.backed_up.lock().clear();
+            self.histories.lock().clear();
+        }
+    }
+
+    fn locks_path(&self) -> PathBuf {
+        self.files.lock().locks_path.clone()
     }
 
     pub(crate) fn forget_history(&self, track: &str) { self.histories.lock().remove(track); }
@@ -234,24 +262,26 @@ impl GridEditor {
 
     /// Locks or unlocks a track's grid, and records it for the next session.
     pub fn set_locked(&self, track: &str, on: bool) -> AppResult<()> {
+        let locks_path = self.locks_path();
         let mut held = self.locks.lock();
-        let locks = held.get_or_insert_with(|| read_locks(&self.locks_path));
+        let locks = held.get_or_insert_with(|| read_locks(&locks_path));
         let changed = if on { locks.insert(track.to_owned()) } else { locks.remove(track) };
         if !changed {
             return Ok(());
         }
         let text = serde_json::to_string(&locks.iter().collect::<Vec<_>>())
             .map_err(|e| AppError::internal(format!("the lock list could not be encoded: {e}")))?;
-        if let Some(parent) = self.locks_path.parent() {
+        if let Some(parent) = locks_path.parent() {
             // perf-ok: called from the commands' blocking closures only
-            std::fs::create_dir_all(parent).map_err(|e| lock_error(&self.locks_path, &e))?;
+            std::fs::create_dir_all(parent).map_err(|e| lock_error(&locks_path, &e))?;
         }
-        write_atomically(&self.locks_path, text.as_bytes()).map_err(|e| lock_error(&self.locks_path, &e))
+        write_atomically(&locks_path, text.as_bytes()).map_err(|e| lock_error(&locks_path, &e))
     }
 
     fn with_locks<T>(&self, f: impl FnOnce(&BTreeSet<String>) -> T) -> T {
+        let locks_path = self.locks_path();
         let mut held = self.locks.lock();
-        f(held.get_or_insert_with(|| read_locks(&self.locks_path)))
+        f(held.get_or_insert_with(|| read_locks(&locks_path)))
     }
 
     fn state_for(&self, track: &str, beats: &[Beat]) -> GridStateDto {
@@ -275,6 +305,8 @@ impl GridEditor {
             return Ok(());
         }
         let copy = self
+            .files
+            .lock()
             .backup_dir
             .join(relative.trim_start_matches(['/', '\\']))
             .with_extension(extension);
@@ -287,6 +319,24 @@ impl GridEditor {
         }
         self.backed_up.lock().insert(file.to_path_buf());
         Ok(())
+    }
+}
+
+/// The folder inside a copy of the Library that holds its grid lock list
+/// and analysis backups (wbx-689).
+pub const COPY_FILES: &str = "wreckordbox-app";
+
+/// The files a [`GridEditor`] keeps under one folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EditorFiles {
+    locks_path: PathBuf,
+    /// Where analysis files are copied before their first rewrite.
+    backup_dir: PathBuf,
+}
+
+impl EditorFiles {
+    fn under(root: &Path) -> Self {
+        Self { locks_path: root.join("grid-locks.json"), backup_dir: root.join("backups/analysis") }
     }
 }
 
@@ -1405,6 +1455,36 @@ mod tests {
         fn edit_result(&mut self, edit: GridEdit) -> AppResult<GridOutcome> {
             self.run(GridAction::Edit { edit, from_ms: None })
         }
+    }
+
+    /// On a copy of the Library (wbx-689) the grid lock list and the
+    /// analysis backups are the copy's own: nothing done on it changes or
+    /// deletes the rekordbox Library's entries in the app's folder.
+    #[test]
+    fn a_copy_of_the_library_keeps_its_own_locks_and_backups() {
+        let mut f = open();
+        let app = f.dir.path().join("app");
+        // The rekordbox Library's lock, in the app's folder.
+        f.editor.set_locked(&Fixture::track(), true).unwrap();
+        let real_locks = std::fs::read(app.join("grid-locks.json")).unwrap();
+
+        // The same folder made a copy: the editor follows it.
+        std::fs::write(f.location.master_db.with_file_name(rbl_db::library_copy::MARKER_FILE), b"{}").unwrap();
+        f.editor.follow(&f.location);
+        assert!(!f.editor.is_locked(&Fixture::track()), "the real Library's lock is not the copy's");
+        f.editor.set_locked(&Fixture::track(), true).unwrap();
+        f.editor.set_locked(&Fixture::track(), false).unwrap();
+        f.edit(GridEdit::Nudge { ms: 5 });
+        let own = f.dir.path().join(COPY_FILES);
+        assert!(own.join("grid-locks.json").is_file());
+        assert!(own.join("backups/analysis/PIONEER/USBANLZ/ab1/cd2/ANLZ0000.DAT").is_file());
+        assert!(!app.join("backups/analysis").exists(), "no backup of the copy's files in the app's folder");
+        assert_eq!(std::fs::read(app.join("grid-locks.json")).unwrap(), real_locks, "the real Library's lock is untouched");
+
+        // Back on a Library that is not a copy: its lock again.
+        std::fs::remove_file(f.location.master_db.with_file_name(rbl_db::library_copy::MARKER_FILE)).unwrap();
+        f.editor.follow(&f.location);
+        assert!(f.editor.is_locked(&Fixture::track()));
     }
 
     #[test]

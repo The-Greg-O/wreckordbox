@@ -121,9 +121,25 @@ pub(crate) fn never_chosen() -> bool {
         .is_some_and(|data| library_copy::read_choice(&data).is_none())
 }
 
+/// Turns Library Protection on for the rekordbox Library: what every way to
+/// it from the window does first (the copy's own switch, the welcome's
+/// "Open my real Library instead", Database management's drive switch and
+/// "use the default drive", a new Library). Per Library, never carried from
+/// the copy: on, until the DJ turns it off.
+pub(crate) fn protect_real(state_dir: &Path) -> AppResult<()> {
+    record_protection(state_dir, true).map_err(|e| {
+        AppError::new(
+            ErrorKind::Internal,
+            "Library Protection could not be turned on, so the Library was not switched.",
+        )
+        .with_detail(e.to_string())
+    })
+}
+
 /// Records that the window uses the rekordbox Library from now on (after
-/// making a new one, or on the welcome's "Open my real Library instead").
-pub(crate) fn choose_real() {
+/// making a new one), with its Library Protection turned on first.
+pub(crate) fn choose_real(state_dir: &Path) -> AppResult<()> {
+    protect_real(state_dir)?;
     if let Some(data) = rbl_db::locate::Sources::installed()
         .ok()
         .as_ref()
@@ -133,6 +149,7 @@ pub(crate) fn choose_real() {
             tracing::warn!(%error, "could not record the choice of the rekordbox Library");
         }
     }
+    Ok(())
 }
 
 /// Which Library is open, and whether the window can switch.
@@ -205,8 +222,10 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
         let source = match library_copy::existing_copy(&data) {
             // Made earlier and kept: opened as it is, never replaced.
             Some(_) => None,
+            // The rekordbox Library, whatever the window chose: a copy that
+            // went missing is made again from it.
             None => Some(
-                rbl_db::locate::locate_with(&sources)
+                rbl_db::locate::locate_rekordbox_with(&sources)
                     .and_then(rbl_db::locate::Located::into_location)
                     .map_err(|e| {
                         AppError::new(ErrorKind::NotFound, "There is no Library to copy.")
@@ -215,12 +234,16 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
             ),
         };
         if let Some(source) = &source {
-            if !wreckordbox_service::library_released(&source.master_db) {
+            let state = Arc::clone(app.state::<Arc<AppState>>().inner());
+            if rbl_backup::journal::pending(state.backup_dir()) {
                 return Err(AppError::new(
                     ErrorKind::ReadOnly,
-                    "Another wreckordbox has your Library open. Close it, then make the copy.",
+                    "A restore of a Library is unfinished. Open wreckordbox again to finish it, then make the copy.",
                 ));
             }
+            // A service the command line or the MCP server started, idle,
+            // lets go first; while the copy is made none starts on it.
+            let _held = release_for_copy(source)?;
             let flag = Arc::new(AtomicBool::new(false));
             *cancel_flag()
                 .lock()
@@ -324,9 +347,34 @@ pub async fn switch_library_copy(app: tauri::AppHandle, to_copy: bool) -> AppRes
     .await
 }
 
+/// Asks a service running by itself for `source` to stop, waits for it,
+/// and answers the Library's lock held shared, so no service starts on it
+/// while the copy is made. Refused while another window has it.
+fn release_for_copy(source: &rbl_db::LibraryLocation) -> AppResult<Option<std::fs::File>> {
+    let refused = || {
+        AppError::new(
+            ErrorKind::ReadOnly,
+            "Another wreckordbox window has your Library open. Close it, then make the copy.",
+        )
+    };
+    if let Ok(config) = wreckordbox_service::Config::from_env() {
+        wreckordbox_service::release_library(source, &config)
+            .map_err(|error| refused().with_detail(error.message))?;
+    }
+    if !wreckordbox_service::library_released(&source.master_db) {
+        return Err(refused());
+    }
+    Ok(wreckordbox_service::hold_released(&source.master_db))
+}
+
 fn choose(which: Which, state_dir: &Path) -> AppResult<()> {
-    let sources = sources()?;
-    let data = data_dir(&sources).ok_or_else(|| {
+    choose_with(&sources()?, which, state_dir)
+}
+
+/// [`choose`] over the given files: a switch to the rekordbox Library turns
+/// its Library Protection on before the choice is recorded.
+fn choose_with(sources: &rbl_db::locate::Sources, which: Which, state_dir: &Path) -> AppResult<()> {
+    let data = data_dir(sources).ok_or_else(|| {
         AppError::new(
             ErrorKind::ReadOnly,
             "The Library is chosen by the test harness here, so it is not switched.",
@@ -340,13 +388,7 @@ fn choose(which: Which, state_dir: &Path) -> AppResult<()> {
     }
     if which == Which::Real {
         // Per Library, never carried from the copy: on, until the DJ turns it off.
-        record_protection(state_dir, true).map_err(|e| {
-            AppError::new(
-                ErrorKind::Internal,
-                "Library Protection could not be turned on, so the Library was not switched.",
-            )
-            .with_detail(e.to_string())
-        })?;
+        protect_real(state_dir)?;
     }
     library_copy::record_choice(&data, which).map_err(|e| {
         AppError::new(ErrorKind::Internal, "The choice could not be saved.")
@@ -370,19 +412,44 @@ pub async fn make_library_copy_mine(app: tauri::AppHandle) -> AppResult<LibraryC
     let state = Arc::clone(app.state::<Arc<AppState>>().inner());
     blocking("make_library_copy_mine", move || {
         let location = state.location()?;
-        let gate = state.core().edit_gate().lock();
-        library_copy::make_mine(&location, MADE_MINE_BY).map_err(|e| {
-            AppError::new(ErrorKind::Internal, "The copy could not be made your Library.").with_detail(e.to_string())
+        make_mine_protected(&location, || crate::service_host::set_protection_as_dj(&state, true), || {
+            state.core().edit_gate().lock()
         })?;
         tracing::info!(path = %location.master_db.display(), source = MADE_MINE_BY, "the copy was made the DJ's Library");
-        drop(gate);
-        if let Err(error) = crate::service_host::set_protection_as_dj(&state, true) {
-            tracing::warn!(%error, "Library Protection could not be turned on after making the copy the DJ's Library");
-        }
         let _ = tauri::Emitter::emit(&app, CHANGED_EVENT, ());
         Ok(describe(Some(&location), &sources()?))
     })
     .await
+}
+
+/// "Make this copy my Library" at `location`: Library Protection turned on
+/// first (`turn_on`), and only once it is, the step recorded in the copy's
+/// marker, which lifts the copy's rules. A failure to turn it on changes
+/// nothing; a stop between the two leaves the copy protected with its
+/// rules still holding.
+fn make_mine_protected<Gate>(
+    location: &rbl_db::LibraryLocation,
+    turn_on: impl FnOnce() -> Result<(), String>,
+    // Held while the step is recorded, so no edit runs part-way; not while
+    // Library Protection turns, which takes the hosting slot itself.
+    gate: impl FnOnce() -> Gate,
+) -> AppResult<()> {
+    if !library_copy::is_copy(location) {
+        return Err(AppError::new(ErrorKind::Internal, "This Library is not a copy."));
+    }
+    turn_on().map_err(|why| {
+        AppError::new(
+            ErrorKind::ReadOnly,
+            "Library Protection could not be turned on, so the copy was not made your Library.",
+        )
+        .with_detail(why)
+    })?;
+    let held = gate();
+    library_copy::make_mine(location, MADE_MINE_BY).map_err(|e| {
+        AppError::new(ErrorKind::Internal, "The copy could not be made your Library.").with_detail(e.to_string())
+    })?;
+    drop(held);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -399,5 +466,107 @@ mod tests {
         assert!(data_dir(&sources).is_none());
         let shown = describe(None, &sources);
         assert!(!shown.can_switch && !shown.copy_open && !shown.copy_rules);
+    }
+
+    /// A machine under `root` with a rekordbox Library and a copy of it.
+    fn machine(root: &Path) -> (rbl_db::locate::Sources, rbl_db::LibraryLocation, rbl_db::LibraryLocation) {
+        let sources = rbl_db::locate::Sources::under(root);
+        std::fs::create_dir_all(&sources.default_dir).unwrap();
+        let real = rbl_db::fixture::build(&sources.default_dir, rbl_db::fixture::Shape::default()).unwrap();
+        let copy = library_copy::make_copy(
+            &real,
+            sources.app_data.as_deref().unwrap(),
+            &AtomicBool::new(false),
+            |_| {},
+            |folder| record_protection(folder, false),
+        )
+        .unwrap();
+        (sources, real, copy)
+    }
+
+    /// Switching to the rekordbox Library turns its Library Protection on,
+    /// whatever it was (here: turned off by the DJ earlier), and leaves the
+    /// copy's alone; switching to the copy leaves the rekordbox Library's.
+    #[test]
+    fn switching_to_the_real_library_turns_its_protection_on_even_when_it_was_off() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, _real, copy) = machine(root.path());
+        let state = root.path().join("state");
+        let data = sources.app_data.clone().unwrap();
+        rbl_library::protection::store(&state, false).unwrap();
+
+        choose_with(&sources, Which::Copy, &state).unwrap();
+        assert_eq!(library_copy::read_choice(&data), Some(Which::Copy));
+        assert!(!rbl_library::protection::read(&state).protect_library, "the switch to the copy leaves it");
+
+        choose_with(&sources, Which::Real, &state).unwrap();
+        assert_eq!(library_copy::read_choice(&data), Some(Which::Real));
+        assert!(rbl_library::protection::read(&state).protect_library, "on after the switch to it");
+        assert!(
+            !rbl_library::protection::read(copy.master_db.parent().unwrap()).protect_library,
+            "the copy keeps its own"
+        );
+    }
+
+    /// The protection is turned on before the choice is recorded: when it
+    /// cannot be, the choice stays as it was.
+    #[test]
+    fn a_switch_to_the_real_library_that_cannot_protect_it_is_not_made() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, _real, _copy) = machine(root.path());
+        let data = sources.app_data.clone().unwrap();
+        choose_with(&sources, Which::Copy, &root.path().join("state")).unwrap();
+        // A file where the state folder should be: nothing can be written in it.
+        let blocked = root.path().join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        assert!(choose_with(&sources, Which::Real, &blocked).is_err());
+        assert_eq!(library_copy::read_choice(&data), Some(Which::Copy));
+    }
+
+    /// "Make this copy my Library": Library Protection on first; when it
+    /// cannot be turned on, the copy's rules still hold and nothing is
+    /// recorded.
+    #[test]
+    fn making_the_copy_mine_turns_protection_on_before_the_rules_are_lifted() {
+        let root = tempfile::tempdir().unwrap();
+        let (_sources, _real, copy) = machine(root.path());
+        let refused = make_mine_protected(&copy, || Err("not the writer".into()), || ());
+        assert!(refused.is_err());
+        assert!(library_copy::copy_rules_apply(&copy), "the rules still hold");
+
+        let folder = copy.master_db.parent().unwrap().to_path_buf();
+        let mut turned_with_rules = None;
+        make_mine_protected(
+            &copy,
+            || {
+                turned_with_rules = Some(library_copy::copy_rules_apply(&copy));
+                record_protection(&folder, true).map_err(|e| e.to_string())
+            },
+            || (),
+        )
+        .unwrap();
+        assert_eq!(turned_with_rules, Some(true), "protection turned while the rules held");
+        assert!(!library_copy::copy_rules_apply(&copy));
+        assert!(rbl_library::protection::read(&folder).protect_library);
+    }
+
+    /// Database management never lists the copy, nor marks a drive as the
+    /// one open while the copy is.
+    #[test]
+    fn database_management_never_lists_the_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, real, copy) = machine(root.path());
+        let listed = crate::new_library::drive_list(&sources, Some(copy.master_db.clone()), Vec::new());
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].master_db, real.master_db.display().to_string());
+        assert!(!listed[0].current);
+        // Nor when a drive search turned it up.
+        let listed = crate::new_library::drive_list(
+            &sources,
+            Some(real.master_db.clone()),
+            vec![("Copy".into(), copy.master_db.clone())],
+        );
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert!(listed[0].current);
     }
 }

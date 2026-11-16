@@ -400,6 +400,11 @@ function LibraryCopySection() {
  */
 function DatabaseManagementSection({ readOnly }: { readOnly: boolean }) {
   const t = useTranslation();
+  // While the copy of the Library is open (wbx-689) this section switches
+  // nothing: the way back is "Switch to my real Library", which turns its
+  // Library Protection on.
+  const copy = useLibraryCopy();
+  const copyOpen = copy?.copyOpen === true;
   const [drives, setDrives] = useState<DatabaseDrive[]>([]);
   const [switching, setSwitching] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -415,7 +420,7 @@ function DatabaseManagementSection({ readOnly }: { readOnly: boolean }) {
 
   const current = drives.find((drive) => drive.current)?.masterDb ?? drives[0]?.masterDb ?? "";
   const choose = async (masterDb: string) => {
-    if (masterDb === current) return;
+    if (masterDb === current || copyOpen) return;
     const backend = await getBackend();
     const sure = await backend.confirm(
       [t("Are you sure you want to switch Master Database?"), t("This operation may require long time.")].join("\n"),
@@ -444,9 +449,14 @@ function DatabaseManagementSection({ readOnly }: { readOnly: boolean }) {
         value={current}
         choices={drives.map((drive) => ({ value: drive.masterDb, label: drive.name }))}
         preserveChoiceLabels
-        disabled={readOnly || switching || drives.length < 2}
+        disabled={copyOpen || readOnly || switching || drives.length < 2}
         onChange={(masterDb) => { void choose(masterDb); }}
       />
+      {copyOpen
+        ? <Note>{copy?.madeMine
+          ? t("Your Library made from a copy is open. To work on your rekordbox Library, use \u201cSwitch to my rekordbox Library\u201d above.")
+          : t("A copy of your Library is open. To work on your real Library, use \u201cSwitch to my real Library\u201d above.")}</Note>
+        : null}
       {failed ? <Note failed>{failed}</Note> : null}
     </Section>
   );

@@ -144,6 +144,11 @@ pub enum LibraryProblemDto {
     /// copy it (`size_bytes`, when it could be measured) into `copy_dir` and
     /// work on that, or to open it protected.
     Welcome { master_db: String, size_bytes: Option<u64>, copy_dir: String },
+    /// The window chose the copy of the Library (wbx-689) and it is not
+    /// there whole at `copy_dir`. Nothing was opened, the rekordbox Library
+    /// least of all: the window asks whether to open it, protected, or to
+    /// make a new copy. `message` is the reason, as the command line gives it.
+    CopyMissing { copy_dir: String, message: String },
 }
 
 /// One entry of Database management's drive list.

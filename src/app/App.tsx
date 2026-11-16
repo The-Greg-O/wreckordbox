@@ -884,7 +884,8 @@ function AppBody() {
           // A library that is there and would not open is reported, not asked about.
           setMissingLibrary(null);
           setLoadError(problem.message);
-        } else if (problem.kind === "welcome" || (problem.kind === "missing" && problem.firstRun === true)) {
+        } else if (problem.kind === "welcome" || problem.kind === "copyMissing"
+          || (problem.kind === "missing" && problem.firstRun === true)) {
           setMissingLibrary(null);
           setWelcome(problem);
         } else {

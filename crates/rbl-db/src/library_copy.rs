@@ -25,10 +25,14 @@
 //!   copy's, checks the copy opens with the Library's key, and renames it
 //!   into place last: a half copy never has the copy's name, so it is never
 //!   opened. Cancelling, or any failure, removes the temporary folder.
-//! - **Consistent.** The database is copied with its `-wal` while nothing
-//!   changes them: the copy is refused while rekordbox runs, and the files'
-//!   size and modification time are compared before and after, the copy
-//!   taken again if they moved.
+//! - **Consistent.** The database is copied through SQLite's online backup
+//!   API from a read-only connection: one consistent snapshot of `master.db`
+//!   with its `-wal`, even while `rekordboxAgent` (which stays in the macOS
+//!   menu bar after rekordbox quits) has it open. The copy is refused only
+//!   while the rekordbox application runs, which writes analysis and
+//!   playlist files beside it ([`copy_refusal`]). The Sidecar's database
+//!   files are compared before and after, the copy taken again if they
+//!   moved.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,8 +62,9 @@ pub const MARKER_FILE: &str = "wreckordbox-copy.json";
 /// The Sidecar's folder beside `master.db` (`wreckordbox_sidecar::FOLDER_NAME`).
 pub const SIDECAR_FOLDER: &str = "wreckordbox-sidecar";
 
-/// Sidecar folders that hold only what can be made again; not copied.
-const SIDECAR_SKIPPED: [&str; 2] = ["work", "auditions"];
+/// Sidecar folders that hold only what can be made again; not copied (the
+/// Sidecar's backup part skips the same, `rbl_backup::sidecar_part::REGENERABLE`).
+const SIDECAR_SKIPPED: [&str; 4] = ["work", "auditions", "renders", "cache"];
 
 /// The files rekordbox keeps beside `master.db` that belong to the Library.
 const LIBRARY_FILES: [&str; 2] = ["masterPlaylists6.xml", "automixPlaylist6.xml"];
@@ -249,18 +254,21 @@ fn now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// What [`make_copy`] copies of the Library whose `master.db` is given:
-/// each regular file, with the path it takes in the copy. In order:
-/// the database first.
+/// The database's own files beside `master.db`: copied through SQLite's
+/// online backup (`master.db` with what is still in its `-wal`), never as
+/// files.
+const DATABASE_FILES: [&str; 4] = ["master.db", "master.db-wal", "master.db-shm", "master.db-journal"];
+
+/// The Sidecar's database files that are never copied: SQLite remakes its
+/// shared-memory index.
+const SIDECAR_UNCOPIED: [&str; 1] = ["sidecar.db-shm"];
+
+/// What [`make_copy`] copies as files, besides the database, of the Library
+/// whose `master.db` is given: each regular file, with the path it takes in
+/// the copy.
 fn plan(master_db: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
     let dir = master_db.parent().unwrap_or_else(|| Path::new("."));
     let mut files = Vec::new();
-    for name in ["master.db", "master.db-wal", "master.db-journal"] {
-        let path = dir.join(name);
-        if path.is_file() {
-            files.push((path, PathBuf::from(name)));
-        }
-    }
     for name in LIBRARY_FILES {
         let path = dir.join(name);
         if path.is_file() {
@@ -269,6 +277,11 @@ fn plan(master_db: &Path) -> std::io::Result<Vec<(PathBuf, PathBuf)>> {
     }
     walk(dir, Path::new("share"), &[], &mut files)?;
     walk(dir, Path::new(SIDECAR_FOLDER), &SIDECAR_SKIPPED, &mut files)?;
+    files.retain(|(_, relative)| {
+        let name = relative.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        let in_sidecar = relative.starts_with(SIDECAR_FOLDER);
+        !(in_sidecar && (name.starts_with('.') || SIDECAR_UNCOPIED.contains(&name)))
+    });
     Ok(files)
 }
 
@@ -303,14 +316,26 @@ fn walk(
     Ok(())
 }
 
+/// The database's size as files: `master.db` and its `-wal`, about what
+/// its backup takes.
+fn database_size(master_db: &Path) -> u64 {
+    let dir = master_db.parent().unwrap_or_else(|| Path::new("."));
+    DATABASE_FILES[..2]
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok())
+        .map(|meta| meta.len())
+        .sum()
+}
+
 /// How many bytes a copy of the Library at `master_db` takes: what
 /// [`make_copy`] would copy.
 pub fn size(master_db: &Path) -> std::io::Result<u64> {
-    Ok(plan(master_db)?
-        .iter()
-        .filter_map(|(path, _)| std::fs::metadata(path).ok())
-        .map(|meta| meta.len())
-        .sum())
+    Ok(database_size(master_db)
+        + plan(master_db)?
+            .iter()
+            .filter_map(|(path, _)| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum::<u64>())
 }
 
 /// Why a copy was not made.
@@ -330,6 +355,12 @@ impl From<std::io::Error> for CopyError {
     }
 }
 
+impl From<rusqlite::Error> for CopyError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Failed(format!("Your Library's database could not be copied: {error}"))
+    }
+}
+
 /// Copying is going on: `copied` of `total` bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
@@ -337,15 +368,34 @@ pub struct Progress {
     pub total: u64,
 }
 
-/// The size and modification time of each of the database's files: equal
+/// What the DJ is told when rekordbox is running as a copy is asked for.
+/// rekordbox writes analysis files and the playlist files beside the
+/// database while it runs; its agent, `rekordboxAgent`, does not stop a
+/// copy (the database is copied as one consistent snapshot even while
+/// another program has it open), and is named so the DJ does not quit a
+/// helper for nothing.
+pub const QUIT_REKORDBOX_TO_COPY: &str = "Quit rekordbox first, so the copy is taken while nothing is changing your Library. \
+     rekordboxAgent, rekordbox's helper in the menu bar, can stay open.";
+
+/// Why a copy of `source` must wait, given whether the rekordbox
+/// application runs: only rekordbox itself, and only for rekordbox's own
+/// Library. `rekordboxAgent` alone never refuses a copy.
+#[must_use]
+pub fn copy_refusal(source: &LibraryLocation, rekordbox_app_running: bool) -> Option<&'static str> {
+    (source.is_real_install && rekordbox_app_running).then_some(QUIT_REKORDBOX_TO_COPY)
+}
+
+/// The size and modification time of the Sidecar's database files: equal
 /// before and after a copy when nothing wrote them meanwhile.
 fn stamp(master_db: &Path) -> Vec<Option<(u64, std::time::SystemTime)>> {
-    ["", "-wal", "-journal"]
+    let sidecar = master_db
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(SIDECAR_FOLDER);
+    ["sidecar.db", "sidecar.db-wal", "sidecar.db-journal"]
         .iter()
-        .map(|suffix| {
-            let mut path = master_db.as_os_str().to_os_string();
-            path.push(suffix);
-            std::fs::metadata(PathBuf::from(path))
+        .map(|name| {
+            std::fs::metadata(sidecar.join(name))
                 .ok()
                 .and_then(|meta| Some((meta.len(), meta.modified().ok()?)))
         })
@@ -356,16 +406,24 @@ fn stamp(master_db: &Path) -> Vec<Option<(u64, std::time::SystemTime)>> {
 /// and answers the copy's location (same key, `is_real_install` false:
 /// rekordbox never sees it).
 ///
+/// The database is copied with SQLite's online backup API, read through a
+/// read-only connection: the copy is one consistent snapshot of `master.db`
+/// with what is still in its `-wal`, even while another program (such as
+/// `rekordboxAgent`) has the database open, and nothing is written in the
+/// rekordbox Library's folder by the copy. The analysis (`share/`), the
+/// playlist files and the Sidecar are copied as files.
+///
 /// Copied into [`PARTIAL_FOLDER`] (a leftover one from an earlier attempt
 /// is removed first), checked to open with the Library's key, marked as a
 /// copy, `before_publish` run on the finished folder (the caller records
 /// the copy's Library Protection there), then renamed into place. A copy
-/// already there is answered as it is, never replaced.
+/// already there is answered as it is, never replaced; an incomplete one
+/// (no database or no marker) is set aside beside it, never deleted.
 ///
-/// `cancel` is looked at between files and between chunks of a large one;
-/// `progress` hears every chunk. On any error or a cancel, the temporary
-/// folder is removed. Refused while rekordbox runs, whose writes would make
-/// the copy inconsistent.
+/// `cancel` is looked at between files and between chunks; `progress`
+/// hears every chunk. On any error or a cancel, the temporary folder is
+/// removed. Refused while the rekordbox application runs
+/// ([`copy_refusal`]).
 pub fn make_copy(
     source: &LibraryLocation,
     data_dir: &Path,
@@ -390,11 +448,8 @@ pub fn make_copy(
             source.master_db.display()
         )));
     }
-    if source.is_real_install && crate::is_rekordbox_running() {
-        return Err(CopyError::Failed(
-            "Quit rekordbox first, so the copy is taken while nothing is changing your Library."
-                .into(),
-        ));
+    if let Some(why) = copy_refusal(source, crate::is_rekordbox_app_running()) {
+        return Err(CopyError::Failed(why.into()));
     }
     rbl_core::durable::create_dir_all(data_dir)?;
     let partial = data_dir.join(PARTIAL_FOLDER);
@@ -422,6 +477,11 @@ pub fn make_copy(
             return Err(CopyError::Cancelled);
         }
         let target = copy_dir(data_dir);
+        if target.exists() {
+            // An incomplete copy (its database or its marker gone): kept,
+            // beside the new one, for the DJ to look at or delete.
+            std::fs::rename(&target, set_aside_dir(data_dir))?;
+        }
         std::fs::rename(&partial, &target)?;
         rbl_core::durable::sync_dir(data_dir)?;
         Ok(copy_location(target.join("master.db")))
@@ -432,8 +492,21 @@ pub fn make_copy(
     made
 }
 
-/// Copies the Library's files into `partial`, again while the database's
-/// files moved during the copy (up to three times).
+/// A free name beside the copy for an incomplete copy set aside.
+fn set_aside_dir(data_dir: &Path) -> PathBuf {
+    let stamp = now();
+    (0..)
+        .map(|n| {
+            let suffix = if n == 0 { String::new() } else { format!("-{n}") };
+            data_dir.join(format!("{COPY_FOLDER}.set-aside-{stamp}{suffix}"))
+        })
+        .find(|dir| !dir.exists())
+        .unwrap_or_else(|| data_dir.join(format!("{COPY_FOLDER}.set-aside")))
+}
+
+/// Copies the Library into `partial`: the database through the backup API,
+/// then the files; again while the Sidecar's database moved during the copy
+/// (up to three times).
 fn copy_into(
     source: &LibraryLocation,
     partial: &Path,
@@ -443,12 +516,22 @@ fn copy_into(
     for _ in 0..3 {
         let before = stamp(&source.master_db);
         let files = plan(&source.master_db)?;
-        let total = files
-            .iter()
-            .filter_map(|(path, _)| std::fs::metadata(path).ok())
-            .map(|m| m.len())
-            .sum();
-        let mut copied = 0;
+        let database = database_size(&source.master_db);
+        let total = database
+            + files
+                .iter()
+                .filter_map(|(path, _)| std::fs::metadata(path).ok())
+                .map(|m| m.len())
+                .sum::<u64>();
+        progress(Progress { copied: 0, total });
+        rbl_core::durable::create_dir_all(partial)?;
+        back_up_database(source, &partial.join("master.db"), cancel, &mut |fraction| {
+            // Whole bytes of the database's estimate: the fraction is at most one.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+            let copied = (database as f64 * fraction) as u64;
+            progress(Progress { copied, total });
+        })?;
+        let mut copied = database;
         progress(Progress { copied, total });
         for (from, relative) in &files {
             if cancel.load(Ordering::SeqCst) {
@@ -467,8 +550,98 @@ fn copy_into(
         rbl_core::durable::remove_tree(partial)?;
     }
     Err(CopyError::Failed(
-        "Your Library kept changing while it was copied. Quit rekordbox and any other program using it, then try again.".into(),
+        "Your Library's Sidecar kept changing while it was copied. Quit any other wreckordbox, then try again.".into(),
     ))
+}
+
+/// Pages copied per step of the backup: about a megabyte at rekordbox's
+/// page size, so a cancel and the progress are looked at that often.
+const PAGES_PER_STEP: std::ffi::c_int = 256;
+
+/// Copies the database of `source` into a new database at `to` with the
+/// same key, through SQLite's online backup API. The source is opened
+/// read-only: nothing is written in its folder by the copy itself.
+///
+/// The result is always one consistent snapshot: SQLite restarts a backup
+/// whose source another connection changed between steps. A source that
+/// keeps changing (more than four times its size copied) is finished in a
+/// single step, which holds one read transaction to the end. A source held
+/// busy is waited for, up to about ten seconds in all.
+fn back_up_database(
+    source: &LibraryLocation,
+    to: &Path,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(f64),
+) -> std::result::Result<(), CopyError> {
+    use rusqlite::backup::{Backup, StepResult};
+    use rusqlite::{Connection, OpenFlags};
+    let keyed = |conn: &Connection| -> std::result::Result<(), CopyError> {
+        crate::cipher::ready().map_err(|e| CopyError::Failed(e.to_string()))?;
+        conn.pragma_update(None, "cipher", "sqlcipher")?;
+        conn.pragma_update(None, "legacy", 4)?;
+        conn.pragma_update(None, "key", &source.passphrase)?;
+        Ok(())
+    };
+    let from = Connection::open_with_flags(
+        &source.master_db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    keyed(&from)?;
+    from.busy_timeout(std::time::Duration::from_secs(5))?;
+    // Proves the key, and that the database can be read as it is.
+    if let Err(error) = from.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0)) {
+        return Err(match error {
+            // A rollback journal left by a program that stopped mid-change:
+            // reading it would mean writing the rekordbox Library.
+            rusqlite::Error::SqliteFailure(failure, _) if matches!(failure.extended_code, 264 | 776) => {
+                CopyError::Failed(
+                    "Your Library was left part-way through a change by a program that stopped. \
+                     Open rekordbox once and quit it, then make the copy."
+                        .into(),
+                )
+            }
+            other => CopyError::Failed(format!("Your Library's database could not be read: {other}")),
+        });
+    }
+    let mut into = Connection::open(to)?;
+    keyed(&into)?;
+    {
+        let backup = Backup::new(&from, &mut into)?;
+        let mut busy = 0_u32;
+        let mut pages_copied: i64 = 0;
+        let mut whole = false;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(CopyError::Cancelled);
+            }
+            let step = if whole { -1 } else { PAGES_PER_STEP };
+            match backup.step(step)? {
+                StepResult::Done => break,
+                StepResult::More => busy = 0,
+                _ => {
+                    busy += 1;
+                    if busy > 100 {
+                        return Err(CopyError::Failed(
+                            "Your Library's database stayed busy, so it could not be copied. Quit rekordbox and rekordboxAgent (rekordbox's helper in the menu bar), then try again.".into(),
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+            }
+            pages_copied += i64::from(step.max(0));
+            let now = backup.progress();
+            if now.pagecount > 0 {
+                progress(f64::from(now.pagecount - now.remaining) / f64::from(now.pagecount));
+                if pages_copied > 4 * i64::from(now.pagecount) {
+                    whole = true;
+                }
+            }
+        }
+    }
+    progress(1.0);
+    drop(into);
+    Ok(())
 }
 
 /// Copies one file in chunks, looking at `cancel` between them. A file that

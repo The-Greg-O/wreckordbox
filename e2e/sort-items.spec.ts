@@ -83,7 +83,7 @@ test("Sort Items from a key refuses over a searched tree, as the menu's does", a
 
 for (const { name, writable, protectLibrary, message } of [
   { name: "Library Protection", writable: true, protectLibrary: true, message: "Editing is locked by Library Protection. Turn it off in Preferences to edit." },
-  { name: "a read-only library", writable: false, protectLibrary: false, message: "Editing is locked while rekordbox is running. Quit rekordbox to enable editing." },
+  { name: "a read-only library", writable: false, protectLibrary: false, message: "Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing." },
 ]) {
   test(`Sort Items from a key refuses with ${name}`, async ({ page }) => {
     await page.addInitScript((protect) => localStorage.setItem("rbl.preferences", JSON.stringify({

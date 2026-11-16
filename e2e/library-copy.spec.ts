@@ -20,6 +20,34 @@ import { expect, test, type Page } from "@playwright/test";
 const welcome = (page: Page) => page.getByTestId("welcome");
 const marker = (page: Page) => page.getByTestId("library-copy-marker");
 
+/** Library Protection as Preferences shows it (Advanced › Browse), Preferences left as it was. */
+async function protectionShown(page: Page): Promise<boolean> {
+  const preferences = page.getByRole("dialog", { name: "Preferences" });
+  if (await preferences.isVisible()) {
+    await preferences.getByRole("tab", { name: "Advanced" }).click();
+    await preferences.getByRole("tab", { name: "Browse", exact: true }).click();
+    const protection = preferences.getByRole("switch", { name: "Protect library edit." });
+    await expect(protection).toBeVisible();
+    return protection.isChecked();
+  }
+  // The palette offers only the way it is not: "on" is greyed while it is on.
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox", { name: "Search actions" }).fill("library protection");
+  const on = palette.locator('[data-entry="library-protection-on"]');
+  await expect(on).toBeVisible();
+  const shown = (await on.getAttribute("aria-disabled")) === "true";
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+  return shown;
+}
+
+/** As `wreckordbox protection on|off` turns it, from outside the window. */
+async function turnProtection(page: Page, on: boolean) {
+  await page.waitForFunction(() => typeof (window as unknown as { __turnLibraryProtection?: unknown }).__turnLibraryProtection === "function");
+  await page.evaluate((value) => (window as unknown as { __turnLibraryProtection: (on: boolean) => void }).__turnLibraryProtection(value), on);
+}
+
 async function open(page: Page, query: string, skin = "graphite") {
   page.on("pageerror", (error) => console.error(error.message));
   await page.addInitScript((skin) => {
@@ -67,12 +95,43 @@ test("a cancelled copy goes back to the choice, and a failed one says why", asyn
   await expect(marker(page)).toHaveCount(0);
 });
 
-test("opening the real Library instead shows no copy marker", async ({ page }) => {
+test("opening the real Library instead shows no copy marker and turns its Protection on", async ({ page }) => {
   await open(page, "?firstrun");
+  // The real Library's Protection was off from an earlier session.
+  await turnProtection(page, false);
   await welcome(page).getByRole("button", { name: "Open my real Library instead (protected)" }).click();
   await expect(welcome(page)).toHaveCount(0);
   await expect(page.getByTestId("shell")).toBeVisible();
   await expect(marker(page)).toHaveCount(0);
+  expect(await protectionShown(page)).toBe(true);
+});
+
+test("a chosen copy that is gone is never replaced by the real Library: the DJ is asked", async ({ page }) => {
+  await open(page, "?copymissing");
+  await expect(welcome(page).getByRole("heading", { name: "Your copy of the Library" })).toBeVisible();
+  await expect(welcome(page)).toContainText("Your real Library was not opened in its place");
+  await expect(welcome(page)).toContainText("/Users/you/Library/Application Support/wreckordbox/library-copy");
+  await expect(welcome(page).getByRole("button", { name: "Make a new copy" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(welcome(page)).toBeVisible();
+  await turnProtection(page, false);
+  await welcome(page).getByRole("button", { name: "Open my real Library (protected)" }).click();
+  await expect(welcome(page)).toHaveCount(0);
+  await expect(page.getByTestId("shell")).toBeVisible();
+  await expect(marker(page)).toHaveCount(0);
+  expect(await protectionShown(page)).toBe(true);
+});
+
+test("a chosen copy that is gone can be made again", async ({ page }) => {
+  await open(page, "?copymissing");
+  await welcome(page).getByRole("button", { name: "Make a new copy" }).click();
+  await expect(welcome(page).getByRole("button", { name: "Open an assistant" })).toBeVisible({ timeout: 10_000 });
+  await expect(marker(page)).toHaveText("Copy of your Library");
+});
+
+test("the welcome names rekordboxAgent as safe to leave open", async ({ page }) => {
+  await open(page, "?firstrun");
+  await expect(welcome(page)).toContainText("rekordboxAgent, its helper in the menu bar, can stay open");
 });
 
 test("with no rekordbox Library the welcome says so and offers to make one", async ({ page }) => {
@@ -104,6 +163,27 @@ test("the marker opens the copy's place in Preferences, and the palette switches
   await expect.poll(() => page.evaluate(() => (window as unknown as { __confirmed?: string[] }).__confirmed ?? []))
     .toContainEqual(expect.stringContaining("Switch to your real Library?"));
   await expect(marker(page)).toHaveCount(0);
+  expect(await protectionShown(page), "the real Library opens protected").toBe(true);
+});
+
+test("while the copy is open Database management switches nothing and says where to switch", async ({ page }) => {
+  await open(page, "?librarycopy&drivelibrary");
+  await marker(page).click();
+  const preferences = page.getByRole("dialog", { name: "Preferences" });
+  const database = preferences.getByRole("region", { name: "Database management" });
+  await expect(database).toContainText("To work on your real Library, use “Switch to my real Library” above.");
+  await expect(database.getByRole("combobox", { name: "Select a drive" })).toBeDisabled();
+});
+
+test("the old layout's status bar marks the copy too", async ({ page }) => {
+  page.on("pageerror", (error) => console.error(error.message));
+  await page.addInitScript(() => {
+    localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false } }));
+  });
+  await page.goto("/?librarycopy");
+  await expect(marker(page)).toHaveText("Copy of your Library");
+  await marker(page).click();
+  await expect(page.getByRole("dialog", { name: "Preferences" }).getByRole("region", { name: "Copy of your Library" })).toBeVisible();
 });
 
 test("Preferences shows the copy and makes it the DJ's Library once confirmed", async ({ page }) => {
@@ -123,4 +203,15 @@ test("Preferences shows the copy and makes it the DJ's Library once confirmed", 
   await expect(section.getByRole("button", { name: "Switch to my rekordbox Library" })).toBeVisible();
   await expect(marker(page)).toHaveText("wreckordbox Library");
   await expect(marker(page)).toHaveAttribute("data-copy-rules", "off");
+  expect(await protectionShown(page), "Protection is on once the copy is the DJ's").toBe(true);
+
+  // Per Library: the real Library's turned off, then back to the copy, whose own stays on.
+  await preferences.getByRole("tab", { name: "Advanced" }).click();
+  await preferences.getByRole("tab", { name: "Database", exact: true }).click();
+  await section.getByRole("button", { name: "Switch to my rekordbox Library" }).click();
+  await expect(marker(page)).toHaveCount(0);
+  await turnProtection(page, false);
+  await section.getByRole("button", { name: "Switch to the wreckordbox Library" }).click();
+  await expect(marker(page)).toHaveText("wreckordbox Library");
+  expect(await protectionShown(page), "the copy keeps its own Protection").toBe(true);
 });

@@ -1058,7 +1058,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
    * `?firstrun` is the first start (wbx-689): the welcome offers to copy the
    * rekordbox Library; with `?nolibrary` too there is none to copy.
    * `?librarycopy` opens on the copy; `?copyfails` makes the copy fail
-   * part-way, leaving nothing.
+   * part-way, leaving nothing. `?copymissing`: the chosen copy is gone.
    */
   const firstRun = readFlagFromUrl("firstrun");
   const copyDir = "/Users/you/Library/Application Support/wreckordbox/library-copy";
@@ -1068,7 +1068,9 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       ? { kind: "missing", masterDb: defaultMasterDb, ...(firstRun ? { firstRun: true } : {}) }
       : firstRun
         ? { kind: "welcome", masterDb: defaultMasterDb, sizeBytes: 3_486_000_000, copyDir }
-        : null;
+        : readFlagFromUrl("copymissing")
+          ? { kind: "copyMissing", copyDir, message: `wreckordbox is set to work on the copy of your Library in ${copyDir}, and that copy is not there whole, so nothing was opened.` }
+          : null;
   const libraryCopy: LibraryCopyState = {
     copyOpen: readFlagFromUrl("librarycopy"),
     copyRules: readFlagFromUrl("librarycopy"),
@@ -1080,8 +1082,17 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   const copyListeners = new Set<() => void>();
   const copyProgressListeners = new Set<(progress: LibraryCopyProgress) => void>();
   let copyCancelled = false;
-  // The copy opens with its own Library Protection, off until turned on.
+  // Library Protection per Library, as the backend keeps it: the one not
+  // open is kept here, and taken up again when it is switched to. The copy
+  // opens with its own, off until turned on.
+  let otherProtection: boolean | null = null;
   if (libraryCopy.copyOpen) recordProtection(false);
+  /** Moves to the other Library's protection; `on` overrides what it had. */
+  const switchProtection = (on?: boolean) => {
+    const leaving = protection?.protectLibrary ?? true;
+    recordProtection(on ?? otherProtection ?? false);
+    otherProtection = leaving;
+  };
   let ready =
     problem === null && (typeof location === "undefined" || !new URLSearchParams(location.search).has("slow"));
   const readyListeners = new Set<() => void>();
@@ -3702,7 +3713,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       }
       Object.assign(libraryCopy, { copyOpen: true, copyRules: true, copyExists: true });
       // A new copy opens with Library Protection off.
-      recordProtection(false);
+      switchProtection(false);
       libraryFound();
       for (const listener of copyListeners) listener();
     },
@@ -3719,8 +3730,10 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       await wait(undefined);
       if (toCopy && !libraryCopy.copyExists) throw new Error("There is no copy of your Library to switch to.");
       // The real app starts again on it; the mock marks it open.
+      if (toCopy === libraryCopy.copyOpen) return;
       Object.assign(libraryCopy, { copyOpen: toCopy, copyRules: toCopy && !libraryCopy.madeMine });
-      recordProtection(toCopy ? false : true);
+      // The rekordbox Library always opens protected; the copy keeps its own.
+      switchProtection(toCopy ? undefined : true);
       for (const listener of copyListeners) listener();
     },
     makeLibraryCopyMine: async () => {

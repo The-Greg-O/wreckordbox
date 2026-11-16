@@ -35,6 +35,10 @@ pub(crate) fn problem_from(located: &rbl_db::locate::Located) -> Option<LibraryP
         }),
         // Not a question: there is nothing to make, only a link to undo.
         // #473: also when an earlier RBXport made an empty library there.
+        Located::CopyMissing { master_db } => Some(LibraryProblemDto::CopyMissing {
+            copy_dir: master_db.parent().unwrap_or(master_db).display().to_string(),
+            message: Located::copy_missing_message(master_db),
+        }),
         Located::DeviceExport { default_dir, resolved, unused_master_db } => Some(LibraryProblemDto::Failed {
             message: Located::device_export_message(default_dir, resolved.as_deref(), unused_master_db.as_deref()),
         }),
@@ -58,8 +62,9 @@ pub async fn create_library(app: tauri::AppHandle) -> AppResult<()> {
             })?;
             tracing::info!(path = %made.master_db.display(), "made a new library");
         }
-        // The window works on the rekordbox Library from now on (wbx-689).
-        crate::library_copy::choose_real();
+        // The window works on the rekordbox Library from now on, protected
+        // (wbx-689).
+        crate::library_copy::choose_real(app.state::<Arc<AppState>>().backup_dir())?;
         reload(app);
         Ok(())
     })
@@ -73,6 +78,8 @@ pub async fn create_library(app: tauri::AppHandle) -> AppResult<()> {
 #[tauri::command]
 pub async fn use_default_library(app: tauri::AppHandle) -> AppResult<()> {
     blocking("use_default_library", move || {
+        // The rekordbox Library opens protected after a switch to it (wbx-689).
+        crate::library_copy::protect_real(app.state::<Arc<AppState>>().backup_dir())?;
         rbl_db::locate::use_default().map_err(|e| {
             AppError::new(ErrorKind::Internal, "Failed to switch Master Database.").with_detail(e.to_string())
         })?;
@@ -95,28 +102,43 @@ pub async fn database_drives(state: State<'_, Arc<AppState>>) -> AppResult<Vec<D
     blocking("database_drives", move || {
         let sources = rbl_db::locate::Sources::installed()
             .map_err(|e| AppError::new(ErrorKind::NotFound, "Could not read the library's location.").with_detail(e.to_string()))?;
-        let mut drives = Vec::new();
-        let default = sources.default_master_db();
-        if default.is_file() {
-            drives.push((rbl_devices::libraries::drive_name_of(&sources.default_dir), default));
-        }
-        drives.extend(rbl_devices::libraries::discover().into_iter().map(|found| (found.name, found.master_db)));
-        // The library open now is listed even when it is neither: an
-        // `options.json` from an earlier version naming another folder.
-        if let Some(open) = current.as_ref().filter(|open| !drives.iter().any(|(_, master_db)| same(master_db, open))) {
-            let folder = open.parent().map(PathBuf::from).unwrap_or_default();
-            drives.insert(0, (rbl_devices::libraries::drive_name_of(&folder), open.clone()));
-        }
-        Ok(drives
-            .into_iter()
-            .map(|(name, master_db)| DatabaseDriveDto {
-                current: current.as_ref().is_some_and(|open| same(open, &master_db)),
-                name,
-                master_db: master_db.display().to_string(),
-            })
-            .collect())
+        let discovered = rbl_devices::libraries::discover().into_iter().map(|found| (found.name, found.master_db)).collect();
+        Ok(drive_list(&sources, current, discovered))
     })
     .await
+}
+
+/// [`database_drives`]' list, from the drives found. wreckordbox's copy of
+/// the Library (wbx-689) is never one of them: it is not a drive, and
+/// rekordbox's setting is never pointed at it. While it is open, no drive
+/// is marked as the one open.
+pub(crate) fn drive_list(
+    sources: &rbl_db::locate::Sources,
+    current: Option<PathBuf>,
+    discovered: Vec<(String, PathBuf)>,
+) -> Vec<DatabaseDriveDto> {
+    let current = current.filter(|open| !sources.is_copy_path(open));
+    let mut drives = Vec::new();
+    let default = sources.default_master_db();
+    if default.is_file() {
+        drives.push((rbl_devices::libraries::drive_name_of(&sources.default_dir), default));
+    }
+    drives.extend(discovered);
+    drives.retain(|(_, master_db)| !sources.is_copy_path(master_db));
+    // The library open now is listed even when it is neither: an
+    // `options.json` from an earlier version naming another folder.
+    if let Some(open) = current.as_ref().filter(|open| !drives.iter().any(|(_, master_db)| same(master_db, open))) {
+        let folder = open.parent().map(PathBuf::from).unwrap_or_default();
+        drives.insert(0, (rbl_devices::libraries::drive_name_of(&folder), open.clone()));
+    }
+    drives
+        .into_iter()
+        .map(|(name, master_db)| DatabaseDriveDto {
+            current: current.as_ref().is_some_and(|open| same(open, &master_db)),
+            name,
+            master_db: master_db.display().to_string(),
+        })
+        .collect()
 }
 
 /// Switches to the library in `master_db`, a drive from
@@ -128,6 +150,9 @@ pub async fn database_drives(state: State<'_, Arc<AppState>>) -> AppResult<Vec<D
 pub async fn switch_library(app: tauri::AppHandle, master_db: String) -> AppResult<()> {
     let state = std::sync::Arc::clone(tauri::Manager::state::<std::sync::Arc<crate::state::AppState>>(&app).inner());
     blocking("switch_library", move || {
+        // The rekordbox Library opens protected after any switch to it, and
+        // a copy of the Library is never switched to here (wbx-689).
+        crate::library_copy::protect_real(state.backup_dir())?;
         let switched = rbl_db::locate::switch_to(&PathBuf::from(master_db)).map_err(|e| {
             AppError::new(ErrorKind::Internal, "Failed to switch Master Database.").with_detail(e.to_string())
         })?;
