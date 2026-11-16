@@ -304,6 +304,7 @@ export function ShellTree({
           </button>
         ) : null}
         {row.kind === "stick" ? <span className={styles.stickLabel} aria-hidden>{t("Stick")} ·</span> : null}
+        {row.kind === "smartPlaylist" ? <SmartGlyph title={t("Intelligent playlist: its tracks follow a rule")} /> : null}
         {act.rename(row, name) ?? <span className={styles.name} data-name>{name}</span>}
         {row.count !== undefined ? <span className={styles.count} aria-hidden>{row.count}</span> : null}
         {row.protection === undefined ? null : (
@@ -374,6 +375,17 @@ export function ShellTree({
       </div>
       {act.menu}
     </div>
+  );
+}
+
+/** A funnel before an intelligent playlist's name: its tracks are what passes a rule. */
+function SmartGlyph({ title }: { title: string }) {
+  return (
+    <span className={styles.smart} data-smart-glyph="" title={title}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <path d="M1.5 2h9L7 6.2v3.3L5 10.5V6.2z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+    </span>
   );
 }
 

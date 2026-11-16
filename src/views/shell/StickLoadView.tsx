@@ -68,15 +68,23 @@ export interface LoadablePlaylist {
   folder: boolean;
   depth: number;
   tracks: number | undefined;
+  /** An intelligent playlist: the load writes the tracks its rule matches now, as an ordinary playlist. */
+  smart: boolean;
 }
 
-/** The Library's playlists and folders (not intelligent playlists, Histories or a Stick's own). */
+/**
+ * The Library's playlists, intelligent playlists and folders (not Histories
+ * or a Stick's own). An intelligent playlist goes on a Stick as the tracks
+ * its rule matches at the load (`ExportSelection::from_playlists` reads it
+ * as a smart source); it was left out of the picker without a word (round 3
+ * of the user tests).
+ */
 export function loadablePlaylists(tree: readonly TreeNode[]): LoadablePlaylist[] {
   // The tree is flat, in order, with depths; a Stick's own playlists are
   // `devicePlaylist` / `deviceFolder`, so `playlist` and `folder` are the Library's.
   return tree
-    .filter((node) => node.kind === "folder" || node.kind === "playlist")
-    .map((node) => ({ id: node.id, name: node.name, folder: node.kind === "folder", depth: node.depth, tracks: node.childCount }));
+    .filter((node) => node.kind === "folder" || node.kind === "playlist" || node.kind === "smartPlaylist")
+    .map((node) => ({ id: node.id, name: node.name, folder: node.kind === "folder", depth: node.depth, tracks: node.childCount, smart: node.kind === "smartPlaylist" }));
 }
 
 const CHOSEN_KEY = "rbl.stickLoad.chosen";
@@ -429,6 +437,7 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
                     onChange={() => { choose(p.id); }} />
                   <span data-playlist-name>{p.name}{p.folder ? " (folder: everything in it)" : ""}</span>
                   {!p.folder && p.tracks !== undefined ? <span className={styles.note}>{p.tracks} tracks</span> : null}
+                  {p.smart ? <span className={styles.note} data-smart="" title="An intelligent playlist is loaded as an ordinary playlist holding the tracks its rule matches now. Load again to update it.">intelligent: its tracks now</span> : null}
                   {onStick.includes(p.id) ? <span className={styles.onStick}>on this Stick</span> : !p.folder && contentsRead?.state === "read" && contentsRead.value.onDevice.includes(p.name)
                     ? <span className={styles.note}>same name on this Stick</span> : null}
                 </label>

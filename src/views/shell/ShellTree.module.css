@@ -196,3 +196,7 @@
 .row[data-move="into"] { background: var(--c-select); }
 .row[data-move="above"] { box-shadow: inset 0 calc(2 * var(--s-shell-border)) 0 var(--c-accent); }
 .row[data-move="below"] { box-shadow: inset 0 calc(-2 * var(--s-shell-border)) 0 var(--c-accent); }
+
+/* The funnel before an intelligent playlist's name. */
+.smart { flex: none; display: inline-flex; align-items: center; margin-right: var(--s-shell-space-2); color: var(--role-accent); }
+.smart svg { width: 0.85em; height: 0.85em; }
