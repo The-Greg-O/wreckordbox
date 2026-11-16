@@ -142,9 +142,20 @@ impl Streamer {
         // deck plays on it: an MP3 whose tag frame rekordbox plays as silence
         // starts that much later here too.
         let lead = if track.codec_params.codec == CODEC_TYPE_MP3 {
-            let frames = std::fs::File::open(path).map_or(0, |mut file| rbl_core::mpeg::rekordbox_lead_frames(&mut file));
-            let scaled = i64::try_from(scale_frames(frames.unsigned_abs(), source_rate, device_rate)).unwrap_or(0);
-            if frames < 0 { -scaled } else { scaled }
+            let frames = std::fs::File::open(path).map_or(0, |mut file| {
+                rbl_core::mpeg::rekordbox_lead_frames(&mut file)
+            });
+            let scaled = i64::try_from(scale_frames(
+                frames.unsigned_abs(),
+                source_rate,
+                device_rate,
+            ))
+            .unwrap_or(0);
+            if frames < 0 {
+                -scaled
+            } else {
+                scaled
+            }
         } else {
             0
         };
@@ -214,7 +225,8 @@ impl Streamer {
     /// demuxer landed on, and the overshoot to the frame asked for is only
     /// thrown away by the next `fill`.
     pub fn next_frame(&self) -> u64 {
-        self.on_track(self.position + self.skip).saturating_sub(self.silence)
+        self.on_track(self.position + self.skip)
+            .saturating_sub(self.silence)
     }
 
     /// Nothing left: the file is finished and the buffers are empty.
@@ -231,8 +243,15 @@ impl Streamer {
     pub fn seek(&mut self, track_frame: u64) -> Result<u64> {
         // Inside a positive lead the decoder starts at its first frame, after
         // the silence still to come; otherwise the decoder's own frame.
-        let silence = u64::try_from(self.lead).unwrap_or(0).saturating_sub(track_frame);
-        let frame = u64::try_from(i64::try_from(track_frame).unwrap_or(i64::MAX).saturating_sub(self.lead)).unwrap_or(0);
+        let silence = u64::try_from(self.lead)
+            .unwrap_or(0)
+            .saturating_sub(track_frame);
+        let frame = u64::try_from(
+            i64::try_from(track_frame)
+                .unwrap_or(i64::MAX)
+                .saturating_sub(self.lead),
+        )
+        .unwrap_or(0);
         let seconds = frame as f64 / f64::from(self.device_rate.max(1));
         // MPEG needs an accurate packet timestamp. Coarse seeking can put
         // audio a packet ahead while reporting the requested timestamp: the
@@ -304,7 +323,9 @@ impl Streamer {
         self.discard_skipped()?;
         // The lead's silence first. It is part of the track, so it is handed
         // out even past a length the file declares wrongly short.
-        let quiet = usize::try_from(self.silence).unwrap_or(usize::MAX).min(out.len() / 2);
+        let quiet = usize::try_from(self.silence)
+            .unwrap_or(usize::MAX)
+            .min(out.len() / 2);
         if quiet > 0 {
             if let Some(into) = out.get_mut(..quiet * 2) {
                 into.fill(0.0);
@@ -632,7 +653,9 @@ mod tests {
         comm.extend_from_slice(&[0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
         comm.extend_from_slice(b"in24");
         comm.extend_from_slice(&[0, 0]);
-        let data: Vec<u8> = (0..frames * 2).flat_map(|i| (i32::try_from(i).unwrap() << 8).to_be_bytes()[1..].to_vec()).collect();
+        let data: Vec<u8> = (0..frames * 2)
+            .flat_map(|i| (i32::try_from(i).unwrap() << 8).to_be_bytes()[1..].to_vec())
+            .collect();
         let mut body = b"AIFC".to_vec();
         body.extend_from_slice(b"COMM");
         body.extend_from_slice(&u32::try_from(comm.len()).unwrap().to_be_bytes());
@@ -652,7 +675,11 @@ mod tests {
         // not implemented".
         let mut streamer = Streamer::open(&path, 44_100).unwrap();
         let played = drain(&mut streamer);
-        assert!(played.len().abs_diff(frames as usize * 2) <= 2, "{} samples", played.len());
+        assert!(
+            played.len().abs_diff(frames as usize * 2) <= 2,
+            "{} samples",
+            played.len()
+        );
         assert!(played.iter().any(|s| *s != 0.0));
     }
 
@@ -736,23 +763,36 @@ mod tests {
         let wav = dir.join("tone.wav");
         tone(&wav, 44_100, 1.0);
         let mp3 = dir.join("tone.mp3");
-        rbl_audio::compatibility::convert(&wav, &mp3, rbl_audio::compatibility::Format::Mp3).unwrap();
+        rbl_audio::compatibility::convert(&wav, &mp3, rbl_audio::compatibility::Format::Mp3)
+            .unwrap();
         mp3
     }
 
     /// The file as symphonia decodes it, interleaved stereo, nothing moved.
     fn symphonia_stereo(path: &Path) -> Vec<f32> {
         let file = std::fs::File::open(path).unwrap();
-        let stream = MediaSourceStream::new(Box::new(file), symphonia::core::io::MediaSourceStreamOptions::default());
+        let stream = MediaSourceStream::new(
+            Box::new(file),
+            symphonia::core::io::MediaSourceStreamOptions::default(),
+        );
         let mut format = symphonia::default::get_probe()
-            .format(&Hint::new(), stream, &FormatOptions::default(), &MetadataOptions::default())
+            .format(
+                &Hint::new(),
+                stream,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
             .unwrap()
             .format;
         let track = format.default_track().unwrap().clone();
-        let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).unwrap();
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&track.codec_params, &DecoderOptions::default())
+            .unwrap();
         let mut out = Vec::new();
         while let Ok(packet) = format.next_packet() {
-            let Ok(audio) = decoder.decode(&packet) else { continue };
+            let Ok(audio) = decoder.decode(&packet) else {
+                continue;
+            };
             let mut buffer = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
             buffer.copy_interleaved_ref(audio);
             out.extend_from_slice(buffer.samples());
@@ -832,7 +872,10 @@ mod tests {
         bytes[first + 3] ^= 0x40;
         let moved = dir.path().join("restart.mp3");
         std::fs::write(&moved, &bytes).unwrap();
-        assert_eq!(rbl_core::mpeg::rekordbox_lead_frames(&mut std::io::Cursor::new(&bytes)), -1152);
+        assert_eq!(
+            rbl_core::mpeg::rekordbox_lead_frames(&mut std::io::Cursor::new(&bytes)),
+            -1152
+        );
 
         let raw = symphonia_stereo(&moved);
         let mut streamer = Streamer::open(&moved, 44_100).unwrap();
@@ -866,7 +909,8 @@ mod tests {
     fn an_mp3_rekordbox_maps_as_symphonia_does_is_not_moved() {
         // ffmpeg's Info frame says stereo over joint-stereo audio, so
         // rekordbox's map starts at the audio, where symphonia's does.
-        let mut fixture = std::io::Cursor::new(include_bytes!("../tests/fixtures/seek-noise.mp3").to_vec());
+        let mut fixture =
+            std::io::Cursor::new(include_bytes!("../tests/fixtures/seek-noise.mp3").to_vec());
         assert_eq!(rbl_core::mpeg::rekordbox_lead_frames(&mut fixture), 0);
     }
 
@@ -886,7 +930,11 @@ mod tests {
         let damaged = dir.path().join("damaged.mp3");
         std::fs::write(&damaged, bytes).unwrap();
         let played = drain(&mut Streamer::open(&damaged, 44_100).unwrap());
-        assert_eq!(played.len(), whole.len(), "a dropped packet moves everything after it");
+        assert_eq!(
+            played.len(),
+            whole.len(),
+            "a dropped packet moves everything after it"
+        );
         let tail = whole.len() - 22_050;
         assert_eq!(&played[tail..], &whole[tail..]);
     }

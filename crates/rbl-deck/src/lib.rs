@@ -33,15 +33,15 @@ mod deck;
 /// Streaming decoder, also used by the close-zoom PCM waveform command.
 pub mod decode;
 mod fade;
+mod health;
 mod limiter;
-mod metronome;
 mod meter;
+mod metronome;
 mod mixer;
 mod offline;
 #[cfg(feature = "rubberband")]
 mod rubberband;
 mod scrub;
-mod health;
 pub use health::AudioHealth;
 mod sink;
 mod smooth;
@@ -57,7 +57,8 @@ use rtrb::Consumer;
 pub use clock::{DeckClock, DeckSnapshot};
 pub use fade::{TransportEdge, FADE_FRAMES};
 pub use sink::{
-    default_output_device, output_devices, AudioDevice, CpalSink, NullSink, Render, Sink, StreamWish,
+    default_output_device, output_devices, AudioDevice, CpalSink, NullSink, Render, Sink,
+    StreamWish,
 };
 
 use block::{Block, RING_BLOCKS};
@@ -66,11 +67,12 @@ use smooth::Smoothed;
 
 pub use limiter::{
     Limiter, LimiterSettings, DEFAULT_CEILING_DB, DEFAULT_INPUT_GAIN_DB, DEFAULT_RELEASE_MS,
-    MAX_CEILING_DB, MAX_INPUT_GAIN_DB, MAX_RELEASE_MS, MIN_CEILING_DB, MIN_INPUT_GAIN_DB, MIN_RELEASE_MS,
+    MAX_CEILING_DB, MAX_INPUT_GAIN_DB, MAX_RELEASE_MS, MIN_CEILING_DB, MIN_INPUT_GAIN_DB,
+    MIN_RELEASE_MS,
 };
-pub use offline::{Offline, OfflineError};
 pub use metronome::{ClickSound, ClickVolume, GridBeat, Metronome, MetronomeSettings};
 pub use mixer::{Band, Channel, Curve, Fade, MixerSettings};
+pub use offline::{Offline, OfflineError};
 #[cfg(feature = "rubberband")]
 pub use rubberband::RubberBand;
 pub use stretch::{Stretcher, Varispeed, Wsola, MAX_RATIO, MIN_RATIO};
@@ -125,8 +127,17 @@ impl Deck {
 /// What the engine tells the interface about, outside the position tick.
 #[derive(Debug, Clone)]
 pub enum DeckEvent {
-    Loaded { deck: Deck, load_id: u64, total_frames: u64, sample_rate: u32 },
-    Error { deck: Deck, load_id: u64, message: String },
+    Loaded {
+        deck: Deck,
+        load_id: u64,
+        total_frames: u64,
+        sample_rate: u32,
+    },
+    Error {
+        deck: Deck,
+        load_id: u64,
+        message: String,
+    },
 }
 
 /// Where those go. Called from a decode thread, never from the audio callback.
@@ -196,7 +207,11 @@ impl Master {
     /// Sets the level, 0 to +2 dB. Anything outside is clamped rather than refused:
     /// a knob dragged past its end is a knob at its end.
     pub fn set_gain(&self, gain: f32) {
-        let safe = if gain.is_finite() { gain.clamp(0.0, MAX_MASTER_GAIN) } else { 1.0 };
+        let safe = if gain.is_finite() {
+            gain.clamp(0.0, MAX_MASTER_GAIN)
+        } else {
+            1.0
+        };
         self.gain.store(safe.to_bits(), Ordering::Relaxed);
     }
 
@@ -263,8 +278,10 @@ impl Master {
 
     /// Latest 400 ms unweighted RMS amplitudes, measured after output clipping.
     pub fn rms(&self) -> (f32, f32) {
-        (f32::from_bits(self.rms_left.load(Ordering::Relaxed)),
-         f32::from_bits(self.rms_right.load(Ordering::Relaxed)))
+        (
+            f32::from_bits(self.rms_left.load(Ordering::Relaxed)),
+            f32::from_bits(self.rms_right.load(Ordering::Relaxed)),
+        )
     }
 
     /// How far the limiter turned the sum down since the last read, in
@@ -272,7 +289,11 @@ impl Master {
     /// on read, like the peaks.
     pub fn reduction_db(&self) -> f32 {
         let floor = f32::from_bits(self.reduction.swap(1.0_f32.to_bits(), Ordering::Relaxed));
-        if floor >= 1.0 || floor <= 0.0 { 0.0 } else { -20.0 * floor.log10() }
+        if floor >= 1.0 || floor <= 0.0 {
+            0.0
+        } else {
+            -20.0 * floor.log10()
+        }
     }
 }
 
@@ -308,13 +329,18 @@ impl Engine {
 
     /// The same engine on a sink of the caller's choosing, which is how it is
     /// tested without an audio device.
-    #[allow(clippy::too_many_lines, reason = "the render callback is one closure, and it reads as one")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the render callback is one closure, and it reads as one"
+    )]
     pub fn with_sink<F>(open: F, events: &EventSink) -> Result<Self>
     where
         F: FnOnce(Render) -> Result<Arc<dyn Sink>>,
     {
-        let clocks: [Arc<DeckClock>; 2] =
-            [Arc::new(DeckClock::default()), Arc::new(DeckClock::default())];
+        let clocks: [Arc<DeckClock>; 2] = [
+            Arc::new(DeckClock::default()),
+            Arc::new(DeckClock::default()),
+        ];
 
         // Preferences › Audio › Transport edge, read by each deck's reader at
         // the top of every callback, so a change is live.
@@ -350,10 +376,15 @@ impl Engine {
         // The metronome: settings shared by both decks, a grid and a switch
         // per deck, and the clicks in flight owned by the callback.
         let metronome = Arc::new(MetronomeSettings::default());
-        let metronomes: [Arc<Metronome>; 2] =
-            [Arc::new(Metronome::new(Arc::clone(&metronome))), Arc::new(Metronome::new(Arc::clone(&metronome)))];
+        let metronomes: [Arc<Metronome>; 2] = [
+            Arc::new(Metronome::new(Arc::clone(&metronome))),
+            Arc::new(Metronome::new(Arc::clone(&metronome))),
+        ];
         let clicking = metronomes.clone();
-        let mut voices = [metronome::MetronomeVoice::default(), metronome::MetronomeVoice::default()];
+        let mut voices = [
+            metronome::MetronomeVoice::default(),
+            metronome::MetronomeVoice::default(),
+        ];
         // Built at the first callback with the channels, for the same reason:
         // its lookahead is a number of frames, and that needs the rate.
         let mut limit: Option<Limiter> = None;
@@ -374,8 +405,7 @@ impl Engine {
         let render: Render = Box::new(move |out: &mut [f32]| {
             let rate = mixing.rate();
             rms.set_rate(rate);
-            let channels =
-                channels.get_or_insert_with(|| [Channel::new(rate), Channel::new(rate)]);
+            let channels = channels.get_or_insert_with(|| [Channel::new(rate), Channel::new(rate)]);
             let curve = strip.curve();
             let (fade_a, fade_b) = strip.fader();
             // Each deck through its own strip and then summed, which is what a
@@ -383,8 +413,12 @@ impl Engine {
             let target = mixing.gain();
             let level = level.get_or_insert_with(|| Smoothed::new(target, mixing.rate()));
             for chunk in out.chunks_mut(MIX_FRAMES * 2) {
-                let Some(buffer) = scratch.get_mut(..chunk.len()) else { continue };
-                let Some(click_buffer) = click_scratch.get_mut(..chunk.len()) else { continue };
+                let Some(buffer) = scratch.get_mut(..chunk.len()) else {
+                    continue;
+                };
+                let Some(click_buffer) = click_scratch.get_mut(..chunk.len()) else {
+                    continue;
+                };
                 click_buffer.fill(0.0);
                 for (i, (reader, channel)) in
                     readers.iter_mut().zip(channels.iter_mut()).enumerate()
@@ -394,7 +428,9 @@ impl Engine {
                     reader.mix_into(buffer);
                     let after = reader.clock.position();
                     let fader = if i == 0 { fade_a } else { fade_b };
-                    let Some(settings) = strip.channels.get(i) else { continue };
+                    let Some(settings) = strip.channels.get(i) else {
+                        continue;
+                    };
                     channel.process(buffer, settings, curve, fader);
                     // The click after the strip, so an EQ cut does not muffle
                     // it, and only while the deck is playing: a scrub crosses
@@ -443,11 +479,15 @@ impl Engine {
                 }
             }
             for frame in out.chunks_exact(2) {
-                if let [left, right] = frame { rms.push(*left, *right); }
+                if let [left, right] = frame {
+                    rms.push(*left, *right);
+                }
             }
             let [rms_left, rms_right] = rms.levels();
             mixing.rms_left.store(rms_left.to_bits(), Ordering::Relaxed);
-            mixing.rms_right.store(rms_right.to_bits(), Ordering::Relaxed);
+            mixing
+                .rms_right
+                .store(rms_right.to_bits(), Ordering::Relaxed);
             mixing.report(left, right);
         });
 
@@ -471,11 +511,23 @@ impl Engine {
         let decks: [deck::DeckHandle; 2] = handles
             .try_into()
             .map_err(|_| DeckError::Device("could not start both decks".to_owned()))?;
-        Ok(Self { decks, sink, sample_rate, master, mixer, limiter, metronome, metronomes, edge })
+        Ok(Self {
+            decks,
+            sink,
+            sample_rate,
+            master,
+            mixer,
+            limiter,
+            metronome,
+            metronomes,
+            edge,
+        })
     }
 
     /// Device callback deadlines, without opening or polling the device.
-    pub fn audio_health(&self) -> AudioHealth { self.sink.health() }
+    pub fn audio_health(&self) -> AudioHealth {
+        self.sink.health()
+    }
 
     /// How starts and stops meet the music, for both decks, from the next
     /// callback: see `TransportEdge`. Playback carries on through the change.
@@ -500,19 +552,26 @@ impl Engine {
     }
 
     pub fn metronome_on(&self, deck: Deck) -> bool {
-        self.metronomes.get(deck as usize).is_some_and(|m| m.is_on())
+        self.metronomes
+            .get(deck as usize)
+            .is_some_and(|m| m.is_on())
     }
 
     /// The beats a deck's metronome clicks on, in milliseconds from the
     /// start of the track with whether each is a downbeat. Given on a load;
     /// converted to output frames here, where the rate is known.
     pub fn set_metronome_grid(&self, deck: Deck, beats: &[(u32, bool)]) {
-        let Some(metro) = self.metronomes.get(deck as usize) else { return };
+        let Some(metro) = self.metronomes.get(deck as usize) else {
+            return;
+        };
         let rate = u64::from(self.sample_rate);
         metro.set_grid(
             beats
                 .iter()
-                .map(|&(ms, downbeat)| GridBeat { frame: u64::from(ms) * rate / 1000, downbeat })
+                .map(|&(ms, downbeat)| GridBeat {
+                    frame: u64::from(ms) * rate / 1000,
+                    downbeat,
+                })
                 .collect(),
         );
     }
@@ -584,9 +643,9 @@ impl Engine {
     /// Points a deck at a file. Readiness arrives as `DeckEvent::Loaded`,
     /// because opening one means reading from a disk that may be asleep.
     pub fn load(&self, deck: Deck, path: &Path) {
-        let request = self
-            .deck(deck)
-            .map_or(1, |handle| handle.clock().requested_load().wrapping_add(1).max(1));
+        let request = self.deck(deck).map_or(1, |handle| {
+            handle.clock().requested_load().wrapping_add(1).max(1)
+        });
         self.load_as(deck, path, request);
     }
 
@@ -596,7 +655,10 @@ impl Engine {
         let request = request.max(1);
         if let Some(handle) = self.deck(deck) {
             handle.clock().request_load(request);
-            handle.send(deck::Command::Load { request, path: PathBuf::from(path) });
+            handle.send(deck::Command::Load {
+                request,
+                path: PathBuf::from(path),
+            });
         }
         self.settle_device();
     }
@@ -612,7 +674,9 @@ impl Engine {
     }
 
     pub fn play(&self, deck: Deck) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         if !handle.clock().loaded() {
             return;
         }
@@ -635,7 +699,9 @@ impl Engine {
     /// sound where it says it will; a timer on any other thread would be
     /// out by a callback or two, and a beat is only a few of those.
     pub fn play_after(&self, deck: Deck, frames: u64) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         if !handle.clock().loaded() {
             return;
         }
@@ -649,7 +715,9 @@ impl Engine {
     }
 
     pub fn pause(&self, deck: Deck) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         handle.clock().set_start_in(0);
         handle.clock().set_playing(false);
         handle.send(deck::Command::Wake);
@@ -706,7 +774,9 @@ impl Engine {
 
     /// [`set_loop_ms`](Self::set_loop_ms) in device-rate frames.
     pub fn set_loop_frames(&self, deck: Deck, from: u64, to: u64) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         if to <= from {
             return;
         }
@@ -750,10 +820,7 @@ impl Engine {
         let target = Self::shifted_grid_ms(grid_times_ms, current_ms, beats)
             .unwrap_or(current_ms + head_by_ms)
             * rate;
-        if to <= from
-            || to > handle.clock().total()
-            || target < from as f64
-            || target >= to as f64
+        if to <= from || to > handle.clock().total() || target < from as f64 || target >= to as f64
         {
             return;
         }
@@ -786,10 +853,12 @@ impl Engine {
     /// Move from the engine head by grid beats at command time. A displayed
     /// head can be behind the audio clock, especially across a tempo change.
     pub fn move_grid_beats(&self, deck: Deck, grid_times_ms: &[f64], beats: f64) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         let clock = handle.clock();
-        let current_ms = (clock.position() as f64 - clock.pre_roll() as f64)
-            * 1000.0 / f64::from(self.sample_rate);
+        let current_ms = (clock.position() as f64 - clock.pre_roll() as f64) * 1000.0
+            / f64::from(self.sample_rate);
         if let Some(target_ms) = Self::shifted_grid_ms(grid_times_ms, current_ms, beats) {
             self.seek_ms(deck, target_ms);
         }
@@ -798,8 +867,12 @@ impl Engine {
     /// RELOOP and EXIT: back into the loop from its in point, or out of it
     /// with the range kept for the next RELOOP.
     pub fn set_looping(&self, deck: Deck, on: bool) {
-        let Some(handle) = self.deck(deck) else { return };
-        let Some((from, _)) = handle.clock().loop_range() else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
+        let Some((from, _)) = handle.clock().loop_range() else {
+            return;
+        };
         handle.clock().set_looping(on);
         if on {
             self.seek_frames(deck, from);
@@ -809,7 +882,9 @@ impl Engine {
 
     /// Forgets the loop.
     pub fn clear_loop(&self, deck: Deck) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         handle.clock().set_loop(None);
     }
 
@@ -819,9 +894,14 @@ impl Engine {
     /// deck use it. A head in the pre-roll before zero moves from there, as
     /// `seek_ms` puts it.
     pub fn move_ms(&self, deck: Deck, ms: f64) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         let clock = handle.clock();
-        #[allow(clippy::cast_precision_loss, reason = "a track is far under 2^52 frames")]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "a track is far under 2^52 frames"
+        )]
         let frames = clock.position() as f64 - clock.pre_roll() as f64;
         self.seek_ms(deck, frames * 1000.0 / f64::from(self.sample_rate) + ms);
     }
@@ -833,9 +913,21 @@ impl Engine {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let a = self.decks.first().map(|d| d.clock().snapshot()).unwrap_or_default_snapshot();
-        let b = self.decks.get(1).map(|d| d.clock().snapshot()).unwrap_or_default_snapshot();
-        Snapshot { a, b, sample_rate: self.sample_rate }
+        let a = self
+            .decks
+            .first()
+            .map(|d| d.clock().snapshot())
+            .unwrap_or_default_snapshot();
+        let b = self
+            .decks
+            .get(1)
+            .map(|d| d.clock().snapshot())
+            .unwrap_or_default_snapshot();
+        Snapshot {
+            a,
+            b,
+            sample_rate: self.sample_rate,
+        }
     }
 
     pub fn any_playing(&self) -> bool {
@@ -849,7 +941,9 @@ impl Engine {
 
     /// Starts a drag on a deck. Audio follows the pointer until `scrub_end`.
     pub fn scrub_begin(&self, deck: Deck) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         if !handle.clock().loaded() {
             return;
         }
@@ -889,7 +983,9 @@ impl Engine {
     /// Ends a drag. The playhead lands under the pointer, not on the read
     /// head, which the audible rate cap leaves behind on a fast drag.
     pub fn scrub_end(&self, deck: Deck) {
-        let Some(handle) = self.deck(deck) else { return };
+        let Some(handle) = self.deck(deck) else {
+            return;
+        };
         handle.clock().set_scrubbing(false);
         handle.send(deck::Command::ScrubEnd);
         handle.send(deck::Command::Wake);
@@ -902,7 +998,11 @@ impl Engine {
     /// which is exactly the sort of idle cost the budget rules out.
     fn settle_device(&self) {
         let wanted = self.any_sounding();
-        let result = if wanted { self.sink.start() } else { self.sink.stop() };
+        let result = if wanted {
+            self.sink.start()
+        } else {
+            self.sink.stop()
+        };
         if let Err(e) = result {
             tracing::error!(error = %e, "the audio device would not change state");
         }
@@ -994,10 +1094,16 @@ impl DeckReader {
             let rate = f64::from(self.clock.tempo());
             let available = out.len() / 2;
             let waiting = (self.clock.pre_roll() as f64 / rate).ceil() as usize;
-            let passed = if held { available } else { available.min(waiting) };
+            let passed = if held {
+                available
+            } else {
+                available.min(waiting)
+            };
             // Fade the last sample into silence without consuming the song.
             for frame in out[..passed * 2].chunks_exact_mut(2) {
-                if self.ramp.silent_now() { break; }
+                if self.ramp.silent_now() {
+                    break;
+                }
                 let gain = self.ramp.step(false);
                 frame[0] += self.last.0 * gain;
                 frame[1] += self.last.1 * gain;
@@ -1005,8 +1111,11 @@ impl DeckReader {
             if self.ramp.silent_now() {
                 self.adopt(self.clock.generation());
             }
-            if held { return; }
-            self.clock.pass_pre_roll((passed as f64 * rate).ceil() as u64);
+            if held {
+                return;
+            }
+            self.clock
+                .pass_pre_roll((passed as f64 * rate).ceil() as u64);
             if passed == available {
                 return;
             }
@@ -1132,7 +1241,11 @@ impl DeckReader {
     /// audio after it is faded in from nothing.
     fn adopt(&mut self, generation: u32) {
         self.generation = generation;
-        if self.current.as_ref().is_some_and(|block| block.generation < generation) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|block| block.generation < generation)
+        {
             self.current = None;
             self.offset = 0;
         }
@@ -1182,16 +1295,19 @@ impl DeckReader {
         if !self.clock.end_of_stream() || !self.consumer.is_empty() {
             return false;
         }
-        let left = self
-            .current
-            .as_ref()
-            .map_or(0, |block| (block.frames as usize).saturating_sub(self.offset));
+        let left = self.current.as_ref().map_or(0, |block| {
+            (block.frames as usize).saturating_sub(self.offset)
+        });
         left <= self.ramp.tail()
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::float_cmp, reason = "exact values are set and read back")]
+#[allow(
+    clippy::unwrap_used,
+    clippy::float_cmp,
+    reason = "exact values are set and read back"
+)]
 mod master_tests {
     use super::*;
 
