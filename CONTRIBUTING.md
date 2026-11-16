@@ -60,3 +60,7 @@ The built binaries already carry wreckordbox's names:
 Preserve upstream copyright and licence notices and submit only code you may
 license under GPL-2.0-or-later. See the [fork distribution checklist](LICENSING.md#fork-distribution-checklist)
 for current compliance evidence and remaining distribution checks.
+
+Opening or merging a pull request does not publish a release. Releases are
+GitHub pre-releases made by the owner from a version tag on `main`; see
+[Releases](docs/development/releases.md).

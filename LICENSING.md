@@ -65,8 +65,8 @@ a certification of future binary distributions.
 | Preserve upstream copyright, licence and warranty notices; include the GPL text | Retained in `LICENSE`, the vendored `COPYING`, source headers and this document. Chris Le’s notice remains beside Greg Overton’s. |
 | License the combined derivative work under compatible GPL terms | Met by the repository’s GPL-2.0-or-later declaration; vendored Rubber Band uses those same terms. |
 | Identify modified files and dates of changes (GPLv2 section 2(a)) | Fork provenance is documented here and in the README, and changes are dated in Git history. A complete per-file notice audit has not been performed; this obligation is not claimed fully verified. |
-| Supply complete corresponding source, including build/install scripts, when distributing binaries (GPLv2 section 3) | Source and build scripts are public here. No fork binary release channel is configured; any future distributor must provide the exact corresponding source for their binaries and preserve required notices. |
-| Retain third-party notices | Existing vendored notices are retained; dependency-source notices are described above. Binary packaging must carry the applicable notices too. |
+| Supply complete corresponding source, including build/install scripts, when distributing binaries (GPLv2 section 3) | Source and build scripts are public here. The fork's binaries are GitHub pre-releases on this repository, each built from a version tag whose source (including `scripts/release/`) is public at that tag, and each release's notes name the exact commit. Any other distributor must provide the exact corresponding source for their binaries and preserve required notices. |
+| Retain third-party notices | Existing vendored notices are retained; dependency-source notices are described above. The release script puts `LICENSE`, this document and Rubber Band's `COPYING` in the Linux tarball and beside the app in the macOS zip. |
 
 Contributors must have the right to submit their changes under GPL-2.0-or-later
 and preserve existing notices. Do not import GPL-3.0-only AZ-MODS code.

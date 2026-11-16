@@ -30,7 +30,7 @@ root unless stated otherwise.
 | [Analysis stages](development/analysis-stages.md) | Registering compiled analysis extensions in `rbl-analysis::stages`. |
 | [Companion waveform](development/companion-waveform.md) | Reading three-band waveform overviews via automation. |
 | [Debugging](development/debugging.md) | Inspecting logs, service state, environment variables, and cleanup. |
-| [Releases and packaging](development/releases.md) | Local release builds, version sync, and Linux AppImage notes. |
+| [Releases and packaging](development/releases.md) | Making a GitHub pre-release with `scripts/release/release.mjs` (macOS app, Linux tarball), local release builds, version sync. |
 | [Contributing](../CONTRIBUTING.md) | Reporting a bug or preparing a branch against `main`. |
 
 ## Using the app and CLI

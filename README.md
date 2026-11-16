@@ -78,8 +78,11 @@ The vocabulary used across the app, CLI, and documentation is defined in
 
 `wreckordbox` is a **personal project** built around one working DJ's setup and
 shared publicly under GPL-2.0-or-later in case parts of it are useful to others.
-There are no pre-built binary releases, installers, or update feeds; build from
-source. Bug reports and small fixes are welcome, though feature direction
+Test builds are published as [GitHub pre-releases](https://github.com/The-Greg-O/wreckordbox/releases)
+(a signed macOS app for Apple silicon and a Linux `aarch64` tarball; see
+[Releases](docs/development/releases.md)); there are no installers, app-store
+packages or update feeds, and the app never checks for a newer version.
+Otherwise build from source. Bug reports and small fixes are welcome, though feature direction
 follows the owner's workflow and [`docs/adr/`](docs/adr/); see
 [Contributing](CONTRIBUTING.md).
 
@@ -233,7 +236,7 @@ For full setup, fixture-sandbox rules, and troubleshooting, read
 - [Agent guide (`wreckordbox` & `wreckordbox-mcp`)](docs/agents/guide.md) and [Set planning](docs/agents/set-planning.md).
 - [Architecture decision records (`docs/adr/`)](docs/adr/0001-library-stays-in-rekordbox-format.md).
 - [Window design (`docs/design/`)](docs/design/README.md).
-- [Getting started](docs/development/getting-started.md), [Architecture](docs/development/architecture.md), [Conventions](docs/development/conventions.md), [Testing](docs/development/testing.md), and [Debugging](docs/development/debugging.md).
+- [Getting started](docs/development/getting-started.md), [Architecture](docs/development/architecture.md), [Conventions](docs/development/conventions.md), [Testing](docs/development/testing.md), [Debugging](docs/development/debugging.md), and [Releases](docs/development/releases.md).
 - [Full documentation index](docs/README.md), [Rust crate guide](crates/README.md), and [Contributing](CONTRIBUTING.md).
 
 ## Licence and disclaimer
