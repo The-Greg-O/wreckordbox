@@ -28,7 +28,7 @@ import { useCommands } from "@/store/useCommands";
  */
 import type { TrackSearchField } from "@/lib/search";
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLibraryProtection } from "@/store/useLibraryProtection";
 import { droppedFilePaths, getBackend, subscribeNativeFileDrops } from "@/ipc/client";
 import type {
@@ -1010,7 +1010,16 @@ function AppBody() {
     [listNode, relatedTo, deviceLibraries.revision]);
   // Key match and BPM ±6% follow the track the key lights follow (wbx-57).
   const shellFilterLoaded = useMemo(() => ({ key: trafficKey || null, bpmX100: trafficTrack?.bpmX100 ?? null }), [trafficKey, trafficTrack?.bpmX100]);
-  const shellFilter = useShellTrackFilter({ enabled: shellOn, base: shellFilterBase, query, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
+  // What the Track Filter's Text field holds is drawn at once; the list is
+  // sent it when the window is next free (the shell only). A key in the field
+  // then redraws the field alone: the list, its counts and all that follow a
+  // new list no longer run behind every key. Run behind every key, they left
+  // an update waiting at each redraw when keys came faster than they
+  // finished, and after fifty of those in a row React refuses the next
+  // change ("Maximum update depth exceeded"): the typed character was lost.
+  const deferredQuery = useDeferredValue(query);
+  const listQuery = shellOn ? deferredQuery : query;
+  const shellFilter = useShellTrackFilter({ enabled: shellOn, base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
   // Selected tracks the filter hid and the list deselected, as last told;
   // said until the filter is cleared.
   const [filterDeselected, setFilterDeselected] = useState(0);
@@ -1020,12 +1029,12 @@ function AppBody() {
     shellFilterChange(next);
   }, [shellFilterChange]);
   const spec: ViewSpec = useMemo(() => {
-    const base = { ...specForNode(listNode, query, sortState, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision), searchField: shellOn ? "all" as const : searchField };
+    const base = { ...specForNode(listNode, listQuery, sortState, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision), searchField: shellOn ? "all" as const : searchField };
     // Only while the bar is showing: hiding it puts the whole list back,
     // so a closed bar can never be silently narrowing the library.
     const filter = shellOn ? shellFilter.viewFilter : filterOpen ? toSpecFilter(filterState, masterBpmX100) : undefined;
     return filter ? { ...base, filter } : base;
-  }, [listNode, sortState, query, searchField, filterOpen, filterState, masterBpmX100, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision, shellOn, shellFilter.viewFilter]);
+  }, [listNode, sortState, listQuery, searchField, filterOpen, filterState, masterBpmX100, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision, shellOn, shellFilter.viewFilter]);
 
   // What the bar's lists offer, from Rust, for the source and query alone.
   // Re-asked when either changes or the library does, and only while the bar
@@ -2097,6 +2106,7 @@ function AppBody() {
     !readOnly &&
     sortState.column === "trackNo" &&
     query === "" &&
+    spec.query === "" &&
     spec.filter === undefined;
 
   // Asked first, as rekordbox asks (its history wording). One Undo entry

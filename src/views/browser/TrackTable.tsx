@@ -2795,7 +2795,7 @@ export const TrackTable = memo(function TrackTable({
           onToggle={onColumnToggle}
           onAutoSize={onColumnAutoSize}
           onAutoSizeAll={onColumnAutoSizeAll}
-          renumber={onRenumber && spec.sort !== "trackNo" ? { disabled: query !== "", onRenumber: renumber } : undefined}
+          renumber={onRenumber && spec.sort !== "trackNo" ? { disabled: query !== "" || spec.query !== "", onRenumber: renumber } : undefined}
           artworkMode={artworkMode}
           {...(look ? { offered: look.menu.columns, required: look.menu.required } : {})}
           onClose={() => setMenu(null)}

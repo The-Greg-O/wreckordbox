@@ -43,7 +43,10 @@ const COLLECTION: ViewSpec = { source: { kind: "collection" }, sort: "trackNo", 
  * The Library view's Track Filter (wbx-57): the bar's model, what the list is
  * sent, the choices it can offer, and the "n of m" count.
  *
- * - The text is the list's own search (`query` / `setQuery`).
+ * - The text is the list's own search (`query` / `setQuery`). `listQuery` is
+ *   the text the list has been sent, which may trail the typing (the window
+ *   defers it); the bar's reads and its count follow that one, so a key
+ *   pressed in the Text field starts nothing but the field's own redraw.
  * - `base` is the list's spec with no query and no filter: "of m" is
  *   everything the open list holds. It is read once per list and Library
  *   state (`generation`, `tagListRevision`), not on every keystroke.
@@ -62,11 +65,12 @@ const COLLECTION: ViewSpec = { source: { kind: "collection" }, sort: "trackNo", 
  * leaving the last number up.
  */
 export function useShellTrackFilter({
-  enabled, base, query, setQuery, generation, tagListRevision, loaded,
+  enabled, base, query, listQuery = query, setQuery, generation, tagListRevision, loaded,
 }: {
   enabled: boolean;
   base: ViewSpec;
   query: string;
+  listQuery?: string;
   setQuery: (text: string) => void;
   generation: number;
   tagListRevision: number;
@@ -79,7 +83,7 @@ export function useShellTrackFilter({
   const [library, setLibrary] = useState<FilterValues | null>(null);
   const [dropped, setDropped] = useState<string[]>([]);
   const [total, setTotal] = useState<FilterCount>({ state: "reading" });
-  const [narrowed, setNarrowed] = useState<FilterCount>({ state: "reading" });
+  const [counted, setCounted] = useState<{ of: string; count: FilterCount } | null>(null);
 
   const onStick = base.source.kind === "device";
   const baseKey = JSON.stringify(base);
@@ -102,9 +106,14 @@ export function useShellTrackFilter({
     // Picks only: the text reaches the list through `query`.
     return toViewFilter({ ...sent, text: "" }, categoryNames, { key: loadedKey, bpmX100: loadedBpm }).filter;
   }, [model, categoryNames, loadedKey, loadedBpm, onStick, stickTags]);
-  const filtering = query.trim() !== "" || viewFilter !== undefined;
+  const filtering = listQuery.trim() !== "" || viewFilter !== undefined;
 
   const filterKey = JSON.stringify(viewFilter ?? null);
+  // "n" is read for one state of the list; for any other it is still being
+  // read. Derived, not set on each change: a change of the text must not
+  // start a second redraw of the window behind the first.
+  const countedOf = JSON.stringify([baseKey, filterKey, listQuery, generation, tagListRevision]);
+  const narrowed: FilterCount = counted?.of === countedOf ? counted.count : { state: "reading" };
 
   // The Library's categories, for the bar's MyTag controls and stale picks.
   useEffect(() => {
@@ -137,7 +146,7 @@ export function useShellTrackFilter({
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    const spec: ViewSpec = { ...(JSON.parse(baseKey) as ViewSpec), query };
+    const spec: ViewSpec = { ...(JSON.parse(baseKey) as ViewSpec), query: listQuery };
     const timer = setTimeout(() => {
       void (async () => {
         try {
@@ -155,7 +164,7 @@ export function useShellTrackFilter({
       live = false;
       clearTimeout(timer);
     };
-  }, [enabled, baseKey, query, generation, tagListRevision]);
+  }, [enabled, baseKey, listQuery, generation, tagListRevision]);
 
   // "of m": the open list unfiltered, once per list and Library state.
   useEffect(() => {
@@ -177,16 +186,15 @@ export function useShellTrackFilter({
   useEffect(() => {
     if (!enabled || !filtering) return;
     let live = true;
-    setNarrowed({ state: "reading" });
     const spec = JSON.parse(baseKey) as ViewSpec;
     const filter = JSON.parse(filterKey) as TrackFilter | null;
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const view = await (await getBackend()).openView({ ...spec, query, ...(filter ? { filter } : {}) });
-          if (live) setNarrowed({ state: "known", matching: view.len, total: view.len });
+          const view = await (await getBackend()).openView({ ...spec, query: listQuery, ...(filter ? { filter } : {}) });
+          if (live) setCounted({ of: countedOf, count: { state: "known", matching: view.len, total: view.len } });
         } catch (error) {
-          if (live) setNarrowed({ state: "failed", message: error instanceof Error ? error.message : String(error) });
+          if (live) setCounted({ of: countedOf, count: { state: "failed", message: error instanceof Error ? error.message : String(error) } });
         }
       })();
     }, SETTLE_MS);
@@ -194,7 +202,7 @@ export function useShellTrackFilter({
       live = false;
       clearTimeout(timer);
     };
-  }, [enabled, filtering, baseKey, filterKey, query, generation, tagListRevision]);
+  }, [enabled, filtering, baseKey, filterKey, listQuery, generation, tagListRevision, countedOf]);
 
   const count: FilterCount = tagsPending && valuesError !== null
     ? { state: "failed", message: `this Stick's MyTags could not be read: ${valuesError}` }
