@@ -23,6 +23,8 @@ export interface LoadStick {
   folders?: number | null;
   /** A marked test folder, not a physical volume. */
   standIn?: boolean;
+  /** Mounted, but it did not answer in time: still plugged in, nothing else known. */
+  notAnswering?: boolean;
 }
 
 export interface TrackLine {
@@ -144,6 +146,7 @@ function stick(value: unknown): LoadStick {
     playlists: maybeNumber(raw.playlists),
     folders: maybeNumber(raw.folders),
     standIn: raw.stand_in === true,
+    ...(raw.not_answering === true ? { notAnswering: true } : {}),
   };
 }
 

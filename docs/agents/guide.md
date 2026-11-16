@@ -732,6 +732,11 @@ Reads the mounted Sticks: kind, whether protected, last load, room.
   "free_bytes": 4116152320, "total_bytes": null, "last_loaded": null, "playlists": null, "tracks": null, "unfinished_write": false}]}
 ```
 
+A Stick that is mounted but did not answer in time is listed with
+`"not_answering": true`, protected, and nothing else known of it. It is still
+plugged in: do not treat it as removed, and do not act on another Stick in
+its place. Ask again in a moment.
+
 ### `wreckordbox stick dry-run`
 
 Reads the Library and the Stick and writes nothing: what loading these

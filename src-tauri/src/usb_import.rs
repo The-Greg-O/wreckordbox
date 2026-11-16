@@ -68,8 +68,12 @@ pub async fn import_usb<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: Stat
     let worker = Arc::clone(&state);
     // The disk list asks every mount how big it is: not from this runtime worker (wbx-u4v).
     let asked = path.clone();
-    let connected = blocking("import_usb", move || Ok(rbl_devices::list().iter().any(|d| d.mount_point == Path::new(&asked)))).await?;
-    if !connected { return Err(err("Device is no longer connected")); }
+    let connected = blocking("import_usb", move || Ok(rbl_devices::list_with_silent().into_iter().find(|d| d.mount_point == Path::new(&asked)).map(|d| d.not_answering))).await?;
+    match connected {
+        None => return Err(err("Device is no longer connected")),
+        Some(true) => return Err(err("Device is not answering. Nothing was imported.")),
+        Some(false) => {}
+    }
     let editor = Arc::clone(&app.state::<Arc<crate::grid::GridEditor>>());
     let log_path = path.clone();
     let result = blocking("import_usb", move || import(&worker, &editor, Path::new(&path), cues, history, settings, ratings)).await;

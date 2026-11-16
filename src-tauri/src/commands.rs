@@ -2051,7 +2051,9 @@ fn write_export_with_phase(
     if rbl_db::is_rekordbox_app_running() {
         return Err(AppError::new(ErrorKind::ReadOnly, "Quit rekordbox before syncing this USB so only one application writes its libraries."));
     }
-    let preferred_root = rbl_devices::list()
+    // Its file system is the mount table's word, which a Stick that is slow
+    // to say how big it is has too.
+    let preferred_root = rbl_devices::list_with_silent()
         .into_iter()
         .find(|device| device.mount_point == destination)
         .and_then(|device| rbl_export::ExportRoot::for_file_system(&device.file_system));
@@ -2142,7 +2144,9 @@ pub async fn list_devices() -> AppResult<Vec<DeviceDto>> {
         Ok(devices
             .into_iter()
             .map(|device| {
-                let found = rbl_devices::inspect(&device.mount_point);
+                // A volume that did not answer is listed as itself, and not
+                // read: that would wait on it.
+                let found = if device.not_answering { None } else { rbl_devices::inspect(&device.mount_point) };
                 DeviceDto {
                     name: device.name,
                     path: device.mount_point.to_string_lossy().into_owned(),
@@ -2151,6 +2155,7 @@ pub async fn list_devices() -> AppResult<Vec<DeviceDto>> {
                     file_system: device.file_system,
                     removable: device.removable,
                     volume_id: device.volume_id,
+                    not_answering: device.not_answering,
                     export: found.map(|export| DeviceExportDto {
                         tracks: u32::try_from(export.tracks).unwrap_or(u32::MAX),
                         playlists: u32::try_from(export.playlists).unwrap_or(u32::MAX),

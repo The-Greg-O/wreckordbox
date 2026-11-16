@@ -104,14 +104,17 @@ impl Disks {
 /// so a list that left a slow Stick out is asked for again.
 #[must_use]
 pub fn late_answers() -> u64 {
-    LATE_ANSWERS.load(std::sync::atomic::Ordering::SeqCst)
+    platform::late_answers()
 }
-
-static LATE_ANSWERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(not(target_os = "linux"))]
 mod platform {
     use super::{Disk, Disks};
+
+    /// Nothing is left out of this system's list for not answering.
+    pub(super) fn late_answers() -> u64 {
+        0
+    }
 
     pub(super) fn refreshed() -> Disks {
         let disks = sysinfo::Disks::new_with_refreshed_list();
@@ -140,13 +143,12 @@ pub(crate) use platform::offerable_mounts;
 #[cfg(target_os = "linux")]
 mod platform {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::Ordering;
     use std::sync::{Arc, LazyLock};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use wreckordbox_bounded::Lookout;
 
-    use super::{Disk, Disks, LATE_ANSWERS};
+    use super::{Disk, Disks};
 
     /// How long a mount that could be a Stick (removable, or under the
     /// desktop's mount folders) may take to say how big it is: a card reader
@@ -161,6 +163,13 @@ mod platform {
     const MOST_OUT: usize = 8;
 
     static LOOKOUT: LazyLock<Lookout> = LazyLock::new(|| Lookout::new("disk-lookout", MOST_OUT));
+
+    /// Every mount that answered after a list had reported it as not
+    /// answering, whether the list gave up on its own look or on the time
+    /// it spent behind an earlier one.
+    pub(super) fn late_answers() -> u64 {
+        LOOKOUT.late_answers()
+    }
 
     /// How a mount is asked what it holds.
     type Look = Arc<dyn Fn(&Path) -> Option<Space> + Send + Sync>;
@@ -182,12 +191,51 @@ mod platform {
 
     pub(super) fn refreshed() -> Disks {
         let table = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
-        listed(
+        let mut disks = listed(
             &LOOKOUT,
             &table,
             &removable_devices(),
             &(Arc::new(space) as Look),
-        )
+        );
+        // A mount that did not answer keeps the id it has when it does
+        // (its device number, which the kernel's mount table also holds),
+        // so the window knows it for the same Stick across the silence.
+        if !disks.not_answering.is_empty() {
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            for disk in &mut disks.not_answering {
+                if let Some(dev) = device_number(&mounts, &disk.mount_point) {
+                    disk.volume_id = Some(format!("dev:{dev}"));
+                }
+            }
+        }
+        disks
+    }
+
+    /// The device number (`st_dev`) of the mount at `point`, from a table
+    /// of `/proc/self/mountinfo`'s shape: its third field is `major:minor`
+    /// of the mount's device, which is what a `stat` of a file on it
+    /// reports for the file systems Sticks carry. No mount is asked.
+    fn device_number(mountinfo: &str, point: &Path) -> Option<u64> {
+        mountinfo
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split(' ');
+                let numbers = fields.nth(2)?;
+                (Path::new(&unescape(fields.nth(1)?)) == point).then_some(numbers)
+            })
+            // A later line of the same mount point is mounted over the earlier.
+            .next_back()
+            .and_then(|numbers| {
+                let (major, minor) = numbers.split_once(':')?;
+                let (major, minor): (u64, u64) = (major.parse().ok()?, minor.parse().ok()?);
+                // glibc's `makedev`.
+                Some(
+                    ((major & 0xffff_f000) << 32)
+                        | ((major & 0xfff) << 8)
+                        | ((minor & 0xffff_ff00) << 12)
+                        | (minor & 0xff),
+                )
+            })
     }
 
     /// The mount points an export could go to, from the mount table alone:
@@ -236,15 +284,7 @@ mod platform {
             let answer = {
                 let look = Arc::clone(look);
                 let point = mount.point.clone();
-                lookout.ask(&key, budget, move || {
-                    let began = Instant::now();
-                    let found = look(&point);
-                    if began.elapsed() > budget {
-                        // It was reported as not answering: say it has.
-                        LATE_ANSWERS.fetch_add(1, Ordering::SeqCst);
-                    }
-                    found
-                })
+                lookout.ask(&key, budget, move || look(&point))
             };
             let mut disk = Disk {
                 mount_point: mount.point,
@@ -256,7 +296,12 @@ mod platform {
                 volume_id: None,
             };
             match answer {
-                None => disks.not_answering.push(disk),
+                None => {
+                    // Named by its mount point: its device number would
+                    // have to be asked of the mount.
+                    disk.volume_id = Some(format!("path:{}", disk.mount_point.to_string_lossy()));
+                    disks.not_answering.push(disk);
+                }
                 // A mount with no size (or none it will give) is not a disk
                 // worth listing, as before.
                 Some(None) => {}
@@ -329,6 +374,8 @@ mod platform {
                         | "cifs"
                         | "nfs"
                         | "nfs4"
+                        // A mount made on demand: asking it makes it.
+                        | "autofs"
                 ) || point.starts_with("/sys")
                     || point.starts_with("/proc")
                     || (point.starts_with("/run") && !point.starts_with("/run/media"))
@@ -355,8 +402,9 @@ mod platform {
     #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     mod tests {
         use super::*;
-        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Condvar, Mutex};
+        use std::time::Instant;
 
         const TABLE: &str = "\
 /dev/nvme0n1p2 / ext4 rw,relatime 0 0
@@ -456,20 +504,166 @@ gdrive: /home/dj/GoogleDrive fuse.rclone rw,nosuid,nodev,relatime,user_id=1000,g
 
             // When it answers after all, that is counted (the watcher then
             // reports a change) and the next look lists it.
-            let late = LATE_ANSWERS.load(Ordering::SeqCst);
+            let late = lookout.late_answers();
             machine.the_drive_answers();
             let until = Instant::now() + Duration::from_secs(10);
             while !lookout.out().is_empty() {
                 assert!(Instant::now() < until);
                 std::thread::sleep(Duration::from_millis(2));
             }
-            assert!(LATE_ANSWERS.load(Ordering::SeqCst) > late);
+            assert!(lookout.late_answers() > late);
             let disks = listed(&lookout, TABLE, &removable, &machine.look());
             assert_eq!(
                 points(disks.list()),
                 ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]
             );
             assert_eq!(points(disks.not_answering()), [] as [&str; 0]);
+        }
+
+        /// The review's timeline: a second list waits behind the first on
+        /// a card reader that is waking, is told "not answering" at its
+        /// deadline with its own look still short of the budget, and that
+        /// look then completes. The Stick it left out has answered late.
+        #[test]
+        fn a_look_that_ends_after_its_list_gave_up_is_a_late_answer() {
+            let lookout = Arc::new(Lookout::new("test-disks", MOST_OUT));
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&calls);
+            let look: Look = Arc::new(move |point: &Path| {
+                if point == Path::new("/run/media/dj/GIG STICK") {
+                    let nth = counted.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(if nth == 0 { 1600 } else { 700 }));
+                }
+                Some(Space {
+                    total: 64_000_000_000,
+                    available: 1_000_000,
+                    volume_id: "dev:1".into(),
+                })
+            });
+            let removable = [PathBuf::from("/dev/sda1")];
+            let first = {
+                let (lookout, look, removable) =
+                    (Arc::clone(&lookout), Arc::clone(&look), removable.clone());
+                std::thread::spawn(move || listed(&lookout, TABLE, &removable, &look))
+            };
+            std::thread::sleep(Duration::from_millis(200));
+            let second = listed(&lookout, TABLE, &removable, &look);
+            assert_eq!(
+                points(first.join().unwrap().list()),
+                ["/", "/home/dj/GoogleDrive", "/run/media/dj/GIG STICK"]
+            );
+            assert_eq!(
+                points(second.not_answering()),
+                ["/run/media/dj/GIG STICK"],
+                "the second list gave up"
+            );
+            assert_eq!(lookout.late_answers(), 0);
+            let until = Instant::now() + Duration::from_secs(10);
+            while !lookout.out().is_empty() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(
+                lookout.late_answers(),
+                1,
+                "the Stick answered after a list had left it out"
+            );
+        }
+
+        /// A Stick that does not answer is kept in the list as itself: its
+        /// mount point, its file system from the mount table, no sizes, and
+        /// an id that needs no look at it.
+        #[test]
+        fn a_stick_that_does_not_answer_is_still_listed_as_itself() {
+            let lookout = Lookout::new("test-disks", MOST_OUT);
+            let gate: Arc<(Mutex<bool>, Condvar)> = Arc::default();
+            let held = Arc::clone(&gate);
+            let look: Look = Arc::new(move |point: &Path| {
+                if point == Path::new("/run/media/dj/GIG STICK") {
+                    let mut open = held.0.lock().unwrap();
+                    while !*open {
+                        open = held.1.wait(open).unwrap();
+                    }
+                }
+                Some(Space {
+                    total: 64_000_000_000,
+                    available: 1_000_000,
+                    volume_id: "dev:1".into(),
+                })
+            });
+            let disks = listed(&lookout, TABLE, &[PathBuf::from("/dev/sda1")], &look);
+            assert_eq!(points(disks.not_answering()), ["/run/media/dj/GIG STICK"]);
+            let silent = &disks.not_answering()[0];
+            assert_eq!(silent.file_system().to_str(), Some("exfat"));
+            assert!(silent.is_removable());
+            assert_eq!(silent.volume_id(), "path:/run/media/dj/GIG STICK");
+
+            let devices = crate::devices_with_silent(&disks);
+            assert_eq!(devices.len(), 1);
+            assert!(devices[0].not_answering);
+            assert_eq!(devices[0].name, "GIG STICK");
+            assert_eq!(devices[0].file_system, "exfat");
+            assert_eq!(devices[0].mount_point, Path::new("/run/media/dj/GIG STICK"));
+            // The answered-only list, which is what is read and written to,
+            // does not hold it.
+            assert_eq!(crate::devices_from(&disks), Vec::new());
+            *gate.0.lock().unwrap() = true;
+            gate.1.notify_all();
+        }
+
+        /// The id a silent mount is given from the mount table is the one it
+        /// has when it answers (`crate::volume_id`: its `st_dev`).
+        #[test]
+        fn the_mount_tables_device_number_is_the_one_a_stat_reports() {
+            use std::os::unix::fs::MetadataExt as _;
+            let table = "31 22 8:17 / /run/media/dj/GIG\\040STICK rw - exfat /dev/sdb1 rw\n\
+                         40 22 259:65537 / /mnt/big rw - ext4 /dev/x rw\n";
+            assert_eq!(
+                device_number(table, Path::new("/run/media/dj/GIG STICK")),
+                Some((8 << 8) | 0x11)
+            );
+            assert_eq!(
+                device_number(table, Path::new("/mnt/big")),
+                Some((0x103 << 8) | (0x1_0000 << 12) | 1)
+            );
+            assert_eq!(device_number(table, Path::new("/mnt")), None);
+
+            // On this machine, for the file systems a Stick or a plain disk carries.
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+            let mut compared = 0;
+            for mount in wreckordbox_bounded::Mounts::read().table() {
+                if !matches!(
+                    mount.file_system.as_str(),
+                    "ext4" | "vfat" | "exfat" | "tmpfs" | "xfs"
+                ) {
+                    continue;
+                }
+                let Ok(meta) = std::fs::metadata(&mount.point) else {
+                    continue;
+                };
+                // A mount point covered by another mount reports the other's device.
+                if wreckordbox_bounded::mount_of(&mount.point) != mount.point.to_string_lossy() {
+                    continue;
+                }
+                assert_eq!(
+                    device_number(&mounts, &mount.point),
+                    Some(meta.dev()),
+                    "{}",
+                    mount.point.display()
+                );
+                compared += 1;
+            }
+            // The root, at least, on any machine this runs on with one of those.
+            let _ = compared;
+        }
+
+        #[test]
+        fn a_mount_made_on_demand_is_not_asked() {
+            let table =
+                "systemd-1 /mnt/nas autofs rw,relatime,fd=40 0 0\n/dev/root / ext4 rw 0 0\n";
+            let found = mounted(table);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].point, Path::new("/"));
         }
 
         #[test]

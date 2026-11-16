@@ -1544,6 +1544,12 @@ export interface Device {
   volumeId: string;
   /** What is already on it, null when it holds no export. */
   export: DeviceExport | null;
+  /**
+   * Mounted, but it did not answer in time: its sizes and contents are not
+   * known and nothing can be read from or written to it until it does. It
+   * is still plugged in.
+   */
+  notAnswering?: boolean;
 }
 
 /** One of the two libraries a stick can hold: `export.pdb` or `exportLibrary.db`. */

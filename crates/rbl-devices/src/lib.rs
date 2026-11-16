@@ -45,6 +45,13 @@ pub fn fake_volumes() -> Option<std::ffi::OsString> {
     }
 }
 
+/// In test mode, a [`FAKE_VOLUMES`] folder holding a file of this name is
+/// listed as a volume that is mounted but did not answer in time
+/// ([`Device::not_answering`]): what the tests of the CLI and the service
+/// put in place of a Stick that has stopped answering, which no test can
+/// make of a real one.
+pub const TEST_NOT_ANSWERING_MARKER: &str = ".wbx-test-not-answering";
+
 /// A volume an export could be written to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -59,6 +66,11 @@ pub struct Device {
     pub removable: bool,
     /// A name for the medium that a rename does not change; see [`volume_id`].
     pub volume_id: String,
+    /// Mounted, but it did not say how big it is in time (wbx-u4v): its
+    /// sizes are zero and nothing may be read from it or written to it
+    /// until it answers. Only [`list_with_silent`] and [`list_surveyed`]
+    /// give such a volume; [`list`] leaves it out.
+    pub not_answering: bool,
 }
 
 impl Device {
@@ -81,19 +93,71 @@ pub struct DeviceExport {
     pub written: String,
 }
 
-/// Lists the volumes worth offering as an export destination.
+/// Lists the volumes worth offering as an export destination: those that
+/// answered. See [`list_with_silent`] for the ones that did not.
 #[must_use]
 pub fn list() -> Vec<Device> {
     if let Some(fake) = fake_volumes() {
-        return fake
-            .to_string_lossy()
-            .split(':')
-            .filter(|path| !path.is_empty())
-            .map(|path| fake_device(Path::new(path)))
-            .collect();
+        let mut devices = fake_devices(&fake);
+        devices.retain(|device| !device.not_answering);
+        return devices;
     }
 
     devices_from(&disks::Disks::new_with_refreshed_list())
+}
+
+/// [`list`], and with it the volumes that are mounted but did not answer in
+/// time, each marked [`Device::not_answering`]. For whoever must tell such
+/// a volume from one that was unplugged (the list the DJ is shown, an
+/// eject), or needs only what the mount table says of it (its file
+/// system). Nothing may be read from or written to a volume so marked.
+#[must_use]
+pub fn list_with_silent() -> Vec<Device> {
+    if let Some(fake) = fake_volumes() {
+        return fake_devices(&fake);
+    }
+    devices_with_silent(&disks::Disks::new_with_refreshed_list())
+}
+
+fn fake_devices(fake: &std::ffi::OsStr) -> Vec<Device> {
+    fake.to_string_lossy()
+        .split(':')
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let mut device = fake_device(Path::new(path));
+            if Path::new(path).join(TEST_NOT_ANSWERING_MARKER).is_file() {
+                device.total_bytes = 0;
+                device.free_bytes = 0;
+                device.not_answering = true;
+            }
+            device
+        })
+        .collect()
+}
+
+/// [`devices_from`], with the offerable volumes that did not answer.
+fn devices_with_silent(disks: &disks::Disks) -> Vec<Device> {
+    let mut devices = devices_from(disks);
+    devices.extend(
+        disks
+            .not_answering()
+            .iter()
+            .filter(|disk| is_offerable(disk.mount_point(), disk.is_removable()))
+            .map(|disk| Device {
+                name: display_name(disk.mount_point(), &disk.name().to_string_lossy()),
+                mount_point: disk.mount_point().to_owned(),
+                total_bytes: 0,
+                free_bytes: 0,
+                // As the mount table names it: the volume is not asked.
+                file_system: disk.file_system().to_string_lossy().into_owned(),
+                removable: disk.is_removable(),
+                volume_id: disk.volume_id(),
+                not_answering: true,
+            }),
+    );
+    devices.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
+    devices.dedup_by(|a, b| a.mount_point == b.mount_point);
+    devices
 }
 
 /// The offerable volumes among what one refresh of the disk list found.
@@ -114,6 +178,7 @@ fn devices_from(disks: &disks::Disks) -> Vec<Device> {
             file_system: filesystem_name(disk.mount_point(), &disk.file_system().to_string_lossy()),
             removable: disk.is_removable(),
             volume_id: disk.volume_id(),
+            not_answering: false,
         })
         .collect();
     // The same volume can be reported twice when it is mounted more than once.
@@ -122,8 +187,9 @@ fn devices_from(disks: &disks::Disks) -> Vec<Device> {
     devices
 }
 
-/// The offerable volumes and the decision about every disk the OS listed, from
-/// one refresh. Under [`FAKE_VOLUMES`] there are no real disks to report.
+/// The offerable volumes (those that did not answer among them, marked) and
+/// the decision about every disk the OS listed, from one refresh. Under
+/// [`FAKE_VOLUMES`] there are no real disks to report.
 #[must_use]
 pub fn list_surveyed() -> (Vec<Device>, Vec<survey::DiskDecision>) {
     if fake_volumes().is_some() {
@@ -136,7 +202,7 @@ pub fn list_surveyed() -> (Vec<Device>, Vec<survey::DiskDecision>) {
     // keeps no other disk from being listed.
     decisions.extend(survey::not_answering(&disks, home.as_deref()));
     decisions.sort_by(|a, b| a.mount_point.cmp(&b.mount_point));
-    (devices_from(&disks), decisions)
+    (devices_with_silent(&disks), decisions)
 }
 
 /// A directory standing in for a stick, with the free space of whatever it
@@ -150,6 +216,7 @@ fn fake_device(path: &Path) -> Device {
         file_system: String::new(),
         removable: true,
         volume_id: volume_id(path),
+        not_answering: false,
     }
 }
 
@@ -437,6 +504,7 @@ mod tests {
             file_system: String::new(),
             volume_id: String::new(),
             removable: true,
+            not_answering: false,
         };
         assert_eq!(device.used_bytes(), 0);
     }
