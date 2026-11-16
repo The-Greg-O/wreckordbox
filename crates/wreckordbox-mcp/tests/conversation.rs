@@ -1135,6 +1135,13 @@ fn review_unwind_counts_only_distinct_tracks_it_will_reverse() {
             json!({"id":id,"rating":rating,"run":run}),
         ));
     }
+    structured(&server.call(
+        "change_record_facts",
+        json!({"facts":[
+        {"track":"10001","kind":"mood","value":["Dark"]},
+        {"track":"10002","kind":"energy","value":4}
+    ],"run":run}),
+    ));
     structured(&server.call("change_run_finish", json!({"id":run})));
     let preview = structured(&server.call(
         "change_run_unwind",

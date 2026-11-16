@@ -100,6 +100,7 @@ const OTHERS: &[&str] = &[
 /// Every read, with the arguments it is asked with here.
 fn reads(track: &str) -> Vec<(&'static str, Value)> {
     vec![
+        ("mcp.snapshot", json!({})),
         ("decisions.get", json!({ "id": 1 })),
         ("decisions.list", json!({})),
         ("facts.kinds", json!({})),

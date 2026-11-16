@@ -511,7 +511,7 @@ impl Shared {
         request: &Request,
     ) -> Result<Value, ServiceError> {
         match request.command.as_str() {
-            "mcp.snapshot" => self.with_library(|library| {
+            crate::mcp_guard::SNAPSHOT => self.with_library(|library| {
                 Ok(json!({"generation":library.generation(), "total":library.track_count()?}))
             })?,
             commands::STATUS => to_value(&self.status()?),

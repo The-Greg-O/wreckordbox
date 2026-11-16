@@ -83,7 +83,9 @@ pub fn bulk(
     args: &mut Map<String, Value>,
     client: &mut Client,
 ) -> Result<Option<(usize, bool)>, ServiceError> {
-    if !crate::tools::bulk_tracks(tool.command) && !crate::tools::bulk_other(tool.command) {
+    if !tool.changes()
+        || (!crate::tools::bulk_tracks(tool.command) && !crate::tools::bulk_other(tool.command))
+    {
         return Ok(None);
     }
     let all = args
@@ -99,6 +101,7 @@ pub fn bulk(
         args.insert("dry_run".into(), json!(false));
     }
     let mut selection = args.remove("selection");
+    let had_selection = selection.is_some();
     if tool.command == "setplans.build" {
         let mut ids = args
             .get("ids")
@@ -179,7 +182,10 @@ pub fn bulk(
         .collect()
     };
     let count = special_count(tool.command, args, client)?.unwrap_or(ids.len());
-    if count == 0 && crate::tools::bulk_tracks(tool.command) && tool.command != "playlists.create" {
+    if count == 0
+        && (had_selection
+            || (crate::tools::bulk_tracks(tool.command) && tool.command != "playlists.create"))
+    {
         return Err(ServiceError::new(
             "empty_selection",
             "No tracks selected; nothing was written",
@@ -206,18 +212,11 @@ pub fn bulk(
     Ok(Some((count, dry)))
 }
 
-pub fn receipt(
-    tool: &Tool,
-    args: &Map<String, Value>,
-    supplied: Option<&Value>,
-    result: &mut Value,
-) {
+pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
     let id = result["run"]["id"]
         .as_i64()
         .or_else(|| result["run"].as_i64())
         .or_else(|| result["set_plan"]["run"].as_i64())
-        .or_else(|| result["decision"]["run"].as_i64())
-        .or_else(|| supplied.and_then(Value::as_i64))
         .or_else(|| {
             (tool.command == "runs.start")
                 .then(|| result["id"].as_i64())
@@ -238,9 +237,8 @@ pub fn receipt(
     }
 }
 
-// Named operations have no track filter. For complex native inverses and rebuilds,
-// count conservatively: the Library plus referenced Facts/new tracks is an upper
-// bound, never a smaller number masquerading as a ceiling.
+// Named operations count their planned targets. Non-track inverses retain a
+// conservative Library-wide bound because their footprint is not a list of tracks.
 fn special_count(
     command: &str,
     args: &Map<String, Value>,
@@ -267,38 +265,58 @@ fn special_count(
         }
         return Ok(Some(tracks.len()));
     }
-    if matches!(command, "runs.unwind" | "library.rebuild_from_stick") {
-        let library: Value = client.call("tracks.query", json!({"limit":0}))?;
-        let total = library["total"].as_u64().unwrap_or(0);
-        let extra = if command == "runs.unwind" {
-            let plan: Value = client.call("runs.unwind.plan", json!(args))?;
-            plan["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|entry| entry["values"].as_array().into_iter().flatten())
-                .filter(|value| {
-                    value["subject"]
-                        .as_str()
-                        .is_some_and(|s| s.starts_with("Fact "))
-                })
-                .count()
-        } else {
-            let mut preview = args.clone();
-            preview.insert("dry_run".into(), json!(true));
-            let plan: Value = client.call(command, json!(preview))?;
-            plan["matched"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|track| track["existing"].is_null())
-                .count()
-        };
-        return Ok(Some(
-            usize::try_from(total)
+    if command == "runs.unwind" {
+        let plan: Value = client.call("runs.unwind.plan", json!(args))?;
+        let mut tracks = BTreeSet::new();
+        let mut non_track = false;
+        for entry in plan["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["status"] == "will_reverse")
+        {
+            let values = entry["values"].as_array();
+            non_track |= values.is_none_or(Vec::is_empty);
+            for value in values.into_iter().flatten() {
+                if let Some(track) = unwind_track(value) {
+                    tracks.insert(track);
+                } else {
+                    non_track = true;
+                }
+            }
+        }
+        let count = if non_track {
+            let library: Value = client.call("tracks.query", json!({"limit":0}))?;
+            usize::try_from(library["total"].as_u64().unwrap_or(0))
                 .unwrap_or(usize::MAX)
-                .saturating_add(extra),
-        ));
+                .max(tracks.len())
+        } else {
+            tracks.len()
+        };
+        return Ok(Some(count));
+    }
+    if command == "library.rebuild_from_stick" {
+        let mut preview = args.clone();
+        preview.insert("dry_run".into(), json!(true));
+        let plan: Value = client.call(command, json!(preview))?;
+        return Ok(Some(plan["matched"].as_array().map_or(0, Vec::len)));
     }
     Ok(None)
+}
+
+fn unwind_track(value: &Value) -> Option<String> {
+    // Fact reports carry the track on either the recorded Fact or its visibility target.
+    if let Some(track) = value["fact"]["track_id"]
+        .as_str()
+        .or_else(|| value["after"]["track_id"].as_str())
+    {
+        return Some(track.to_owned());
+    }
+    let subject = value["subject"].as_str()?;
+    let encoded = if let Some(track) = subject.strip_prefix("track:") {
+        track.rsplit_once(':')?.0
+    } else {
+        subject.strip_prefix("tags:")?
+    };
+    serde_json::from_str(encoded).ok()
 }

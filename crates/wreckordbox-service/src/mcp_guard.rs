@@ -5,6 +5,8 @@ use serde::Deserialize;
 
 use crate::{protocol::Request, ServiceError};
 
+pub const SNAPSHOT: &str = "mcp.snapshot";
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Guard {

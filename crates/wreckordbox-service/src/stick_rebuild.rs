@@ -1731,17 +1731,7 @@ pub(crate) fn answer(
     }
     // A backup first, so a result the DJ does not want is put back whole;
     // no backup, no rebuild.
-    crate::mcp_guard::ceiling(
-        usize::try_from(library.track_count()?)
-            .unwrap_or(usize::MAX)
-            .saturating_add(
-                plan.answer
-                    .matched
-                    .iter()
-                    .filter(|track| track.existing.is_none())
-                    .count(),
-            ),
-    )?;
+    crate::mcp_guard::ceiling(plan.answer.matched.len())?;
     let backup = crate::large_run::before_write_backed_up(library, stems)?.ok_or_else(|| {
         ServiceError::new(
             shared_codes::WRITE_REFUSED,

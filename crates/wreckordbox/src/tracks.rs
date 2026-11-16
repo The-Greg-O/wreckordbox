@@ -29,7 +29,7 @@ pub struct ShowArgs {
 #[derive(Args)]
 pub struct QueryArgs {
     /// Compact JSON rows (id, title, artist, BPM, key, Energy and length).
-    #[arg(long)]
+    #[arg(long, requires = "json")]
     compact: bool,
     /// Additional fields in compact JSON, separated by commas.
     #[arg(long, value_delimiter = ',', requires = "compact")]

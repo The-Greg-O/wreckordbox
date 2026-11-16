@@ -1531,6 +1531,7 @@ const SERVICE_GUARDS: &[&str] = &[
 const SERVICE_STICK_WRITERS: &[&str] = &["stems.write", "sticks.load"];
 
 const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
+    "mcp.snapshot",
     "decisions.answer", "decisions.create", "decisions.decide", "decisions.get", "decisions.list",
     "facts.kinds", "facts.of_track", "facts.record", "facts.standing",
     "history.list", "history.tracks",

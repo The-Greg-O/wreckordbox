@@ -1271,7 +1271,7 @@ pub fn catalogue() -> Vec<Tool> {
         .map(Tool::input_schema)
         .unwrap_or_default();
     for tool in &mut b.tools {
-        if bulk_tracks(tool.command) {
+        if tool.changes() && bulk_tracks(tool.command) {
             tool.properties
                 .insert("selection".into(), selection.clone());
             tool.required.retain(|name| *name != "tracks");
@@ -1295,9 +1295,10 @@ pub fn catalogue() -> Vec<Tool> {
                 boolean("Return every track field; pagination still applies."),
             );
             tool.properties.insert("offset".into(), integer(OFFSET));
+            tool.properties.insert("limit".into(), json!({"type":"integer", "minimum":1, "maximum":200, "description":"The most rows to answer (1 to 200, default 20)."}));
             tool.description.push_str(" Compact rows by default: id, title, artist, BPM, key, Energy/rating, duration_seconds. Default page: 20; use next_offset until null. fields adds fields; full returns everything.");
         }
-        if bulk_tracks(tool.command) || bulk_other(tool.command) {
+        if tool.changes() && (bulk_tracks(tool.command) || bulk_other(tool.command)) {
             tool.properties.insert(
                 "max".into(),
                 integer(

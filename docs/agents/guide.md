@@ -394,7 +394,8 @@ hold. Options: `--search`, `--title`, `--artist`, `--album`, `--genre`,
 (1 to 5, 0 for none, repeatable), `--bpm-range` (repeatable), `--prep-colour`
 (repeatable, or `none`), `--analysed yes|no`, `--mytag NAME` (repeatable: all
 of), `--mytag-in CATEGORY TAG` with `--mytag-any CATEGORY`, `--playlist NAME|ID`,
-`--limit` (50), `--offset` (0).
+`--limit` (50), `--offset` (0), `--compact` (requires `--json`),
+`--fields genre,album` (additional fields; requires `--compact`).
 
 ```sh
 wreckordbox --json tracks query --bpm 128..128.05 --limit 2
@@ -1758,8 +1759,8 @@ requires its existing expect plan. Counts are conservative target counts, includ
 tracks whose value already agrees. No match is refused, never treated as all.
 Playlist copy/reorder, MyTag rename, Set plan build, Unwind and rebuild also
 accept max and dry_run. Unwind and rebuild report count_is_upper_bound=true:
-these conservatively include the Library and referenced Facts/new tracks,
-so a small ceiling can refuse even when fewer tracks would change. They name
+Unwind counts distinct tracks in reversible entries (including Facts), using
+the Library count only for non-track inverses; rebuild counts matched tracks. They name
 a Run/Stick rather than a whole-Library filter and do not require all.
 Bulk preflights are bound to the Library generation: if another client edits
 before the write, selection_changed refuses it. Rebuild checks its ceiling

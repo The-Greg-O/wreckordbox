@@ -192,18 +192,19 @@ impl Session {
         // Without a Run or a source, a change is this agent's own work.
         let by_us = || json!({"kind": "agent", "name": self.agent});
         let source = source.or_else(|| run.is_none().then(by_us));
-        let mut args = tool.fixed.clone();
-        args.extend(arguments);
+        let mut args = arguments;
+        args.extend(tool.fixed.clone());
         let mut client = connect()?;
         if let Some(id) = run.as_ref().and_then(Value::as_i64) {
             refuse_the_djs_run(&mut client, id)?;
         }
-        let snapshot: Option<Value> =
-            if crate::tools::bulk_tracks(tool.command) || crate::tools::bulk_other(tool.command) {
-                Some(client.call("mcp.snapshot", json!({}))?)
-            } else {
-                None
-            };
+        let snapshot: Option<Value> = if tool.changes()
+            && (crate::tools::bulk_tracks(tool.command) || crate::tools::bulk_other(tool.command))
+        {
+            Some(client.call("mcp.snapshot", json!({}))?)
+        } else {
+            None
+        };
         let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
         let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
         if let Some((count, true)) = affected {
@@ -211,7 +212,6 @@ impl Session {
                 "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
                 "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."}));
         }
-        let supplied_run = run.clone();
         match tool.who {
             Who::Nobody => {}
             Who::Request | Who::OwnRun => {
@@ -248,7 +248,7 @@ impl Session {
             object.entry("run").or_insert_with(|| json!(run));
         }
         if tool.changes() {
-            crate::guardrails::receipt(tool, &args, supplied_run.as_ref(), &mut result);
+            crate::guardrails::receipt(tool, &args, &mut result);
             if let Some((count, _)) = affected {
                 result["affected_count"] = json!(count);
                 result["count_is_upper_bound"] = json!(matches!(
