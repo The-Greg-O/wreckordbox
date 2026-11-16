@@ -26,6 +26,7 @@ import type { BrowserSide } from "./browserFocus";
 import type { CommandScope } from "./commands";
 import { menuBarItem } from "./menuBar";
 import { SHELL_VIEWS, shellViewChord } from "./shellViews";
+import { SKIN_IDS, SKINS, type SkinChoice } from "./skins";
 import { TARGET_ACTIONS } from "./targetList";
 import { GO_TO_TREE } from "./shellTreeOverlay";
 import {
@@ -50,6 +51,8 @@ export type PaletteRun =
   | { kind: "command"; action: Action; scope?: "a" | "b" | "browser" }
   /** Show the view shell, or upstream's old layout. */
   | { kind: "layout"; to: "shell" | "old" }
+  /** Put the window in a skin, or back to following the desktop theme (`view.skin`). */
+  | { kind: "skin"; to: SkinChoice }
   /** The Preferences window at a pane (`PreferencesTarget`). */
   | { kind: "preferences"; pane: string }
   /** A text field's own clipboard and selection, as the Edit menu's were. */
@@ -319,6 +322,17 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["layout", "two-deck", "decks", "classic", "back"],
     run: { kind: "layout", to: "old" },
   },
+  // The window's skin (wbx-k5r): one entry each, applied at once.
+  {
+    id: "skin-system", label: "Skin: System", group: "View",
+    keywords: ["theme", "colour", "color", "appearance", "desktop", "omarchy"],
+    run: { kind: "skin", to: "system" },
+  },
+  ...SKIN_IDS.map((id): PaletteEntry => ({
+    id: `skin-${id}`, label: `Skin: ${SKINS[id].name}`, group: "View",
+    keywords: ["theme", "colour", "color", "appearance", SKINS[id].roles.mode],
+    run: { kind: "skin", to: id },
+  })),
   {
     id: "ui-scale-smaller", label: "Smaller Interface", group: "View", keywords: ["scale", "zoom"],
     run: { kind: "command", action: "uiScaleSmaller" }, key: binding("uiScaleSmaller"),
@@ -537,6 +551,8 @@ export interface PaletteContext {
   history: { undo: boolean; redo: boolean };
   /** Whether each deck holds a track. */
   loaded: { a: boolean; b: boolean };
+  /** The skin in force (`view.skin`); absent where the caller does not know it. */
+  skin?: SkinChoice;
 }
 
 /** Whether an entry can run now, and if not, why, in words for the DJ. */
@@ -559,6 +575,9 @@ export function paletteAvailability(entry: PaletteEntry, context: PaletteContext
     return here
       ? { available: false, why: run.to === "shell" ? "Already showing the view shell" : "Already showing the old layout" }
       : { available: true };
+  }
+  if (run.kind === "skin") {
+    return context.skin === run.to ? { available: false, why: "Already the skin" } : { available: true };
   }
   if (entry.writes === true && context.readOnly) {
     return { available: false, why: "The Library is locked for editing" };

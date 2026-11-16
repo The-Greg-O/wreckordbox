@@ -11,6 +11,7 @@ import { LANGUAGE_CHOICES, useTranslation } from "@/i18n";
 import { useEffectiveWaveform } from "@/lib/waveTheme";
 import { usePreferencesContext } from "@/store/usePreferences";
 import styles from "./Preferences.module.css";
+import { SkinChooser } from "./SkinChooser";
 import {
   Button, Checkbox, Note, Radios, Section, Select, Separator, Slider, Sub, Toggle,
 } from "./controls";
@@ -48,6 +49,10 @@ export function ViewPane({ tab, onResetColumns, onResetLayout }: ViewPaneProps) 
   if (tab === "color") {
     return (
       <>
+        {/* Ours (wbx-k5r): the window's colours, a named skin or the desktop theme's. */}
+        <Section title="Skin">
+          <SkinChooser value={view.skin} onChange={(skin) => set({ skin })} />
+        </Section>
         <Section title="Appearance">
           <Radios
             label="Appearance"

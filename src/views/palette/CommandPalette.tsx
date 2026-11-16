@@ -28,6 +28,7 @@ import {
 } from "@/lib/palette";
 import { describeChord, isTyping, type KeyOverrides, type Platform } from "@/lib/shortcuts";
 import { useEventCallback } from "@/store/useEventCallback";
+import { usePreferencesContext } from "@/store/usePreferences";
 import type { PreferencesTarget } from "@/views/settings/Preferences";
 import styles from "./CommandPalette.module.css";
 
@@ -144,6 +145,8 @@ export function CommandPaletteHost({
   platform, keyOverrides, shell, readOnly, history, loaded, runMenu, runOldLayout, setShell, openPreferences,
 }: CommandPaletteHostProps) {
   const [opened, setOpened] = useState<Snapshot | null>(null);
+  const { preferences, update: updatePreference } = usePreferencesContext();
+  const skin = preferences.view.skin;
   /** Bumped to redraw the list when an entry turned out unavailable as it was chosen. */
   const [, setChecked] = useState(0);
 
@@ -167,6 +170,7 @@ export function CommandPaletteHost({
         redo: typing || hasEditHistory("redo") || history.redo,
       },
       loaded,
+      skin,
     };
   };
 
@@ -199,6 +203,9 @@ export function CommandPaletteHost({
         return;
       case "layout":
         setShell(action.to === "shell");
+        return;
+      case "skin":
+        updatePreference("view", { skin: action.to });
         return;
       case "preferences":
         openPreferences(action.pane as PreferencesTarget);

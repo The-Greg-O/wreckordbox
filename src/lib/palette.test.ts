@@ -219,6 +219,16 @@ describe("whether an entry is available", () => {
     expect(paletteAvailability(entry("use-view-shell"), context({ shell: true })).available).toBe(false);
   });
 
+  it("has an entry for each skin and for System, and greys the one in force", () => {
+    for (const id of ["system", "graphite", "midnight", "ember", "ultraviolet", "vinyl", "booth"]) {
+      expect(entry(`skin-${id}`)).toMatchObject({ group: "View", run: { kind: "skin", to: id } });
+      expect(paletteAvailability(entry(`skin-${id}`), context({ skin: id === "booth" ? "system" : "booth" }))).toEqual({ available: true });
+    }
+    expect(entry("skin-midnight").label).toBe("Skin: Midnight");
+    expect(paletteAvailability(entry("skin-booth"), context({ skin: "booth" }))).toEqual({ available: false, why: "Already the skin" });
+    expect(paletteAvailability(entry("skin-system"), context({ skin: "system" })).available).toBe(false);
+  });
+
   it("is not for a Track or Playlist edit, or Analyze, under Library Protection", () => {
     const all = Object.fromEntries(["remove-from-collection", "relocate", "create-playlist", "delete-playlist",
       "sort-items", "show-in-finder", "export-playlist-txt"].map((id) => [id, true]));
