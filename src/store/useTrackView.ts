@@ -272,6 +272,33 @@ export function useTrackView(
     };
   }, []);
 
+  /*
+   * Rows the backend sent without knowing whether their files are there.
+   *
+   * A page of rows does not wait on the disk past a short budget: the DJ's
+   * audio is on a cloud mount, and one that was slow to answer held every
+   * row back as a placeholder for over a minute (wbx-oeb). Such rows arrive
+   * marked, and this asks about them off the row path; the `[!]` is drawn
+   * when the disk has answered, however long that takes.
+   */
+  const settleMissing = useCallback((backend: Backend, rows: readonly RowDto[]) => {
+    const asked = new Set(rows.filter((row) => row.missingUnchecked).map((row) => row.id));
+    if (asked.size === 0) return;
+    void backend.relocationTargets([...asked]).then((missing) => {
+      const gone = new Set(missing.map((track) => track.id));
+      const changed = cache.current.patch(
+        (row) => row.missingUnchecked === true && asked.has(row.id),
+        (row) => {
+          const { missingUnchecked: _asked, missing: _before, ...rest } = row;
+          return gone.has(row.id) ? { ...rest, missing: true } : rest;
+        },
+      );
+      if (changed) setPagesLoaded((n) => n + 1);
+    }).catch(() => {
+      // Left unmarked; selecting the row looks at its file again (#682).
+    });
+  }, []);
+
   const ensureRange = useCallback(
     (start: number, end: number) => {
       const { viewId, count } = state;
@@ -295,6 +322,7 @@ export function useTrackView(
             cache.current.setPage(page, token, rows);
             reopenedFor.current = null;
             setPagesLoaded((n) => n + 1);
+            settleMissing(backend, rows);
           } catch (e) {
             // An answer for a view already replaced says nothing about this one.
             if (tokenRef.current !== token) return;

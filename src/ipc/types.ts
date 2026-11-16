@@ -54,6 +54,12 @@ export interface RowDto {
    * Attribute column. Sent only when true.
    */
   missing?: boolean;
+  /**
+   * The backend sent the row before the disk had said whether the file is
+   * there (a cloud mount that is slow to answer): `missing` is not an answer
+   * yet. The list asks again once the page is drawn. Sent only when true.
+   */
+  missingUnchecked?: boolean;
   /** Extra database fields requested for visible browser columns. */
   extra?: Record<string, string | number | boolean | null>;
   /**

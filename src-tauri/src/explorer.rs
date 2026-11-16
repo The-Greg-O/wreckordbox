@@ -203,6 +203,7 @@ fn loose_row(position: usize, name: &str, id: &str, tags: Option<&rbl_index::fol
         file_name: name.to_owned(),
         // Listed because it was just read off the disk.
         missing: false,
+        missing_unchecked: false,
         extra: None,
     }
 }

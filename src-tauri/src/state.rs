@@ -856,10 +856,18 @@ fn memory_cue_colours(library: &Library, row: rbl_index::Row) -> Vec<u8> {
 /// Builds the wire rows for a window. `position` is the row's 1-based place in
 /// the view, which is what the `#` column shows.
 pub fn rows_to_dto(library: &Library, rows: &[rbl_index::Row], first_position: usize) -> Vec<RowDto> {
+    // The one thing a row needs from the disk, and the disk may be a cloud
+    // mount that takes its time: asked with a budget, so the rows never wait
+    // on it for longer (wbx-oeb).
+    let missing = crate::relocate::missing_within(
+        rows.iter().map(|&row| library.folder_path.get(row as usize).to_owned()).collect(),
+        crate::relocate::MISSING_BUDGET,
+    );
     rows.iter()
         .enumerate()
         .map(|(offset, &row)| {
             let index = row as usize;
+            let missing = missing.get(offset).copied().flatten();
             RowDto {
                 id: library.ids.get(index).copied().unwrap_or(0).to_string(),
                 track_no: u32::try_from(first_position + offset + 1).unwrap_or(u32::MAX),
@@ -886,7 +894,8 @@ pub fn rows_to_dto(library: &Library, rows: &[rbl_index::Row], first_position: u
                 )
                 .unwrap_or(0),
                 file_name: library.file_name.get(index).to_owned(),
-                missing: crate::relocate::is_missing(library.folder_path.get(index)),
+                missing: missing == Some(true),
+                missing_unchecked: missing.is_none(),
                 extra: None,
             }
         })

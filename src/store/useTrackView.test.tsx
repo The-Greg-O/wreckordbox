@@ -47,6 +47,11 @@ let generation: number;
 let gone: Set<string>;
 /** How many times a track's file was looked at again. */
 let rechecks: number;
+/** Tracks the backend sent before the disk had answered for their files (wbx-oeb). */
+let unchecked: Set<string>;
+/** The batches of tracks asked about afterwards, and the answers held until the test gives them. */
+let askedAfterwards: string[][];
+let heldAnswers: Array<() => void>;
 /** Opens refused from now on, as a backend that cannot read the list (wbx-w41). */
 let failOpens: boolean;
 /** Views the backend has dropped: their pages are refused, as an evicted view's are. */
@@ -99,7 +104,10 @@ function makeBackend(): Backend {
     fetchRows: (viewId: number, offset: number, len: number) => {
       if (!ready) return Promise.reject(new Error("The library has not finished loading yet."));
       if (dropped.has(viewId)) return Promise.reject(new Error("That list is no longer open. Reselect it to continue."));
-      const rows = () => Array.from({ length: len }, (_, i) => row(offset + i));
+      const rows = () => Array.from({ length: len }, (_, i) => {
+        const sent = row(offset + i);
+        return unchecked.has(sent.id) ? { ...sent, missingUnchecked: true } : sent;
+      });
       if (!holdFetches) return Promise.resolve(rows());
       // Answered when the test says, with the rows as they read then.
       return new Promise<RowDto[]>((resolve) => {
@@ -116,6 +124,12 @@ function makeBackend(): Backend {
     trackMissing: (trackId: string) => {
       rechecks += 1;
       return Promise.resolve(Number(trackId) < 500 ? gone.has(trackId) : null);
+    },
+    relocationTargets: (tracks: string[]) => {
+      askedAfterwards.push(tracks);
+      return new Promise((resolve) => {
+        heldAnswers.push(() => resolve(tracks.filter((id) => gone.has(id)).map((id) => ({ id, title: "", artist: "", album: "", path: "" }))));
+      });
     },
     onTagListChanged: (listener: () => void) => {
       tagListListeners.add(listener);
@@ -185,6 +199,9 @@ beforeEach(async () => {
   rechecks = 0;
   failOpens = false;
   dropped = new Set();
+  unchecked = new Set();
+  askedAfterwards = [];
+  heldAnswers = [];
   ({ __setBackend: setBackend } = await import("@/ipc/client"));
   setBackend(makeBackend());
   ({ useTrackView } = await import("./useTrackView"));
@@ -519,6 +536,38 @@ describe("useTrackView, when a track's file goes missing under an open view", ()
 
     expect(rechecks).toBe(1);
     expect(latest.rowAt(5)).toBe(shown);
+  });
+});
+
+describe("useTrackView, when the disk is slow to say which files are there (wbx-oeb)", () => {
+  beforeEach(() => {
+    ready = true;
+  });
+
+  it("draws the rows at once and marks the missing ones when the disk has answered", async () => {
+    unchecked = new Set(["2", "3"]);
+    gone = new Set(["3"]);
+    act(() => root.render(<Probe />));
+    await settle();
+
+    // The rows are up while the answer is still out, none of them marked.
+    expect(latest.rowAt(2)?.title).toBe("Track 2");
+    expect(latest.rowAt(3)?.missing).toBeUndefined();
+    expect(askedAfterwards).toEqual([["2", "3"]]);
+
+    act(() => heldAnswers.splice(0).forEach((answer) => answer()));
+    await settle();
+    expect(latest.rowAt(3)?.missing).toBe(true);
+    expect(latest.rowAt(2)?.missing).toBeUndefined();
+    expect(latest.rowAt(2)?.missingUnchecked).toBeUndefined();
+    expect(latest.rowAt(3)?.missingUnchecked).toBeUndefined();
+  });
+
+  it("asks nothing more when every file was answered for with the rows", async () => {
+    act(() => root.render(<Probe />));
+    await settle();
+    expect(latest.rowAt(0)?.title).toBe("Track 0");
+    expect(askedAfterwards).toEqual([]);
   });
 });
 

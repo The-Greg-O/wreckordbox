@@ -49,6 +49,11 @@ pub struct RowDto {
     /// Attribute column. Left out when false, which is nearly every row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// The file was not looked at in the time a page of rows may wait
+    /// (`relocate::MISSING_BUDGET`): `missing` is not an answer yet, and the
+    /// list asks again off the row path. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missing_unchecked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Map<String, serde_json::Value>>,
 }
