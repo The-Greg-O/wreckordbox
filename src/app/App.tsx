@@ -1,6 +1,6 @@
 import { setShellFolderOpen } from "@/lib/shellTreeActions";
 import { useLibraryEnergy } from "@/views/shell/useLibraryEnergy";
-import { noteAudioAvailability } from "@/store/audioAvailability";
+import { audioEvidenceStamp, noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { removalQuestion } from "@/lib/collectionRemoval";
 import type { DuplicateAnswer } from "@/components/DuplicateTracksDialog";
@@ -1555,9 +1555,11 @@ function AppBody() {
       // disconnected or returned at the same path since the row was fetched.
       try {
         const backend = await getBackend();
+        const at = audioEvidenceStamp();
         const missing = await backend.trackMissing(row.id);
+        // An answer for the rows' `!` even when another load has overtaken this one.
+        if (missing !== null) noteAudioAvailability(row.id, missing, at);
         if (request !== loadRequest.current[deck]) return false;
-        if (missing !== null) noteAudioAvailability(row.id, missing);
         if (missing === true || (missing === null && row.missing === true)) {
           refuse(t("Load error. The file could not be found."));
           return false;

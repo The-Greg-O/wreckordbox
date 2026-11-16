@@ -11,6 +11,7 @@ import { rowCuesOf } from "@/lib/cues";
 import { rowMemoryCueColours } from "@/lib/memoryCueColours";
 import { RowCache, PAGE_SIZE, type CacheToken } from "@/lib/rowCache";
 import { forgetMissingAsker, settleMissingSoon, type MissingAsker } from "@/lib/missingSettle";
+import { audioEvidenceStamp, noteAudioAvailabilities, noteAudioAvailability, noteRowsRead } from "@/store/audioAvailability";
 import { planFetches } from "@/lib/virtual";
 
 export interface TrackView {
@@ -294,10 +295,13 @@ export function useTrackView(
       const asked = tokenRef.current;
       const ids = cache.current.collect(asked, (row) => row.missingUnchecked === true, max).map((row) => row.id);
       if (ids.length === 0) return null;
+      const at = audioEvidenceStamp();
       return {
         ids,
         settle: (gone) => {
           if (tokenRef.current !== asked) return;
+          // The window's one answer per track (`audioAvailability`), which the rows draw.
+          noteAudioAvailabilities(ids.map((id) => [id, gone.has(id)] as const), at);
           const answered = new Set(ids);
           const changed = cache.current.patch(
             (row) => row.missingUnchecked === true && answered.has(row.id),
@@ -332,12 +336,15 @@ export function useTrackView(
         void (async () => {
           try {
             const backend = await getBackend();
+            // What the rows say of their files is as new as this request.
+            const at = audioEvidenceStamp();
             const rows = await backend.fetchRows(viewId, page * PAGE_SIZE, PAGE_SIZE, extraColumns);
             // A view swap between request and response makes this page
             // stale, and it must not land on top of the one the new view
             // has fetched: the two answers can arrive in either order.
             if (tokenRef.current !== token || cache.current.hasPage(page, token)) return;
             cache.current.setPage(page, token, rows);
+            noteRowsRead(rows, at);
             reopenedFor.current = null;
             setPagesLoaded((n) => n + 1);
             if (missingAsker.current && rows.some((row) => row.missingUnchecked)) settleMissingSoon(missingAsker.current);
@@ -438,8 +445,10 @@ export function useTrackView(
     if (!cache.current.holds((row) => row.id === trackId)) return;
     void (async () => {
       const backend = await getBackend();
+      const at = audioEvidenceStamp();
       const missing = await backend.trackMissing(trackId);
       if (missing === null) return;
+      noteAudioAvailability(trackId, missing, at);
       const changed = cache.current.patch(
         (row) => row.id === trackId && (row.missing === true) !== missing,
         (row) => ({ ...row, missing }),

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import { forgetMissingAsker, settleMissingSoon, type MissingAsker } from "@/lib/missingSettle";
+import { audioEvidenceStamp, noteAudioAvailabilities } from "@/store/audioAvailability";
 
 export function useSettledMissing(rows: readonly RowDto[]): (row: RowDto) => boolean {
   const shown = useRef(rows);
@@ -29,11 +30,14 @@ export function useSettledMissing(rows: readonly RowDto[]): (row: RowDto) => boo
         .slice(0, max)
         .map((row) => row.id);
       if (ids.length === 0) return null;
+      const at = audioEvidenceStamp();
       return {
         ids,
         settle: (gone) => {
           if (epoch.current !== asked) return;
           for (const id of ids) answers.current.set(id, gone.has(id));
+          // The window's one answer per track (`audioAvailability`), which the rows draw.
+          noteAudioAvailabilities(ids.map((id) => [id, gone.has(id)] as const), at);
           redraw((n) => n + 1);
         },
       };
