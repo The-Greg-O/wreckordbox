@@ -308,21 +308,27 @@ impl Stems {
             .ok()
             .filter(|command| !command.trim().is_empty())
             .map_or_else(default_command, |command| parse_command(&command));
+        let library_dir = master_db
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         Arc::new(Self {
             mutant_edits: Mutex::new(HashMap::default()),
             run_status: Mutex::new(crate::run_status::RunStatus::new(&sidecar_dir)),
             fact_writes: parking_lot::ReentrantMutex::new(()),
-            library_dir: master_db
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default(),
+            audio: crate::audio_check::AudioCheck::new(
+                state_dir,
+                &library_dir,
+                &sidecar_dir,
+                events.clone(),
+            ),
+            library_dir,
             sidecar_dir,
             state_dir: state_dir.to_path_buf(),
             command,
             sidecar: Mutex::new(None),
             closed: AtomicBool::new(false),
             running: Mutex::new(None),
-            audio: crate::audio_check::AudioCheck::new(state_dir, events.clone()),
             events: Mutex::new(events),
             intensity: crate::intensity::Lifecycle::default(),
         })

@@ -287,6 +287,24 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
     }
 }
 
+/// An assistant can say how long it will wait for the audio to be
+/// compared, and is told whether it was (wbx-2ce).
+#[test]
+fn the_tools_that_read_measurements_take_a_wait_and_say_whether_the_audio_was_compared() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let result = server.call("read_intensity", json!({"id": "10000", "wait_ms": 0}));
+    let shown = structured(&result);
+    assert!(shown["audio"].is_string(), "{result}");
+    let result = server.call(
+        "read_standing_fact",
+        json!({"id": "10000", "kind": "intensity", "wait_ms": 0}),
+    );
+    let stands = structured(&result);
+    assert!(stands["audio"].is_string(), "{result}");
+}
+
 #[test]
 fn a_read_tool_answers_what_the_service_answers() {
     let sandbox = Sandbox::new();

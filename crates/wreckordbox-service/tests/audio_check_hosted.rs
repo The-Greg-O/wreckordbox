@@ -71,6 +71,23 @@ fn at_once(service: &Service, command: &str, track: &str) -> Value {
     answer
 }
 
+/// The host's `facts.standing` for the track's Intensity, at once too.
+fn standing_at_once(service: &Service, track: &str) -> Value {
+    let begun = Instant::now();
+    let answer = service
+        .call(
+            "facts.standing",
+            json!({ "id": track, "kind": "intensity" }),
+        )
+        .unwrap();
+    assert!(
+        begun.elapsed() < Duration::from_secs(3),
+        "facts.standing kept the host for {:?}",
+        begun.elapsed()
+    );
+    answer
+}
+
 #[test]
 fn the_hosts_questions_are_answered_at_once_whatever_the_audio_disk_does() {
     let dir = tempfile::tempdir().unwrap();
@@ -140,6 +157,12 @@ fn the_hosts_questions_are_answered_at_once_whatever_the_audio_disk_does() {
     let status = at_once(&service, "stems.status", &track);
     assert_eq!(status["audio"], "unchecked", "{status}");
     assert_eq!(status["unavailable"], Value::Null);
+    // What stands for the Set plan's swap says the same: the Measurement
+    // as last recorded, not said to be current.
+    let stands = standing_at_once(&service, &track);
+    assert_eq!(stands["audio"], "unchecked", "{stands}");
+    assert_eq!(stands["standing"]["id"], fact);
+    assert_eq!(stands["stale"], json!([]));
 
     // The read is made in the background, and then the answer is stale.
     std::fs::remove_file(block.join("reads")).unwrap();
@@ -155,6 +178,10 @@ fn the_hosts_questions_are_answered_at_once_whatever_the_audio_disk_does() {
     assert_eq!(shown["intensity"], Value::Null, "{shown}");
     assert_eq!(shown["previous"][0]["fact_id"], fact);
     assert_eq!(shown["previous"][0]["stale"], true);
+    let stands = standing_at_once(&service, &track);
+    assert_eq!(stands["audio"], "checked", "{stands}");
+    assert_eq!(stands["standing"], Value::Null);
+    assert_eq!(stands["stale"][0]["id"], fact);
 
     // A disk that does not answer at all: unchecked, at once, every time.
     std::fs::write(block.join("looks"), b"").unwrap();

@@ -9,8 +9,13 @@ pub(crate) fn show(
     as_json: bool,
     track: &str,
     kind: &str,
+    wait_ms: Option<u64>,
 ) -> Result<String, ServiceError> {
-    let result: Standing = client.call(FACTS_STANDING, json!({"id": track, "kind": kind}))?;
+    let mut args = json!({"id": track, "kind": kind});
+    if let Some(wait_ms) = wait_ms {
+        args["wait_ms"] = json!(wait_ms);
+    }
+    let result: Standing = client.call(FACTS_STANDING, args)?;
     if as_json {
         return Ok(json!(result).to_string());
     }
@@ -29,6 +34,12 @@ pub(crate) fn show(
         );
     }
     let _ = writeln!(text, "{}", result.reason.message);
+    if let Some(note) = &result.audio_note {
+        let _ = writeln!(
+            text,
+            "Not checked against the audio yet: {note}. A Measurement above is as last recorded, not confirmed current."
+        );
+    }
     for fact in &result.superseded {
         let _ = writeln!(
             text,

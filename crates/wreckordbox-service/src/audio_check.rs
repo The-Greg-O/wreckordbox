@@ -48,11 +48,27 @@
 //! the audio itself, and so does a Stick load.
 //!
 //! The evidence file is beside the Library's backups and settings, never in
-//! the Sidecar and never on a Stick: asking writes nothing to either.
+//! the Sidecar and never on a Stick: asking writes nothing to either. It
+//! holds the paths of the DJ's audio files, so it is kept only in the DJ's
+//! own state folder on this computer, readable by its owner alone, and each
+//! line names the Library it was learned for. A file with a line that
+//! cannot be read, or a line of another Library, vouches for nothing: it is
+//! put aside whole and the evidence is gathered again, one read a track.
+//!
+//! **A Library hosted on a Stick, or a state folder that is itself on a
+//! Stick** ([`Place::local`]): no evidence file is read or written, and no
+//! read is made in the background, so nothing of the Stick is noted on
+//! this computer and nothing holds a file of the Stick open after the
+//! command that asked has been answered. The audio is then read within the
+//! command, as before wbx-2ce (a Stick is a local disk), and remembered
+//! for this run of the service only. The same goes for one audio file on a
+//! Stick in a Library that is not: read within the command, never noted in
+//! the file.
 
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Sender, SyncSender};
@@ -128,6 +144,8 @@ pub(crate) enum Why {
     Reading,
     /// The disk did not answer in time.
     NotAnswering,
+    /// Read within the command (a Stick), and not done in the time given.
+    NotRead,
 }
 
 impl Why {
@@ -139,6 +157,9 @@ impl Why {
             }
             Self::NotAnswering => {
                 "the disk holding the audio file is not answering; nothing was compared"
+            }
+            Self::NotRead => {
+                "the audio file was not compared in the time given; ask again and wait longer"
             }
         }
     }
@@ -179,6 +200,8 @@ impl Audio {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Patience {
     wait: Duration,
+    /// Whether the command said how long (`wait_ms`).
+    said: bool,
     /// Wait for a read only when no other read is waiting or under way:
     /// on a disk that is slow, the first question waits and the rest are
     /// answered at once.
@@ -213,10 +236,12 @@ impl Patience {
         match args.get("wait_ms").and_then(Value::as_u64) {
             Some(ms) => Self {
                 wait: Duration::from_millis(ms).min(LONGEST_WAIT),
+                said: true,
                 reads_only_when_idle: false,
             },
             None => Self {
                 wait: if host { HOST_WAIT } else { CLIENT_WAIT },
+                said: false,
                 reads_only_when_idle: host,
             },
         }
@@ -226,7 +251,18 @@ impl Patience {
     fn waiting(wait: Duration) -> Self {
         Self {
             wait,
+            said: true,
             reads_only_when_idle: false,
+        }
+    }
+
+    /// How long a read made within the command may take: what the command
+    /// said, else as long as any one read ([`read_limit`]).
+    fn for_a_read_within_the_command(self) -> Duration {
+        if self.said {
+            self.wait
+        } else {
+            read_limit()
         }
     }
 }
@@ -317,10 +353,13 @@ fn read_limit() -> Duration {
 
 /// One line of [`EVIDENCE_FILE`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Line {
+    /// The Library the evidence was learned for ([`Place::library`]).
+    library: String,
     path: PathBuf,
-    #[serde(flatten)]
-    stamp: Stamp,
+    size: u64,
+    modified: (i64, u32),
     fingerprint: String,
     /// The original algorithm's digest of the same read, which evidence
     /// stored before the current scheme is compared with.
@@ -328,7 +367,50 @@ struct Line {
     legacy: Option<String>,
 }
 
+impl Line {
+    fn of(library: &str, path: &Path, stamp: Stamp, fingerprint: &Fingerprint) -> Self {
+        Self {
+            library: library.to_owned(),
+            path: path.to_path_buf(),
+            size: stamp.size,
+            modified: stamp.modified,
+            fingerprint: fingerprint.as_str().to_owned(),
+            legacy: fingerprint.observed_legacy().map(str::to_owned),
+        }
+    }
+}
+
 type Evidence = HashMap<PathBuf, (Stamp, Fingerprint)>;
+
+/// What is kept in memory, and whether the file has been taken in.
+#[derive(Default)]
+struct Kept {
+    evidence: Evidence,
+    file_read: bool,
+}
+
+/// Where this service's Library, Sidecar and state folder are: what
+/// decides whether evidence may be kept in a file and reads made in the
+/// background.
+struct Place {
+    library_dir: PathBuf,
+    sidecar_dir: PathBuf,
+    /// [`EVIDENCE_FILE`] in the state folder.
+    file: PathBuf,
+    /// Names the Library in each line of the file: a hash of where it is,
+    /// nothing of what it holds.
+    library: String,
+}
+
+impl Place {
+    /// Whether the Library and the state folder are both on this computer
+    /// and not on a Stick. Asked each time, as every Stick check is: it
+    /// costs a look at the mount table, not at the audio disk.
+    fn local(&self) -> bool {
+        crate::sidecar_stick::stick_of(&self.library_dir, &self.sidecar_dir).is_none()
+            && wreckordbox_stick_protection::stick_root(&self.file).is_none()
+    }
+}
 
 struct LookJob {
     path: PathBuf,
@@ -378,12 +460,14 @@ struct Reads {
     /// of their read is told as an event. A read whose asker waited for
     /// it and has its answer is told to nobody: asking stays silent.
     owed: std::collections::HashSet<PathBuf>,
+    /// Audio files found to be on a Stick: never read in the background.
+    on_a_stick: std::collections::HashSet<PathBuf>,
 }
 
 struct Inner {
-    file: PathBuf,
-    /// Loaded from [`EVIDENCE_FILE`] on first use.
-    evidence: Mutex<Option<Evidence>>,
+    place: Place,
+    /// In memory, with [`EVIDENCE_FILE`] taken in on first use.
+    kept: Mutex<Kept>,
     looks: Mutex<Looks>,
     looks_wake: Condvar,
     reads: Mutex<Reads>,
@@ -406,11 +490,26 @@ impl Drop for AudioCheck {
 }
 
 impl AudioCheck {
-    pub(crate) fn new(state_dir: &Path, events: Sender<Event>) -> Self {
+    /// For the Library in `library_dir` with its Sidecar in `sidecar_dir`,
+    /// keeping evidence in `state_dir`.
+    pub(crate) fn new(
+        state_dir: &Path,
+        library_dir: &Path,
+        sidecar_dir: &Path,
+        events: Sender<Event>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
-                file: state_dir.join(EVIDENCE_FILE),
-                evidence: Mutex::new(None),
+                place: Place {
+                    library_dir: library_dir.to_path_buf(),
+                    sidecar_dir: sidecar_dir.to_path_buf(),
+                    file: state_dir.join(EVIDENCE_FILE),
+                    library: format!(
+                        "{:016x}",
+                        crate::fnv1a(library_dir.as_os_str().as_encoded_bytes())
+                    ),
+                },
+                kept: Mutex::default(),
                 looks: Mutex::default(),
                 looks_wake: Condvar::new(),
                 reads: Mutex::default(),
@@ -440,6 +539,9 @@ impl AudioCheck {
     /// touches the disk on it at all.
     pub(crate) fn judge(&self, track_id: &str, path: &Path, patience: Patience) -> Audio {
         let inner = &self.inner;
+        if !inner.place.local() {
+            return self.within_the_command(path, patience, false);
+        }
         let begun = Instant::now();
         let deadline = begun + patience.wait;
         // A command with more patience than it takes to call the disk stuck
@@ -450,14 +552,22 @@ impl AudioCheck {
             Look::NotThere => return Audio::Missing,
             Look::NoAnswer => return Audio::Unchecked(Why::NotAnswering),
         };
-        if let Some(known) = inner.known(path, stamp) {
+        if let Some(known) = inner.known(path, stamp, true) {
             return Audio::Known(known);
         }
         let mut reads = lock(&inner.reads);
         let mut asked = false;
         let mut may_wait = true;
         loop {
-            if let Some(known) = inner.known(path, stamp) {
+            // Also for a command already waiting when the service stops.
+            if inner.closed.load(Ordering::Acquire) {
+                return Audio::Unchecked(Why::Reading);
+            }
+            if reads.on_a_stick.contains(path) {
+                drop(reads);
+                return self.within_the_command(path, patience, true);
+            }
+            if let Some(known) = inner.known(path, stamp, true) {
                 return Audio::Known(known);
             }
             match reads.outcomes.get(path) {
@@ -488,9 +598,6 @@ impl AudioCheck {
             }
             if !asked {
                 asked = true;
-                if inner.closed.load(Ordering::Acquire) {
-                    return Audio::Unchecked(Why::Reading);
-                }
                 if !queued && !under_way {
                     may_wait = !patience.reads_only_when_idle
                         || (reads.current.is_none() && reads.queue.is_empty());
@@ -539,11 +646,49 @@ impl AudioCheck {
     /// otherwise read now on this thread, however long that takes.
     pub(crate) fn current(&self, path: &Path) -> Result<Fingerprint, SidecarError> {
         if let Look::File(stamp) = look(path) {
-            if let Some(known) = self.inner.known(path, stamp) {
+            if let Some(known) = self.inner.known(path, stamp, self.inner.place.local()) {
                 return Ok(known);
             }
         }
         self.read_now(path)
+    }
+
+    /// As [`Self::judge`] where no read may outlive the command (a Library
+    /// hosted on a Stick, a state folder on one, an audio file on one): the
+    /// file is looked at and, when this run of the service has not read it
+    /// as it is, read on this thread, for as long as the command said it
+    /// would wait, else to the end. Nothing is noted in the evidence file.
+    fn within_the_command(&self, path: &Path, patience: Patience, library_local: bool) -> Audio {
+        let inner = &self.inner;
+        let stamp = match look(path) {
+            Look::File(stamp) => stamp,
+            Look::NotThere => return Audio::Missing,
+            Look::NoAnswer => return Audio::Unchecked(Why::NotAnswering),
+        };
+        if let Some(known) = inner.known(path, stamp, library_local) {
+            return Audio::Known(known);
+        }
+        let begun = Instant::now();
+        let begun_at = SystemTime::now();
+        let limit = patience.for_a_read_within_the_command();
+        if limit.is_zero() {
+            return Audio::Unchecked(Why::NotRead);
+        }
+        let stop = || inner.closed.load(Ordering::Acquire) || begun.elapsed() >= limit;
+        match wreckordbox_sidecar::fingerprint_file_until(path, &stop) {
+            Ok(Some(fingerprint)) => {
+                if look(path) != Look::File(stamp) {
+                    // Changed while it was read: the next question finds out.
+                    return Audio::Unchecked(Why::NotRead);
+                }
+                if settled(stamp, begun_at) {
+                    inner.learn(path, stamp, &fingerprint, false);
+                }
+                Audio::Known(fingerprint)
+            }
+            Ok(None) => Audio::Unchecked(Why::NotRead),
+            Err(error) => Audio::Unreadable(error.to_string()),
+        }
     }
 
     /// Reads the fingerprint of the audio at `path` now, on this thread,
@@ -554,7 +699,9 @@ impl AudioCheck {
         let fingerprint = wreckordbox_sidecar::fingerprint_file(path)?;
         if let (Look::File(before), Look::File(after)) = (before, look(path)) {
             if before == after && settled(after, begun) {
-                self.inner.learn(path, after, &fingerprint);
+                let in_the_file = self.inner.place.local()
+                    && wreckordbox_stick_protection::stick_root(path).is_none();
+                self.inner.learn(path, after, &fingerprint, in_the_file);
             }
         }
         Ok(fingerprint)
@@ -601,51 +748,80 @@ impl AudioCheck {
 }
 
 impl Inner {
-    /// The fingerprint kept for `path` while it has this stamp.
-    fn known(&self, path: &Path, stamp: Stamp) -> Option<Fingerprint> {
+    /// The fingerprint kept for `path` while it has this stamp: from this
+    /// run of the service, and from the evidence file when it may be used
+    /// (`from_the_file`: [`Place::local`]).
+    fn known(&self, path: &Path, stamp: Stamp, from_the_file: bool) -> Option<Fingerprint> {
         if stamp.modified.0 == i64::MIN {
             return None;
         }
-        let mut evidence = lock(&self.evidence);
-        let evidence = evidence.get_or_insert_with(|| load(&self.file));
-        evidence
+        let mut kept = lock(&self.kept);
+        if from_the_file {
+            self.take_in_the_file(&mut kept);
+        }
+        kept.evidence
             .get(path)
             .filter(|(then, _)| *then == stamp)
             .map(|(_, fingerprint)| fingerprint.clone())
     }
 
-    /// Keeps what a read found, in memory and in the evidence file.
-    fn learn(&self, path: &Path, stamp: Stamp, fingerprint: &Fingerprint) {
+    /// Takes the evidence file in, once. What this run has already learned
+    /// counts over it. A file that cannot be trusted is removed: what is
+    /// learned from here on starts it again.
+    fn take_in_the_file(&self, kept: &mut Kept) {
+        if kept.file_read {
+            return;
+        }
+        kept.file_read = true;
+        match load(&self.place.file, &self.place.library) {
+            Some(from_file) => {
+                for (path, evidence) in from_file {
+                    kept.evidence.entry(path).or_insert(evidence);
+                }
+            }
+            None => {
+                let _ = std::fs::remove_file(&self.place.file);
+            }
+        }
+    }
+
+    /// Keeps what a read found: in memory, and `in_the_file` when the
+    /// evidence file may hold it (never for a Library or a file on a Stick).
+    fn learn(&self, path: &Path, stamp: Stamp, fingerprint: &Fingerprint, in_the_file: bool) {
         if stamp.modified.0 == i64::MIN {
             return;
         }
-        let mut evidence = lock(&self.evidence);
-        let evidence = evidence.get_or_insert_with(|| load(&self.file));
-        if evidence
+        let mut kept = lock(&self.kept);
+        if in_the_file {
+            self.take_in_the_file(&mut kept);
+        }
+        if kept
+            .evidence
             .get(path)
             .is_some_and(|(then, kept)| *then == stamp && same_read(kept, fingerprint))
         {
             return;
         }
-        evidence.insert(path.to_path_buf(), (stamp, fingerprint.clone()));
+        kept.evidence
+            .insert(path.to_path_buf(), (stamp, fingerprint.clone()));
+        if !in_the_file {
+            return;
+        }
         // Best effort: evidence not kept costs one more read, later.
-        let line = serde_json::to_string(&Line {
-            path: path.to_path_buf(),
-            stamp,
-            fingerprint: fingerprint.as_str().to_owned(),
-            legacy: fingerprint.observed_legacy().map(str::to_owned),
-        });
+        let line = serde_json::to_string(&Line::of(&self.place.library, path, stamp, fingerprint));
         if let Ok(mut line) = line {
             line.push('\n');
-            if let Some(dir) = self.file.parent() {
+            if let Some(dir) = self.place.file.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
             // One write of one whole line, so two services appending to the
-            // same file do not mix theirs.
+            // same file do not mix theirs. For the owner alone: it holds
+            // the paths of the DJ's audio.
             let _ = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&self.file)
+                .mode(0o600)
+                .open(&self.place.file)
                 .and_then(|mut file| file.write_all(line.as_bytes()));
         }
     }
@@ -701,6 +877,18 @@ impl Inner {
                     }
                 }
             };
+            // A file on a Stick is not read here: nothing may hold it open
+            // once the command that asked has been answered. The command
+            // reads it itself (`within_the_command`).
+            if wreckordbox_stick_protection::stick_root(&job.path).is_some() {
+                let mut reads = lock(&self.reads);
+                reads.current = None;
+                reads.owed.remove(&job.path);
+                reads.on_a_stick.insert(job.path);
+                drop(reads);
+                self.reads_done.notify_all();
+                continue;
+            }
             let (outcome, read) = self.read(&job);
             let mut reads = lock(&self.reads);
             reads.current = None;
@@ -740,18 +928,16 @@ impl Inner {
         let begun_at = SystemTime::now();
         let limit = read_limit();
         let stop = || self.closed.load(Ordering::Acquire) || begun.elapsed() > limit;
-        // Read by this process already, as a writer's fingerprint: no read.
-        let read = match wreckordbox_sidecar::known_fingerprint(&job.path) {
-            Some(known) => Ok(Some(known)),
-            None => wreckordbox_sidecar::fingerprint_file_until(&job.path, &stop),
-        };
-        match read {
+        // Always a read: the process's own cache of fingerprints is not
+        // asked, for it holds reads of files written within the same tick
+        // of the clock, which must not become evidence later.
+        match wreckordbox_sidecar::fingerprint_file_until(&job.path, &stop) {
             Ok(Some(fingerprint)) => {
                 if look(&job.path) != Look::File(before) {
                     return (None, None);
                 }
                 if settled(before, begun_at) {
-                    self.learn(&job.path, before, &fingerprint);
+                    self.learn(&job.path, before, &fingerprint, self.place.local());
                     (None, Some(fingerprint))
                 } else {
                     (
@@ -796,46 +982,65 @@ fn same_read(a: &Fingerprint, b: &Fingerprint) -> bool {
     a == b && a.observed_legacy() == b.observed_legacy()
 }
 
-/// The evidence file as a map; a line that cannot be read is skipped. A
+/// The evidence file as a map, for the Library named `library`; empty when
+/// there is no file. `None` when the file vouches for nothing: it cannot
+/// be read, or holds a line that is not a whole line of this Library's
+/// evidence (cut short, damaged, an earlier format, another Library's). A
 /// file grown to much more than it holds is written again without the
 /// lines that no longer count.
-fn load(file: &Path) -> Evidence {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Evidence::new();
+fn load(file: &Path, library: &str) -> Option<Evidence> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(Evidence::new());
+        }
+        Err(_) => return None,
     };
+    // Each line is written whole with its line end: a file that does not
+    // end in one was cut short.
+    if !text.is_empty() && !text.ends_with('\n') {
+        return None;
+    }
     let mut evidence = Evidence::new();
     let mut lines = 0_usize;
     for line in text.lines() {
         lines += 1;
-        if let Ok(line) = serde_json::from_str::<Line>(line) {
-            evidence.insert(
-                line.path,
-                (
-                    line.stamp,
-                    Fingerprint::from_observed(line.fingerprint, line.legacy),
-                ),
-            );
+        let line = serde_json::from_str::<Line>(line).ok()?;
+        if line.library != library || line.fingerprint.is_empty() || !line.path.is_absolute() {
+            return None;
         }
+        evidence.insert(
+            line.path,
+            (
+                Stamp {
+                    size: line.size,
+                    modified: line.modified,
+                },
+                Fingerprint::from_observed(line.fingerprint, line.legacy),
+            ),
+        );
     }
     if lines > evidence.len() * 2 + 64 {
         let mut whole = String::new();
         for (path, (stamp, fingerprint)) in &evidence {
-            if let Ok(line) = serde_json::to_string(&Line {
-                path: path.clone(),
-                stamp: *stamp,
-                fingerprint: fingerprint.as_str().to_owned(),
-                legacy: fingerprint.observed_legacy().map(str::to_owned),
-            }) {
+            if let Ok(line) = serde_json::to_string(&Line::of(library, path, *stamp, fingerprint)) {
                 whole.push_str(&line);
                 whole.push('\n');
             }
         }
         let fresh = file.with_extension("jsonl.new");
-        if std::fs::write(&fresh, whole).is_ok() {
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&fresh)
+            .and_then(|mut file| file.write_all(whole.as_bytes()));
+        if written.is_ok() {
             let _ = std::fs::rename(&fresh, file);
         }
     }
-    evidence
+    Some(evidence)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -849,7 +1054,35 @@ mod tests {
 
     fn checks(dir: &Path) -> (AudioCheck, std::sync::mpsc::Receiver<Event>) {
         let (events, heard) = std::sync::mpsc::channel();
-        (AudioCheck::new(&dir.join("state"), events), heard)
+        (
+            AudioCheck::new(
+                &dir.join("state"),
+                &dir.join("library"),
+                &dir.join("sidecar"),
+                events,
+            ),
+            heard,
+        )
+    }
+
+    fn library_of(dir: &Path) -> String {
+        format!(
+            "{:016x}",
+            crate::fnv1a(dir.join("library").as_os_str().as_encoded_bytes())
+        )
+    }
+
+    fn evidence_line(library: &str, path: &Path, fingerprint: &str) -> String {
+        let Look::File(stamp) = look(path) else {
+            panic!("the file is there");
+        };
+        let fingerprint = Fingerprint::from_observed(fingerprint.to_owned(), None);
+        serde_json::to_string(&Line::of(library, path, stamp, &fingerprint)).unwrap() + "\n"
+    }
+
+    /// Patience that reads nothing: only kept evidence can answer "known".
+    fn at_once() -> Patience {
+        Patience::waiting(Duration::ZERO)
     }
 
     #[test]
@@ -865,27 +1098,158 @@ mod tests {
         // The asker waited and has its answer: nobody else is told.
         assert!(heard.recv_timeout(Duration::from_millis(100)).is_err());
         drop(first);
+        let file = dir.path().join("state").join(EVIDENCE_FILE);
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains(read.as_str()));
 
-        // A later service: the evidence file answers.
+        // A later service is answered by the evidence file and by nothing
+        // else: what the file says of this path, size and time is what it
+        // answers, here a fingerprint no read of the file could give.
+        std::fs::write(
+            &file,
+            evidence_line(&library_of(dir.path()), &path, "a2:only-the-file-says-so"),
+        )
+        .unwrap();
         let (later, _heard) = checks(dir.path());
-        assert_eq!(
-            later.judge("1", &path, patience),
-            Audio::Known(read.clone())
-        );
+        let Audio::Known(kept) = later.judge("1", &path, at_once()) else {
+            panic!("the evidence file answers with no read");
+        };
+        assert_eq!(kept.as_str(), "a2:only-the-file-says-so");
 
         // The audio really changes: other size, so the evidence is not used.
         std::fs::write(&path, b"some other audio, longer").unwrap();
         let Audio::Known(changed) = later.judge("1", &path, patience) else {
             panic!("the changed file is read");
         };
-        assert_ne!(changed, read);
+        assert_eq!(changed, {
+            // What a read of the file gives now, not what was kept.
+            wreckordbox_sidecar::fingerprint_file(&path).unwrap()
+        });
+        assert_ne!(changed.as_str(), "a2:only-the-file-says-so");
         // Written a moment ago: not kept, for the file could be written
         // again within the same tick of its clock.
-        assert!(
-            !std::fs::read_to_string(dir.path().join("state").join(EVIDENCE_FILE))
-                .unwrap()
-                .contains(changed.as_str())
-        );
+        assert!(!std::fs::read_to_string(&file)
+            .unwrap()
+            .contains(changed.as_str()));
+    }
+
+    #[test]
+    fn evidence_of_another_library_or_a_damaged_file_vouches_for_nothing_and_is_put_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        write_a_while_ago(&path, b"some audio");
+        let file = dir.path().join("state").join(EVIDENCE_FILE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let ours = evidence_line(&library_of(dir.path()), &path, "a2:kept");
+        let cases = [
+            (
+                "another Library's",
+                evidence_line("0000000000000000", &path, "a2:kept"),
+            ),
+            (
+                "a damaged line beside a whole one",
+                format!("{ours}not json\n"),
+            ),
+            ("cut short", ours[..ours.len() - 1].to_owned()),
+            (
+                "cut short in a line",
+                format!("{ours}{}", &ours[..ours.len() / 2]),
+            ),
+            ("an unknown field", ours.replacen('{', "{\"more\":1,", 1)),
+        ];
+        for (what, text) in cases {
+            std::fs::write(&file, text).unwrap();
+            let (checks, _heard) = checks(dir.path());
+            assert!(
+                matches!(checks.judge("1", &path, at_once()), Audio::Unchecked(_)),
+                "{what}: nothing is known on its strength"
+            );
+            assert!(!file.exists(), "{what}: the file is put aside");
+        }
+        // The same line, whole and of this Library, is used.
+        std::fs::write(&file, &ours).unwrap();
+        let (checks, _heard) = checks(dir.path());
+        assert!(matches!(
+            checks.judge("1", &path, at_once()),
+            Audio::Known(_)
+        ));
+    }
+
+    /// With `RBXPORT_TEST=1` a folder carrying the stand-in marker is a
+    /// Stick; `None` when this run has no test mode to make one with.
+    fn a_stick(folder: &Path) -> Option<()> {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(
+            folder.join(wreckordbox_stick_protection::STAND_IN_MARKER),
+            b"",
+        )
+        .unwrap();
+        wreckordbox_stick_protection::stick_root(folder).map(|_| ())
+    }
+
+    #[test]
+    fn a_state_folder_or_a_library_on_a_stick_gets_no_evidence_file_and_no_background_read() {
+        for on_the_stick in ["state", "library", "sidecar"] {
+            let dir = tempfile::tempdir().unwrap();
+            if a_stick(&dir.path().join(on_the_stick)).is_none() {
+                assert_ne!(std::env::var("RBXPORT_TEST").as_deref(), Ok("1"));
+                return;
+            }
+            let path = dir.path().join("a.bin");
+            write_a_while_ago(&path, b"some audio");
+            let file = dir.path().join("state").join(EVIDENCE_FILE);
+            // Evidence left there by anything else is not used either.
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let planted = evidence_line(&library_of(dir.path()), &path, "a2:planted");
+            std::fs::write(&file, &planted).unwrap();
+            let (checks, heard) = checks(dir.path());
+
+            // Not waited for: not read, by this command or behind it.
+            for _ in 0..2 {
+                assert_eq!(
+                    checks.judge("1", &path, at_once()),
+                    Audio::Unchecked(Why::NotRead),
+                    "{on_the_stick}"
+                );
+                assert!(heard.recv_timeout(Duration::from_millis(300)).is_err());
+                assert!(!lock(&checks.inner.reads).running, "{on_the_stick}");
+            }
+            // Waited for: read within the command, remembered in memory.
+            let read = wreckordbox_sidecar::fingerprint_file(&path).unwrap();
+            let patience = Patience::waiting(Duration::from_secs(20));
+            assert_eq!(
+                checks.judge("1", &path, patience),
+                Audio::Known(read.clone())
+            );
+            assert_eq!(
+                checks.judge("1", &path, at_once()),
+                Audio::Known(read.clone())
+            );
+            // A recording command's read leaves nothing in the file either.
+            assert_eq!(checks.read_now(&path).unwrap(), read);
+            assert_eq!(checks.current(&path).unwrap(), read);
+            assert!(!lock(&checks.inner.reads).running, "{on_the_stick}");
+            drop(checks);
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                planted,
+                "{on_the_stick}: the file is neither written nor removed"
+            );
+        }
+    }
+
+    #[test]
+    fn the_evidence_file_is_for_the_owner_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        write_a_while_ago(&path, b"some audio");
+        let (checks, _heard) = checks(dir.path());
+        checks.read_now(&path).unwrap();
+        let file = dir.path().join("state").join(EVIDENCE_FILE);
+        let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     fn write_a_while_ago(path: &Path, bytes: &[u8]) {
@@ -915,12 +1279,12 @@ mod tests {
         let file = dir.path().join(EVIDENCE_FILE);
         let line = |n: u64| {
             format!(
-                "{{\"path\":\"/music/a.wav\",\"size\":{n},\"modified\":[1,2],\"fingerprint\":\"a2:{n}\"}}\n"
+                "{{\"library\":\"lib\",\"path\":\"/music/a.wav\",\"size\":{n},\"modified\":[1,2],\"fingerprint\":\"a2:{n}\"}}\n"
             )
         };
-        let text: String = (0..200).map(line).collect::<String>() + "not json\n";
-        std::fs::write(&file, text).unwrap();
-        let evidence = load(&file);
+        let text: String = (0..200).map(line).collect::<String>();
+        std::fs::write(&file, &text).unwrap();
+        let evidence = load(&file, "lib").unwrap();
         assert_eq!(evidence.len(), 1);
         assert_eq!(
             evidence[Path::new("/music/a.wav")].1.as_str(),
@@ -928,5 +1292,11 @@ mod tests {
             "the last line for a path counts"
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1);
+        // Written again, it is still this Library's and nobody else's.
+        assert_eq!(load(&file, "lib").unwrap().len(), 1);
+        assert!(load(&file, "another").is_none());
+        // One line that cannot be read: the whole file vouches for nothing.
+        std::fs::write(&file, text + "not json\n").unwrap();
+        assert!(load(&file, "lib").is_none());
     }
 }

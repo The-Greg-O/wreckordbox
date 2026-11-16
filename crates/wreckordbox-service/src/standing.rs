@@ -8,6 +8,7 @@ use serde_json::Value;
 use wreckordbox_sidecar::precedence::{Reason, Rules, RULES_FILE};
 use wreckordbox_sidecar::{FactsSnapshot, Kinds, Nature};
 
+use crate::audio_check::AudioState;
 use crate::facts::{self, Fact};
 use crate::protocol::{Request, ServiceError};
 use crate::stems::{self, Parent, ParentAudio, Stems};
@@ -22,6 +23,11 @@ pub const RULES_INVALID: &str = "source_precedence_invalid";
 pub struct Query {
     pub id: String,
     pub kind: String,
+    /// How long to wait, in milliseconds, for a Measurement to be compared
+    /// with the audio file when that takes a read of it. Past it the
+    /// answer says `audio: "unchecked"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,6 +49,17 @@ pub struct Standing {
     /// Measurements whose fingerprints do not match current audio.
     pub stale: Vec<Fact>,
     pub rules_file: PathBuf,
+    /// Whether the Measurements here were compared with the audio the file
+    /// holds now. `unchecked`: the disk has not answered, or the file is
+    /// being read in the background; `standing` is then the Measurement as
+    /// last recorded, neither confirmed current nor stale, and `stale` is
+    /// only what was already marked. Always `checked` for a kind with no
+    /// live Measurement: nothing there depends on the audio.
+    #[serde(default)]
+    pub audio: AudioState,
+    /// In words, why the audio is unchecked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_note: Option<String>,
 }
 
 pub(crate) fn answer(
@@ -77,6 +94,7 @@ pub(crate) fn answer(
         })
         .unwrap_or_else(|| Err("the Sidecar is being opened; try again".to_owned()))
         .map_err(|why| ServiceError::new(stems::codes::SIDECAR_FAILED, why))?;
+    let mut audio = (AudioState::Checked, None);
     if stored
         .iter()
         .any(|fact| fact.nature == Nature::Measurement && fact.is_live())
@@ -90,6 +108,7 @@ pub(crate) fn answer(
         let judged = stems
             .audio
             .judge(&parent.id, found.path(), Patience::of(&request.args));
+        audio = (judged.state(), judged.note());
         match judged {
             Audio::Known(fingerprint) => {
                 for fact in &mut stored {
@@ -165,6 +184,8 @@ pub(crate) fn answer(
         superseded,
         stale,
         rules_file: stems.sidecar_dir().join(RULES_FILE),
+        audio: audio.0,
+        audio_note: audio.1,
     })
     .map_err(|e| ServiceError::new(crate::codes::SERVICE_FAILED, e.to_string()))
 }

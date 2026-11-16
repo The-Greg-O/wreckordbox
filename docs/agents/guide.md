@@ -919,12 +919,21 @@ Reads the declared kinds: Judgement or Measurement, and the value type.
 ### `wreckordbox facts standing`
 
 Reads which Fact stands for a track and kind, why, and what it superseded.
-Arguments: `<TRACK_ID> <KIND>`.
+Arguments: `<TRACK_ID> <KIND>`. Option: `--wait-ms N`.
 
 ```json
 {"kind": "mood", "standing": {"id": 1, ...}, "reason": {"code": "only_candidate", "message": "..."},
- "superseded": [], "stale": [], "track": {...}, "rules_file": "/.../source-precedence.toml"}
+ "superseded": [], "stale": [], "track": {...}, "rules_file": "/.../source-precedence.toml",
+ "audio": "checked"}
 ```
+
+For a kind of Measurement (`intensity`, ...) `audio` says whether the
+Measurements were compared with the track's audio file, as in
+`intensity show`: `checked`, or `unchecked` with an `audio_note` when the
+comparison takes a read of the file that was not done within `--wait-ms`
+(default 30000) or the disk is not answering. With `unchecked`, `standing`
+is the Measurement as last recorded: do not report it as current; ask again
+later. A missing audio file is the error `track_file_missing`.
 
 ### `wreckordbox runs`
 
@@ -1343,6 +1352,10 @@ how the answer stands to the file:
 
 On a slow network mount, pass a small `--wait-ms` to get what is known at
 once instead of waiting for a read.
+
+For a Library hosted on a Stick nothing is read in the background and no
+evidence is kept on this computer: the file is read within the command, for
+as long as `--wait-ms` allows (to the end when it is not given).
 
 ### `wreckordbox intensity cancel`
 
