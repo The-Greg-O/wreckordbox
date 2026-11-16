@@ -15,6 +15,7 @@ import { EXTRA_COLUMNS, type ColumnKey } from "@/lib/columns";
 import type { RowDto } from "@/ipc/types";
 import type { ListLook } from "@/views/browser/listLook";
 import styles from "./LibraryList.module.css";
+import { LibraryMyTags } from "./LibraryMyTags";
 import { LibraryKey } from "./LibraryKey";
 import { measuredKeyColumnWidth } from "./keyColumnWidth";
 
@@ -71,23 +72,10 @@ export function EnergyPips({ rating, onRate }: { rating: number; onRate: ((stars
   );
 }
 
-function MyTags({ row }: { row: RowDto }) {
-  const tags = rowMyTags(row);
-  if (tags.length === 0) return null;
-  return (
-    <span className={styles.tags}>
-      {tags.map((tag) => (
-        <span key={tag.id} className={styles.tag} data-tag={tag.id} title={`${tag.category}: ${tag.name}`}>
-          {tag.name}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 function cell(key: ColumnKey, row: RowDto, rate: ((stars: number) => void) | undefined) {
   if (key === "rating") return <EnergyPips rating={row.rating} onRate={rate} />;
-  if (key === "myTag") return <MyTags row={row} />;
+  if (key === "myTag") return <LibraryMyTags tags={rowMyTags(row)} />;
   return undefined;
 }
 

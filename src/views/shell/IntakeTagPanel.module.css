@@ -1,111 +1,47 @@
-/* The Intake tag panel (wbx-65): docs/design/screens/intake, tokens.md
-   "Tag dimensions": one fixed hue per dimension for set tags, an unset tag
-   outlined in the hairline colour. The hues carry meaning (which dimension)
-   and so do not follow the theme; they are the mock's (Tokyo Night) set. */
-.tags {
-  display: grid;
-  gap: var(--s-shell-space-4);
-  min-width: 0;
-}
-.label {
-  font-size: var(--f-size-shell-label);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--role-text-dim);
-}
-.legend {
-  margin: 0;
-  font-size: var(--f-size-shell-label);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--role-text-dim);
-}
+/* Ordered dimension columns. Paging keeps a typical vocabulary one screen
+   tall at narrow widths; choosing another track never reorders its rows. */
+.tags { display: grid; gap: var(--s-shell-space-4); min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-shell-space-3); }
+.label { display: flex; align-items: baseline; gap: var(--s-shell-space-2); min-height: 20px; font-size: var(--f-size-shell-label); letter-spacing: .06em; text-transform: uppercase; color: var(--role-text-bright); overflow-wrap: anywhere; }
+.legend, .hint { margin: 0; color: var(--role-text-dim); font-size: var(--f-size-shell-label); }
 .diamond { color: var(--role-accent); }
-.hint { margin: 0; color: var(--role-text-dim); }
-.failed { margin: 0; color: var(--c-energy-5); }
-
-.dimensions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s-shell-space-6) calc(var(--s-shell-space-6) * 2);
-}
-/* The tags reflow at half width (tokens.md: three columns to two), by the
-   window's own width as the shell's other breakpoints are (wbx-69). */
-@container shell (max-width: 800px) {
-  .dimensions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-shell-space-6); }
-}
-.dimension { display: grid; gap: var(--s-shell-space-3); align-content: start; min-width: 0; }
-.dimension[data-hue="0"] { --tag-hue: #bb9af7; }
-.dimension[data-hue="1"] { --tag-hue: #7dcfff; }
-.dimension[data-hue="2"] { --tag-hue: #e0af68; }
-.dimension[data-hue="3"] { --tag-hue: #9ece6a; }
-.dimension[data-hue="4"] { --tag-hue: #7aa2f7; }
-.dimension[data-hue="5"] { --tag-hue: #f7768e; }
-
-.chips { display: flex; flex-wrap: wrap; gap: var(--s-shell-space-3); }
-.chip, .small {
-  border: var(--s-shell-border) solid var(--role-hairline);
-  border-radius: var(--s-shell-radius);
-  background: transparent;
-  color: var(--role-text-dim);
-  font: inherit;
-  cursor: pointer;
-  padding: var(--s-shell-space-2) var(--s-shell-space-5);
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-.small { border-color: var(--role-border); background: var(--role-control); color: var(--role-text); }
-.chip:hover:not(:disabled), .small:hover { border-color: var(--role-accent); }
-.chip:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }
-.chip[data-state="set"] {
-  border-color: var(--tag-hue);
-  color: var(--tag-hue);
-  background: color-mix(in srgb, var(--tag-hue) 18%, transparent);
-}
-/* Implied by a child: carried, but not named. */
-.chip[data-state="implied"] {
-  border-color: color-mix(in srgb, var(--tag-hue) 55%, transparent);
-  color: color-mix(in srgb, var(--tag-hue) 80%, var(--role-text-dim));
-}
-.chip[data-depth="1"], .chip[data-depth="2"], .chip[data-depth="3"] { font-size: 0.92em; }
-/* A child is marked by a heavier left edge, not by text, so its name stays its own. */
-.chip[data-depth="1"], .chip[data-depth="2"], .chip[data-depth="3"] { border-left-width: calc(var(--s-shell-border) * 3); }
-.chip:disabled { cursor: not-allowed; opacity: 0.5; }
-.single { text-transform: none; letter-spacing: 0; }
-/* A value no tag stands for: kept, dashed, never mistaken for a tag. */
-.chip[data-state="unmapped"] {
-  border-style: dashed;
-  border-color: var(--c-key-boost, #e0af68);
-  color: var(--role-text-dim);
-}
-/* An agent's proposal (wbx-45.26, tokens.md): dashed key-boost yellow, with
-   a "proposed" mark, written in the text colour so it is not the yellow
-   itself and not a set tag's hue. */
-.chip[data-state="proposed"] {
-  border-style: dashed;
-  border-color: var(--c-key-boost, #e0af68);
-  color: var(--role-text);
-  background: transparent;
-  font-style: italic;
-}
-.proposedMark {
-  color: var(--c-key-boost, #e0af68);
-  font-style: normal;
-  font-size: var(--f-size-shell-label);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.chip .key { margin-left: var(--s-shell-space-2); font-style: normal; font-size: var(--f-size-shell-label); }
-.failures { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-shell-space-2); color: var(--c-energy-5); }
-
+.dimensions { display: grid; gap: var(--s-shell-space-5); align-items: start; }
+.dimension { display: grid; gap: var(--s-shell-space-2); align-content: start; min-width: 0; border-top: 2px solid var(--tag-hue); padding-top: var(--s-shell-space-3); }
+.dimension[hidden] { display: none; }
+.rows { display: grid; gap: 0; }
+.rows[data-split] { grid-auto-flow: column; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s-shell-space-4); }
+.tagRow, .small, .dimensionNav button { border: var(--s-shell-border) solid transparent; border-radius: var(--s-shell-radius); background: transparent; color: var(--role-text-dim); font: inherit; cursor: pointer; text-align: left; }
+.tagRow { display: flex; align-items: center; gap: var(--s-shell-space-2); min-height: 20px; padding: var(--s-shell-space-1) var(--s-shell-space-3); width: 100%; overflow-wrap: anywhere; }
+.stateMark { width: .65em; flex: none; }
+.tagRow[data-state="set"] .stateMark::before { content: "✓"; }
+.tagRow:hover:not(:disabled), .small:hover, .dimensionNav button:hover { background: var(--role-selection); color: var(--role-text-bright); }
+.tagRow:focus-visible, .small:focus-visible, .dimensionNav button:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }
+.tagRow[data-state="set"] { background: color-mix(in srgb, var(--tag-hue) 24%, var(--role-panel)); color: var(--role-text-bright); border-left-color: var(--tag-hue); }
+.tagRow[data-state="implied"] { color: var(--role-text); border-left-color: var(--tag-hue); }
+.tagRow[data-state="implied"] .stateMark::before { content: "·"; }
+.tagRow[data-depth="1"] { padding-left: 14px; }
+.tagRow[data-depth="2"] { padding-left: 22px; }
+.tagRow[data-depth="3"] { padding-left: 30px; }
+.tagRow[data-unused="true"] { color: color-mix(in srgb, var(--role-text-dim) 75%, var(--role-working)); font-style: italic; }
+.tagRow:disabled { cursor: not-allowed; opacity: .5; }
+.single { text-transform: none; letter-spacing: 0; color: var(--role-text-dim); }
+.tagRow[data-state="unmapped"], .tagRow[data-state="proposed"] { border-style: dashed; border-color: var(--role-tab-to-ink, var(--role-tab-to)); }
+.tagRow[data-state="proposed"] { color: var(--role-text); font-style: italic; flex-wrap: wrap; }
+.proposedMark { color: var(--role-tab-to-ink, var(--role-tab-to)); font-style: normal; font-size: var(--f-size-shell-label); }
+.key { margin-left: auto; font-size: var(--f-size-shell-label); font-style: normal; }
+.small { border-color: var(--role-border); color: var(--role-text); padding: var(--s-shell-space-2) var(--s-shell-space-4); }
+.small kbd { margin-left: var(--s-shell-space-3); color: var(--role-text-dim); }
+.dimensionNav { display: flex; flex-wrap: wrap; gap: var(--s-shell-space-3); }
+.dimensionNav button { padding: var(--s-shell-space-2) var(--s-shell-space-3); border-bottom-color: var(--role-border); }
+.dimensionNav button[aria-pressed="true"] { color: var(--role-text-bright); border-bottom-color: var(--role-accent); background: var(--role-selection); }
+.failures { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-shell-space-2); color: var(--role-tab-to-ink, var(--role-tab-to)); }
 .backdrop {
   position: fixed;
   inset: 0;
   display: grid;
   place-items: start center;
   padding-top: 12vh;
-  background: color-mix(in srgb, var(--role-ground, #000) 50%, transparent);
+  background: color-mix(in srgb, var(--role-ground) 50%, transparent);
   z-index: 50;
 }
 .picker {
@@ -130,26 +66,3 @@
 .options { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow: auto; }
 .option { padding: var(--s-shell-space-2) var(--s-shell-space-4); cursor: pointer; }
 .option[aria-selected="true"] { background: var(--role-selection, var(--role-control)); color: var(--role-text-bright); }
-
-/* A light theme (wbx-45.1): the dimension hues are pastel and would not read
-   as text on a light ground, so a set tag is filled with its hue and written
-   in the key lights' dark ink; an implied one keeps its hue as the border and
-   is written in the secondary text colour. The hues are unchanged. */
-:global(:root[data-theme-mode="light"]) .chip[data-state="set"] {
-  background: var(--tag-hue);
-  color: #0e0e14;
-}
-:global(:root[data-theme-mode="light"]) .chip[data-state="implied"] {
-  border-color: var(--tag-hue);
-  color: var(--role-text-dim);
-}
-/* Light ground: the yellow is only the outline, mixed toward the text so
-   the mark stays readable. The name is the theme's text, not yellow. */
-:global(:root[data-theme-mode="light"]) .chip[data-state="proposed"] {
-  color: var(--role-text);
-  background: transparent;
-  border-color: color-mix(in srgb, var(--c-key-boost, #e0af68) 65%, var(--role-text));
-}
-:global(:root[data-theme-mode="light"]) .chip[data-state="proposed"] .proposedMark {
-  color: color-mix(in srgb, var(--c-key-boost, #e0af68) 45%, var(--role-text));
-}

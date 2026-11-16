@@ -779,7 +779,7 @@ and **changes the Library** to match the Stick: each Stick track is linked to
 its file in the music folder (never copied from the Stick), with its rating,
 colour, comment, My Tags, and, for a track with no analysis of its own here,
 the Stick's BPM, key, cues, loops and beat grid; the playlist tree is rebuilt
-in the Stick's order (a repeated entry kept); the My Tag categories are mapped
+in the Stick's order (a repeated entry kept); MyTags retain the Stick's order within each category, followed by Library-only tags in their existing order. The My Tag categories are mapped
 by slot and renamed to the Stick's names. Arguments: `<STICK> --music <FOLDER>
 [--dry-run] [--accept-retagged] [--accept-uncertain] [--names-only]`. MCP:
 `read_rebuild_from_stick`, `change_rebuild_from_stick`.

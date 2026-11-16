@@ -168,7 +168,7 @@
     padding-bottom: var(--s-shell-space-5);
     background: var(--role-working);
   }
-  .field { grid-template-columns: minmax(0, 1fr); gap: var(--s-shell-space-2); }
+  .field { grid-template-columns: 5em minmax(0, 1fr); gap: var(--s-shell-space-3); }
   .proposals { margin-left: 0; }
   .secondary { margin-left: 0; }
   /* What the track needs is said once, in the counter above (wbx-69). */
