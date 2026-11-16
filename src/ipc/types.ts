@@ -308,6 +308,24 @@ export type WaveformKind = "bands" | "bandsDetail" | "mono" | "monoDetail" | "co
 
 
 /** Library Protection as the backend holds it. */
+/** Preferences › Command-line tool: the CLI inside the macOS app, linked into ~/.local/bin. */
+export interface CliTool {
+  /** Offered: macOS, with the CLI inside the app. */
+  available: boolean;
+  /** Both programs are linked, to this app. */
+  installed: boolean;
+  /** The folder the links go in, spelled out. */
+  folder: string;
+  /** `~/.local/bin/wreckordbox`, spelled out. */
+  link: string;
+  /** The program inside the app the link names. */
+  target: string;
+  /** The line to add to ~/.zprofile when the folder is not on the path. */
+  pathLine: string | null;
+  /** Why it cannot be installed now. */
+  problem: string | null;
+}
+
 export interface LibraryProtection {
   protectLibrary: boolean;
   /** Higher for every later change; a lower one than already seen is stale. */
@@ -430,6 +448,12 @@ export interface Backend {
    * window's preference only shows it.
    */
   libraryProtection(): Promise<LibraryProtection>;
+  /** Whether the command-line tool is on the DJ's path (macOS). */
+  cliTool(): Promise<CliTool>;
+  /** Links `wreckordbox` and `wreckordbox-mcp` into ~/.local/bin. */
+  installCliTool(): Promise<CliTool>;
+  /** Removes those links, and nothing else. */
+  removeCliTool(): Promise<CliTool>;
   /**
    * The window's stored preference, taken up only on the first start,
    * while the backend has never recorded the switch; answers what stands.

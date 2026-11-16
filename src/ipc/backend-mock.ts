@@ -17,6 +17,7 @@ import { mockStickPending, mockStickProtected, mockStickReplaced, mockStickSpare
 import { TRACK_SEARCH_OPTIONS, type TrackSearchField } from "@/lib/search";
 import theme from "@/styles/theme";
 import { mockServiceActivity } from "./mock-service-activity";
+import { mockCliTool } from "./mock-cli-tool";
 import { createMockStems } from "./mock-stems";
 import { createMockEntries, type MockEntry } from "./mock-playlist-entries";
 import { mockSaveRule } from "./mock-filter-playlist";
@@ -445,6 +446,8 @@ export function fold(s: string): string {
 }
 
 export interface MockOptions {
+  /** Offer Preferences › Command-line tool, as the macOS app does (`?cliTool`). */
+  cliTool?: boolean;
   trackCount?: number;
   /** The playlist-tree fixture used by focused browser tests. */
   playlistFixture?: PlaylistFixture;
@@ -3639,6 +3642,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     // The switch the backend owns, kept for this page's life: nothing is
     // recorded before the window's first start, so its preference is taken up.
     libraryProtection: () => wait(protection ?? { protectLibrary: true, revision: 0 }),
+    ...mockCliTool(options.cliTool ?? readFlagFromUrl("cliTool")),
     adoptLibraryProtection: (windowPreference) => wait(protection ?? recordProtection(windowPreference)),
     setLibraryProtection: (protectLibrary) => wait(recordProtection(protectLibrary)),
     onLibraryProtectionChanged: (listener) => {

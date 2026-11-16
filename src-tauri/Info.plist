@@ -7,6 +7,22 @@
   <key>NSNetworkVolumesUsageDescription</key>
   <string>wreckordbox needs access to network volumes to read music files in your rekordbox library.</string>
 
+  <!-- A Stick is a removable volume: its export is read and written there. -->
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>wreckordbox reads removable drives and USB sticks to play music kept on them, to show a DJ stick's playlists and to export to it. A DJ stick carrying a player export stays protected, with nothing written to it, until you unlock it.</string>
+
+  <!-- Music kept in these folders, as part of the Library or imported. -->
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>wreckordbox needs access to your Desktop folder to play and analyse music files there that are in your rekordbox library or that you import.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>wreckordbox needs access to your Documents folder to play and analyse music files there that are in your rekordbox library or that you import.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>wreckordbox needs access to your Downloads folder to play and analyse music files there that are in your rekordbox library or that you import.</string>
+
+  <!-- PRO DJ LINK: the players on the network, heard and, with LINK on, served. -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>wreckordbox looks for DJ players on your local network (PRO DJ LINK) and, when you turn LINK on, lets them load tracks from your library.</string>
+
   <!-- Turn on Cocoa Scripting and point it at the bundled dictionary. -->
   <key>NSAppleScriptEnabled</key>
   <true/>

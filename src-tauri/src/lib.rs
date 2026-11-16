@@ -67,6 +67,7 @@ mod relocate;
 mod sync_window;
 mod scripting;
 pub mod service_host;
+pub mod cli_tool;
 pub mod intake_tags;
 pub mod intake_stems;
 pub mod intake_view;
@@ -638,6 +639,9 @@ pub fn run() {
             intake_tags::intake_set_tags,
             service_status::service_activity,
             service_host::library_protection,
+            cli_tool::cli_tool_status,
+            cli_tool::cli_tool_install,
+            cli_tool::cli_tool_remove,
             service_host::adopt_library_protection,
             service_host::set_library_protection,
             new_library::create_library,

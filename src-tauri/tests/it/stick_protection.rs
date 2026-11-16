@@ -1207,6 +1207,10 @@ const APP_FILE_WRITERS: &[&str] = &[
     "undo_edit",
     "undo_edit_bound",
     "use_default_library",
+    // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs):
+    // a fixed folder in the DJ's home, never a chosen place or a Stick.
+    "cli_tool_install",
+    "cli_tool_remove",
     // Stick load reports kept in the app's state folder (wbx-71), never on a Stick.
     "stick_load_report_dismiss",
     "stick_load_report_reserve",
@@ -1216,6 +1220,10 @@ const APP_FILE_WRITERS: &[&str] = &[
 /// Every registered command that cannot write to a Stick: a new command
 /// must be added here or to `STICK_WRITERS`, after deciding which it is.
 const NOT_STICK_WRITERS: &[&str] = &[
+    // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs).
+    "cli_tool_install",
+    "cli_tool_remove",
+    "cli_tool_status",
     "begin_ledger_operation",
     "finish_ledger_operation",
     "add_artwork",
