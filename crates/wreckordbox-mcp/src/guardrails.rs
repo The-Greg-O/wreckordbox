@@ -1,0 +1,179 @@
+//! MCP presentation and preflight safeguards. Resolve implicit targets to explicit IDs.
+use std::collections::BTreeSet;
+
+use serde_json::{json, Map, Value};
+use wreckordbox_service::{Client, ServiceError};
+
+use crate::tools::Tool;
+
+pub fn read(
+    tool: &Tool,
+    mut args: Map<String, Value>,
+    client: &mut Client,
+) -> Result<Value, ServiceError> {
+    let fields: Vec<String> =
+        serde_json::from_value(args.remove("fields").unwrap_or_else(|| json!([])))
+            .map_err(|e| ServiceError::new("bad_request", e.to_string()))?;
+    let full = args
+        .remove("full")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    // Validate fields even for an empty result.
+    wreckordbox_service::compact::rows(&mut json!({}), &fields, full)?;
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
+    if limit == 0 || limit > 200 {
+        return Err(ServiceError::new(
+            "bad_request",
+            "MCP page limit must be 1..200",
+        ));
+    }
+    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+    args.insert("limit".into(), json!(limit));
+    let mut page: Value = if matches!(tool.command, "tracks.list" | "tracks.query") {
+        if let Some(filter) = args.remove("filter") {
+            args.insert("search".into(), filter);
+        }
+        client.call("tracks.query", json!(args))?
+    } else {
+        args.remove("offset");
+        args.insert("limit".into(), json!(offset.saturating_add(limit)));
+        let mut page: Value = client.call(tool.command, json!(args))?;
+        let total = page["total"].as_u64().unwrap_or(0);
+        let offset = offset.min(total);
+        let mut rows = Vec::new();
+        if let Some(tracks) = page["tracks"].as_array() {
+            for track in tracks
+                .iter()
+                .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+            {
+                let mut record: Value = client.call("tracks.get", json!({"id": track["id"]}))?;
+                if let Some(entry) = track.get("entry_id") {
+                    record["entry_id"] = entry.clone();
+                }
+                rows.push(record);
+            }
+        }
+        let next = offset.saturating_add(limit);
+        page["tracks"] = json!(rows);
+        page["offset"] = json!(offset);
+        page["limit"] = json!(limit);
+        page["next_offset"] = if next < total {
+            json!(next)
+        } else {
+            Value::Null
+        };
+        page
+    };
+    wreckordbox_service::compact::rows(&mut page, &fields, full)?;
+    Ok(page)
+}
+
+pub fn bulk(
+    tool: &Tool,
+    args: &mut Map<String, Value>,
+    client: &mut Client,
+) -> Result<Option<(usize, bool)>, ServiceError> {
+    if !crate::tools::bulk_tracks(tool.command) && tool.command != "facts.record" {
+        return Ok(None);
+    }
+    let all = args
+        .remove("all")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let max = args.remove("max").and_then(|v| v.as_u64());
+    let dry = args
+        .remove("dry_run")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let selection = args.remove("selection");
+    if selection.is_some() && args.contains_key("tracks") {
+        return Err(ServiceError::new(
+            "bad_request",
+            "give tracks or selection, not both",
+        ));
+    }
+    let implicit = matches!(tool.command, "projection.apply" | "lyrics.import_embedded")
+        && args
+            .get("tracks")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty);
+    if selection.is_some() || implicit {
+        let mut selection = selection.unwrap_or_else(|| json!({}));
+        selection["limit"] = json!(usize::MAX);
+        selection["offset"] = json!(0);
+        let page: Value = client.call("tracks.query", selection)?;
+        let ids: Vec<Value> = page["tracks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| t["id"].clone())
+            .collect();
+        args.insert("tracks".into(), json!(ids));
+    }
+    let ids: BTreeSet<String> = if tool.command == "facts.record" {
+        args.get("facts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|fact| fact["track"].as_str().map(str::to_owned))
+            .collect()
+    } else {
+        args.get("tracks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect()
+    };
+    let count = ids.len();
+    if count == 0 && tool.command != "playlists.create" {
+        return Err(ServiceError::new(
+            "empty_selection",
+            "No tracks selected; nothing was written",
+        ));
+    }
+    let library: Value = client.call("tracks.query", json!({"limit": 0}))?;
+    let total = library["total"].as_u64().unwrap_or(0);
+    if count > 0 && count as u64 >= total && !all {
+        return Err(ServiceError::new("whole_library_refused", format!("affected_count={count}; selection may touch the whole Library ({total}); explicitly set all=true")));
+    }
+    if max.is_some_and(|max| count as u64 > max) {
+        return Err(ServiceError::new(
+            "max_exceeded",
+            format!("affected_count={count} exceeds max={}", max.unwrap_or(0)),
+        ));
+    }
+    Ok(Some((count, dry)))
+}
+
+pub fn receipt(
+    tool: &Tool,
+    args: &Map<String, Value>,
+    supplied: Option<&Value>,
+    result: &mut Value,
+) {
+    let id = result["run"]["id"]
+        .as_i64()
+        .or_else(|| result["run"].as_i64())
+        .or_else(|| result["set_plan"]["run"].as_i64())
+        .or_else(|| result["decision"]["run"].as_i64())
+        .or_else(|| supplied.and_then(Value::as_i64))
+        .or_else(|| {
+            (tool.command == "runs.start")
+                .then(|| result["id"].as_i64())
+                .flatten()
+        })
+        .or_else(|| {
+            (tool.command == "runs.finish")
+                .then(|| args.get("id").and_then(Value::as_i64))
+                .flatten()
+        });
+    result["run_id"] = json!(id);
+    result["unwind"] = id.map_or_else(
+        || Value::Null,
+        |id| json!(format!("wreckordbox runs unwind {id}")),
+    );
+    if id.is_none() {
+        result["unwind_note"] = json!("No Ledger Run was created. Library Protection is a switch, not an unwindable Library edit; no-op results may also have no Run.");
+    }
+}

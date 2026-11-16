@@ -13,6 +13,7 @@
 mod attachments;
 pub mod backup;
 mod client;
+pub mod compact;
 pub mod decider;
 pub mod decisions;
 mod entries;

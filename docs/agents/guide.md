@@ -1731,8 +1731,34 @@ web source are the service's),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).
 
-Changes to Library Protection: `change_protection_on` (only on; off is the
-DJ's).
+Changes to Library Protection: `change_protection_on` and `change_protection_off`;
+`read_protection` reports status. An agent calls `change_protection_off` only when
+the DJ explicitly asked for exactly that: turning Library Protection off. A request
+to edit tracks is not permission to turn it off.
+
+MCP track lists and queries default to 20 compact rows (id, title, artist, BPM,
+key, Energy/rating, duration_seconds), with total and next_offset (null at the end).
+Pass offset to continue, fields (an array of TrackRecord field names) for additional
+fields, or full=true for complete records. Limits must be 1..200.
+CLI `tracks query --json --compact` opts into the same rows; `--fields genre,album`
+adds fields. Existing CLI JSON defaults, including its 50-row query page, stay unchanged.
+CLI `tracks list` keeps its existing six-field output; use query for compact pages
+with length and explicit pagination.
+
+Bulk tools taking tracks also accept selection (the read_tracks_query filters)
+instead. Selection pagination is ignored: the entire match is the write target.
+Use dry_run=true to see affected_count before writing, and max to refuse a larger
+selection. Whole-Library targets require all=true, including omitted or empty
+tracks for Projection and embedded lyrics. Facts count distinct tracks, not Facts.
+Selections are resolved to explicit IDs before sending the write; Projection also
+requires its existing expect plan. Counts are conservative target counts, including
+tracks whose value already agrees. No match is refused, never treated as all.
+
+Every successful changing tool returns run_id and unwind (`wreckordbox runs unwind
+<id>`). Finish an open Run first; preview with `--dry-run` before unwinding. Some
+Ledger kinds cannot be reversed; the Unwind preview explains those. Protection
+switches have no Ledger Run: run_id and unwind are null, with unwind_note explaining
+why. A result that made no Run likewise never invents one.
 
 A recipe in tools, rating a selection in one Run:
 
@@ -1748,7 +1774,7 @@ read_run              {"id": 7}
 
 Not tools, by design: the DJ's own decisions (`stick unlock`,
 `projection acknowledge`, `review accept`, `review reject`, `review reopen`,
-`protection off`, `runs spills discard`), and what is destructive or long
+`runs spills discard`), and what is destructive or long
 enough to need a person watching: `backup restore`, `tracks remove`, `playlists delete`,
 `mytags merge`, `mytags delete`, `stick load`, `stems separate`,
 `stems write`, `intensity measure`, `schema convert`, `runs spills replay`

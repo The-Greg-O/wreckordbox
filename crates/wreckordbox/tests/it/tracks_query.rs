@@ -452,3 +452,23 @@ fn a_client_that_names_no_arguments_gets_the_default_page() {
         .unwrap_err();
     assert_eq!(error.code, "bad_request");
 }
+
+#[test]
+fn compact_json_is_opt_in_and_supports_extra_fields() {
+    let Catalogue { sandbox, .. } = catalogue();
+    let old = page(&sandbox, &["--limit", "1"]);
+    assert!(old["tracks"][0].get("location").is_some());
+    let compact = page(
+        &sandbox,
+        &["--compact", "--limit", "1", "--fields", "genre,album"],
+    );
+    assert!(compact["tracks"][0].get("location").is_none());
+    assert!(compact["tracks"][0].get("genre").is_some());
+    assert!(compact["tracks"][0].get("duration_seconds").is_some());
+    assert_eq!(compact["total"], old["total"]);
+    assert_eq!(compact["next_offset"], old["next_offset"]);
+    assert_eq!(
+        refusal(&sandbox, &["--compact", "--fields", "typo"]),
+        "bad_request"
+    );
+}

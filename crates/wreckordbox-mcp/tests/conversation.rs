@@ -258,7 +258,7 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
             "{wanted} not in {names:?}"
         );
     }
-    // No tool makes one of the DJ's own decisions, or turns protection off.
+    // Other DJ-only decisions remain unavailable as tools.
     for forbidden in [
         "unlock",
         "acknowledge",
@@ -267,7 +267,6 @@ fn tools_are_named_and_marked_as_reads_or_changes_and_leave_out_the_djs_decision
         "reopen",
         "discard",
         "restore",
-        "protection_off",
     ] {
         assert!(
             !names
@@ -750,4 +749,105 @@ fn the_set_planning_guide_is_read_without_a_service() {
     // Nothing was started for it: no service, no runtime folder.
     assert!(Client::connect(&server.socket).is_err());
     assert!(!sandbox.path("run").exists());
+}
+
+#[test]
+fn compact_pages_fields_and_full_are_explicit() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    for tool in ["read_tracks", "read_tracks_query"] {
+        let first = structured(&server.call(tool, json!({}))).clone();
+        assert_eq!(first["limit"], 20);
+        assert_eq!(first["tracks"].as_array().unwrap().len(), 20);
+        assert_eq!(first["next_offset"], 20);
+        let row = &first["tracks"][0];
+        assert!(row.get("duration_seconds").is_some());
+        assert!(row.get("energy").is_some());
+        assert!(row.get("location").is_none());
+        assert!(row.get("playlists").is_none());
+        let second =
+            structured(&server.call(tool, json!({"offset":20,"fields":["genre"]}))).clone();
+        assert_ne!(row["id"], second["tracks"][0]["id"]);
+        assert_eq!(first["total"], second["total"]);
+        assert!(second["tracks"][0].get("genre").is_some());
+        let full = structured(&server.call(tool, json!({"full":true,"limit":1}))).clone();
+        assert!(full["tracks"][0].get("location").is_some());
+        assert_eq!(
+            refused(&server.call(tool, json!({"fields":["typo"]})))["code"],
+            "bad_request"
+        );
+    }
+}
+
+#[test]
+fn protection_off_is_explicit_and_receipts_explain_switches() {
+    let sandbox = Sandbox::new();
+    sandbox.protect(true);
+    let mut server = sandbox.server();
+    server.start();
+    assert_eq!(
+        structured(&server.call("read_protection", json!({})))["protect_library"],
+        true
+    );
+    let off = structured(&server.call("change_protection_off", json!({}))).clone();
+    assert_eq!(off["protect_library"], false);
+    assert!(off["run_id"].is_null());
+    assert!(off["unwind_note"].as_str().unwrap().contains("switch"));
+    let changed =
+        structured(&server.call("change_track_rating", json!({"id":"10001","rating":3}))).clone();
+    assert_eq!(
+        changed["unwind"],
+        format!("wreckordbox runs unwind {}", changed["run_id"])
+    );
+    structured(&server.call("change_protection_on", json!({})));
+    assert_eq!(
+        refused(&server.call("change_track_rating", json!({"id":"10001","rating":4})))["code"],
+        "library_protected"
+    );
+}
+
+#[test]
+fn bulk_selection_requires_all_and_checks_ceiling_before_any_write() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let tool = "change_mytag_assign";
+    let whole = json!({"id": fixture::MY_TAG_PEAK, "selection": {"search":""}});
+    assert_eq!(
+        refused(&server.call(tool, whole.clone()))["code"],
+        "whole_library_refused"
+    );
+    let mut allowed = whole;
+    allowed["all"] = json!(true);
+    allowed["max"] = json!(1);
+    assert_eq!(
+        refused(&server.call(tool, allowed.clone()))["code"],
+        "max_exceeded"
+    );
+    allowed["max"] = json!(10000);
+    allowed["dry_run"] = json!(true);
+    let preview = structured(&server.call(tool, allowed)).clone();
+    assert!(preview["affected_count"].as_u64().unwrap() > 1);
+    assert_eq!(
+        structured(&server.call("read_track_mytags", json!({"id":"10003"})))["my_tags"],
+        json!([])
+    );
+    let chosen = json!({"id":fixture::MY_TAG_PEAK,"tracks":["10003","10004","10003"],"max":1});
+    assert_eq!(refused(&server.call(tool, chosen))["code"], "max_exceeded");
+    let applied = structured(&server.call(
+        tool,
+        json!({"id":fixture::MY_TAG_PEAK,"tracks":["10003","10004"],"max":2}),
+    ))
+    .clone();
+    assert_eq!(applied["affected_count"], 2);
+    assert!(applied["run_id"].is_number());
+    assert!(applied["unwind"]
+        .as_str()
+        .unwrap()
+        .starts_with("wreckordbox runs unwind "));
+    assert_eq!(
+        refused(&server.call("change_lyrics_import_embedded", json!({"tracks":[]})))["code"],
+        "whole_library_refused"
+    );
 }

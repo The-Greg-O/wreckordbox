@@ -28,6 +28,12 @@ pub struct ShowArgs {
 /// (`2019..2021`, `2019..`, `..2021`).
 #[derive(Args)]
 pub struct QueryArgs {
+    /// Compact JSON rows (id, title, artist, BPM, key, Energy and length).
+    #[arg(long)]
+    compact: bool,
+    /// Additional fields in compact JSON, separated by commas.
+    #[arg(long, value_delimiter = ',', requires = "compact")]
+    fields: Vec<String>,
     /// Only tracks matching this text, as the window's search box would:
     /// every word must appear somewhere in the track's details.
     #[arg(long, value_name = "TEXT")]
@@ -216,7 +222,11 @@ pub fn query(client: &mut Client, args: &QueryArgs, as_json: bool) -> Result<Str
     };
     let page: TrackPage = client.call(TRACKS_QUERY, json!(selection))?;
     Ok(if as_json {
-        json!(page).to_string()
+        {
+            let mut value = json!(page);
+            wreckordbox_service::compact::rows(&mut value, &args.fields, !args.compact)?;
+            value.to_string()
+        }
     } else {
         let mut text = page_text(&page);
         if !page.dropped.is_empty() {
