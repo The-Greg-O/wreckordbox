@@ -120,9 +120,24 @@ fn a_service_with_an_active_run_is_not_stopped_for_a_copy() {
         .call("runs.finish", serde_json::json!({ "id": run["id"] }))
         .unwrap();
     drop(agent);
-    wreckordbox_service::release_library(&location, &config).unwrap();
+    release_once_the_client_left(&location, &config);
     assert!(library_released(&location.master_db));
     drop(service);
+}
+
+/// Releases the Library once the service noticed, on its own thread, that
+/// the last client went away; any other refusal fails the test.
+fn release_once_the_client_left(location: &rbl_db::LibraryLocation, config: &Config) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match wreckordbox_service::release_library(location, config) {
+            Ok(()) => return,
+            Err(e) if e.code == codes::SERVICE_BUSY && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
 }
 
 /// Another client connected (an assistant's session, a command running) is
@@ -141,17 +156,7 @@ fn a_service_with_another_client_attached_is_not_stopped_for_a_copy() {
     let _: serde_json::Value = attached.call("status", serde_json::json!({})).unwrap();
 
     drop(attached);
-    // The service notices the client left on its own thread.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        match wreckordbox_service::release_library(&location, &config) {
-            Ok(()) => break,
-            Err(e) if e.code == codes::SERVICE_BUSY && std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(e) => panic!("{e:?}"),
-        }
-    }
+    release_once_the_client_left(&location, &config);
     assert!(library_released(&location.master_db));
     drop(service);
 }
