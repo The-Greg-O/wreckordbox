@@ -1207,6 +1207,10 @@ const APP_FILE_WRITERS: &[&str] = &[
     "undo_edit",
     "undo_edit_bound",
     "use_default_library",
+    // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs):
+    // a fixed folder in the DJ's home, never a chosen place or a Stick.
+    "cli_tool_install",
+    "cli_tool_remove",
     // Stick load reports kept in the app's state folder (wbx-71), never on a Stick.
     "stick_load_report_dismiss",
     "stick_load_report_reserve",

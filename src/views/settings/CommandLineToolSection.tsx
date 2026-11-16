@@ -69,10 +69,13 @@ export function CommandLineToolSection() {
       {tool.problem ? <Note failed>{tool.problem}</Note> : null}
       {failed ? <Note failed>{failed}</Note> : null}
       {tool.installed && tool.pathLine ? (
-        <Note>
-          Terminal finds programs on your PATH, and {tool.folder} does not look like it is on it. Add this
-          line to ~/.zprofile, then open a new Terminal window: <code>{tool.pathLine}</code>
-        </Note>
+        <>
+          <Note>
+            Terminal finds programs on your PATH, and {tool.folder} does not look like it is on it. Add this
+            line to ~/.zprofile, then open a new Terminal window:
+          </Note>
+          <Note><code>{tool.pathLine}</code></Note>
+        </>
       ) : null}
     </Section>
   );
