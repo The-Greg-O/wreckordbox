@@ -571,6 +571,7 @@ async function realBackend(): Promise<Backend> {
     },
     relocateTrack: (trackId, path) => invoke<boolean>("relocate_track", { track: trackId, path }),
     relocationTargets: (tracks) => invoke<MissingTrack[]>("relocation_targets", { tracks }),
+    tracksMissing: (tracks) => invoke<string[]>("tracks_missing", { tracks }),
     relocateByLocation: (tracks, from, to) => invoke<number>("relocate_by_location", { tracks, from, to }),
     autoRelocate: (search, tracks) => invoke<RelocateReport>("auto_relocate", { search, tracks }),
     pickImage: async (title) => {

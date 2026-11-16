@@ -3,6 +3,7 @@ import { MediaColumns, useMediaColumns, type MediaChoice } from "./MediaColumns"
 import { TrackArtwork } from "./TrackArtwork";
 import { WaveformPreview } from "@/views/browser/WaveformPreview";
 import { useMissingAudio } from "@/store/audioAvailability";
+import { useSettledMissing } from "@/store/useSettledMissing";
 /**
  * The Intake view (wbx-62, `docs/design/screens/intake`): a queue of tracks
  * to prepare, each with what it still needs, and the selected track in the
@@ -122,6 +123,9 @@ export function IntakeView(props: IntakeViewProps) {
   const [offset, setOffset] = useState(0);
   useEffect(() => { setOffset(0); }, [queue]);
   const { page, failed, readAt, retry } = useIntakeQueue(queue, offset, INTAKE_PAGE);
+  // Which rows' audio is gone, the same answer the Library list draws: the
+  // row's own, or the follow-up check's for a row the disk was slow on.
+  const listedMissing = useSettledMissing(page?.rows ?? NO_ROWS);
   // A track asked for and not loaded yet; the newest request wins.
   const [pending, setPending] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState<{ wanted: string; kept: string | null } | null>(null);
@@ -646,7 +650,7 @@ export function IntakeView(props: IntakeViewProps) {
             const at = item.index;
             const track = page.tracks[at]!;
             return <div key={track.id} data-index={at} ref={virtual.measureElement} style={{ position: "absolute", top: 0, width: "100%", transform: `translateY(${item.start}px)` }}>
-              <QueueRow track={track} row={page.rows[at]!} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
+              <QueueRow track={track} row={page.rows[at]!} listedMissing={listedMissing(page.rows[at]!)} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
             </div>;
           })}
           </div>
@@ -710,12 +714,15 @@ export function IntakeView(props: IntakeViewProps) {
   );
 }
 
+const NO_ROWS: readonly RowDto[] = [];
+
 function optionId(trackId: string): string {
   return `intake-track-${trackId}`;
 }
 
-function QueueRow({ track, row, media, deferMedia, selected, onChoose }: { track: QueuedTrack; row: RowDto; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void }) {
-  const missing = useMissingAudio(track.id);
+function QueueRow({ track, row, listedMissing, media, deferMedia, selected, onChoose }: { track: QueuedTrack; row: RowDto; listedMissing: boolean; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void }) {
+  // What a load found this session, else what the list says (as `RowEdge` in the Library list).
+  const missing = useMissingAudio(track.id, listedMissing);
   const t = useTranslation();
   const { keyDisplay } = usePreferences().view;
   const facts = useMemo(

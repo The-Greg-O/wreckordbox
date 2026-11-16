@@ -10,6 +10,7 @@ import type { Backend, ListTotals, RowCue, RowDto, ViewSpec } from "@/ipc/types"
 import { rowCuesOf } from "@/lib/cues";
 import { rowMemoryCueColours } from "@/lib/memoryCueColours";
 import { RowCache, PAGE_SIZE, type CacheToken } from "@/lib/rowCache";
+import { forgetMissingAsker, settleMissingSoon, type MissingAsker } from "@/lib/missingSettle";
 import { planFetches } from "@/lib/virtual";
 
 export interface TrackView {
@@ -278,25 +279,42 @@ export function useTrackView(
    * A page of rows does not wait on the disk past a short budget: the DJ's
    * audio is on a cloud mount, and one that was slow to answer held every
    * row back as a placeholder for over a minute (wbx-oeb). Such rows arrive
-   * marked, and this asks about them off the row path; the `[!]` is drawn
-   * when the disk has answered, however long that takes.
+   * marked, and are asked about off the row path; the `[!]` is drawn when
+   * the disk has answered, however long that takes.
+   *
+   * One question at a time for the whole window (`missingSettle`), put
+   * together when its turn comes from the rows this view holds now. Its
+   * answer is for the view of the Library that asked: after an edit, a
+   * re-sort or a relocate the rows are other rows under another token, and
+   * an answer that was already out is dropped instead of marking them.
    */
-  const settleMissing = useCallback((backend: Backend, rows: readonly RowDto[]) => {
-    const asked = new Set(rows.filter((row) => row.missingUnchecked).map((row) => row.id));
-    if (asked.size === 0) return;
-    void backend.relocationTargets([...asked]).then((missing) => {
-      const gone = new Set(missing.map((track) => track.id));
-      const changed = cache.current.patch(
-        (row) => row.missingUnchecked === true && asked.has(row.id),
-        (row) => {
-          const { missingUnchecked: _asked, missing: _before, ...rest } = row;
-          return gone.has(row.id) ? { ...rest, missing: true } : rest;
+  const missingAsker = useRef<MissingAsker | null>(null);
+  missingAsker.current ??= {
+    next: (max) => {
+      const asked = tokenRef.current;
+      const ids = cache.current.collect(asked, (row) => row.missingUnchecked === true, max).map((row) => row.id);
+      if (ids.length === 0) return null;
+      return {
+        ids,
+        settle: (gone) => {
+          if (tokenRef.current !== asked) return;
+          const answered = new Set(ids);
+          const changed = cache.current.patch(
+            (row) => row.missingUnchecked === true && answered.has(row.id),
+            (row) => {
+              const { missingUnchecked: _asked, missing: _before, ...rest } = row;
+              return gone.has(row.id) ? { ...rest, missing: true } : rest;
+            },
+            asked,
+          );
+          if (changed) setPagesLoaded((n) => n + 1);
         },
-      );
-      if (changed) setPagesLoaded((n) => n + 1);
-    }).catch(() => {
-      // Left unmarked; selecting the row looks at its file again (#682).
-    });
+      };
+    },
+  };
+  useEffect(() => {
+    const asker = missingAsker.current;
+    return () => { if (asker) forgetMissingAsker(asker); };
   }, []);
 
   const ensureRange = useCallback(
@@ -322,7 +340,7 @@ export function useTrackView(
             cache.current.setPage(page, token, rows);
             reopenedFor.current = null;
             setPagesLoaded((n) => n + 1);
-            settleMissing(backend, rows);
+            if (missingAsker.current && rows.some((row) => row.missingUnchecked)) settleMissingSoon(missingAsker.current);
           } catch (e) {
             // An answer for a view already replaced says nothing about this one.
             if (tokenRef.current !== token) return;

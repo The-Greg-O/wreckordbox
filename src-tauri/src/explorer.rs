@@ -125,16 +125,27 @@ pub async fn fetch_rows(
     blocking("fetch_rows", move || {
         let offset = offset as usize;
         folder.read_tags_in(offset, len as usize, TAG_BUDGET);
-        Ok(folder
-            .window(offset, len as usize)
+        let window = folder.window(offset, len as usize);
+        // The page's library rows in one go: one question to the disk about
+        // their files with one budget, not one of each per row (wbx-oeb).
+        let tracks: Vec<rbl_index::Row> = window
+            .iter()
+            .filter_map(|entry| match *entry {
+                FolderEntry::Track(row) => Some(row),
+                FolderEntry::File(_) => None,
+            })
+            .collect();
+        let mut tracks = rows_to_dto(&library, &tracks, 0).into_iter();
+        Ok(window
             .iter()
             .enumerate()
             .map(|(at, entry)| {
                 let position = offset + at;
                 match *entry {
-                    FolderEntry::Track(row) => rows_to_dto(&library, &[row], position)
-                        .pop()
-                        .unwrap_or_else(|| loose_row(position, "", "", None)),
+                    FolderEntry::Track(_) => tracks.next().map_or_else(
+                        || loose_row(position, "", "", None),
+                        |row| RowDto { track_no: u32::try_from(position + 1).unwrap_or(u32::MAX), ..row },
+                    ),
                     FolderEntry::File(index) => match folder.file(index) {
                         Some(file) => {
                             loose_row(position, &file.name, &loose_id(&file.path), file.tags_if_read())

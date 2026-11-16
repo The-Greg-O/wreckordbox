@@ -52,6 +52,9 @@ let unchecked: Set<string>;
 /** The batches of tracks asked about afterwards, and the answers held until the test gives them. */
 let askedAfterwards: string[][];
 let heldAnswers: Array<() => void>;
+/** Follow-up checks out at once, now and at most. */
+let asking: number;
+let mostAsking: number;
 /** Opens refused from now on, as a backend that cannot read the list (wbx-w41). */
 let failOpens: boolean;
 /** Views the backend has dropped: their pages are refused, as an evicted view's are. */
@@ -125,10 +128,14 @@ function makeBackend(): Backend {
       rechecks += 1;
       return Promise.resolve(Number(trackId) < 500 ? gone.has(trackId) : null);
     },
-    relocationTargets: (tracks: string[]) => {
+    tracksMissing: (tracks: string[]) => {
       askedAfterwards.push(tracks);
+      asking += 1;
+      mostAsking = Math.max(mostAsking, asking);
+      // The answer is the disk as the Library that was asked saw it.
+      const answer = tracks.filter((id) => gone.has(id));
       return new Promise((resolve) => {
-        heldAnswers.push(() => resolve(tracks.filter((id) => gone.has(id)).map((id) => ({ id, title: "", artist: "", album: "", path: "" }))));
+        heldAnswers.push(() => { asking -= 1; resolve(answer); });
       });
     },
     onTagListChanged: (listener: () => void) => {
@@ -202,6 +209,8 @@ beforeEach(async () => {
   unchecked = new Set();
   askedAfterwards = [];
   heldAnswers = [];
+  asking = 0;
+  mostAsking = 0;
   ({ __setBackend: setBackend } = await import("@/ipc/client"));
   setBackend(makeBackend());
   ({ useTrackView } = await import("./useTrackView"));
@@ -560,6 +569,58 @@ describe("useTrackView, when the disk is slow to say which files are there (wbx-
     expect(latest.rowAt(3)?.missing).toBe(true);
     expect(latest.rowAt(2)?.missing).toBeUndefined();
     expect(latest.rowAt(2)?.missingUnchecked).toBeUndefined();
+    expect(latest.rowAt(3)?.missingUnchecked).toBeUndefined();
+  });
+
+  // A mount that has stopped answering (the laptop offline, the Drive still
+  // mounted): every page scrolled past arrives unchecked. Each follow-up
+  // check waits on the disk, so only one may be out at a time.
+  it("keeps one check out at a time however many pages arrive unchecked", async () => {
+    unchecked = new Set(Array.from({ length: 500 }, (_, i) => String(i)));
+    act(() => root.render(<Probe />));
+    await settle();
+    for (const start of [64, 128, 192, 256]) {
+      window_ = { start, end: start + 32 };
+      act(() => root.render(<Probe />));
+      await settle();
+    }
+    expect(latest.rowAt(256)?.title).toBe("Track 256");
+    expect(mostAsking).toBe(1);
+    expect(askedAfterwards).toHaveLength(1);
+
+    // The disk answers: the rest is asked about, still one call at a time.
+    for (let i = 0; i < 10 && heldAnswers.length > 0; i++) {
+      act(() => heldAnswers.splice(0).forEach((answer) => answer()));
+      await settle();
+    }
+    expect(mostAsking).toBe(1);
+    expect(new Set(askedAfterwards.flat()).size).toBe(5 * 64);
+    expect(latest.rowAt(256)?.missingUnchecked).toBeUndefined();
+  });
+
+  // The review's case: a check asked of the Library before a relocate
+  // answers after it, and must not mark the row the relocate made good.
+  it("does not let an answer for the Library before an edit mark a row read after it", async () => {
+    unchecked = new Set(["3"]);
+    gone = new Set(["3"]);
+    act(() => root.render(<Probe />));
+    await settle();
+    expect(askedAfterwards).toEqual([["3"]]);
+
+    // The DJ relocates track 3 while that check is still out; the mount is
+    // still slow, so the row read again is unchecked again.
+    gone = new Set();
+    generation = 1;
+    act(() => root.render(<Probe />));
+    await settle();
+    await settle();
+    expect(latest.fresh(3)).toBe(true);
+
+    for (let i = 0; i < 10 && heldAnswers.length > 0; i++) {
+      act(() => heldAnswers.shift()?.());
+      await settle();
+    }
+    expect(latest.rowAt(3)?.missing).toBeUndefined();
     expect(latest.rowAt(3)?.missingUnchecked).toBeUndefined();
   });
 

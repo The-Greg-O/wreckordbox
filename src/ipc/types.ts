@@ -994,6 +994,13 @@ export interface Backend {
    */
   relocationTargets(tracks: string[]): Promise<MissingTrack[]>;
   /**
+   * Those of the named tracks whose file is not there, for rows that came
+   * `missingUnchecked`. It answers when the disk does, which on a mount
+   * that has stopped answering is never: put one question at a time, through
+   * `settleMissingSoon` (`@/lib/missingSettle`), not directly.
+   */
+  tracksMissing(tracks: string[]): Promise<string[]>;
+  /**
    * Relocate's "find other missing file using the location of this track":
    * each named missing track found where it would be had it moved from
    * `from` to `to` is pointed there. Resolves to how many were found.
