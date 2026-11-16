@@ -6,24 +6,25 @@ ordinary integration-test binary. Each former
 file is a module with its original name; its tests keep their names after
 that module prefix.
 
-Run one module through the machine-wide queue:
+Run one module with `RBXPORT_TEST=1`:
 
 ```sh
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo build -p wreckordbox
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p rbxport --test it service_host::
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p rbxport --test it stick_protection::
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p wreckordbox --test it library_protection::
+RBXPORT_TEST=1 mise exec -- cargo build -p wreckordbox
+RBXPORT_TEST=1 mise exec -- cargo test -p rbxport --test it service_host::
+RBXPORT_TEST=1 mise exec -- cargo test -p rbxport --test it stick_protection::
+RBXPORT_TEST=1 mise exec -- cargo test -p wreckordbox --test it library_protection::
 ```
 
 The CLI must be built in the same target directory and profile before hosted
 shell tests. Helpers find that prebuilt executable beside the test binary's
 `deps` directory; they must never invoke Cargo inside a test.
 
-Five shell tests deliberately keep their own binaries:
+Six shell tests deliberately keep their own binaries:
 
 | Target | Why it needs a separate process |
 | --- | --- |
 | `identity` | Changes `XDG_DATA_HOME` and removes logging/backup overrides. |
+| `intake_stems_hosted` | Sets the separation-engine command override in the process environment. |
 | `logging` | Installs the process-global logger and changes log environment variables. |
 | `omarchy_theme` | Changes the colours-file override read by the theme watcher. |
 | `theme_file` | Changes both theme-file and colours-file overrides; conflicts with `omarchy_theme`. |
@@ -54,11 +55,11 @@ make the totals match.
 ## Library service
 
 The service's environment-independent suites share
-`crates/wreckordbox-service/tests/it/main.rs`. Select one through the queue:
+`crates/wreckordbox-service/tests/it/main.rs`. Select one module with:
 
 ```sh
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p wreckordbox-service --test it one_edit_gate::
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p wreckordbox-service --test it intake::
+RBXPORT_TEST=1 mise exec -- cargo test -p wreckordbox-service --test it one_edit_gate::
+RBXPORT_TEST=1 mise exec -- cargo test -p wreckordbox-service --test it intake::
 ```
 
 These suites retain `--test <name>`. They must not share a process with tests
@@ -83,15 +84,12 @@ other suites, and some deliberately leave overrides set until process exit.
 | `render_stems_hosted` | Changes the Sidecar path and fake separation command. |
 | `stems_hosted` | Changes the Sidecar path and fake separation command. |
 
-When merging the pending branches `ticket/26-project-energy-prep` and
-`ticket/14-11-ledger-bulk-writes`, retain new top-level `projection_hosted.rs`,
-`bulk_recording.rs`, and `bulk_failures.rs` as independent tests. Projection
-uses environment overrides; the bulk tests use subprocess/fault machinery
-and exact-name filters, including helpers under `tests/support/`. Preserve
-that support tree and its paths. Run these targets by their existing names;
-do not silently omit them from Cargo discovery or blindly add them to `it`.
-Any later consolidation must audit the entire helper tree and update child
-filters as well as module declarations, with before/after test inventories.
+`projection_hosted`, `bulk_recording`, and `bulk_failures` remain standalone
+targets alongside their helpers under `tests/support/`: Projection uses
+environment overrides, and the bulk suites spawn subprocesses with fault
+injection and exact-name test filters. Any later consolidation must audit the
+helper tree and update child filters and module declarations with before/after
+test inventories.
 
 ## Sidecar
 
@@ -99,8 +97,8 @@ All ten Sidecar integration suites share
 `crates/wreckordbox-sidecar/tests/it/main.rs`; none needs process isolation.
 
 ```sh
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p wreckordbox-sidecar --test it ledger::
-/home/go/code/wreckordbox-notes/bin/heavy rust mise exec -- cargo test -p wreckordbox-sidecar --test it attachment_migration::
+RBXPORT_TEST=1 mise exec -- cargo test -p wreckordbox-sidecar --test it ledger::
+RBXPORT_TEST=1 mise exec -- cargo test -p wreckordbox-sidecar --test it attachment_migration::
 ```
 
 The common audio fixture helper is declared once by `it/main.rs`, with

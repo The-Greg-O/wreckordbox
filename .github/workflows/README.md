@@ -1,57 +1,30 @@
 # GitHub Actions layout
 
-The entry-point workflows describe orchestration. Reusable workflows and local
-composite actions own implementation details.
+`ci.yml` validates pull requests targeting `main` (including fork PRs), pushes
+to `main`, and manual dispatches. All jobs use ephemeral `ubuntu-latest`
+runners, read-only permissions and no secrets. Checkouts do not persist token
+credentials. External actions are pinned to verified commit SHAs; comments
+name the tags resolved when updating them.
 
-Pull requests use a focused validation profile selected from changed paths.
-Manual full validation and the release workflow keep every input at its default
-and therefore run the exhaustive cross-platform, browser, budget, MSRV, and
-workspace test gates before deployment.
+PRs select lanes by changed paths. Pushes and manual runs run every supported
+lane. Superseded PR runs are cancelled; main-branch runs are not.
 
-## Entry points
+- `validate-rust.yml`: formatting, Clippy, unit/integration/doc tests, plus the
+  declared MSRV on full runs. Hosted shell tests build the CLI first.
+- `validate-frontend.yml`: lint, typecheck, build, budget, Vitest and Chromium
+  mock E2E tests with one browser worker. WebKit is not in this gate.
+- `validate-scripts.yml`: dependency-free Node script tests.
+- `validate-linux.yml`: native Tauri window smoke under Xvfb.
+- `validation.yml`: coordinates lanes and reports `Validation complete`,
+  failing when a dependency fails or is cancelled. Docs-only PRs may skip lanes.
 
-- `ci.yml` uses `scripts/ci/validation-plan.mjs` to classify changed files,
-  applies deterministic fixes, and requests only the relevant validation lanes.
-  After successful validation, ready same-repository PRs targeting `dev` are
-  automatically fast-forwarded into `dev`. The PR head must still equal the validated SHA,
-  and the current `dev` must be an ancestor of that head. Conflicts, changed heads,
-  and divergent bases require a rebase and fresh checks. This also permits stacked
-  PRs whose tested head includes earlier PRs. Concurrent divergent pushes are
-  refused atomically. Drafts, fork PRs, manual
-  validation runs, and PRs targeting `main` are excluded.
-- `release.yml` resolves and records a version, validates it, promotes `main`,
-  builds installers, publishes them, and requests Store submission.
-- `label-issue-platform.yml` labels incoming issues independently of delivery.
+macOS Rosetta/TCC automation and Windows persistent-host/vcpkg checks have been
+removed: neither was a cheap portable hosted lane. Nix smoke is also off until
+its source hashes and hosted build cost are validated. The planner retains
+historical path classification but excludes these disabled lanes from outputs.
+These platforms are not covered by a green gate.
 
-## Reusable validation workflows
-
-- `validation.yml` coordinates the aggregate validation gate.
-- `validate-rust.yml` runs current-toolchain tests and the MSRV check.
-- `validate-windows.yml` checks Windows-native compilation and file paths.
-- `validate-linux.yml` proves the Tauri shell opens a native Linux window.
-- `validate-macos.yml` proves the Intel build launches through Rosetta and runs
-  31 real Apple Silicon desktop scenarios, including native Finder drag/drop,
-  against a disposable SQLCipher fixture (`pnpm desktop:test`). The desktop
-  scenarios run only when the release workflow explicitly enables
-  `validate_desktop`, before packaging and publication; PR checks and manual
-  validation do not run them.
-- `validate-frontend.yml` independently selects lint, build, unit, browser, and
-  bundle-budget checks.
-- `validate-scripts.yml` runs the dependency-free Node script tests.
-
-On pull requests, Rust test and Clippy selection is narrowed by
-`scripts/ci/affected-rust-packages.mjs` to changed workspace crates and their
-reverse dependents. Deploy validation runs workspace-wide Clippy, tests, and
-MSRV checks.
-
-## Reusable release workflows
-
-- `build-installer.yml` coordinates one platform package.
-- `release-publish.yml` publishes and verifies the R2 feed, prunes old payloads,
-  and announces the release.
-- `release-store.yml` verifies and submits the MSIX to Partner Center.
-
-Installer implementation is further divided under `.github/actions/` into
-builder setup, signing setup, packaging, verification, and cleanup. Keep
-platform-specific commands in those actions so the release state machine stays
-readable and every cleanup path remains explicit.
+Release/signing/CDN/store workflows, persistent-runner cleanup and issue-label
+write automation are removed. Nothing here publishes, labels issues or mutates
+branches. Enabling fork Actions and configuring branch rules are separate
+repository-owner actions; first verify a hosted run and its exact check names.
