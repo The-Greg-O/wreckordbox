@@ -271,10 +271,12 @@ fn the_window_is_told_when_the_queue_changes_coalesced() {
 #[test]
 fn row_undo_is_bound_to_the_acceptance_and_keeps_newer_edits_and_protection() {
     let window = hosting_window();
+    window.protect(false);
     let state = window.state();
     let fact = window.propose(1, 4, 0.9);
     let shown = review_view::waiting(&state).unwrap().listing;
     let accepted = review_view::accept(&state, &[row(&shown, fact)]).unwrap();
+    assert_eq!(accepted["ok"], true, "{accepted}");
     let entry = accepted["undo_entry"]
         .as_i64()
         .expect("single-row Undo receipt");
