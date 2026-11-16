@@ -95,12 +95,9 @@ pub(crate) fn take_lock(master_db: &Path, socket: &Path) -> Result<File, Service
             told = true;
         }
         loop {
-            if crate::library_released(master_db) {
-                break;
-            }
-            if holder.answers(socket) {
-                return Err(busy);
-            }
+            // The deadline first: a lock held shared (a copy of the Library
+            // being made, wbx-689) looks released but is never taken, and
+            // waiting for it must still end.
             if Instant::now() >= deadline {
                 return Err(ServiceError::new(
                     codes::SERVICE_ALREADY_RUNNING,
@@ -111,6 +108,14 @@ pub(crate) fn take_lock(master_db: &Path, socket: &Path) -> Result<File, Service
                         patience.as_secs()
                     ),
                 ));
+            }
+            if crate::library_released(master_db) {
+                // Tried again after a pause, so a shared hold is not spun on.
+                std::thread::sleep(PROBE);
+                break;
+            }
+            if holder.answers(socket) {
+                return Err(busy);
             }
             std::thread::sleep(PROBE);
         }

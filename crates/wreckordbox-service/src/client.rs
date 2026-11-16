@@ -153,6 +153,14 @@ impl Client {
         self.call::<Value>(commands::STOP, json!({})).map(|_| ())
     }
 
+    /// Asks a service running by itself to stop only if it is idle: no Run
+    /// active, no separation or Stick load under way, and no client but
+    /// this one. [`codes::SERVICE_BUSY`] when it is not; nothing stops.
+    pub fn stop_if_idle(&mut self) -> Result<(), ServiceError> {
+        self.call::<Value>(commands::STOP, json!({ "if_idle": true }))
+            .map(|_| ())
+    }
+
     /// Asks the service to send this connection its events; read them with
     /// [`next_event`](Self::next_event).
     pub fn subscribe(&mut self) -> Result<(), ServiceError> {

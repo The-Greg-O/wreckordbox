@@ -179,3 +179,60 @@ fn a_relocate_on_a_copy_changes_only_the_copys_database() {
         "nothing was made beside the audio"
     );
 }
+
+/// "Open my real Library (protected)" in the same window: the switch turns
+/// the rekordbox Library's protection on in the file, outside the core, and
+/// then the Library loads in the same folder the core already followed.
+/// The core and its watchers must hear the new state, not keep the old.
+#[test]
+fn a_load_after_protection_was_turned_on_outside_the_core_tells_watchers() {
+    let root = tempfile::tempdir().unwrap();
+    let (real, _copy) = real_and_copy(root.path());
+    let state = root.path().join("state");
+    protection::store(&state, false).unwrap();
+
+    let core = LibraryCore::new(&state);
+    assert!(!core.protection().protect_library);
+    let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = heard.clone();
+    core.watch_protection(move |state| {
+        kept.lock()
+            .unwrap()
+            .push((state.protect_library, state.revision));
+        true
+    });
+
+    // The window's `protect_real`, then the load.
+    let turned = protection::store(&state, true).unwrap();
+    load(&core, &real);
+    assert!(core.protection().protect_library);
+    assert_eq!(
+        heard.lock().unwrap().as_slice(),
+        [(true, turned.revision)],
+        "watchers are told once"
+    );
+
+    // Loading again with nothing changed tells nobody.
+    load(&core, &real);
+    assert_eq!(heard.lock().unwrap().len(), 1);
+}
+
+/// The core follows a Library's protection folder before it is loaded
+/// (the window hosts the service first): a turn then is kept in the copy's
+/// folder, never in the shared state folder of the rekordbox Library.
+#[test]
+fn following_the_copy_before_it_is_loaded_keeps_turns_in_the_copys_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let (_real, copy) = real_and_copy(root.path());
+    let state = root.path().join("state");
+    let core = LibraryCore::new(&state);
+    core.follow_protection(&copy);
+    assert_eq!(core.protection_dir(), copy.master_db.parent().unwrap());
+    assert!(!core.protection().protect_library, "the copy's own state");
+    core.set_protection(true).unwrap();
+    assert!(
+        !protection::file(&state).exists(),
+        "nothing in the shared state folder"
+    );
+    assert!(protection::read(copy.master_db.parent().unwrap()).protect_library);
+}
