@@ -36,6 +36,9 @@ export async function measured(backend: Backend, track: PlanTrack, row?: RowDto)
   try {
     const shown = await backend.setPlanRead("intensity.show", { id: track.id }) as { intensity: { value: TrackMeasurement; stale: boolean; superseded: boolean } | null };
     const held = shown.intensity;
+    if (held && !held.stale && !held.superseded && Number.isFinite(held.value.summary?.intensity)) {
+      result.measuredMean = held.value.summary!.intensity;
+    }
     const curve = held && !held.stale && !held.superseded ? held.value.curve : undefined;
     if (curve?.intensity.length && curve.intensity.every(Number.isFinite) && curve.step_seconds > 0) {
       result.curve = curve.intensity; result.curveOffset = curve.offset_seconds; result.curveStep = curve.step_seconds;
