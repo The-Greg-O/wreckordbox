@@ -15,6 +15,8 @@ let started = false;
 
 async function refresh() {
   const backend = await getBackend();
+  // A partial test backend may not know about the copy: nothing is shown.
+  if (typeof backend.libraryCopyState !== "function") return;
   const now = await backend.libraryCopyState().catch(() => null);
   if (now === null) return;
   state = now;
@@ -25,6 +27,7 @@ function start() {
   if (started) return;
   started = true;
   void getBackend().then((backend) => {
+    if (typeof backend.onLibraryCopyChanged !== "function") return;
     backend.onLibraryCopyChanged(() => { void refresh(); });
     backend.onLibraryReady(() => { void refresh(); });
   });

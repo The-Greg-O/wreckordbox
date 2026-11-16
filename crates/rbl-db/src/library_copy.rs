@@ -495,7 +495,7 @@ pub fn make_copy(
 /// A free name beside the copy for an incomplete copy set aside.
 fn set_aside_dir(data_dir: &Path) -> PathBuf {
     let stamp = now();
-    (0..)
+    (0..u32::MAX)
         .map(|n| {
             let suffix = if n == 0 { String::new() } else { format!("-{n}") };
             data_dir.join(format!("{COPY_FOLDER}.set-aside-{stamp}{suffix}"))

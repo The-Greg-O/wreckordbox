@@ -21,7 +21,7 @@ fn a_reload_of_the_copy_while_rekordbox_and_its_agent_run_is_not_read_only() {
         .unwrap();
     assert!(rbl_db::is_rekordbox_running());
 
-    let core = LibraryCore::new(&root.path().join("state"));
+    let core = LibraryCore::new(root.path().join("state"));
     let db = rbl_db::Library::open(copy.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
     let (library, _) = rbl_index::load(&db).unwrap();
     core.set_library(&NoHost, library, false, db.schema().db_version, 0, copy.clone());
