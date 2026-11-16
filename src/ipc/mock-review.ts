@@ -223,15 +223,15 @@ export function createMockReview(source: MockReviewSource) {
 
   const refuse = (code: string, message: string) => ({ ok: false, error: { code, message } });
 
-  const accept = async (rows: { fact: number; token: string }[]): Promise<DecisionOutcome> => {
+  const accept = async (rows: { fact: number; token: string }[], skipChanged = false): Promise<DecisionOutcome> => {
     const facts = rows.map((r) => r.fact);
     calls.push({ command: "review.accept", facts: [...facts], rows: rows.map((r) => ({ ...r })), source: { kind: "dj" } });
     await source.wait(null);
     const stale = rows.filter((r) => !waiting.some((h) => h.fact === r.fact) || rowToken(r.fact) !== r.token);
-    if (stale.length > 0) {
+    if (stale.length > 0 && !skipChanged) {
       return outcomeOf(refuse("review_changed", `rows the DJ was shown have changed since: ${stale.map((r) => `Fact ${r.fact}`).join("; ")}; nothing was written`));
     }
-    const chosen = facts.map((f) => waiting.find((h) => h.fact === f));
+    const chosen = facts.filter(f => !stale.some(r => r.fact === f)).map((f) => waiting.find((h) => h.fact === f));
     if (source.protectedNow()) return outcomeOf(refuse("library_protected", "Library Protection is on: nothing was written."));
     const refusal = refuseNext;
     refuseNext = null;
@@ -259,7 +259,7 @@ export function createMockReview(source: MockReviewSource) {
         },
       });
     }
-    return outcomeOf({ ok: true, count: apply.length, decided: (apply as Held[]).map((h) => ({ fact: h.fact })) });
+    return outcomeOf({ ok: true, ...(skipChanged ? { skipped: stale.map(r => r.fact) } : {}), count: apply.length, decided: (apply as Held[]).map((h) => ({ fact: h.fact })) });
   };
 
   const reject = async (facts: number[], by = "dj"): Promise<DecisionOutcome> => {
@@ -380,8 +380,14 @@ export function createMockReview(source: MockReviewSource) {
       reads.done += 1;
       return listing;
     },
-    reviewAccept: (rows: { fact: number; token: string }[]) => (stallDecisions ? never<DecisionOutcome>(rows) : accept(rows)),
-    reviewReject: (facts: number[]) => (stallDecisions ? never<DecisionOutcome>(facts) : reject(facts)),
+    reviewAccept: (rows: { fact: number; token: string }[], skipChanged = false) => (stallDecisions ? never<DecisionOutcome>(rows) : accept(rows, skipChanged)),
+    reviewReject: async (facts: number[], rows?: { fact: number; token: string }[]) => {
+      if (stallDecisions) return never<DecisionOutcome>(facts);
+      if (!rows) return reject(facts);
+      const stale = rows.filter(r => !waiting.some(h => h.fact === r.fact) || rowToken(r.fact) !== r.token).map(r => r.fact);
+      const result = await reject(rows.filter(r => !stale.includes(r.fact)).map(r => r.fact));
+      return result.kind === "done" ? { ...result, skipped: stale } : result;
+    },
     reviewRejected: async (): Promise<RejectedFact[]> =>
       fromServiceRejected(await source.wait({
         rejected: rejected.map((r) => ({

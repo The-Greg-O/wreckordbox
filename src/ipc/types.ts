@@ -1229,9 +1229,9 @@ export interface Backend {
    * Refusals and a part-way accept are outcomes, never thrown and never
    * retried.
    */
-  reviewAccept(rows: { fact: number; token: string }[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
+  reviewAccept(rows: { fact: number; token: string }[], skipChanged?: boolean): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The DJ's rejection of `facts` (`review.reject`). */
-  reviewReject(facts: number[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
+  reviewReject(facts: number[], rows?: { fact: number; token: string }[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The suggestions standing rejected (`review.rejected`). A read. */
   reviewRejected(): Promise<import("@/lib/reviewQueue").RejectedFact[]>;
   /** The DJ's reopening of rejected `facts`, or of one rejection (its Ledger entry) as a whole (`review.reopen`). */
