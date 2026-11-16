@@ -2,13 +2,15 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
+test.use({ deviceScaleFactor: 2 });
+
 async function open(page: Page, query = "", skin = "graphite") {
   await page.addInitScript(skin => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { protectLibrary: true }, view: { viewShell: true, skin } })), skin);
   // Exercise the built mock bundle, including its on-demand view chunk.
   const port = Number(process.env.E2E_PORT || 1420) + 1;
   await page.goto(`http://localhost:${port}/?setPlanFixture=1&${query}`);
   if ((page.viewportSize()?.width ?? 1600) <= 800) await page.getByRole("button", { name: /^Open the tree:/ }).click();
-  await page.getByRole("treeitem", { name: query.includes("Empty") || query.includes("Error") ? "No Set plans yet" : "Friday · slow burn" }).click();
+  await page.getByRole("treeitem", { name: query.includes("Error") ? "Set plans unavailable" : query.includes("Empty") ? "No Set plans yet" : "Friday · slow burn" }).click();
 }
 const view = (page: Page) => page.getByTestId("set-plan-view");
 const rows = (page: Page) => view(page).locator("[data-plan-row]");

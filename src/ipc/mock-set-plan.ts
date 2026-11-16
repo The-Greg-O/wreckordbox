@@ -8,9 +8,9 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
   const keys = ["5A", "6A", "7A", "7A", "8A", "9A", "11A", "11B", "12B", "12B", "1B", "2B", "9A", "8A"];
   const levels = [0.25, 0.31, 0.38, 0.43, 0.50, 0.60, 0.70, 0.76, 0.84, 0.88, 0.65, 0.40, 0.58, 0.48];
   const fixture = typeof location !== "undefined" && new URLSearchParams(location.search).has("setPlanFixture");
-  const rows = all.slice(0, 14);
-  // Only the dedicated fixture changes Library metadata; the default demo uses the mock's own tracks.
-  if (fixture) rows.forEach((r, i) => Object.assign(r, { title: names[i], artist: artists[i % artists.length], key: keys[i], bpmX100: (122 + Math.min(i, 8)) * 100, durationSec: 280 + (i * 37) % 135 }));
+  const rows = fixture ? all.slice(0, 14) : all.length >= 100 ? all.slice(-14) : [];
+  // Use the tail for the normal demo so existing mock examples keep their opening rows.
+  rows.forEach((r, i) => Object.assign(r, { title: names[i], artist: artists[i % artists.length], key: keys[i], bpmX100: (122 + Math.min(i, 8)) * 100, durationSec: 280 + (i * 37) % 135, rating: i === 3 ? 3 : r.rating }));
   const recipe: Recipe = { intensity: { max_step: 0.3, missing: "energy", shape: [{ at: 0, intensity: 0.25 }, { at: 0.8, intensity: 0.88 }, { at: 1, intensity: 0.4 }] }, tempo: { max_change: 4 }, key: { max_moves: 2, key_lock: true } };
   const stored: SetPlan = {
     id: 1, name: "Friday · slow burn", recipe: 'version = 1\nname = "Friday · slow burn"\ntracks = 12\n[intensity]\nmissing = "energy"\nmax_step = 0.3\nshape = [{at=0, intensity=0.25}, {at=0.8, intensity=0.88}, {at=1, intensity=0.4}]\n[tempo]\nmax_change = 4\n[key]\nmax_moves = 2', recipe_file: "slow-burn.recipe", pool: rows.map(r => r.id),
@@ -24,7 +24,7 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
       await Promise.resolve();
       const flags = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
       if (flags.has("setPlanError")) throw new Error("Set plans could not be read: service unavailable");
-      if (command === "setplans.list") return { set_plans: flags.has("setPlanEmpty") ? [] : [{ id: 1, name: stored.name, tracks: stored.plan.tracks.length }] };
+      if (command === "setplans.list") return { set_plans: (flags.has("setPlanEmpty") || rows.length === 0) ? [] : [{ id: 1, name: stored.name, tracks: stored.plan.tracks.length }] };
       if (command === "setplans.check") return { valid: true, recipe, problems: [] };
       if (command === "setplans.show") { if (args.id !== 1) throw new Error("Set plan not found"); return stored; }
       if (command === "facts.standing") return { standing: null };

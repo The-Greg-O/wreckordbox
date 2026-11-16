@@ -1,15 +1,16 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
-import { journey, movedCount, moveTrack, signed, time, transition, type PlanTrack, type SetPlanData } from "@/lib/setPlan";
+import { journey, movedCount, moveTrack, signed, time, trackProblems, transition, type PlanTrack, type SetPlanData } from "@/lib/setPlan";
 import { measured, readSetPlan } from "./useSetPlans";
 import styles from "./SetPlanView.module.css";
 
 const NO_TRACKS: PlanTrack[] = [];
 
 export interface PlanDraft { data: SetPlanData; tracks: PlanTrack[]; selected: string | null }
-export function SetPlanView({ id, listingError, onLoad, drafts }: {
-  id: number; listingError: string | null; onLoad: (row: RowDto) => Promise<void>; drafts: Map<number, PlanDraft>;
+export function SetPlanView({ id, listingError, onRetry, onLoad, drafts }: {
+  id: number; listingError: string | null; onRetry: () => Promise<void>; onLoad: (row: RowDto) => Promise<void>; drafts: Map<number, PlanDraft>;
 }) {
   const [draft, setDraft] = useState<PlanDraft | null>(() => drafts.get(id) ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export function SetPlanView({ id, listingError, onLoad, drafts }: {
       if (!live) return;
       const next = { data, tracks: data.tracks, selected: data.tracks[0]?.id ?? null };
       drafts.set(id, next); setDraft(next);
-    }).catch(e => { if (live) setError(String(e)); });
+    }).catch(e => { if (live) setError(errorMessage(e)); });
     return () => { live = false; };
   }, [id, drafts, attempt]);
   const tracks = draft?.tracks ?? NO_TRACKS;
@@ -35,6 +36,7 @@ export function SetPlanView({ id, listingError, onLoad, drafts }: {
   const checks = useMemo(() => tracks.slice(1).map((t, i) => transition(tracks[i]!, t, draft?.data.recipe ?? {}, i + 1, tracks.length)), [tracks, draft]);
   const broken = checks.filter(c => c.broken.length > 0).length;
   const moved = draft ? movedCount(draft.data.tracks, tracks) : 0;
+  const opening = tracks[0] && draft ? trackProblems(tracks[0], draft.data.recipe, 0, tracks.length) : [];
   const selected = tracks.find(t => t.id === draft?.selected);
   const selectedAt = tracks.findIndex(t => t.id === draft?.selected);
   const update = (next: PlanDraft) => { drafts.set(id, next); setDraft(next); };
@@ -48,7 +50,7 @@ export function SetPlanView({ id, listingError, onLoad, drafts }: {
   const move = (from: number, to: number) => { if (draft) update({ ...draft, tracks: moveTrack(tracks, from, to) }); };
   const load = async (track: PlanTrack) => {
     if (!track.row) return;
-    try { await onLoad(track.row); } catch (e) { setError(`Could not play ${track.title}: ${String(e)}`); }
+    try { await onLoad(track.row); } catch (e) { setError(`Could not play ${track.title}: ${errorMessage(e)}`); }
   };
   const replace = async (row: RowDto) => {
     if (!draft || selectedAt < 0) return;
@@ -67,12 +69,13 @@ export function SetPlanView({ id, listingError, onLoad, drafts }: {
       // A replacement uses its current measured mean (or the Recipe's explicit Energy fallback).
       const held = await backend.setPlanRead("intensity.show", { id: row.id }) as { intensity: { value: { summary: { intensity: number } }; stale: boolean; superseded: boolean } | null };
       candidate.intensity = held.intensity && !held.intensity.stale && !held.intensity.superseded ? held.intensity.value.summary.intensity : draft.data.recipe.intensity?.missing === "energy" && row.rating > 0 ? (row.rating - 1) / 4 : null;
+      if (drafts.get(id) !== draft) throw new Error("The order changed while the replacement was being read. Choose the swap again.");
       const next = [...tracks]; next[selectedAt] = candidate;
       update({ ...draft, tracks: next, selected: candidate.id }); setSwap(false);
-    } catch (e) { setError(`Could not swap track: ${String(e)}`); }
+    } catch (e) { setError(`Could not swap track: ${errorMessage(e)}`); }
     finally { setBusy(false); }
   };
-  if (!id) return <section className={styles.empty}><h2>Set plans</h2><p>{listingError ?? "No Set plans yet."}</p><p>Build a Set plan from a Recipe to see its journey here.</p><code>wreckordbox set-plan build RECIPE --all</code><p>Recipes are edited as files.</p></section>;
+  if (!id) return <section className={styles.empty}><h2>Set plans</h2><p>{listingError ?? "No Set plans yet."}</p>{listingError ? <button onClick={() => { void onRetry(); }}>Retry</button> : null}<p>Build a Set plan from a Recipe to see its journey here.</p><code>wreckordbox set-plan build RECIPE --all</code><p>Recipes are edited as files.</p></section>;
   if (!draft) return <section className={styles.empty}>{error ? <><p role="alert">{error}</p><button onClick={() => retry(n => n + 1)}>Retry</button></> : <p role="status">Reading Set plan and Intensity curves…</p>}</section>;
   const missing = tracks.reduce((count, t) => count + Number(!t.curve?.length), 0);
   let peak: { value: number; x: number; title: string; index: number } | null = null;
@@ -88,8 +91,9 @@ export function SetPlanView({ id, listingError, onLoad, drafts }: {
       <div><span className={styles.eyebrow}>SET PLAN</span><h2>{draft.data.stored.name}</h2><span className={styles.dim}>{tracks.length} tracks · {time(route.total)}{route.estimated ? " estimated" : ""} · {draft.data.stored.recipe_file?.split(/[\\/]/).at(-1) ?? "Stored Recipe"}</span></div>
       <div className={styles.summary} role="status"><strong>{broken ? `⚠ ${broken} transitions break the Recipe` : "No known broken-rule transitions"}{checks.some(c => c.unknown.length) ? " · some data unknown" : ""}</strong><span>{moved} tracks moved{moved > 0 ? " · What-if · not saved" : " · As built"}</span></div>
     </header>
+    {opening.length ? <p className={styles.notice}>⚠ Opening track: {opening.join("; ")}</p> : null}
     {error ? <p className={styles.notice} role="alert">{error} <button onClick={() => setError(null)}>Dismiss</button></p> : null}
-    <div className={styles.journeyHead}><strong>JOURNEY</strong><span>Intensity 0–1 · full track lengths</span><span className={styles.legend}>━ Measured <span>┄ Recipe target</span></span>{top ? <button onClick={() => choose(tracks[top.index]!)}>Peak · {String(top.index + 1).padStart(2, "0")} · {top.value.toFixed(2)}</button> : null}</div>
+    <div className={styles.journeyHead}><strong>JOURNEY</strong><span>Intensity 0–1 · full track lengths</span><span className={styles.legend}>━ Measured <span>{target ? "┄ Recipe target" : "No Intensity target in Recipe"}</span></span>{top ? <button onClick={() => choose(tracks[top.index]!)}>Peak · {String(top.index + 1).padStart(2, "0")} · {top.value.toFixed(2)}</button> : null}</div>
     <div className={styles.journeyScroll}>
       <div className={styles.journey}>
         <svg viewBox="0 0 1000 185" preserveAspectRatio="none" aria-hidden="true">
@@ -107,7 +111,7 @@ export function SetPlanView({ id, listingError, onLoad, drafts }: {
           {target ? <polyline points={target} className={styles.target} /> : null}
           {top ? <><line x1={top.x} x2={top.x} y1="20" y2={150 - top.value * 110} className={styles.peak} /><circle cx={top.x} cy={150 - top.value * 110} r="3" className={styles.peakDot} /></> : null}
         </svg>
-        <div className={styles.blocks}>{route.blocks.map((b, i) => <button key={b.track.id} style={{ width: `${b.duration / route.total * 100}%` }} aria-label={`Journey ${i + 1}: ${b.track.title}`} aria-pressed={draft.selected === b.track.id} title={`${b.track.title} · ${time(b.start)}${b.track.curve ? "" : " · No measured Intensity"}`} onClick={() => choose(b.track, true)}><b>{String(i + 1).padStart(2, "0")}</b><span>{b.track.title}</span><small>{time(b.start)}</small></button>)}</div>
+        <div className={styles.blocks}>{route.blocks.map((b, i) => <button key={b.track.id} style={{ width: `${b.duration / route.total * 100}%` }} aria-label={`Journey ${i + 1}: ${b.track.title}`} aria-pressed={draft.selected === b.track.id} aria-description={i > 0 && checks[i - 1]!.broken.length ? `Incoming transition: ${checks[i - 1]!.broken.join("; ")}` : undefined} title={`${b.track.title} · ${time(b.start)}${b.track.curve ? "" : " · No measured Intensity"}`} onClick={() => choose(b.track, true)}><b>{String(i + 1).padStart(2, "0")}</b><span>{b.track.title}</span><small>{time(b.start)}</small></button>)}</div>
       </div>
     </div>
     <div className={styles.journeyFoot}><span>{missing ? `${missing} ${missing === 1 ? "track has" : "tracks have"} no measured Intensity · dashed placeholder · run wreckordbox intensity measure` : "All tracks have measured Intensity"}</span><span>{time(route.total)}</span></div>

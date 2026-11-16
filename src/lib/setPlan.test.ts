@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyMove, moveTrack, movedCount, transition, journey, type PlanTrack } from "./setPlan";
+import { keyMove, moveTrack, movedCount, transition, trackProblems, journey, type PlanTrack } from "./setPlan";
 const track = (id: string, key = "8A", bpm = 124, intensity = 0.5): PlanTrack => ({ id, title: id, key, bpm, intensity, target_intensity: 0.5, situations: [], genres: [], position: 1, at: 0 });
 describe("Set plan what-if", () => {
   it("moves without losing tracks and counts changed positions; reset returns to zero", () => {
@@ -31,4 +31,15 @@ describe("Set plan what-if", () => {
     expect(result.estimated).toBe(true);
     expect(result.total).toBe(540);
   });
+  it("checks opening Situations and swapped tracks against missing-data and tempo-range rules", () => {
+    const recipe = { situations: { place: [{ situation: "opener", from: 0, to: 0, require: true }] }, tempo: { min_bpm: 120, max_bpm: 130 }, intensity: { missing: "leave_out" } };
+    expect(trackProblems({ ...track("a", "8A", 70), intensity: null }, recipe, 0, 12)).toHaveLength(3);
+    expect(trackProblems(track("a", "8A", 62), { tempo: { min_bpm: 120, max_bpm: 130, fold: true } }, 1, 12)).toEqual([]);
+  });
+  it("checks the key as heard with key lock off, and its remaining detune", () => {
+    const checked = transition(track("a", "8A", 128), track("b", "8A", 120), { key: { key_lock: false, max_moves: 1, max_detune: 5 } }, 1, 2);
+    expect(checked.heard).not.toBe("8A");
+    expect(checked.broken).toHaveLength(2);
+  });
+
 });

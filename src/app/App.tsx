@@ -599,6 +599,7 @@ function AppBody() {
    * the layout menu last chose; the choice itself is kept for the old layout.
    */
   const shellOn = prefs.preferences.view.viewShell;
+  const setPlans = useSetPlans(shellOn);
   // Set during render, before any effect of this commit can read it.
   stickReadBack.current = !shellOn;
   const intakeCounts = useIntakeCounts(shellOn);
@@ -3762,7 +3763,7 @@ function AppBody() {
   }, []);
   // The Library view's second list (wbx-59): its state, keys and edits.
   const targetList = useTargetList({
-    active: shellOn && shellView === "library", platform, tree, source: selectedNode, sourceKind: spec.source.kind,
+    active: shellOn && shellView === "library" && setPlans.selected === null, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
     onOpen: setSelectedNode, selection: selectedTracks, locked: readOnly, explainLock: explainEditLock, refuse,
     add: addToPlaylist, reorderEntries: reorderPlaylistEntries, keyOverrides,
     dragged: draggedTracks, endDrag: () => setDraggedTracks(null),
@@ -3771,18 +3772,20 @@ function AppBody() {
   // The Library's columns at the shell's width, and beside the second list (wbx-60).
   const shellWidth = useShellWidth();
   const libraryLook = libraryLookFor(libraryWidthOf(shellWidth), targetList.shown);
-  const setPlans = useSetPlans(shellOn);
   const planDrafts = useRef(new Map<number, PlanDraft>());
   const selectPlan = setPlans.select;
-  const openPlan = useCallback((id: string | null) => selectPlan(id === null ? null : Number(id.replace("set-plan:", "")) || 0), [selectPlan]);
+  const openPlan = useCallback((id: string | null) => {
+    if (id !== null) { setSelectedTracks([]); setSelectedRow(null); setSelectedCount(0); setInfoSelection([]); }
+    selectPlan(id === null ? null : Number(id.replace("set-plan:", "")) || 0);
+  }, [selectPlan]);
   const playPlanTrack = useCallback(async (row: RowDto) => {
     if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
     await whenLoaded("a", row.id);
     setPlaying("a", true);
   }, [openInDeckA]);
   const shellTree = useShellTree({
-    setPlans: setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, count: p.tracks })),
-    selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || "empty"}`, onSelectPlan: openPlan,
+    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, count: p.tracks })),
+    selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || (setPlans.error ? "error" : "empty")}`, onSelectPlan: openPlan,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,
     view: shellView, onViewChange: changeShellView, queueCounts: intakeCounts, targetId: targetList.targetId,
     // The old tree's handlers (wbx-45.4); a Stick's own tracks may go on its playlists, as in the main tree.
@@ -4086,7 +4089,7 @@ function AppBody() {
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
-          library={setPlans.selected === null ? library : <SetPlanOnDemand.View key={setPlans.selected} id={setPlans.selected} listingError={setPlans.error} drafts={planDrafts.current} onLoad={playPlanTrack} />}
+          library={setPlans.selected === null ? library : <SetPlanOnDemand.View key={setPlans.selected} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} onLoad={playPlanTrack} />}
           libraryTarget={setPlans.selected === null ? targetList.pane : null}
           libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
           libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}

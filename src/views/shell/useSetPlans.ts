@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { Backend, RowDto } from "@/ipc/types";
 import type { PlanTrack, Recipe, SetPlan, SetPlanData, SetPlanListing, TrackMeasurement } from "@/lib/setPlan";
@@ -12,7 +13,7 @@ export function useSetPlans(enabled: boolean) {
       const backend = await getBackend();
       const result = await backend.setPlanRead("setplans.list", {}) as { set_plans: SetPlanListing[] };
       setPlans(result.set_plans); setError(null);
-    } catch (e) { setError(String(e)); }
+    } catch (e) { setError(errorMessage(e)); }
   }, []);
   useEffect(() => {
     if (!enabled) return;
@@ -23,7 +24,7 @@ export function useSetPlans(enabled: boolean) {
       if (!live) return;
       stops.push(backend.onSetPlanBuilt(() => { void refresh(); }), backend.onLibraryReady(() => { void refresh(); }));
       void refresh();
-    });
+    }).catch(e => { if (live) setError(errorMessage(e)); });
     document.addEventListener("visibilitychange", visible);
     return () => { live = false; stops.forEach(stop => stop()); document.removeEventListener("visibilitychange", visible); };
   }, [enabled, refresh]);
@@ -39,7 +40,7 @@ export async function measured(backend: Backend, track: PlanTrack, row?: RowDto)
     if (curve?.intensity.length && curve.intensity.every(Number.isFinite) && curve.step_seconds > 0) {
       result.curve = curve.intensity; result.curveOffset = curve.offset_seconds; result.curveStep = curve.step_seconds;
     }
-  } catch (e) { result.problem = `${result.problem ? `${result.problem}; ` : ""}Intensity unavailable: ${String(e)}`; }
+  } catch (e) { result.problem = `${result.problem ? `${result.problem}; ` : ""}Intensity unavailable: ${errorMessage(e)}`; }
   return result;
 }
 

@@ -1764,20 +1764,48 @@ fn set_plan_view_reads_a_cli_built_plan_and_hears_its_arrival_without_writes() {
     window.app.listen("set-plan:built", move |_| {
         told.store(true, std::sync::atomic::Ordering::SeqCst);
     });
-    assert_eq!(set_plan_view::read(&window.state(), "setplans.list", json!({})).unwrap()["set_plans"], json!([]));
+    assert_eq!(
+        set_plan_view::read(&window.state(), "setplans.list", json!({})).unwrap()["set_plans"],
+        json!([])
+    );
     let recipe = window.dir.path().join("journey.recipe");
     std::fs::write(&recipe, "version = 1\nname = \"Journey\"\ntracks = 3\n").unwrap();
-    let built = window.cli(&["--json", "set-plan", "build", recipe.to_str().unwrap(), "--all"]).json();
+    let built = window
+        .cli(&[
+            "--json",
+            "set-plan",
+            "build",
+            recipe.to_str().unwrap(),
+            "--all",
+        ])
+        .json();
     let id = built["set_plan"]["id"].as_i64().unwrap();
-    eventually("Set plan arrival", || heard.load(std::sync::atomic::Ordering::SeqCst));
+    eventually("Set plan arrival", || {
+        heard.load(std::sync::atomic::Ordering::SeqCst)
+    });
     let generation = window.generation();
     let shown = set_plan_view::read(&window.state(), "setplans.show", json!({"id": id})).unwrap();
-    assert_eq!(shown, window.cli(&["--json", "set-plan", "show", &id.to_string()]).json());
-    let ids: Vec<String> = shown["plan"]["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(
+        shown,
+        window
+            .cli(&["--json", "set-plan", "show", &id.to_string()])
+            .json()
+    );
+    let ids: Vec<String> = shown["plan"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect();
     let rows = set_plan_view::rows(&window.state(), &ids).unwrap();
     assert_eq!(rows.as_array().unwrap().len(), 3);
     assert_eq!(rows[0]["id"], ids[0]);
-    let checked = set_plan_view::read(&window.state(), "setplans.check", json!({"recipe": shown["recipe"]})).unwrap();
+    let checked = set_plan_view::read(
+        &window.state(),
+        "setplans.check",
+        json!({"recipe": shown["recipe"]}),
+    )
+    .unwrap();
     assert_eq!(checked["valid"], true);
     assert!(set_plan_view::read(&window.state(), "setplans.build", json!({})).is_err());
     assert!(set_plan_view::read(&window.state(), "setplans.show", json!({"id": -1})).is_err());

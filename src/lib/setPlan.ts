@@ -50,8 +50,23 @@ export function keyMove(from: string, to: string): { name: string; cost: number 
   if (d === (minor ? 9 : 3)) return { name: "clash · tritone", cost: 6 };
   return { name: "clash · ring change", cost: Math.min(6, Math.min(d, 12 - d) + 1) };
 }
+/** Pool eligibility and required Situations also apply to a locally swapped track. */
+export function trackProblems(track: PlanTrack, recipe: Recipe, index: number, length: number): string[] {
+  const problems: string[] = [];
+  if (recipe.intensity && recipe.intensity.missing !== "allow" && track.intensity === null) problems.push("Recipe requires Intensity or its Energy fallback");
+  const bpm = track.bpm && track.bpm > 0 ? track.bpm : null;
+  if (!bpm && (recipe.tempo?.max_change != null || recipe.tempo?.min_bpm != null || recipe.tempo?.max_bpm != null || recipe.key?.max_detune != null)) problems.push("Recipe requires a tempo");
+  if (recipe.key?.max_moves != null && !toCamelot(track.key)) problems.push("Recipe requires a key");
+  if (bpm && recipe.tempo) {
+    const low = recipe.tempo.min_bpm ?? 0, high = recipe.tempo.max_bpm ?? Infinity;
+    if (!(recipe.tempo.fold ? [1, 0.5, 2] : [1]).some(f => bpm * f >= low - 1e-9 && bpm * f <= high + 1e-9)) problems.push("tempo is outside the Recipe’s range");
+  }
+  const at = index / Math.max(1, length - 1);
+  for (const place of recipe.situations?.place ?? []) if (place.require && at >= place.from - 1e-9 && at <= place.to + 1e-9 && !track.situations.includes(place.situation)) problems.push(`requires Situation ${place.situation}`);
+  return problems;
+}
 export function transition(a: PlanTrack, b: PlanTrack, recipe: Recipe, index: number, length: number) {
-  const broken: string[] = [], unknown: string[] = [];
+  const broken = trackProblems(b, recipe, index, length), unknown: string[] = [];
   const step = a.intensity === null || b.intensity === null ? null : b.intensity - a.intensity;
   if (step === null) unknown.push("Intensity step unknown");
   else if (recipe.intensity?.max_step != null && Math.abs(step) > recipe.intensity.max_step + 1e-9) broken.push(`Intensity step exceeds ${recipe.intensity.max_step}`);
@@ -71,8 +86,6 @@ export function transition(a: PlanTrack, b: PlanTrack, recipe: Recipe, index: nu
   const key = keyMove(a.key, heard);
   if (key.cost === null) unknown.push("key unknown");
   else if (recipe.key?.max_moves != null && key.cost > recipe.key.max_moves + 1e-9) broken.push(`key move exceeds ${recipe.key.max_moves}`);
-  const at = index / Math.max(1, length - 1);
-  for (const place of recipe.situations?.place ?? []) if (place.require && at >= place.from && at <= place.to && !b.situations.includes(place.situation)) broken.push(`requires Situation ${place.situation}`);
   return { key: key.name, heard, step, change, factor, broken, unknown };
 }
 export function journey(tracks: readonly PlanTrack[]) {
