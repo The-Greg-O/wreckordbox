@@ -1812,3 +1812,77 @@ fn set_plan_view_reads_a_cli_built_plan_and_hears_its_arrival_without_writes() {
     assert_eq!(window.generation(), generation);
     assert!(window.changes.lock().unwrap().is_empty());
 }
+
+impl Window {
+    /// Points the fixture's track `id` at a silent WAV carrying an embedded
+    /// front cover, before anything is hosted.
+    fn give_embedded_cover(&self, id: &str) {
+        use lofty::{
+            config::WriteOptions,
+            picture::{MimeType, Picture, PictureType},
+            prelude::TagExt,
+            tag::{Tag, TagType},
+        };
+        let file = self.dir.path().join("audio").join("covered.wav");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let rate: u32 = 8_000;
+        let data_len = rate * 2;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2_u16.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.resize(44 + data_len as usize, 0);
+        std::fs::write(&file, wav).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_picture(Picture::new_unchecked(
+            PictureType::CoverFront,
+            Some(MimeType::Jpeg),
+            None,
+            include_bytes!("../../../crates/rbl-db/examples/e2e_fixture_artwork.jpg").to_vec(),
+        ));
+        tag.save_to_path(&file, WriteOptions::default()).unwrap();
+        let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadWrite).unwrap();
+        db.connection()
+            .execute("UPDATE djmdContent SET FolderPath = ?1, ImagePath = '' WHERE ID = ?2", [file.to_str().unwrap().to_owned(), id.to_owned()])
+            .unwrap();
+        drop(db);
+        self.load();
+    }
+
+    fn image_path(&self, id: &str) -> String {
+        let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+        db.connection()
+            .query_row("SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1", [id], |r| r.get::<_, String>(0))
+            .unwrap()
+    }
+}
+
+/// Review 2.1: a sleeve filled from the command is a step of the window's
+/// Undo, as the DJ's own Add Artwork is, and Redo makes it again.
+#[test]
+fn an_artwork_fill_from_the_command_is_one_undo_in_the_window() {
+    let window = window();
+    let id = track_id(1);
+    window.give_embedded_cover(&id);
+    window.host().unwrap();
+
+    let filled = window.cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"]).json();
+    assert_eq!(filled["filled"], 1, "{filled}");
+    let path = window.image_path(&id);
+    assert!(path.starts_with("/PIONEER/Artwork/"), "{path}");
+
+    let undone = window.undo().unwrap();
+    assert_eq!(undone.redo_label.as_deref(), Some("Track Edit"));
+    assert_eq!(window.image_path(&id), "", "the sleeve taken off again");
+    window.redo().unwrap();
+    assert_eq!(window.image_path(&id), path);
+}

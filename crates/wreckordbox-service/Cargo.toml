@@ -63,6 +63,9 @@ unicode-normalization = "0.1"
 # The DJ's projection policy file (`projection-policy.toml`).
 toml = "0.8"
 tempfile = "3"
+# Checking an embedded cover is a JPEG or PNG that decodes before it is
+# filled into the Library (`tracks.artwork.fill`), as the import does.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # Only to tell a locked Library from a damaged one by SQLite's result code.
 rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
 

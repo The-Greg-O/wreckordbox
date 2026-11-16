@@ -592,8 +592,11 @@ impl Shared {
                 Ok(result)
             }
             crate::artwork::TRACKS_ARTWORK_FILL => {
-                let (result, changed) =
-                    self.with_library(|library| crate::artwork::answer(library, &request.args))??;
+                // Only finding the tracks and the write take the Library;
+                // the audio files are read with it free (review 4.1).
+                let (result, changed) = crate::artwork::answer(&self.stems, &request.args, &|f| {
+                    self.with_library(|library| f(library))
+                })?;
                 if let Some(changed) = changed {
                     self.tell_host(&changed.event());
                 }
