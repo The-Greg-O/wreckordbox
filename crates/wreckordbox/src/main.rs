@@ -251,6 +251,11 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum TrackCommands {
+    /// Fill missing artwork from the audio files' embedded covers.
+    Artwork {
+        #[command(subcommand)]
+        command: tracks::ArtworkCommands,
+    },
     /// List tracks with their identifier, title, artist, BPM, key and
     /// rating, in the order the window lists the collection.
     List {
@@ -414,6 +419,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                 command,
             )?);
         }
+        Commands::Tracks {
+            command: TrackCommands::Artwork { command },
+            ..
+        } => print(&tracks::artwork(&mut connect(&config)?, command, cli.json)?),
         Commands::Tracks {
             command: TrackCommands::Show(args),
             ..

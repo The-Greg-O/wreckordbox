@@ -261,7 +261,9 @@ for (const state of ["paused", "playing"] as const) {
 for (const key of ["Enter", " "] as const) {
   test(`the next page of the queue is reached by keyboard (${key === " " ? "Space" : key}), without loading a track`, async ({ page }) => {
     await openIntake(page);
-    await expect(options(page)).toHaveCount(200);
+    await expect(options(page).first()).toBeVisible();
+    expect(await options(page).count()).toBeLessThan(30);
+    await expect(page.getByTestId("intake-page")).toContainText("1–200");
     const firstTitle = await rowTitle(options(page).first());
     const next = page.getByRole("button", { name: /Next/ });
     await next.focus();
@@ -347,14 +349,16 @@ test("a burst of a hundred Library changes while a read is held costs at most on
 test("a refresh that fails keeps what was read, marked stale, with a retry", async ({ page }) => {
   await openIntake(page);
   await expect(options(page).first()).toBeVisible();
-  const rows = await options(page).count();
+  const firstTrack = await options(page).first().getAttribute("data-track");
+  const position = await page.getByTestId("intake-position").innerText();
 
   await call(page, "__failIntakeReads", true);
   await call(page, "__emitLibraryChanged", 1);
 
   await expect(page.getByTestId("intake-stale")).toContainText(/could not be refreshed/i);
   await expect(page.getByTestId("intake-view")).toHaveAttribute("data-stale", "");
-  await expect(options(page)).toHaveCount(rows);
+  await expect(options(page).first()).toHaveAttribute("data-track", firstTrack!);
+  await expect(page.getByTestId("intake-position")).toHaveText(position);
   await expect(page.getByTestId("shell-status")).toContainText(/Intake/);
 
   await call(page, "__failIntakeReads", false);

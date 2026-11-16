@@ -757,6 +757,7 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || crate::projection::applies(command)
         || command == crate::review::commands::REVIEW_ACCEPT
         || crate::stick_rebuild::answers(command)
+        || command == crate::artwork::TRACKS_ARTWORK_FILL
 }
 
 pub(crate) fn answers(command: &str) -> bool {

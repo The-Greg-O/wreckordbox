@@ -451,7 +451,7 @@ const EditableCell = memo(function EditableCell({
 const TrackRow = memo(function TrackRow({
   row, top, selected, played, onSelect, onOpen, onDragStart, onDragEnd, index, columns, onRate,
   onComment, onEditField, onEditColor, onEditBlocked, onMenu, keyDisplay, keyChoices, onOpenKeys, previewCues, clickToEdit, tooltips, trafficKey, trafficReach,
-  reorderable, isLocalDrag, dropEdge, onReorderOver, onReorderDrop, startupCache, previewHeight, look,
+  reorderable, isLocalDrag, dropEdge, onReorderOver, onReorderDrop, startupCache, previewHeight, look, deferMedia,
 }: {
   row: RowDto | undefined;
   /** A view's own look for the row (`listLook.ts`); undefined is upstream's. */
@@ -463,6 +463,7 @@ const TrackRow = memo(function TrackRow({
    * cell's CSS places it.
    */
   previewHeight: number;
+  deferMedia: boolean;
   selected: boolean;
   /** Played (#540): the row's text is drawn in rekordbox's played green. */
   played: boolean;
@@ -773,6 +774,7 @@ const TrackRow = memo(function TrackRow({
               {row.analysed ? (
                 <WaveformPreview
                   trackId={row.id}
+                  defer={deferMedia}
                   width={col.width - 6}
                   height={previewHeight}
                   hotCues={previewCues ? row.hotCues : NO_CUES}
@@ -2606,6 +2608,7 @@ export const TrackTable = memo(function TrackTable({
                 key={item.index === dragSource && dragSourceKey !== null ? dragSourceKey : rowKey(row, item.key, keyed)}
                 row={row}
                 look={look}
+                deferMedia={look !== undefined && virtualizer.isScrolling}
                 index={item.index}
                 columns={columns}
                 onDragStart={startDraggingTracks}

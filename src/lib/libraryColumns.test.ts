@@ -15,17 +15,17 @@ const labels = (layout = libraryDefaultLayout()) => resolveLibrary(layout).map((
 
 describe("the Library view's columns", () => {
   it("opens with the columns the DJ chooses tracks by, in the agreed order", () => {
-    expect(labels()).toEqual(["#", "Title", "Artist", "BPM", "Key", "Energy", "MyTags", "Time", "Date added"]);
+    expect(labels()).toEqual(["#", "Artwork", "Title", "Artist", "Preview waveform", "BPM", "Key", "Energy", "MyTags", "Time", "Date added"]);
   });
 
-  it("fits its default columns beside the tree in a 1280 px window", () => {
+  it("fits its default columns beside the tree in a 1600 px window", () => {
     const total = resolveLibrary(libraryDefaultLayout()).reduce((sum, column) => sum + column.width, 0);
-    expect(total).toBeLessThanOrEqual(1000);
+    expect(total).toBeLessThanOrEqual(1400);
   });
 
-  it("offers artwork, album, label, bitrate and the preview waveform, all off by default", () => {
+  it("offers album, label and bitrate off by default", () => {
     expect(LIBRARY_OPTIONAL.map((column) => column.label).sort()).toEqual(
-      ["Album", "Artwork", "Bitrate", "Label", "Preview"],
+      ["Album", "Bitrate", "Label"],
     );
     const shown = new Set(libraryDefaultLayout().order);
     for (const column of LIBRARY_OPTIONAL) expect(shown.has(column.key)).toBe(false);
@@ -33,9 +33,9 @@ describe("the Library view's columns", () => {
 
   it("puts a column turned on at its place in the list, not at the end", () => {
     expect(labels(toggleLibraryColumn(libraryDefaultLayout(), "album"))).toEqual(
-      ["#", "Title", "Artist", "Album", "BPM", "Key", "Energy", "MyTags", "Time", "Date added"],
+      ["#", "Artwork", "Title", "Artist", "Preview waveform", "Album", "BPM", "Key", "Energy", "MyTags", "Time", "Date added"],
     );
-    expect(labels(toggleLibraryColumn(libraryDefaultLayout(), "artwork"))[1]).toBe("Artwork");
+    expect(labels(toggleLibraryColumn(libraryDefaultLayout(), "artwork"))).not.toContain("Artwork");
   });
 
   it("turns a column off again, but never the title", () => {

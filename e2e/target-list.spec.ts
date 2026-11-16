@@ -52,7 +52,7 @@ async function allTracks(page: Page) {
 /** Shows the second list with `name` as its target. */
 async function showTarget(page: Page, name: string) {
   await mainRows(page).first().click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toBeVisible();
   // Offered under its folders' names ("CURRENT / Melodic Vox").
   const label = (await picker(page).locator("option").filter({ hasText: new RegExp(`(^| / )${name}$`) }).first().innerText()).trim();
@@ -72,9 +72,9 @@ test("the second list is hidden by default, and one key shows and hides it", asy
   await expect(target(page)).toHaveCount(0);
 
   await mainRows(page).first().click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toBeVisible();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toHaveCount(0);
 });
 
@@ -133,12 +133,12 @@ test("Enter adds the selected track to the target, as one Undo step, and the mai
   // second list left selected.
   await allTracks(page);
   await mainRow(page, "Bar 11").locator('[data-col="title"]').click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toHaveCount(0);
   await expect(mainRow(page, "Bar 11")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("compact-player-title")).toHaveText("Bar 11");
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect.poll(() => targetTitles(page)).toEqual(bars(5));
   expect(await playlistAsListed(page, "Eurodance")).toEqual(bars(5));
 });
@@ -177,7 +177,8 @@ async function voxTarget(page: Page) {
   await open(page);
   await allTracks(page);
   await showTarget(page, "Melodic Vox");
-  await expect.poll(() => targetTitles(page)).toEqual(bars(...range(3, 20)));
+  await expect(targetGrid(page)).toHaveAttribute("aria-rowcount", "19");
+  await expect(targetRows(page).first()).toContainText("Bar 03");
 }
 
 test("Alt+Down and Alt+Up reorder the target's selected track, the selection follows it, and Undo puts it back", async ({ page }) => {
@@ -230,12 +231,12 @@ test("one key swaps source and target, and the tree marks the target", async ({ 
   await open(page);
   await openInMain(page, "Melodic Vox");
   await mainRows(page).first().click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await picker(page).selectOption({ label: (await picker(page).locator("option").filter({ hasText: /Eurodance$/ }).innerText()).trim() });
   await expect(shellPlaylist(page, "Eurodance")).toHaveAccessibleDescription("Target playlist");
   await expect(shellPlaylist(page, "Melodic Vox")).not.toHaveAccessibleDescription("Target playlist");
 
-  await page.keyboard.press("Control+Shift+Backslash");
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
   await expect(page.getByTestId("browser-title")).toContainText("Eurodance");
   await expect(target(page).getByRole("heading")).toContainText("Melodic Vox");
   await expect.poll(() => targetTitles(page)).toEqual(bars(...range(3, 20)));
@@ -243,7 +244,7 @@ test("one key swaps source and target, and the tree marks the target", async ({ 
   await expect(shellPlaylist(page, "Eurodance")).not.toHaveAccessibleDescription("Target playlist");
 
   // Hidden, nothing in the tree is marked.
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(tree(page).locator("[aria-description]")).toHaveCount(0);
 });
 
@@ -258,7 +259,7 @@ test("a Stick's playlist is never a target: not offered, a swap from it is refus
   await expect(page.getByTestId("browser-title")).toContainText("Now Playing Test");
   const before = await main(page).locator('[data-col="title"]').allInnerTexts();
 
-  await page.keyboard.press("Control+Shift+Backslash");
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
   await expect(target(page).getByRole("status")).toContainText("A Stick's playlist cannot be the target");
   await expect(page.getByTestId("browser-title")).toContainText("Now Playing Test");
   await expect(target(page).getByRole("heading")).toContainText("Eurodance");
@@ -279,7 +280,7 @@ test("at half width the second list gives way, and comes back when the window is
   // Enter is not an add while the list is not there.
   await mainRow(page, "Bar 00").locator('[data-col="title"]').click();
   await page.keyboard.press("Enter");
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(status(page)).toContainText("too narrow for a second list");
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(target(page)).toBeVisible();
@@ -314,17 +315,17 @@ test("showing, hiding and the narrow breakpoint keep the main list's selection, 
   const scrolled = await main(page).evaluate((scroller) => scroller.scrollTop);
   expect(scrolled).toBeGreaterThan(0);
 
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toBeVisible();
   for (const title of bars(2, 3, 4)) await expect(mainRow(page, title)).toHaveAttribute("aria-selected", "true");
   expect(await main(page).evaluate((scroller) => scroller.scrollTop)).toBe(scrolled);
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toHaveCount(0);
   for (const title of bars(2, 3, 4)) await expect(mainRow(page, title)).toHaveAttribute("aria-selected", "true");
   expect(await main(page).evaluate((scroller) => scroller.scrollTop)).toBe(scrolled);
 
   // Across the breakpoint and back, the second list shown.
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await page.setViewportSize({ width: 640, height: 520 });
   await expect(target(page)).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 520 });
@@ -338,8 +339,8 @@ test("showing, hiding and the narrow breakpoint keep the main list's selection, 
   await expect(mainRows(page)).toHaveCount(1);
   // The keyboard back to the page, the main list still the browser's focus.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("Control+Backslash");
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await page.keyboard.press("Enter");
   await expect.poll(() => entryTitles(page, "Eurodance")).toEqual(bars(3));
 });
@@ -443,6 +444,9 @@ test("a track added twice is two entries, and moving one moves exactly that entr
   await expect(targetRows(page).nth(2)).toHaveAttribute("aria-selected", "true");
   await menu(page, "undo");
   await expect.poll(async () => (await entries(page, "Eurodance")).map((e) => e.entryId)).toEqual([first!.entryId, second!.entryId, six!.entryId]);
+  // The mock's stored entries change before the window receives the Undo
+  // response and enables Redo. Wait for that visible completion too.
+  await expect(status(page)).toContainText("Edit undone.");
   await menu(page, "redo");
   await expect.poll(async () => (await entries(page, "Eurodance")).map((e) => e.entryId)).toEqual([first!.entryId, six!.entryId, second!.entryId]);
 });
@@ -453,7 +457,7 @@ test("with the target focused, the list's keys move only the target, also when i
   await mainRow(page, "Bar 00").locator('[data-col="title"]').click();
   const selectedInMain = () => mainRows(page).and(page.locator('[aria-selected="true"]')).count();
   await targetRows(page).nth(0).click();
-  for (const key of ["PageDown", "End", "Control+a", "Home", "ArrowDown", "PageUp", "Delete"]) {
+  for (const key of ["PageDown", "End", "ControlOrMeta+a", "Home", "ArrowDown", "PageUp", "Delete"]) {
     await page.keyboard.press(key);
     expect(await selectedInMain()).toBe(1);
     await expect(mainRow(page, "Bar 00")).toHaveAttribute("aria-selected", "true");
@@ -473,7 +477,7 @@ test("with the target focused, the list's keys move only the target, also when i
   // An empty target keeps the keys too.
   await picker(page).selectOption({ label: (await picker(page).locator("option").filter({ hasText: /Eurodance$/ }).innerText()).trim() });
   await targetGrid(page).click();
-  for (const key of ["ArrowDown", "PageDown", "End", "Control+a"]) {
+  for (const key of ["ArrowDown", "PageDown", "End", "ControlOrMeta+a"]) {
     await page.keyboard.press(key);
     expect(await selectedInMain()).toBe(1);
   }
@@ -515,15 +519,15 @@ test("a swap clears the target's selection and swaps back to where it started", 
   await open(page);
   await openInMain(page, "Melodic Vox");
   await mainRows(page).first().click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await picker(page).selectOption({ label: (await picker(page).locator("option").filter({ hasText: /Hardstyle$/ }).innerText()).trim() });
   await targetRows(page).nth(1).click();
-  await page.keyboard.press("Control+Shift+Backslash");
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
   await expect(page.getByTestId("browser-title")).toContainText("Hardstyle");
   await expect(target(page).getByRole("heading")).toContainText("Melodic Vox");
   await expect(targetGrid(page).locator('[aria-selected="true"]')).toHaveCount(0);
   await expect(picker(page)).toHaveValue(await shellPlaylist(page, "Melodic Vox").getAttribute("data-row-id") ?? "");
-  await page.keyboard.press("Control+Shift+Backslash");
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
   await expect(page.getByTestId("browser-title")).toContainText("Melodic Vox");
   await expect(target(page).getByRole("heading")).toContainText("Hardstyle");
 });

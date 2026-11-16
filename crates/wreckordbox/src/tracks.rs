@@ -413,3 +413,48 @@ fn or_dash(text: &str) -> String {
         text.to_owned()
     }
 }
+
+/// Local artwork repair. Without --apply this only reports a plan.
+#[derive(clap::Subcommand)]
+pub enum ArtworkCommands {
+    /// Read embedded covers for tracks with no Library artwork.
+    Fill {
+        /// Track IDs; omit to consider the whole Library.
+        ids: Vec<String>,
+        /// Report the plan without writing (the default).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Apply the fill as one Run, respecting Library Protection.
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+pub fn artwork(
+    client: &mut Client,
+    command: &ArtworkCommands,
+    as_json: bool,
+) -> Result<String, ServiceError> {
+    let ArtworkCommands::Fill { ids, apply, .. } = command;
+    let result: serde_json::Value = client.call(
+        wreckordbox_service::artwork::TRACKS_ARTWORK_FILL,
+        json!({"ids": ids, "dry_run": !apply}),
+    )?;
+    if as_json {
+        return Ok(result.to_string());
+    }
+    let mut rows = vec![["ID".to_owned(), "ARTWORK".to_owned(), "REASON".to_owned()]];
+    for row in result["tracks"].as_array().into_iter().flatten() {
+        rows.push([
+            row["id"].as_str().unwrap_or_default().to_owned(),
+            row["outcome"].as_str().unwrap_or_default().to_owned(),
+            row["reason"].as_str().unwrap_or_default().to_owned(),
+        ]);
+    }
+    let heading = if *apply {
+        format!("{} artwork filled", result["filled"])
+    } else {
+        "Dry run: no artwork changed. Use --apply after reviewing this plan.".to_owned()
+    };
+    Ok(format!("{heading}\n{}", table(&rows)))
+}

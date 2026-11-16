@@ -1804,3 +1804,28 @@ applies it (`runs.unwind`). Both take `id` and optional `force`. The changing
 tool retains the calling agent's source and returns the new Run. A dry run
 has no Run attribution and cannot write. These use the same service behavior
 as `wreckordbox runs unwind`, including protection and conflict reporting.
+
+### `wreckordbox tracks artwork`
+
+Local artwork repair commands.
+
+#### `wreckordbox tracks artwork fill`: missing covers from local audio
+
+`wreckordbox tracks artwork fill [ID ...] --dry-run` (also the default without a flag)
+reads embedded covers from the selected tracks' audio files. Omit IDs for the whole
+Library. It reports `would_fill`, `kept`, `no_cover`, or `failed` for each track;
+it changes neither the Library nor audio files. Review that report first, then run
+`wreckordbox tracks --source agent:NAME artwork fill [ID ...] --apply`.
+
+Service command: `tracks.artwork.fill`, arguments `{ "ids": [], "dry_run": true }`.
+Apply uses the single edit path, honours Library Protection, notifies connected
+windows and records the batch as one import Run. Existing artwork is never
+replaced, even if its file is missing. Front covers are preferred; otherwise the
+first embedded picture is used. JPEG and PNG covers receive the Library's small
+and medium thumbnails. Unreadable files and invalid covers are reported per track;
+other tracks can still be filled. No online lookup or audio-file write is involved.
+
+Rebuild from a Stick now carries artwork for matched tracks with no Library
+artwork, into the Library's share tree with fresh references and thumbnails. A
+missing or unreadable Stick image is reported as a failed artwork value; existing
+Library artwork is kept. The Stick is only read.

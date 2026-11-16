@@ -18,7 +18,7 @@
  * browser's focus from the main list, so its focus-gated actions do not act
  * on a selection the DJ is not looking at.
  */
-import { useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 
 import { useTranslation } from "@/i18n";
 import type { KeyDisplay } from "@/ipc/types";
@@ -27,6 +27,10 @@ import { formatBpm } from "@/lib/format";
 import { formatKey } from "@/lib/preferences";
 import { describeChord, dispatch, OWN_ACTIVATION, type KeyOverrides, type Platform } from "@/lib/shortcuts";
 import { dropInOrder, formatTargetLength, navigateTarget, TARGET_ACTIONS, type TargetCandidate } from "@/lib/targetList";
+import { useMediaRows } from "./useMediaRows";
+import { MediaColumns, useMediaColumns } from "./MediaColumns";
+import { TrackArtwork } from "./TrackArtwork";
+import { WaveformPreview } from "@/views/browser/WaveformPreview";
 import { EnergyPips } from "./libraryLook";
 import { LibraryKey } from "./LibraryKey";
 import styles from "./TargetList.module.css";
@@ -72,16 +76,20 @@ export function TargetList({
   const prefix = useId();
   const rowId = (entry: string) => `${prefix}-entry-${entry.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   const name = candidates.find((candidate) => candidate.id === targetId)?.name ?? null;
-  const seconds = rows?.reduce((sum, row) => sum + row.row.durationSec, 0) ?? 0;
+  const seconds = useMemo(() => rows?.reduce((sum, row) => sum + row.row.durationSec, 0) ?? 0, [rows]);
   const count = rows?.length ?? 0;
-  const selectedIndex = selected === null || rows === null ? -1 : rows.findIndex((row) => row.entryId === selected);
+  const selectedIndex = useMemo(() => selected === null || rows === null ? -1 : rows.findIndex((row) => row.entryId === selected), [rows, selected]);
   // The entry being dragged within the list, and the place a drop would land before.
   const carrying = useRef<number | null>(null);
   const [dropBefore, setDropBefore] = useState<number | null>(null);
   const grid = useRef<HTMLDivElement>(null);
 
+  const media = useMediaColumns("target");
+  const virtual = useMediaRows(count, grid, selectedIndex, 24, 22);
+  const gridColumns = `${media.choice.artwork ? "24px " : ""}minmax(96px, 1fr) ${media.choice.preview ? "100px " : ""}52px 44px 46px`;
+
   // The active row in view whenever it changes or moves.
-  const order = rows?.map((row) => row.entryId).join(" ") ?? "";
+  const order = useMemo(() => rows?.map((row) => row.entryId).join(" ") ?? "", [rows]);
   useEffect(() => {
     if (selected === null) return;
     const row = grid.current?.querySelector(`#${CSS.escape(rowId(selected))}`);
@@ -109,7 +117,7 @@ export function TargetList({
       return;
     }
     // A button in the list (Try again) presses itself.
-    if (target.tagName === "BUTTON") {
+    if (target.tagName === "BUTTON" || target.tagName === "SUMMARY") {
       if (KEPT.has(event.key)) event.stopPropagation();
       return;
     }
@@ -182,6 +190,7 @@ export function TargetList({
           </span>
         ) : null}
       </h2>
+      <MediaColumns {...media} />
       <label className={styles.choose}>
         <span>{t("Target playlist")}</span>
         <select
@@ -216,8 +225,10 @@ export function TargetList({
         onDragOver={onListDragOver}
         onDrop={onListDrop}
       >
-        <div role="row" className={styles.head}>
+        <div role="row" className={styles.head} style={{ gridTemplateColumns: gridColumns, minWidth: media.choice.preview ? 440 : undefined }}>
+          {media.choice.artwork ? <span role="columnheader" title={t("Artwork")} aria-label={t("Artwork")}>Art</span> : null}
           <span role="columnheader" className={styles.title}>{t("Title")}</span>
+          {media.choice.preview ? <span role="columnheader" className={styles.title} title={t("Preview waveform")}>{t("Preview waveform")}</span> : null}
           <span role="columnheader" className={styles.num}>{t("BPM")}</span>
           <span role="columnheader" className={styles.key}>{t("Key")}</span>
           <span role="columnheader" className={styles.energy}>{t("Energy")}</span>
@@ -227,16 +238,23 @@ export function TargetList({
         ) : rows !== null && rows.length === 0 ? (
           <p className={styles.empty}>{t("Empty. Drag tracks here, or select them and press {key}.", { key: keyOf("addToTarget") })}</p>
         ) : null}
-        {rows?.map(({ entryId, row }, index) => (
+        <div style={{ height: virtual.getTotalSize(), position: "relative", minWidth: media.choice.preview ? 440 : undefined }}>
+        {virtual.getVirtualItems().map((item) => {
+          const index = item.index;
+          const { entryId, row } = rows![index]!;
+          return (
           <div
             key={entryId}
+            data-index={index}
+            ref={virtual.measureElement}
+            style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${item.start - 22}px)`, gridTemplateColumns: gridColumns }}
             id={rowId(entryId)}
             role="row"
             aria-rowindex={index + 2}
             aria-selected={entryId === selected}
             className={styles.row}
             data-entry={entryId}
-            data-drop={dropBefore === index ? "before" : dropBefore === index + 1 && index === rows.length - 1 ? "after" : undefined}
+            data-drop={dropBefore === index ? "before" : dropBefore === index + 1 && index === count - 1 ? "after" : undefined}
             draggable
             onClick={() => { onSelect(entryId); grid.current?.focus(); }}
             onDragStart={(event) => {
@@ -264,7 +282,9 @@ export function TargetList({
               reorderTo(from, placeFrom(event, index));
             }}
           >
+            {media.choice.artwork ? <span role="gridcell" data-col="artwork"><TrackArtwork row={row} /></span> : null}
             <span role="gridcell" className={styles.title} data-cell="title" title={row.title}>{row.title}</span>
+            {media.choice.preview ? <span role="gridcell" data-col="preview">{row.analysed ? <WaveformPreview defer={virtual.isScrolling} trackId={row.id} width={100} height={16} hotCues={row.hotCues} memoryCues={row.memoryCues} memoryCueColours={row.memoryCueColours} durationSec={row.durationSec} /> : null}</span> : null}
             <span role="gridcell" className={styles.num} data-cell="bpm">{formatBpm(row.bpmX100)}</span>
             <span role="gridcell" className={styles.key} data-cell="key">
               <LibraryKey stored={row.key} loaded={loadedKey} text={formatKey(row.key, keyDisplay)} />
@@ -273,7 +293,8 @@ export function TargetList({
               <EnergyPips rating={row.rating} onRate={undefined} />
             </span>
           </div>
-        ))}
+        ); })}
+        </div>
       </div>
       <p className={styles.hint} aria-hidden>
         <kbd>{keyOf("addToTarget")}</kbd> {t("add selected")} · <kbd>{keyOf("moveTargetUp")}</kbd>/<kbd>{keyOf("moveTargetDown")}</kbd> {t("reorder")}

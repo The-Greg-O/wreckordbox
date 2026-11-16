@@ -49,7 +49,7 @@ pub mod codes {
 const NOT_CARRIED: [&str; 3] = [
     "cues, loops and beat grids of a track already analysed in this Library: it keeps its own analysis files (replacing them needs the window's analysis journal)",
     "play history: not carried yet",
-    "artwork and date added: not carried",
+    "date added: not carried",
 ];
 
 const fn yes() -> bool {
@@ -608,6 +608,7 @@ struct Existing {
     tags: Vec<String>,
     /// It has analysis files or cues of its own, which the rebuild keeps.
     analysed: bool,
+    artwork: String,
 }
 
 /// What the Library holds that the rebuild compares with.
@@ -635,7 +636,8 @@ fn read_library(library: &OpenLibrary, files: &[PathBuf]) -> Result<LibraryState
                         COALESCE(Commnt, ''),
                         COALESCE(AnalysisDataPath, '') <> ''
                           OR EXISTS (SELECT 1 FROM djmdCue
-                                     WHERE ContentID = djmdContent.ID AND rb_local_deleted = 0)
+                                     WHERE ContentID = djmdContent.ID AND rb_local_deleted = 0),
+                        COALESCE(ImagePath, '')
                  FROM djmdContent WHERE FolderPath = ?1 AND rb_local_deleted = 0 ORDER BY ID LIMIT 1",
             )
             .map_err(failed)?;
@@ -653,9 +655,10 @@ fn read_library(library: &OpenLibrary, files: &[PathBuf]) -> Result<LibraryState
                     r.get::<_, i64>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, bool>(4)?,
+                    r.get::<_, String>(5)?,
                 ))
             });
-            let (id, rating, colour, comment, analysed) = match row {
+            let (id, rating, colour, comment, analysed, artwork) = match row {
                 Ok(row) => row,
                 Err(rusqlite::Error::QueryReturnedNoRows) => continue,
                 Err(e) => return Err(failed(e)),
@@ -674,6 +677,7 @@ fn read_library(library: &OpenLibrary, files: &[PathBuf]) -> Result<LibraryState
                     comment,
                     tags,
                     analysed,
+                    artwork,
                 },
             );
         }
@@ -753,6 +757,7 @@ struct PlannedTrack {
     /// loops and beat grid, with its `.EXT` and `.2EX`); `None` when the
     /// Stick has none or the track keeps its own.
     analysis: Option<String>,
+    artwork: Option<String>,
 }
 
 /// One node, planned: the Stick node id, its parent's Stick id (0 at the
@@ -977,6 +982,32 @@ fn outcome_of(value: &str, to: Value, held: bool, before: Option<Value>) -> Opti
     })
 }
 
+fn plan_artwork(
+    path: &str,
+    existing: Option<&Existing>,
+    outcomes: &mut Vec<ValueOutcome>,
+    values: &mut BTreeMap<String, usize>,
+) -> Option<String> {
+    let keeps_art = existing.is_some_and(|e| !e.artwork.is_empty());
+    let artwork = (!path.is_empty() && !keeps_art).then(|| path.to_owned());
+    if !path.is_empty() {
+        outcomes.push(ValueOutcome {
+            value: "artwork".into(),
+            outcome: if keeps_art { "kept" } else { "set" }.into(),
+            from: None,
+            to: json!(if keeps_art {
+                "the Library's own artwork"
+            } else {
+                "the Stick's artwork"
+            }),
+        });
+        if !keeps_art {
+            *values.entry("artwork".into()).or_default() += 1;
+        }
+    }
+    artwork
+}
+
 /// Plans each matched track's values (see the module's rules).
 fn plan_tracks(
     stick: &StickState,
@@ -1079,6 +1110,12 @@ fn plan_tracks(
             }
         }
         let analysis = analysis.filter(|_| !keeps_own);
+        let artwork = plan_artwork(
+            &track.artwork_path,
+            existing.as_ref(),
+            &mut outcomes,
+            &mut values,
+        );
         let names: Vec<String> = carried_tags.iter().filter_map(|id| tag_name(*id)).collect();
         if !carried_tags.is_empty() {
             *values.entry("my_tags".into()).or_default() += 1;
@@ -1122,6 +1159,7 @@ fn plan_tracks(
             key: track.key.clone(),
             tags: carried_tags,
             analysis,
+            artwork,
         });
     }
 
@@ -1260,6 +1298,7 @@ pub const STEPS: [&str; 8] = [
 #[derive(Default)]
 struct Applied {
     /// Why a track's analysis could not be carried, by its Stick id.
+    artwork_failed: HashMap<u32, String>,
     analysis_failed: HashMap<u32, String>,
     tracks: HashMap<u32, String>,
     nodes: HashMap<u32, String>,
@@ -1617,6 +1656,59 @@ fn apply_track(
             );
         }
     }
+    if let Some(relative) = &track.artwork {
+        // Resolve inside the read-only Stick scope; a corrupt path or symlink
+        // must not turn a rebuild into an arbitrary file import.
+        let result = wreckordbox_stick_outline::read(&plan.stick, |stick| {
+            let mut files = rbl_export::device_library::StickFiles::new(stick.root());
+            let source = files.locate(relative).canonicalize()?;
+            if !source.starts_with(stick.root()) || !source.is_file() {
+                return Err(wreckordbox_stick_outline::ReadError::Unreadable(
+                    "artwork is outside the Stick".into(),
+                ));
+            }
+            let extension = source
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_owned();
+            Ok((std::fs::read(source)?, extension))
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|(bytes, extension)| {
+            let current: Option<String> = writer
+                .library()
+                .connection()
+                .query_row(
+                    "SELECT ImagePath FROM djmdContent WHERE ID = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if current.is_none_or(|p| p.is_empty()) {
+                use std::io::Write as _;
+                let mut copy = tempfile::Builder::new()
+                    .suffix(&format!(".{extension}"))
+                    .tempfile()
+                    .map_err(|e| e.to_string())?;
+                copy.write_all(&bytes).map_err(|e| e.to_string())?;
+                writer
+                    .set_artwork(&id, Some(copy.path()))
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => changed.push(json!({"field": "artwork", "carried": true})),
+            Err(e) => {
+                let reason = e;
+                applied
+                    .artwork_failed
+                    .insert(track.stick_id, reason.clone());
+                changed.push(json!({"field": "artwork", "failed": reason}));
+            }
+        }
+    }
     let before = track.existing.as_ref();
     if before.map_or(track.rating > 0, |e| e.rating != track.rating) {
         writer.set_rating(&id, track.rating).map_err(db)?;
@@ -1834,6 +1926,12 @@ pub(crate) fn answer(
         }
     }
     for (track, planned) in plan.answer.matched.iter_mut().zip(&plan.tracks) {
+        if let Some(reason) = applied.artwork_failed.get(&planned.stick_id) {
+            for value in track.values.iter_mut().filter(|v| v.value == "artwork") {
+                value.outcome = "failed".into();
+                value.to = json!(reason);
+            }
+        }
         if let Some(reason) = applied.analysis_failed.get(&planned.stick_id) {
             for value in track.values.iter_mut().filter(|v| v.value == "analysis") {
                 value.outcome = "failed".into();

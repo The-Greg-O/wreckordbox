@@ -1,3 +1,7 @@
+import { useMediaRows } from "./useMediaRows";
+import { MediaColumns, useMediaColumns, type MediaChoice } from "./MediaColumns";
+import { TrackArtwork } from "./TrackArtwork";
+import { WaveformPreview } from "@/views/browser/WaveformPreview";
 /**
  * The Intake view (wbx-62, `docs/design/screens/intake`): a queue of tracks
  * to prepare, each with what it still needs, and the selected track in the
@@ -120,6 +124,7 @@ export function IntakeView(props: IntakeViewProps) {
   const [loadFailed, setLoadFailed] = useState<{ wanted: string; kept: string | null } | null>(null);
   const request = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const media = useMediaColumns("intake");
   const { colours, failed: coloursFailed, retry: retryColours } = useIntakeColours();
   const [editFailure, setEditFailure] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -133,6 +138,7 @@ export function IntakeView(props: IntakeViewProps) {
 
   const shownId = pending ?? loadedTrackId;
   const index = page && shownId !== null ? page.tracks.findIndex((track) => track.id === shownId) : -1;
+  const virtual = useMediaRows(page?.tracks.length ?? 0, listRef, index, 58);
 
   /** Asks the deck to load a queued track; resolves whether it loaded. */
   const loadQueued = useCallback(async (track: QueuedTrack, row: RowDto): Promise<boolean> => {
@@ -614,6 +620,7 @@ export function IntakeView(props: IntakeViewProps) {
               onClick={() => { void step(1); }}>▶</button>
           </span>
         </header>
+        <MediaColumns {...media} />
         {stale}
         {tagFailures}
         {picker}
@@ -631,9 +638,15 @@ export function IntakeView(props: IntakeViewProps) {
           tabIndex={0}
           onKeyDown={onKeyDown}
         >
-          {page.tracks.map((track, at) => (
-            <QueueRow key={track.id} track={track} selected={at === index} onChoose={() => { void choose(at); }} />
-          ))}
+          <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
+          {virtual.getVirtualItems().map((item) => {
+            const at = item.index;
+            const track = page.tracks[at]!;
+            return <div key={track.id} data-index={at} ref={virtual.measureElement} style={{ position: "absolute", top: 0, width: "100%", transform: `translateY(${item.start}px)` }}>
+              <QueueRow track={track} row={page.rows[at]!} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
+            </div>;
+          })}
+          </div>
         </div>
         {page.offset > 0 || page.nextOffset !== null ? (
           // Outside the listbox, so its keys are the buttons' own.
@@ -698,7 +711,7 @@ function optionId(trackId: string): string {
   return `intake-track-${trackId}`;
 }
 
-function QueueRow({ track, selected, onChoose }: { track: QueuedTrack; selected: boolean; onChoose: () => void }) {
+function QueueRow({ track, row, media, deferMedia, selected, onChoose }: { track: QueuedTrack; row: RowDto; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void }) {
   const t = useTranslation();
   const { keyDisplay } = usePreferences().view;
   const facts = useMemo(
@@ -709,15 +722,20 @@ function QueueRow({ track, selected, onChoose }: { track: QueuedTrack; selected:
     <div
       id={optionId(track.id)}
       className={styles.row}
+      style={{ gridTemplateColumns: `${media.artwork ? "24px " : ""}minmax(0, 1fr) ${media.preview ? "76px" : ""}` }}
       role="option"
       aria-selected={selected}
       data-track={track.id}
       // The pointer chooses; the keys are the listbox's.
       onPointerDown={(event) => { if (event.button === 0) onChoose(); }}
     >
+      {media.artwork ? <span className={styles.rowArt} data-col="artwork"><TrackArtwork row={row} /></span> : null}
+      <div className={styles.rowText}>
       <span className={styles.rowTitle}>{track.title || t("Untitled")}</span>
       <span className={styles.rowFacts}>{facts}</span>
       <span className={styles.rowNeeds} data-testid="intake-needs">{t(needsLine(track))}</span>
+      </div>
+      {media.preview ? <span data-col="preview">{row.analysed ? <WaveformPreview defer={deferMedia} trackId={row.id} width={76} height={18} hotCues={row.hotCues} memoryCues={row.memoryCues} memoryCueColours={row.memoryCueColours} durationSec={row.durationSec} /> : null}</span> : null}
     </div>
   );
 }
