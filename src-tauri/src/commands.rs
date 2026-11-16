@@ -2504,20 +2504,23 @@ pub async fn deck_seek<R: tauri::Runtime>(
 
 /// Moves a deck's playhead by `by_ms` from where the engine has it.
 #[tauri::command]
-pub async fn deck_move(
+pub async fn deck_move<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     player: State<'_, Arc<crate::player::Player>>,
     deck: String,
     by_ms: f64,
 ) -> AppResult<()> {
     if let Some(engine) = player.opened() {
         engine.move_ms(crate::player::deck_of(&deck), by_ms);
+        crate::player::start_ticker(&app);
     }
     Ok(())
 }
 
 /// Count grid beats from the engine head when the command arrives.
 #[tauri::command]
-pub async fn deck_move_grid(
+pub async fn deck_move_grid<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     player: State<'_, Arc<crate::player::Player>>,
     deck: String,
     grid_times_ms: Vec<f64>,
@@ -2525,6 +2528,7 @@ pub async fn deck_move_grid(
 ) -> AppResult<()> {
     if let Some(engine) = player.opened() {
         engine.move_grid_beats(crate::player::deck_of(&deck), &grid_times_ms, beats);
+        crate::player::start_ticker(&app);
     }
     Ok(())
 }

@@ -1,3 +1,4 @@
+import { useMissingAudio } from "@/store/audioAvailability";
 /**
  * How the Library view draws its rows (ticket #55): the look it hands the
  * list (`ListLook`). The list keeps its behaviour; this decides the density,
@@ -79,11 +80,15 @@ function cell(key: ColumnKey, row: RowDto, rate: ((stars: number) => void) | und
   return undefined;
 }
 
-function edge(row: RowDto) {
+function RowEdge({ row }: { row: RowDto }) {
   const colour = prepColour(row);
-  if (colour === null) return null;
-  return <span className={styles.prep} data-prep={colour} role="img" aria-label={`Prep colour: ${colour}`} />;
+  const missing = useMissingAudio(row.id, row.missing === true);
+  return <>
+    {colour === null ? null : <span className={styles.prep} data-prep={colour} role="img" aria-label={`Prep colour: ${colour}`} />}
+    {missing ? <span className={styles.missingAudio} role="img" aria-label="File is Missing" title="Audio file missing — locate the file before loading">!</span> : null}
+  </>;
 }
+function edge(row: RowDto) { return <RowEdge row={row} />; }
 
 /** The fields the rows need: the shown columns' own, the colour for the stripe, and MyTags structured, not joined. */
 function fetch(shown: readonly ColumnKey[]): readonly string[] {

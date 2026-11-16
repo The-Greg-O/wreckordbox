@@ -91,3 +91,5 @@ button.pip:focus-visible {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.missingAudio { position: absolute; left: 3px; top: 1px; z-index: 2; color: var(--role-text-bright); background: var(--role-working); font-weight: bold; padding: 0 2px; }

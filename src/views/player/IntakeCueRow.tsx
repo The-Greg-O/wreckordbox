@@ -87,6 +87,9 @@ export interface IntakeCueRowProps {
     /** A nudge by key: `repeat` keeps it in the hold the first press began. */
     key: (direction: -1 | 1, repeat: boolean) => void;
     tap: () => void;
+    setBpm: (value: string) => void;
+    double: () => void;
+    halve: () => void;
   };
   /** The loaded track's cue and grid writes that failed. */
   failures: readonly TrackWriteFailure[];
@@ -99,6 +102,8 @@ const noRepeat = (event: React.KeyboardEvent<HTMLButtonElement>) => {
 
 export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready, at, pending, press, clear, canEdit, editReason, padStyle, grid, failures }: IntakeCueRowProps) {
   const gridOn = grid.ready && grid.canEdit;
+  const [bpmDraft, setBpmDraft] = useState<string | null>(null);
+  const bpmText = grid.ready && grid.bpmX100 > 0 ? formatBpm(grid.bpmX100) : "";
   // Enter and Space nudge on the key going down, each repeat too, as the
   // panel's Ctrl+arrow keys do; the click a key would make is not made.
   const nudgeKey = (direction: -1 | 1) => (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -163,9 +168,23 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         >
           ◀
         </button>
-        <span className={styles.bpm} data-testid="intake-grid-bpm" data-tapping={grid.tapping || undefined}>
-          {grid.ready && grid.bpmX100 > 0 ? formatBpm(grid.bpmX100) : "—"}
-        </span>
+        <label className={styles.label}>BPM <input className={styles.bpm} data-testid="intake-grid-bpm"
+          aria-label="Grid BPM" inputMode="decimal" disabled={!gridOn}
+          title={gridOn ? "Edit BPM and press Enter; keeps the first beat" : grid.reason}
+          data-tapping={grid.tapping || undefined} value={bpmDraft ?? bpmText}
+          onChange={event => setBpmDraft(event.currentTarget.value)}
+          onBlur={() => { if (bpmDraft !== null && bpmDraft !== bpmText) grid.setBpm(bpmDraft.replace(",", ".")); setBpmDraft(null); }}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.key === "Enter") event.currentTarget.blur();
+            if (event.key === "Escape") { event.preventDefault(); setBpmDraft(null); }
+          }} /></label>
+        <button type="button" className={styles.button} aria-label="Double grid BPM" disabled={!gridOn}
+          title={gridOn ? "Double BPM, keeping the first beat · Undo available" : grid.reason}
+          onKeyDown={noRepeat} onClick={grid.double}>×2</button>
+        <button type="button" className={styles.button} aria-label="Halve grid BPM" disabled={!gridOn}
+          title={gridOn ? "Halve BPM, keeping the first beat · Undo available" : grid.reason}
+          onKeyDown={noRepeat} onClick={grid.halve}>÷2</button>
         <button
           type="button"
           className={styles.button}

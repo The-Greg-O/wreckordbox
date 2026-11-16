@@ -1,3 +1,4 @@
+import { useMissingAudio } from "@/store/audioAvailability";
 /**
  * The Intake view (wbx-62, `docs/design/screens/intake`): a queue of tracks
  * to prepare, each with what it still needs, and the selected track in the
@@ -699,6 +700,7 @@ function optionId(trackId: string): string {
 }
 
 function QueueRow({ track, selected, onChoose }: { track: QueuedTrack; selected: boolean; onChoose: () => void }) {
+  const missing = useMissingAudio(track.id);
   const t = useTranslation();
   const { keyDisplay } = usePreferences().view;
   const facts = useMemo(
@@ -715,7 +717,7 @@ function QueueRow({ track, selected, onChoose }: { track: QueuedTrack; selected:
       // The pointer chooses; the keys are the listbox's.
       onPointerDown={(event) => { if (event.button === 0) onChoose(); }}
     >
-      <span className={styles.rowTitle}>{track.title || t("Untitled")}</span>
+      <span className={styles.rowTitle}>{missing ? <span role="img" aria-label="File is Missing" title="Audio file missing">! </span> : null}{track.title || t("Untitled")}</span>
       <span className={styles.rowFacts}>{facts}</span>
       <span className={styles.rowNeeds} data-testid="intake-needs">{t(needsLine(track))}</span>
     </div>
