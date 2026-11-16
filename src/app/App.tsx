@@ -4089,7 +4089,7 @@ function AppBody() {
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
-          library={setPlans.selected === null ? library : <SetPlanOnDemand.View key={setPlans.selected} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} onLoad={playPlanTrack} />}
+          library={setPlans.selected === null ? library : <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} onLoad={playPlanTrack} />}
           libraryTarget={setPlans.selected === null ? targetList.pane : null}
           libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
           libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}

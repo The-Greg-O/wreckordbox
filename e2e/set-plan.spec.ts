@@ -86,3 +86,18 @@ for (const skin of ["graphite", "vinyl"]) for (const width of [1600, 436]) test(
     await page.screenshot({ path: path.join(process.env.SET_PLAN_SHOTS, `${skin}-${width}.png`) });
   }
 });
+
+test("the command palette offers local Set plan edits even with Library Protection on", async ({ page }) => {
+  await open(page);
+  await rows(page).nth(4).click();
+  await rows(page).nth(4).press("Alt+ArrowUp");
+  await page.getByRole("button", { name: "Command palette", exact: true }).click();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox", { name: "Search actions" }).fill("Set plan: reset");
+  await palette.getByRole("option", { name: /Set plan: reset what-if order/ }).click();
+  await expect(view(page).getByRole("status")).toContainText("0 tracks moved");
+  await page.getByRole("tab", { name: "Review", exact: false }).click();
+  await page.getByRole("button", { name: "Command palette", exact: true }).click();
+  await palette.getByRole("combobox", { name: "Search actions" }).fill("Set plan: swap");
+  await expect(palette.getByRole("option", { name: /Set plan: swap selected track/ })).toHaveAttribute("aria-disabled", "true");
+});

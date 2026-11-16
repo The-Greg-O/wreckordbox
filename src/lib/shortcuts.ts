@@ -155,6 +155,7 @@ export type Action =
   // The tree over a narrow view, or the keyboard to the tree (wbx-45.21;
   // `GO_TO_TREE` in `shellTreeOverlay.ts`). No row in `BINDINGS` either.
   | "goToTree"
+  | "setPlanMoveUp" | "setPlanMoveDown" | "setPlanSwap" | "setPlanReset"
   | "addToTarget"
   | "moveTargetUp"
   | "moveTargetDown"

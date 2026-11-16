@@ -17,7 +17,7 @@ describe("measured curves in a Set plan", () => {
     const row = { id: "1", durationSec: 120 } as RowDto;
     const current = await measured(backend({ intensity: { value: { curve: { intensity: [0.2, 0.6], offset_seconds: 4, step_seconds: 2 } } } }), track, row);
     expect(current).toMatchObject({ duration: 120, curve: [0.2, 0.6], curveOffset: 4, curveStep: 2 });
-    const failed = backend(null); vi.mocked(failed.setPlanRead).mockRejectedValue(new Error("service stopped"));
+    const failed = backend(null); vi.spyOn(failed, "setPlanRead").mockRejectedValue(new Error("service stopped"));
     expect((await measured(failed, track, row)).problem).toContain("service stopped");
   });
 });

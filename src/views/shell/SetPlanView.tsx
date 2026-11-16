@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useCommands } from "@/store/useCommands";
 import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
@@ -9,8 +10,8 @@ import styles from "./SetPlanView.module.css";
 const NO_TRACKS: PlanTrack[] = [];
 
 export interface PlanDraft { data: SetPlanData; tracks: PlanTrack[]; selected: string | null }
-export function SetPlanView({ id, listingError, onRetry, onLoad, drafts }: {
-  id: number; listingError: string | null; onRetry: () => Promise<void>; onLoad: (row: RowDto) => Promise<void>; drafts: Map<number, PlanDraft>;
+export function SetPlanView({ id, active, listingError, onRetry, onLoad, drafts }: {
+  id: number; active: boolean; listingError: string | null; onRetry: () => Promise<void>; onLoad: (row: RowDto) => Promise<void>; drafts: Map<number, PlanDraft>;
 }) {
   const [draft, setDraft] = useState<PlanDraft | null>(() => drafts.get(id) ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +76,12 @@ export function SetPlanView({ id, listingError, onRetry, onLoad, drafts }: {
     } catch (e) { setError(`Could not swap track: ${errorMessage(e)}`); }
     finally { setBusy(false); }
   };
+  useCommands({
+    setPlanMoveUp: () => { if (selectedAt <= 0) return false; move(selectedAt, selectedAt - 1); return true; },
+    setPlanMoveDown: () => { if (selectedAt < 0 || selectedAt >= tracks.length - 1) return false; move(selectedAt, selectedAt + 1); return true; },
+    setPlanSwap: () => { if (!selected) return false; setSwap(true); setFilter(""); return true; },
+    setPlanReset: () => { if (!draft || !moved) return false; update({ ...draft, tracks: draft.data.tracks, selected: draft.data.tracks[0]?.id ?? null }); return true; },
+  }, undefined, active && draft !== null && !busy);
   if (!id) return <section className={styles.empty}><h2>Set plans</h2><p>{listingError ?? "No Set plans yet."}</p>{listingError ? <button onClick={() => { void onRetry(); }}>Retry</button> : null}<p>Build a Set plan from a Recipe to see its journey here.</p><code>wreckordbox set-plan build RECIPE --all</code><p>Recipes are edited as files.</p></section>;
   if (!draft) return <section className={styles.empty}>{error ? <><p role="alert">{error}</p><button onClick={() => retry(n => n + 1)}>Retry</button></> : <p role="status">Reading Set plan and Intensity curves…</p>}</section>;
   const missing = tracks.reduce((count, t) => count + Number(!t.curve?.length), 0);

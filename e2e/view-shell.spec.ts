@@ -208,7 +208,7 @@ test("what Analyze targets is what the list shows as selected, before and after 
   await rows(page).nth(2).click();
   await rows(page).nth(4).click({ modifiers: ["Shift"] });
   await expect(selectedRows(page)).toHaveCount(3);
-  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("ControlOrMeta+Shift+A");
   await expect(analysis(page)).toContainText("3 tracks selected");
   await analysis(page).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(analysis(page)).toHaveCount(0);
@@ -217,7 +217,7 @@ test("what Analyze targets is what the list shows as selected, before and after 
   // targets its hidden selection.
   await page.keyboard.press("2");
   await expect(working(page).getByRole("heading", { name: "Intake" })).toBeVisible();
-  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("ControlOrMeta+Shift+A");
   await page.waitForTimeout(500);
   await expect(analysis(page)).toHaveCount(0);
 
@@ -225,7 +225,7 @@ test("what Analyze targets is what the list shows as selected, before and after 
   await page.keyboard.press("1");
   await expect(titles(page).first()).toBeVisible();
   await expect(selectedRows(page)).toHaveCount(3);
-  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("ControlOrMeta+Shift+A");
   await expect(analysis(page)).toContainText("3 tracks selected");
   await analysis(page).getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(analysis(page)).toHaveCount(0);
@@ -233,7 +233,7 @@ test("what Analyze targets is what the list shows as selected, before and after 
   // A fresh selection is what Analyze takes.
   await rows(page).nth(1).click();
   await expect(selectedRows(page)).toHaveCount(1);
-  await page.keyboard.press("Control+Shift+A");
+  await page.keyboard.press("ControlOrMeta+Shift+A");
   await expect(analysis(page)).toContainText("1 track selected");
 });
 

@@ -1,5 +1,5 @@
 //! Read-only adapters for the Set plan view. All data queries already exist
-//! in the service; the only window data added is the player's RowDto.
+//! in the service; the only window data added is the player's `RowDto`.
 use crate::commands::blocking;
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::state::{rows_to_dto, AppState};
