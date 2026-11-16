@@ -1032,7 +1032,7 @@ fn review_answer_receipt_does_not_borrow_the_questions_run() {
     let answer = structured(&server.call(
         "change_decision_answer",
         json!({
-            "id":question["decision"]["id"], "choice":"yes", "probability":0.9
+            "id":question["id"], "choice":"yes", "probability":0.9
         }),
     ))
     .clone();
@@ -1140,7 +1140,7 @@ fn review_unwind_counts_only_distinct_tracks_it_will_reverse() {
         json!({"facts":[
         {"track":"10001","kind":"mood","value":["Dark"]},
         {"track":"10002","kind":"energy","value":4}
-    ],"run":run}),
+    ],"run":run,"confidence":0.9}),
     ));
     structured(&server.call("change_run_finish", json!({"id":run})));
     let preview = structured(&server.call(
