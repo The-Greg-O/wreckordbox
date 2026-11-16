@@ -758,6 +758,10 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || command == crate::review::commands::REVIEW_ACCEPT
         || crate::stick_rebuild::answers(command)
         || command == crate::artwork::TRACKS_ARTWORK_FILL
+        // Settings that decide how the Library is treated: recorded with
+        // their caller's source in a Run (review 1.2, 2.4).
+        || command == crate::protection::commands::SET
+        || command == crate::intake::commands::INTAKE_CONFIGURE
 }
 
 pub(crate) fn answers(command: &str) -> bool {
@@ -772,6 +776,17 @@ pub(crate) fn name_tracks(tracks: &[String]) {
     CURRENT.with(|current| {
         if let Some(scope) = current.borrow_mut().as_mut() {
             scope.command["args"]["ids"] = json!(tracks);
+        }
+    });
+}
+
+/// Notes the Run an import operation made for the writes of the command
+/// answered on this thread, so the command answers with it (review 3.4).
+/// Nothing when no command is answered here (the window's own import).
+pub(crate) fn note_bulk_run(run: RunId) {
+    CURRENT.with(|current| {
+        if let Some(scope) = current.borrow_mut().as_mut() {
+            scope.bulk_run = Some(run);
         }
     });
 }
@@ -1054,6 +1069,10 @@ struct Scope {
     entries: usize,
     /// The Keeper's Sidecar (wbx-25: [`joined_sidecar`]).
     stems: Arc<Stems>,
+    /// The Run an import operation made for this command's writes (a
+    /// rebuild from a Stick): the Run answered with the command, which the
+    /// operation itself ends (review 3.4).
+    bulk_run: Option<RunId>,
 }
 
 thread_local! {
@@ -1366,6 +1385,7 @@ impl Keeper {
             name: request.command.clone(),
             entries: 0,
             stems: Arc::clone(&self.stems),
+            bulk_run: None,
         };
         CURRENT.with(|current| *current.borrow_mut() = Some(scope));
         drop(ledger);
@@ -1394,7 +1414,8 @@ impl Keeper {
                         tracing::warn!(%error, run = run.0, "could not end a command's Run");
                     }
                 }
-                made
+                // Else the Run its import operation made, and ended.
+                made.or(scope.bulk_run)
             }
         };
         let run = run.and_then(|run| self.stems.sidecar().ok()?.run(run).ok()?);
@@ -1421,6 +1442,15 @@ impl Keeper {
             return Err(ServiceError::new(
                 service_codes::BAD_REQUEST,
                 "An Unwind is a Run of its own; do not join an existing Run.",
+            ));
+        }
+        // A rebuild is recorded by an import operation in a Run that
+        // operation makes: joined to another Run, its changes would be in
+        // one Run and its answer name another (review 3.4).
+        if crate::stick_rebuild::answers(&request.command) && named.id.is_some() {
+            return Err(ServiceError::new(
+                service_codes::BAD_REQUEST,
+                "A rebuild from a Stick is an import Run of its own; do not join an existing Run.",
             ));
         }
         let source = named
@@ -1917,6 +1947,75 @@ impl Keeper {
         if let Err(error) = sidecar.capture_mutant_plan(id, &plan) {
             tracing::warn!(%error, "a Mutant plan could not be kept with its intent");
         }
+    }
+
+    /// Records a change to a setting that decides how wreckordbox treats
+    /// the Library (the Intake colour meanings, Library Protection) as a
+    /// Sidecar entry of the command answered on this thread (review 1.2,
+    /// 2.4): in the Run it joined, else a Run of its own under the caller's
+    /// source (answered with the command, as an edit's is), else, for the
+    /// window's own request, the window's Run as the DJ's. `payload` says
+    /// what it was and what it is now; the entry is not reversible: the
+    /// setting is turned back by setting it again.
+    pub(crate) fn record_setting(
+        &self,
+        kind: &str,
+        label: &str,
+        payload: &Value,
+    ) -> Result<i64, ServiceError> {
+        let _ledger = crate::sidecar_stick::ledger_scope();
+        let failed = |why: String| ServiceError::new(crate::stems::codes::SIDECAR_FAILED, why);
+        let sidecar = self.stems.sidecar()?;
+        let mut state = self.state();
+        CURRENT.with(|current| {
+            let mut current = current.borrow_mut();
+            let (run, source) = match current.as_mut().map(|scope| &mut scope.target) {
+                Some(Target::Joined { run, source }) => (*run, source.clone()),
+                Some(Target::Own {
+                    source,
+                    description,
+                    made,
+                }) => {
+                    let run = if let Some(run) = *made {
+                        run
+                    } else {
+                        let run = sidecar
+                            .begin_owned_run(source, description)
+                            .map_err(|e| failed(e.to_string()))?;
+                        *made = Some(run);
+                        run
+                    };
+                    (run, source.clone())
+                }
+                Some(Target::Window) | None => (
+                    self.window_run(&sidecar, &mut state).map_err(failed)?,
+                    Source::new(SourceKind::Dj, "dj"),
+                ),
+            };
+            let command = current.as_ref().map(|scope| scope.command.clone());
+            let id = sidecar
+                .append(&NewEntry {
+                    id: None,
+                    run,
+                    store: Store::Sidecar,
+                    source: &source,
+                    at: None,
+                    action: Action::Edit,
+                    kind,
+                    label,
+                    command: command.as_ref(),
+                    reverses: None,
+                    part_of: None,
+                    reversible: false,
+                    format: 1,
+                    payload: Some(payload),
+                })
+                .map_err(|e| failed(e.to_string()))?;
+            if let Some(scope) = current.as_mut() {
+                scope.entries += 1;
+            }
+            Ok(id)
+        })
     }
 
     /// The window's Run: the one open, or a new one when there is none or

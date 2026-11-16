@@ -721,7 +721,7 @@ function optionId(trackId: string): string {
 }
 
 function QueueRow({ track, row, listedMissing, media, deferMedia, selected, onChoose }: { track: QueuedTrack; row: RowDto; listedMissing: boolean; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void }) {
-  // What a load found this session, else what the list says (as `RowEdge` in the Library list).
+  // The newest look at the file, whatever made it (`audioAvailability`), as `RowEdge` in the Library list.
   const missing = useMissingAudio(track.id, listedMissing);
   const t = useTranslation();
   const { keyDisplay } = usePreferences().view;

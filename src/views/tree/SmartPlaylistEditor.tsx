@@ -30,7 +30,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 
-import type { SmartCondition, SmartRule, TrackLookups } from "@/ipc/types";
+import type { SmartCondition, SmartRule, SmartRuleItem, SmartRuleRead, TrackLookups } from "@/ipc/types";
 import { COLOR_NAMES } from "@/lib/trackFilter";
 import styles from "./SmartPlaylistEditor.module.css";
 
@@ -168,19 +168,44 @@ export function asRead(condition: SmartCondition): SmartCondition {
  * own names for the properties and operators, so the line and the editor
  * never disagree.
  */
-export function describeRule(rule: SmartRule, myTags: TrackLookups["myTagCategories"] = []): string {
-  if (rule.conditions.length === 0) return "no conditions yet: every track matches";
-  const said = rule.conditions.map(asRead).map((c) => {
-    const kind = kindOf(c.property);
-    const property = PROPERTIES.find((p) => p.value === c.property)?.label ?? c.property;
-    const operator = OPERATORS.find((o) => o.value === c.operator)?.label ?? c.operator;
-    const tag = kind === "tag" ? myTags.flatMap((category) => category.tags).find((t) => tagKey(t.id) === tagKey(c.left))?.name : undefined;
-    const left = kind === "color" ? COLOURS.find((colour) => colour.value === c.left)?.label ?? c.left : tag ?? c.left;
-    if (c.operator === "5") return `${property} ${operator} ${left} to ${c.right}`;
-    if (c.operator === "6" || c.operator === "7") return `${property} ${operator} ${left} ${UNITS.find((u) => u.value === c.unit)?.label ?? c.unit}`;
-    return kind === "text" ? `${property} ${operator} “${left}”` : `${property} ${operator} ${left}`;
-  });
+export function describeRule(rule: SmartRuleRead, myTags: TrackLookups["myTagCategories"] = []): string {
+  if (rule.nested) return describeItems(rule.nested, rule.logic, myTags);
+  // A rule with no conditions lists nothing, here and in rekordbox.
+  if (rule.conditions.length === 0) return "no conditions, so it lists no tracks";
+  const said = rule.conditions.map((c) => describeCondition(c, myTags));
   return `${rule.logic === "any" ? "Any of" : "All of"}: ${said.join(" · ")}`;
+}
+
+function describeCondition(condition: SmartCondition, myTags: TrackLookups["myTagCategories"]): string {
+  const c = asRead(condition);
+  const kind = kindOf(c.property);
+  const property = PROPERTIES.find((p) => p.value === c.property)?.label ?? c.property;
+  const operator = OPERATORS.find((o) => o.value === c.operator)?.label ?? c.operator;
+  const tag = kind === "tag" ? myTags.flatMap((category) => category.tags).find((t) => tagKey(t.id) === tagKey(c.left))?.name : undefined;
+  const left = kind === "color" ? COLOURS.find((colour) => colour.value === c.left)?.label ?? c.left : tag ?? c.left;
+  if (c.operator === "5") return `${property} ${operator} ${left} to ${c.right}`;
+  if (c.operator === "6" || c.operator === "7") return `${property} ${operator} ${left} ${UNITS.find((u) => u.value === c.unit)?.label ?? c.unit}`;
+  return kind === "text" ? `${property} ${operator} “${left}”` : `${property} ${operator} ${left}`;
+}
+
+/** A rule that nests groups, each group in brackets: "(A or B) and C". */
+function describeItems(items: readonly SmartRuleItem[], logic: "all" | "any", myTags: TrackLookups["myTagCategories"]): string {
+  if (items.length === 0) return "an empty group";
+  return items
+    .map((item) => (item.kind === "group" ? `(${describeItems(item.items, item.logic, myTags)})` : describeCondition(item, myTags)))
+    .join(logic === "any" ? " or " : " and ");
+}
+
+/**
+ * What rekordbox reads of a rule that nests groups: only the conditions
+ * directly in the rule (`conditions` as `smart_rule` sends them), in words;
+ * `null` when there are none, so rekordbox lists no tracks; `undefined` for
+ * a flat rule, which rekordbox reads as it is.
+ */
+export function describeRekordboxReading(rule: SmartRuleRead, myTags: TrackLookups["myTagCategories"] = []): string | null | undefined {
+  if (!rule.nested) return undefined;
+  if (rule.conditions.length === 0) return null;
+  return describeRule({ logic: rule.logic, conditions: rule.conditions }, myTags);
 }
 
 /** A fresh condition: Artist = (empty), as rekordbox's new row is [OBS 7.2.11]. */

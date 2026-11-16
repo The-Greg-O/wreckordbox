@@ -19,3 +19,5 @@ rbl-export = { path = "../rbl-export" }
 rbl-db = { path = "../rbl-db" }
 serde_json = { workspace = true }
 tempfile = "3"
+# Only to give a test's audio file an embedded cover (`change_artwork_fill`).
+lofty = { version = "0.22", default-features = false }

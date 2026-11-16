@@ -1,6 +1,6 @@
 import { setShellFolderOpen } from "@/lib/shellTreeActions";
 import { useLibraryEnergy } from "@/views/shell/useLibraryEnergy";
-import { noteAudioAvailability } from "@/store/audioAvailability";
+import { audioEvidenceStamp, noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { removalQuestion } from "@/lib/collectionRemoval";
 import type { DuplicateAnswer } from "@/components/DuplicateTracksDialog";
@@ -1555,9 +1555,11 @@ function AppBody() {
       // disconnected or returned at the same path since the row was fetched.
       try {
         const backend = await getBackend();
+        const at = audioEvidenceStamp();
         const missing = await backend.trackMissing(row.id);
+        // An answer for the rows' `!` even when another load has overtaken this one.
+        if (missing !== null) noteAudioAvailability(row.id, missing, at);
         if (request !== loadRequest.current[deck]) return false;
-        if (missing !== null) noteAudioAvailability(row.id, missing);
         if (missing === true || (missing === null && row.missing === true)) {
           refuse(t("Load error. The file could not be found."));
           return false;
@@ -1798,12 +1800,35 @@ function AppBody() {
       return e instanceof Error ? e.message : "That could not be saved.";
     }
   }, [readOnly, advancedPrefs.protectLibrary, afterWrite]);
+  // The tracks the filter shows now as an ordinary playlist: what is left
+  // when the filter needs a rule rekordbox would read differently (review
+  // 3.2). A playlist made, then its tracks added: two steps of Undo.
+  const saveShownTo = useEventCallback(async (name: string): Promise<string | null> => {
+    if (readOnly) return refusal(advancedPrefs.protectLibrary);
+    try {
+      const backend = await getBackend();
+      const handle = await backend.openView(spec);
+      const ids = handle.len > 0 ? await backend.viewIdsInRange(handle.viewId, 0, handle.len - 1) : [];
+      if (ids.length === 0) return "The filter shows no tracks, so there is nothing to save.";
+      const before = new Set((await backend.playlistTree()).map((node) => node.id));
+      await backend.edits.createPlaylist(name, TREE_ROOT);
+      const made = childrenOf(await backend.playlistTree(), TREE_ROOT).find((node) => node.kind === "playlist" && node.name === name && !before.has(node.id));
+      if (!made) return "The playlist was made, but it could not be found to add the tracks to.";
+      await backend.edits.addTracksToPlaylist(made.id, ids);
+      await afterWrite(`Saved ${name}.`);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "That could not be saved.";
+    }
+  });
   const saveShellFilter = useSaveFilterPlaylist({
     filter: shellFilter.model,
     loaded: shellFilterLoaded,
     within: shellFilterBase.source.kind === "collection" ? null : (listNode?.name ?? "this list"),
     keyName: (identity) => formatKey(identity, viewPrefs.keyDisplay),
     save: saveFilterTo,
+    saveTracks: saveShownTo,
+    shown: shellFilter.count.state === "known" ? shellFilter.count.matching : null,
   });
 
   // rekordbox asks OK/Cancel ("Remove") before a track leaves a playlist, a
@@ -1900,6 +1925,11 @@ function AppBody() {
         const backend = await getBackend();
         try {
           const rule = await backend.smartRule(node.id);
+          // The flat editor would save a rule with groups without them.
+          if (rule.nested) {
+            refuse("This intelligent playlist's rule has groups of conditions, which the rule editor cannot change without losing them. Its rule is said above its list.");
+            return;
+          }
           setSmartEditor({ mode: "edit", id: node.id, name: node.name, rule });
         } catch (e) {
           refuse(e instanceof Error ? e.message : "That rule could not be read.");

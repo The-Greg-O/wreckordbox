@@ -751,13 +751,45 @@ pub struct ExplorerChildrenDto {
 /// An intelligent playlist's rule as the editor shows it: one group of
 /// conditions, all of them or any of them. rekordbox's own editor is flat
 /// too; a rule with groups inside it (which the reader keeps) is not
-/// offered for editing.
+/// offered for editing. Refuses a field it does not know, so a rule read
+/// with its groups ([`SmartRuleReadDto::nested`]) cannot come back here and
+/// be saved with them dropped.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SmartRuleDto {
     /// `all` or `any`.
     pub logic: String,
     pub conditions: Vec<SmartConditionDto>,
+}
+
+/// An intelligent playlist's rule as `smart_rule` reads it, for the editor
+/// and the rule line above the list. A flat rule is exactly a
+/// [`SmartRuleDto`]. A rule that nests groups (Wreckordbox's
+/// `WreckordboxCompound` extension, which an earlier build saved) also
+/// carries `nested`, the whole rule; `logic` and `conditions` are then what
+/// rekordbox reads of it: only the conditions directly in its first `NODE`
+/// (`rbl_index::smart`), none of a group. The editor does not open such a
+/// rule.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartRuleReadDto {
+    /// `all` or `any`.
+    pub logic: String,
+    pub conditions: Vec<SmartConditionDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested: Option<Vec<SmartItemDto>>,
+}
+
+/// One item of a rule that nests groups: a condition, or a group of items.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum SmartItemDto {
+    Condition(SmartConditionDto),
+    Group {
+        /// `all` or `any`.
+        logic: String,
+        items: Vec<SmartItemDto>,
+    },
 }
 
 /// One line of a rule, in rekordbox's own vocabulary: the property's

@@ -818,10 +818,74 @@ fn protection_off_is_explicit_and_receipts_explain_switches() {
         structured(&server.call("read_protection", json!({})))["protect_library"],
         true
     );
-    let off = structured(&server.call("change_protection_off", json!({}))).clone();
+    // Review 1.2: the tool is marked as one a person confirms, and it is
+    // refused unless the call says the DJ asked for exactly this.
+    let listed = server.request("tools/list", json!({}));
+    let tool = |name: &str| {
+        listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .clone()
+    };
+    let off_tool = tool("change_protection_off");
+    assert_eq!(
+        off_tool["annotations"]["destructiveHint"], true,
+        "{off_tool}"
+    );
+    assert_eq!(off_tool["annotations"]["readOnlyHint"], false);
+    assert_eq!(off_tool["inputSchema"]["required"], json!(["dj_asked"]));
+    assert_eq!(
+        tool("change_rebuild_from_stick")["annotations"]["destructiveHint"],
+        true
+    );
+    assert_eq!(
+        tool("change_track_rating")["annotations"]["destructiveHint"],
+        false
+    );
+    for unasked in [json!({}), json!({"dj_asked": false})] {
+        let refusal = refused(&server.call("change_protection_off", unasked.clone()));
+        assert_eq!(refusal["code"], "bad_request", "{unasked}: {refusal}");
+        assert_eq!(
+            structured(&server.call("read_protection", json!({})))["protect_library"],
+            true,
+            "{unasked}: still on"
+        );
+    }
+    assert!(sandbox
+        .client()
+        .call::<Value>("runs.list", json!({}))
+        .unwrap()["runs"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let off = structured(&server.call("change_protection_off", json!({"dj_asked": true}))).clone();
     assert_eq!(off["protect_library"], false);
-    assert!(off["run_id"].is_null());
-    assert!(off["unwind_note"].as_str().unwrap().contains("switch"));
+    // The turn is in the Ledger as this agent's, saying the DJ asked; it
+    // is a setting, so no unwind command is offered for it.
+    let run = off["run_id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the turn's Run: {off}"));
+    assert!(off["unwind"].is_null(), "{off}");
+    assert!(off["unwind_note"].as_str().unwrap().contains("setting"));
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": run, "limit": 10}))
+        .unwrap();
+    assert_eq!(
+        shown["run"]["source"],
+        json!({"kind": "agent", "name": "test-agent"}),
+        "{shown}"
+    );
+    let entry = &shown["entries"][0];
+    assert_eq!(entry["kind"], "library_protection", "{shown}");
+    assert_eq!(
+        entry["payload"],
+        json!({"before": true, "after": false, "dj_asked": true}),
+        "{shown}"
+    );
     let changed =
         structured(&server.call("change_track_rating", json!({"id":"10001","rating":3}))).clone();
     assert_eq!(
@@ -1229,4 +1293,283 @@ fn review_remaining_compact_reads_return_pages() {
             assert!(row.get("location").is_none(), "{row}");
         }
     }
+}
+
+/// Review 2.4: the Intake colour meanings changed over MCP are in the
+/// Ledger as the agent's, with what they were, in the Run answered.
+#[test]
+fn review_intake_colours_are_recorded_as_the_agents() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let set =
+        structured(&server.call("change_intake_colours", json!({"done": 4, "problem": 8}))).clone();
+    let run = set["run_id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the change's Run: {set}"));
+    assert!(
+        set["unwind"].is_null(),
+        "a setting is set again, not unwound: {set}"
+    );
+    assert!(set["unwind_note"].as_str().unwrap().contains("setting"));
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": run, "limit": 10}))
+        .unwrap();
+    assert_eq!(
+        shown["run"]["source"],
+        json!({"kind": "agent", "name": "test-agent"}),
+        "{shown}"
+    );
+    assert_eq!(shown["entries"][0]["kind"], "intake_settings", "{shown}");
+    assert_eq!(
+        shown["entries"][0]["payload"],
+        json!({"before": {"done": 0, "problem": 0}, "after": {"done": 4, "problem": 8}}),
+        "{shown}"
+    );
+    // In a Run the agent opened, it is that Run's.
+    let open = structured(&server.call("change_run_start", json!({"description": "Prep"})))["id"]
+        .as_i64()
+        .unwrap();
+    let joined = structured(&server.call(
+        "change_intake_colours",
+        json!({"done": 3, "problem": 6, "run": open}),
+    ))
+    .clone();
+    assert_eq!(joined["run_id"], open, "{joined}");
+}
+
+/// A Stick holding one empty playlist, and an empty music folder: a rebuild
+/// from it makes that playlist in the Library.
+fn one_playlist_rebuild(sandbox: &Sandbox) -> Value {
+    let stick = sandbox.path("fixture-stick");
+    let music = sandbox.path("fixture-music");
+    std::fs::create_dir_all(&stick).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    let playlists = vec![rbl_export::SourcePlaylist {
+        id: 11,
+        name: "From the Stick".into(),
+        ..Default::default()
+    }];
+    rbl_export::export_full(&stick, &[], &playlists, &[], None, None, &mut |_| {}).unwrap();
+    json!({"stick":stick, "music":music})
+}
+
+fn playlist_names(sandbox: &Sandbox) -> String {
+    sandbox
+        .client()
+        .call::<Value>("playlists.tree", json!({}))
+        .unwrap()
+        .to_string()
+}
+
+/// Review 3.4: a rebuild over MCP answers the Run its changes are really
+/// in, and a way back that works: the backup taken before it, never a
+/// `runs unwind` that cannot reverse an import.
+#[test]
+fn review_rebuild_receipt_names_its_real_run_and_the_backup_that_puts_it_back() {
+    let sandbox = Sandbox::new();
+    let args = one_playlist_rebuild(&sandbox);
+    let mut server = sandbox.server();
+    server.start();
+    // A preview writes nothing (it was overridden into a rebuild).
+    let mut preview = args.clone();
+    preview["dry_run"] = json!(true);
+    let previewed = structured(&server.call("change_rebuild_from_stick", preview)).clone();
+    assert_eq!(previewed["dry_run"], true, "{previewed}");
+    assert!(!playlist_names(&sandbox).contains("From the Stick"));
+    assert!(sandbox
+        .client()
+        .call::<Value>("runs.list", json!({}))
+        .unwrap()["runs"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let rebuilt = structured(&server.call("change_rebuild_from_stick", args)).clone();
+    assert!(playlist_names(&sandbox).contains("From the Stick"));
+    let runs: Value = sandbox.client().call("runs.list", json!({})).unwrap();
+    let runs = runs["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1, "one import Run: {runs:#?}");
+    assert_eq!(rebuilt["run_id"], runs[0]["id"], "{rebuilt}");
+    assert_eq!(
+        runs[0]["source"],
+        json!({"kind": "agent", "name": "test-agent"})
+    );
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": rebuilt["run_id"], "limit": 50}))
+        .unwrap();
+    assert!(
+        shown["entries"].to_string().contains("rebuild_from_stick"),
+        "the rebuild's own entries: {shown}"
+    );
+    // `runs unwind` reverses none of it, so it is not what is offered.
+    let plan =
+        structured(&server.call("read_run_unwind", json!({"id": rebuilt["run_id"]}))).clone();
+    assert!(
+        !plan.to_string().contains("will_reverse"),
+        "an import is not reversible: {plan}"
+    );
+    let backup = rebuilt["backup"].as_str().unwrap();
+    assert!(std::path::Path::new(backup).is_file(), "{backup}");
+    assert_eq!(
+        rebuilt["unwind"],
+        format!("wreckordbox backup restore '{backup}' --yes"),
+        "{rebuilt}"
+    );
+    let note = rebuilt["unwind_note"].as_str().unwrap();
+    assert!(
+        note.contains("cannot reverse") && note.contains("the DJ's decision"),
+        "{note}"
+    );
+}
+
+/// Review 3.4: a rebuild is never joined to another Run, where its answer
+/// would name one Run and its changes be in another: refused, with nothing
+/// written, over MCP and by the service itself.
+#[test]
+fn review_rebuild_does_not_join_a_run() {
+    let sandbox = Sandbox::new();
+    let mut args = one_playlist_rebuild(&sandbox);
+    let mut server = sandbox.server();
+    server.start();
+    let open = structured(&server.call("change_run_start", json!({"description": "Prep"})))["id"]
+        .as_i64()
+        .unwrap();
+    let mut direct = sandbox.client();
+    let named: wreckordbox_service::ledger::RunArg =
+        serde_json::from_value(json!({"id": open})).unwrap();
+    direct.in_run(Some(named));
+    let answer = direct.call::<Value>("library.rebuild_from_stick", args.clone());
+    assert_eq!(answer.unwrap_err().code, "bad_request");
+    args["run"] = json!(open);
+    let refusal = refused(&server.call("change_rebuild_from_stick", args));
+    assert_eq!(refusal["code"], "bad_request", "{refusal}");
+    assert!(!playlist_names(&sandbox).contains("From the Stick"));
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": open, "limit": 50}))
+        .unwrap();
+    assert_eq!(shown["entries"], json!([]), "{shown}");
+}
+
+/// A silent WAV carrying an ID3 front cover.
+fn audio_with_cover(path: &std::path::Path) {
+    use lofty::{
+        config::WriteOptions,
+        picture::{MimeType, Picture, PictureType},
+        prelude::TagExt,
+        tag::{Tag, TagType},
+    };
+    let rate: u32 = 8_000;
+    let data_len = rate * 2;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&16_u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.resize(44 + data_len as usize, 0);
+    std::fs::write(path, out).unwrap();
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.push_picture(Picture::new_unchecked(
+        PictureType::CoverFront,
+        Some(MimeType::Jpeg),
+        None,
+        include_bytes!("../../rbl-db/examples/e2e_fixture_artwork.jpg").to_vec(),
+    ));
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+fn image_path(sandbox: &Sandbox, id: &str) -> String {
+    let db = rbl_db::Library::open(sandbox.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+    db.connection()
+        .query_row(
+            "SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+}
+
+/// Review 3.4, 2.1, 1.1: filling artwork is a tool behind the same ceiling
+/// and whole-Library refusal as the other bulk writes, refused under
+/// Library Protection even with nothing to fill, and its receipt's Run
+/// unwinds it.
+#[test]
+fn review_artwork_fill_is_a_guarded_tool_whose_run_unwinds() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.path("covered.wav");
+    audio_with_cover(&file);
+    let covered = {
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        let id = writer.import_file(&file).unwrap();
+        // As a track imported before its file was given a cover.
+        writer
+            .library()
+            .connection()
+            .execute("UPDATE djmdContent SET ImagePath = '' WHERE ID = ?1", [&id])
+            .unwrap();
+        id
+    };
+    assert_eq!(image_path(&sandbox, &covered), "");
+    let mut server = sandbox.server();
+    server.start();
+
+    let read = structured(&server.call("read_artwork_fill", json!({"tracks": [covered]}))).clone();
+    assert_eq!(read["dry_run"], true, "{read}");
+    assert_eq!(read["tracks"][0]["outcome"], "would_fill", "{read}");
+    assert_eq!(image_path(&sandbox, &covered), "");
+
+    // The whole Library needs `all`; a ceiling refuses before any write.
+    assert_eq!(
+        refused(&server.call("change_artwork_fill", json!({})))["code"],
+        "whole_library_refused"
+    );
+    assert_eq!(
+        refused(&server.call(
+            "change_artwork_fill",
+            json!({"tracks": [covered, "10001"], "max": 1})
+        ))["code"],
+        "max_exceeded"
+    );
+    let preview = structured(&server.call(
+        "change_artwork_fill",
+        json!({"tracks": [covered], "dry_run": true}),
+    ))
+    .clone();
+    assert_eq!(preview["affected_count"], 1, "{preview}");
+    assert_eq!(image_path(&sandbox, &covered), "");
+
+    // Library Protection refuses the write, also when nothing would be filled.
+    structured(&server.call("change_protection_on", json!({})));
+    for tracks in [json!([covered]), json!(["10001"])] {
+        assert_eq!(
+            refused(&server.call("change_artwork_fill", json!({"tracks": tracks})))["code"],
+            "library_protected",
+            "{tracks}"
+        );
+    }
+    assert_eq!(image_path(&sandbox, &covered), "");
+    structured(&server.call("change_protection_off", json!({"dj_asked": true})));
+
+    let filled =
+        structured(&server.call("change_artwork_fill", json!({"tracks": [covered]}))).clone();
+    assert_eq!(filled["filled"], 1, "{filled}");
+    assert!(image_path(&sandbox, &covered).starts_with("/PIONEER/Artwork/"));
+    let run = filled["run_id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the fill's Run: {filled}"));
+    assert_eq!(filled["unwind"], format!("wreckordbox runs unwind {run}"));
+    structured(&server.call("change_run_unwind", json!({"id": run})));
+    assert_eq!(image_path(&sandbox, &covered), "", "unwound");
 }

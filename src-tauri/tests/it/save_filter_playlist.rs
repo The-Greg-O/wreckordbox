@@ -124,13 +124,17 @@ fn outcome(name: &str) -> Result<(), &'static str> {
         | "unrated and no Prep colour, each a choice of its own"
         | "BPM edges: whole 121 to 122 is 120.50 to 122.49"
         | "BPM open below, up to 120 (up to 120.49)"
-        | "All within both categories" => Ok(()),
+        | "All within both categories"
+        | "Key match with keys picked: both must hold" => Ok(()),
+        // OR alternatives together with another field need a nested rule,
+        // which rekordbox does not read as Wreckordbox does (ADR 0001).
         "two keys by identity and two Prep colours"
         | "unrated together with Energy 5"
         | "a key off the wheel exactly, and every spelling of 8A"
         | "Any within one category, All across two"
-        | "Key match and BPM ±6% against a loaded 9A at 123.00"
-        | "Key match with keys picked: both must hold" => Ok(()),
+        | "Key match and BPM ±6% against a loaded 9A at 123.00" => Err(
+            "which rekordbox would read differently, so it is not saved as an intelligent playlist",
+        ),
         "within a playlist: a key and a tag" => Err("cannot keep this filter to \"Bar test\""),
         "within an intelligent playlist: Energy and a BPM range" => {
             Err("cannot keep this filter to \"House\"")
@@ -205,7 +209,7 @@ fn every_case_saves_a_playlist_listing_the_filters_tracks_or_is_refused_with_the
             (Err(reason), Ok(_)) => panic!("{name}: saved, but should be refused for {reason:?}"),
         }
     }
-    assert_eq!(saved, 12);
+    assert_eq!(saved, 7);
 }
 
 #[test]
@@ -236,21 +240,57 @@ fn a_field_of_one_choice_alone_is_saved_as_any_of_its_spellings() {
 }
 
 #[test]
-fn a_key_spelled_more_than_one_way_combines_with_another_field_exactly() {
+fn a_key_spelled_more_than_one_way_with_another_field_is_refused_saying_the_rule_it_needs() {
+    // One Camelot pick is every spelling the Library holds (8A, Am, 1m):
+    // with a Prep colour that is (8A or Am or 1m) and Green, a nested rule.
+    // rekordbox reads only the conditions directly in the rule's first
+    // NODE, so it would drop the keys and list every Green track; nothing
+    // is written, and the reason says so in the DJ's words.
     let window = window();
-    let made = save(
+    let before = tree_names(&window.app);
+    let error = save(
         &window.app,
         "8A Green",
         json!({ "keys": ["8A"], "prep_colours": ["Green"] }),
     )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    for said in [
+        "rekordbox's intelligent playlists hold one list of conditions that must all match, or any one of them",
+        "This filter needs (Key is 8A or Key is Am or Key is 1m) and Prep colour is Green",
+        "which rekordbox would read differently, so it is not saved as an intelligent playlist",
+        "Save the tracks it shows now as an ordinary playlist instead",
+    ] {
+        assert!(error.message.contains(said), "{:?} does not say {said:?}", error.message);
+    }
+    assert_eq!(tree_names(&window.app), before, "nothing was written");
+    assert!(commands::current_history(&window.state())
+        .undo_label
+        .is_none());
+}
+
+#[test]
+fn single_choices_in_several_fields_are_saved_as_one_flat_all_of_rule_rekordbox_reads() {
+    // The design's example: Energy 3 to 5 (one condition) and two
+    // Situation tags (All: one condition each). Flat: no nested NODE and no
+    // Wreckordbox marker, byte for byte rekordbox's own form.
+    let window = window();
+    let library = window.app.state::<Arc<AppState>>().library().unwrap();
+    let filter: SaveFilterDto = serde_json::from_value(json!({
+        "energies": ["3..5"],
+        "my_tag_picks": [{ "category": "Situation", "tags": ["Tension builder", "Peak time"], "any": false }]
+    }))
     .unwrap();
-    assert_eq!(
-        playlist_tracks(&window.app, &made.id),
-        filtered(
-            &window.app,
-            json!({"keyIdentities": ["8A"], "colors": ["Green"]})
-        )
+    let xml = filter_playlist::rule_for(&library, &filter)
+        .unwrap()
+        .to_xml(7);
+    assert!(
+        xml.starts_with(r#"<NODE Id="7" LogicalOperator="1" AutomaticUpdate="0"><CONDITION PropertyName="rating" Operator="5" ValueUnit="" ValueLeft="3" ValueRight="5"/><CONDITION PropertyName="myTag" Operator="8" "#),
+        "{xml}"
     );
+    assert_eq!(xml.matches("<NODE").count(), 1, "{xml}");
+    assert_eq!(xml.matches("<CONDITION").count(), 3, "{xml}");
+    assert!(!xml.contains("Wreckordbox"), "{xml}");
 }
 
 #[test]
@@ -379,11 +419,18 @@ fn under_library_protection_a_save_is_refused_with_nothing_written() {
 struct Own {
     _dir: tempfile::TempDir,
     app: App,
+    location: rbl_db::LibraryLocation,
 }
 
 const BIG_TAG_ID: &str = "3000000000";
 
 fn own_window() -> Own {
+    own_window_with(|_| {})
+}
+
+/// [`own_window`], with `more` written to its Library before the window
+/// reads it.
+fn own_window_with(more: impl FnOnce(&mut rbl_db::write::Writer)) -> Own {
     use rbl_db::fixture::{self, track_id, Shape};
     use rbl_db::write::{TrackField, Writer};
 
@@ -439,16 +486,21 @@ fn own_window() -> Own {
             old = tag.id
         ))
         .unwrap();
+    more(&mut writer);
     drop(writer);
 
     let state = AppState::with_backups(dir.path().join("backups"));
     state.core().set_protection(false).unwrap();
     let db = rbl_db::Library::open(location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
     let (index, _) = rbl_index::load(&db).unwrap();
-    state.set_library(index, false, db.schema().db_version, 0, location);
+    state.set_library(index, false, db.schema().db_version, 0, location.clone());
     let app = tauri::test::mock_app();
     app.manage(Arc::new(state));
-    Own { _dir: dir, app }
+    Own {
+        _dir: dir,
+        app,
+        location,
+    }
 }
 
 fn ids(indices: &[usize]) -> Vec<String> {
@@ -616,4 +668,114 @@ fn names_are_kept_as_given_a_name_saved_twice_is_two_playlists_and_undo_takes_on
     let error = save(&own.app, "", filter()).unwrap_err();
     assert!(error.message.contains("needs a name"), "{}", error.message);
     assert_eq!(tree_names(&own.app), before);
+}
+
+// ------------------------- an intelligent playlist that nests a group
+
+/// The rule an earlier build saved for a compound filter: an "any of"
+/// group nested in the rule, marked as Wreckordbox's extension, beside a
+/// condition of its own. Here: (Key is Mystery or the MyTag "Big id") and
+/// BPM 120.49 to 122.50.
+fn compound_rule(id: &str) -> String {
+    format!(
+        r#"<NODE Id="{id}" LogicalOperator="1" AutomaticUpdate="0" WreckordboxCompound="1"><NODE LogicalOperator="2"><CONDITION PropertyName="key" Operator="1" ValueUnit="" ValueLeft="Mystery" ValueRight=""/><CONDITION PropertyName="myTag" Operator="8" ValueUnit="" ValueLeft="{BIG_TAG_ID}" ValueRight=""/></NODE><CONDITION PropertyName="bpm" Operator="5" ValueUnit="0" ValueLeft="12049" ValueRight="12250"/></NODE>"#
+    )
+}
+
+fn stored_smart_list(own: &Own, id: &str) -> String {
+    let db = rbl_db::Library::open(own.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+    db.connection()
+        .query_row(
+            "SELECT SmartList FROM djmdPlaylist WHERE ID = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn an_intelligent_playlist_that_nests_a_group_is_shown_whole_with_what_rekordbox_reads_of_it() {
+    let own = own_window_with(|writer| {
+        writer
+            .create_smart_playlist("Compound", rbl_db::write::ROOT, compound_rule)
+            .unwrap();
+    });
+    let node = run(commands::playlist_tree(own.app.state::<Arc<AppState>>()))
+        .unwrap()
+        .into_iter()
+        .find(|node| node.name == "Compound")
+        .unwrap();
+    assert_eq!(node.kind, "smartPlaylist");
+    let written = stored_smart_list(&own, &node.id);
+
+    // Wreckordbox evaluates the whole rule: track 4 alone is in the tempo
+    // span and either Mystery or tagged.
+    assert_eq!(playlist_tracks(&own.app, &node.id), ids(&[4]));
+
+    // The rule line gets the whole rule, groups and all, and, as
+    // `conditions`, what rekordbox reads of it: only the conditions directly
+    // in the first NODE (here the tempo span, which lists 4 to 7).
+    let read = run(commands::smart_rule(
+        own.app.state::<Arc<AppState>>(),
+        node.id.clone(),
+    ))
+    .unwrap();
+    let condition = |property: &str, operator: &str, left: &str, right: &str| json!({ "property": property, "operator": operator, "left": left, "right": right, "unit": "" });
+    let bpm = condition("bpm", "5", "120.49", "122.5");
+    assert_eq!(
+        serde_json::to_value(&read).unwrap(),
+        json!({
+            "logic": "all",
+            "conditions": [bpm.clone()],
+            "nested": [
+                { "kind": "group", "logic": "any", "items": [
+                    { "kind": "condition", "property": "key", "operator": "1", "left": "Mystery", "right": "", "unit": "" },
+                    { "kind": "condition", "property": "myTag", "operator": "8", "left": BIG_TAG_ID, "right": "", "unit": "" },
+                ] },
+                { "kind": "condition", "property": "bpm", "operator": "5", "left": "120.49", "right": "122.5", "unit": "" },
+            ],
+        })
+    );
+    // That reading is the flat one: the same rule without the marker,
+    // as `rbl_index::smart` reads rekordbox's documents, lists 4 to 7.
+    let library = own.app.state::<Arc<AppState>>().library().unwrap();
+    let flat =
+        rbl_index::SmartRule::parse(&written.replace(" WreckordboxCompound=\"1\"", "")).unwrap();
+    let flat_ids: Vec<String> = flat
+        .evaluate(&library)
+        .into_iter()
+        .map(|row| library.ids[row as usize].to_string())
+        .collect();
+    drop(library);
+    assert_eq!(flat_ids, ids(&[4, 5, 6, 7]));
+
+    // Reading it changed nothing: the Library holds the rule as it was.
+    assert_eq!(stored_smart_list(&own, &node.id), written);
+
+    // A rule read with its groups cannot be sent back to the editor's
+    // save, which would keep only what rekordbox reads.
+    let back = serde_json::from_value::<rbxport_lib::dto::SmartRuleDto>(
+        serde_json::to_value(&read).unwrap(),
+    );
+    assert!(back.is_err(), "{back:?}");
+}
+
+#[test]
+fn a_flat_rule_reads_back_without_a_nested_form() {
+    let own = own_window();
+    let made = save(&own.app, "5A", json!({ "keys": ["5A"] })).unwrap();
+    let read = run(commands::smart_rule(
+        own.app.state::<Arc<AppState>>(),
+        made.id.clone(),
+    ))
+    .unwrap();
+    let value = serde_json::to_value(&read).unwrap();
+    assert_eq!(
+        value,
+        json!({ "logic": "all", "conditions": [
+            { "property": "key", "operator": "1", "left": "5A", "right": "", "unit": "" }
+        ] })
+    );
+    // And it goes back to the editor's save as it came.
+    serde_json::from_value::<rbxport_lib::dto::SmartRuleDto>(value).unwrap();
 }

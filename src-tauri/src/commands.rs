@@ -15,12 +15,13 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::link::LinkStatusDto;
 use crate::dto::{
-    cue_colour_css, AudioDeviceDto, AudioDevicesDto, CueDto, DeviceDto, DeviceExportDto, ExportReportDto,
-    EditHistoryDto, FolderPlaylistDto, ImportReportDto, LibrarySummaryDto, LimiterDto, PhraseDto, RowDto, UnanalysedTrackDto, UnanalysedTracksDto,
-    TreeNodeDto, ViewHandleDto, ViewSpecDto,
-    BackupDto, CountedDto, DeviceSyncStateDto, DuplicateGroupDto, DuplicateTrackDto, DuplicatesDto,
-    ExportProgressDto, FilterValuesDto, ItunesLibraryDto, MissingExportFileDto, SmartConditionDto, SmartRuleDto, SyncDeviceReportDto, SyncPlaylistDto, SyncProgressDto, TagCategoryDto,
-    XmlImportReportDto,
+    cue_colour_css, AudioDeviceDto, AudioDevicesDto, BackupDto, CountedDto, CueDto, DeviceDto,
+    DeviceExportDto, DeviceSyncStateDto, DuplicateGroupDto, DuplicateTrackDto, DuplicatesDto,
+    EditHistoryDto, ExportProgressDto, ExportReportDto, FilterValuesDto, FolderPlaylistDto,
+    ImportReportDto, ItunesLibraryDto, LibrarySummaryDto, LimiterDto, MissingExportFileDto,
+    PhraseDto, RowDto, SmartConditionDto, SmartItemDto, SmartRuleDto, SmartRuleReadDto,
+    SyncDeviceReportDto, SyncPlaylistDto, SyncProgressDto, TagCategoryDto, TreeNodeDto,
+    UnanalysedTrackDto, UnanalysedTracksDto, ViewHandleDto, ViewSpecDto, XmlImportReportDto,
 };
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::state::{rows_to_dto, spec_from_wire, AppState, EditHistory, LibraryEdit};
@@ -3375,10 +3376,14 @@ pub async fn create_playlist<R: tauri::Runtime>(
     .map(|history| history.generation)
 }
 
-/// An intelligent playlist's rule, for the editor. Refused when the rule
-/// nests groups, which the editor cannot show without losing them.
+/// An intelligent playlist's rule, for the editor and the rule line above
+/// the list. A rule that nests groups is read whole, with what rekordbox
+/// reads of it (`SmartRuleReadDto`); the editor does not open one.
 #[tauri::command]
-pub async fn smart_rule(state: State<'_, Arc<AppState>>, playlist: String) -> AppResult<SmartRuleDto> {
+pub async fn smart_rule(
+    state: State<'_, Arc<AppState>>,
+    playlist: String,
+) -> AppResult<SmartRuleReadDto> {
     let library = state.library()?;
     blocking("smart_rule", move || {
         let playlists = library.playlists();
@@ -3388,46 +3393,75 @@ pub async fn smart_rule(state: State<'_, Arc<AppState>>, playlist: String) -> Ap
         let Some(rule) = playlists.smart_rule(index) else {
             // A new intelligent playlist, or one whose rule does not parse,
             // starts from an empty "all of the following".
-            return Ok(SmartRuleDto { logic: "all".to_owned(), conditions: Vec::new() });
+            return Ok(SmartRuleReadDto {
+                logic: "all".to_owned(),
+                conditions: Vec::new(),
+                nested: None,
+            });
         };
-        rule_to_dto(&rule)
+        Ok(rule_to_dto(&rule))
     })
     .await
 }
 
-fn rule_to_dto(rule: &rbl_index::SmartRule) -> AppResult<SmartRuleDto> {
-    use rbl_index::smart::{Item, Logic};
-    let mut conditions = Vec::with_capacity(rule.root.items.len());
-    for item in &rule.root.items {
-        match item {
-            Item::Condition(c) => {
-                // As the editor shows them: a BPM in BPM, not the
-                // hundredths `SmartList` holds.
-                let (left, right, unit) = c.editor_values();
-                conditions.push(SmartConditionDto {
-                    property: c.property.name().to_owned(),
-                    operator: c.operator.code().to_owned(),
-                    left,
-                    right,
-                    unit,
-                });
-            }
-            Item::Group(_) => {
-                return Err(AppError::new(
-                    ErrorKind::Malformed,
-                    "This intelligent playlist nests groups of conditions, which this editor cannot show.",
-                ))
-            }
-        }
+fn logic_name(logic: rbl_index::smart::Logic) -> String {
+    match logic {
+        rbl_index::smart::Logic::All => "all",
+        rbl_index::smart::Logic::Any => "any",
     }
-    Ok(SmartRuleDto {
-        logic: match rule.root.logic {
-            Logic::All => "all",
-            Logic::Any => "any",
-        }
-        .to_owned(),
+    .to_owned()
+}
+
+/// A condition as the editor shows it: a BPM in BPM, not the hundredths
+/// `SmartList` holds.
+fn condition_to_dto(c: &rbl_index::smart::Condition) -> SmartConditionDto {
+    let (left, right, unit) = c.editor_values();
+    SmartConditionDto {
+        property: c.property.name().to_owned(),
+        operator: c.operator.code().to_owned(),
+        left,
+        right,
+        unit,
+    }
+}
+
+/// The rule for the window. `conditions` are the conditions directly in the
+/// rule's first group, which is all rekordbox reads (`rbl_index::smart`); a
+/// rule that nests groups also carries them whole as `nested`.
+fn rule_to_dto(rule: &rbl_index::SmartRule) -> SmartRuleReadDto {
+    use rbl_index::smart::{Group, Item};
+    fn items(group: &Group) -> Vec<SmartItemDto> {
+        group
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Condition(c) => SmartItemDto::Condition(condition_to_dto(c)),
+                Item::Group(g) => SmartItemDto::Group {
+                    logic: logic_name(g.logic),
+                    items: items(g),
+                },
+            })
+            .collect()
+    }
+    let conditions = rule
+        .root
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Condition(c) => Some(condition_to_dto(c)),
+            Item::Group(_) => None,
+        })
+        .collect();
+    let nests = rule
+        .root
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Group(_)));
+    SmartRuleReadDto {
+        logic: logic_name(rule.root.logic),
         conditions,
-    })
+        nested: nests.then(|| items(&rule.root)),
+    }
 }
 
 fn rule_from_dto(dto: &SmartRuleDto) -> AppResult<rbl_index::SmartRule> {
@@ -3593,13 +3627,15 @@ async fn run_history<R: tauri::Runtime>(
     let editor = tauri::Manager::try_state::<Arc<crate::grid::GridEditor>>(&app).map(|editor| Arc::clone(&*editor));
     let name = if undo { "undo_edit" } else { "redo_edit" };
     let result = blocking(name, move || {
-        // Review accepts only metadata, so a bound step never stages audio.
+        // Review accepts only metadata (a track's values, its MyTags, or the
+        // DJ's Fact of a Sidecar-only dimension), so a bound step never
+        // stages audio.
         // Hold the same reentrant gate through the check and the existing Undo.
         let _bound = entry.map(|_| worker.edit_gate().lock());
         if let Some(entry) = entry {
             let history = worker.edit_history().lock();
             if history.latest_ledger_entry() != Some(entry)
-                || !history.next(true).is_some_and(|top| matches!(top.edit, LibraryEdit::Track(_) | LibraryEdit::TrackTags { .. })) {
+                || !history.next(true).is_some_and(|top| matches!(top.edit, LibraryEdit::Track(_) | LibraryEdit::TrackTags { .. } | LibraryEdit::Judgements(_))) {
                 return Err(AppError::new(ErrorKind::Conflict,
                     "A newer edit is now first in Undo. Use Edit > Undo to review it; nothing was undone."));
             }

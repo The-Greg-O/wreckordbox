@@ -97,7 +97,12 @@ pub fn bulk(
         .remove("dry_run")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    if tool.command == "library.rebuild_from_stick" {
+    // The tool's own fixed switch, which the preview argument shares a
+    // name with: the change tool writes unless asked to preview.
+    if matches!(
+        tool.command,
+        "library.rebuild_from_stick" | "tracks.artwork.fill"
+    ) {
         args.insert("dry_run".into(), json!(false));
     }
     let mut selection = args.remove("selection");
@@ -128,11 +133,13 @@ pub fn bulk(
             "give tracks or selection, not both",
         ));
     }
-    let implicit = matches!(tool.command, "projection.apply" | "lyrics.import_embedded")
-        && args
-            .get("tracks")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty);
+    let implicit = matches!(
+        tool.command,
+        "projection.apply" | "lyrics.import_embedded" | "tracks.artwork.fill"
+    ) && args
+        .get("tracks")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty);
     if selection.is_some() || implicit {
         let mut selection = selection.unwrap_or_else(|| json!({}));
         selection["limit"] = json!(usize::MAX);
@@ -228,13 +235,60 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
+    // A rebuild's Run records what was done, and none of it is reversible:
+    // what puts the Library back is the backup taken first, which the DJ
+    // restores (review 3.4). Never a command that would not work.
+    if tool.command == "library.rebuild_from_stick" {
+        let backup = result["backup"].as_str().map(str::to_owned);
+        result["unwind"] = backup.as_ref().map_or(Value::Null, |backup| {
+            json!(format!(
+                "wreckordbox backup restore {} --yes",
+                quoted(backup)
+            ))
+        });
+        result["unwind_note"] = json!(match (id, &backup) {
+            (Some(id), Some(_)) => format!(
+                "Run {id} records the rebuild; `wreckordbox runs unwind {id}` cannot reverse it. To put the \
+                 Library back as it was, the DJ restores the backup taken before it (`unwind`): that replaces \
+                 the whole Library and Sidecar, with the window and the service stopped, and is the DJ's \
+                 decision, never an agent's."
+            ),
+            (None, Some(_)) => "Nothing was recorded in a Run. The backup taken before the rebuild is \
+                                `backup`; restoring it (`unwind`) is the DJ's decision, never an agent's."
+                .to_owned(),
+            (_, None) => "Nothing was written.".to_owned(),
+        });
+        return;
+    }
+    // A setting (Library Protection, the Intake colours) is recorded in a
+    // Run with what it was, but is not an edit Unwind reverses: it is put
+    // back by setting it again (review 1.2, 2.4).
+    if matches!(tool.command, "protection.set" | "intake.configure") {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] = json!(match id {
+            Some(id) => format!(
+                "A setting, not an unwindable Library edit: Run {id} records what it was and who changed it. \
+                 To put it back, set it again."
+            ),
+            None => "A setting, not an unwindable Library edit, and it was already so: nothing changed and \
+                     no Ledger Run was created."
+                .to_owned(),
+        });
+        return;
+    }
     result["unwind"] = id.map_or_else(
         || Value::Null,
         |id| json!(format!("wreckordbox runs unwind {id}")),
     );
     if id.is_none() {
-        result["unwind_note"] = json!("No Ledger Run was created. Library Protection is a switch, not an unwindable Library edit; no-op results may also have no Run.");
+        result["unwind_note"] =
+            json!("No Ledger Run was created: nothing was changed, so there is nothing to unwind.");
     }
+}
+
+/// A path as one word of a shell command.
+fn quoted(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 // Named operations count their planned targets. Non-track inverses retain a

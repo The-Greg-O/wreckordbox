@@ -470,3 +470,105 @@ fn chosen_colours_are_shared_without_renaming_library_labels() {
     assert_eq!(read["clean"]["id"], 3);
     assert_eq!(read["problem"]["id"], 6);
 }
+
+/// Review 2.4: choosing which colours mean done and Problem leaves a Ledger
+/// entry with the caller's source and what they were and are; choosing the
+/// same again records nothing.
+#[test]
+fn choosing_the_intake_colours_is_recorded_with_its_source_and_both_values() {
+    let sandbox = Sandbox::new();
+    let runs = |sandbox: &Sandbox| -> Vec<Value> {
+        sandbox
+            .client()
+            .call::<Value>("runs.list", serde_json::json!({}))
+            .unwrap()["runs"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    ok(
+        &sandbox,
+        &["intake", "configure", "--done", "4", "--problem", "8"],
+    );
+    let first = runs(&sandbox);
+    assert_eq!(first.len(), 1, "{first:#?}");
+    assert_eq!(
+        first[0]["source"],
+        serde_json::json!({"kind": "tool", "name": "wreckordbox"}),
+        "without a source, the command's own: never the DJ's"
+    );
+
+    let set = ok(
+        &sandbox,
+        &[
+            "intake",
+            "--source",
+            "agent:colours",
+            "configure",
+            "--done",
+            "3",
+            "--problem",
+            "6",
+        ],
+    );
+    let run = set["run"]["id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the change's Run: {set}"));
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", serde_json::json!({"id": run, "limit": 10}))
+        .unwrap();
+    assert_eq!(
+        shown["run"]["source"],
+        serde_json::json!({"kind": "agent", "name": "colours"}),
+        "{shown}"
+    );
+    let entries = shown["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{shown}");
+    assert_eq!(entries[0]["kind"], "intake_settings", "{shown}");
+    assert_eq!(
+        entries[0]["payload"],
+        serde_json::json!({"before": {"done": 4, "problem": 8}, "after": {"done": 3, "problem": 6}}),
+        "{shown}"
+    );
+
+    // The same again: nothing changed, nothing recorded.
+    ok(
+        &sandbox,
+        &["intake", "configure", "--done", "3", "--problem", "6"],
+    );
+    assert_eq!(runs(&sandbox).len(), 2);
+}
+
+/// A change of the Intake colours is recorded (review 2.4), and that is
+/// all: reading the colours and the queues after one writes nothing to the
+/// Sidecar and tells no client anything.
+#[test]
+fn reading_after_choosing_the_intake_colours_writes_nothing_and_tells_nobody() {
+    let sandbox = Sandbox::new();
+    let set = ok(
+        &sandbox,
+        &[
+            "intake",
+            "--source",
+            "agent:colours",
+            "configure",
+            "--done",
+            "4",
+            "--problem",
+            "8",
+        ],
+    );
+    assert!(set["run"]["id"].is_i64(), "{set}");
+    let before = sandbox.sidecar_files();
+    assert!(!before.is_empty(), "the change was recorded in a Sidecar");
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+    ok(&sandbox, &["intake", "colours"]);
+    ok(&sandbox, &["intake", "list"]);
+    ok(&sandbox, &["intake", "problems"]);
+    ok(&sandbox, &["intake", "count"]);
+    ok(&sandbox, &["runs", "list"]);
+    common::barrier::told_nothing(&mut watcher);
+    assert_eq!(sandbox.sidecar_files(), before);
+}

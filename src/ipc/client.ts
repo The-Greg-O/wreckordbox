@@ -11,7 +11,7 @@ import { confirmHandler } from "./confirmHost";
 import type {
   AnalysisStageDescriptor, AnalysisResult, AudioDevices, Backend, Backup, BackupProgress, BackupSizes, ConfirmReplace, Cue, SyncEstimate, StickWritePlan, StickProtection, DeckEvent, Device, DeviceLibrary,
   DevicePlaylistEditResult, DevicePlaylistImportPlan, DevicePlaylistImportResult, DeviceSettings, DeviceSyncState,
-  Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRule, SyncDeviceReport, SyncProgress, XmlImportReport,
+  Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRuleRead, SyncDeviceReport, SyncProgress, XmlImportReport,
   ExportProgress, ExportReport, ExplorerChildren, ExplorerRoot, FilterValues, FolderPlaylistReport, Phrase, ImportReport,
   DatabaseDrive, EditHistoryState, ItunesLibrary, LibraryProblem, LibrarySummary, LinkPeerSeen, Meters,
   LinkStatus, MissingExportFile, MissingTrack, MissingTracks, PreviewState, UnanalysedTracks, ReferenceStickSettings, RelocateReport, RowDto, ScriptRequest, Tick,
@@ -642,7 +642,7 @@ async function realBackend(): Promise<Backend> {
     ejectDevice: (path) => invoke<void>("eject_device", { path }),
     formatDevice: (path, layout, approval) => invoke<void>("format_device", { path, layout, approval: approval ?? null }),
     deviceSyncState: (path) => invoke<DeviceSyncState>("device_sync_state", { path }),
-    smartRule: (playlist) => invoke<SmartRule>("smart_rule", { playlist }),
+    smartRule: (playlist) => invoke<SmartRuleRead>("smart_rule", { playlist }),
     onSyncProgress: (listener) => subscribe<SyncProgress>("sync:progress", listener),
     deviceSettings: (path) => invoke<DeviceSettings>("device_settings", { path }),
     saveDeviceSettings: (path, settings, approval) =>

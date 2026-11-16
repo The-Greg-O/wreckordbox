@@ -457,7 +457,10 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
         "undo_edit: {undo}"
     );
     // Row Undo cannot traverse an unrelated entry (including a key edit
-    // with audio on this Stick), even with a guessed receipt.
+    // with audio on this Stick), even with a guessed receipt. This rig has
+    // no Ledger, so the refusal here is the receipt's; the guard on the
+    // kind of edit and Stick Protection are reached with real receipts in
+    // `row_undo_with_a_real_receipt_...` below (review 5.1).
     call("undo_edit_bound");
     let bound = run(commands::undo_edit_bound(handle.clone(), rig.app.state(), i64::MAX)).unwrap_err();
     assert_eq!(bound.kind, rbxport_lib::ErrorKind::Conflict);
@@ -494,6 +497,168 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
     listed.sort_unstable();
     called.sort_unstable();
     assert_eq!(called, listed, "this test calls every Stick writer");
+}
+
+/// As [`rig`], hosting the Library service, so every edit has a Ledger
+/// entry and Review's row Undo a real receipt. The Library is in `library`
+/// under the rig's folder.
+fn hosted_rig(library: &str) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(library);
+    std::fs::create_dir_all(&folder).unwrap();
+    let location = fixture::build(&folder, Shape::default()).unwrap();
+    let state = AppState::with_backups(dir.path().join("backups"));
+    let db = Db::open(location.clone(), OpenMode::ReadOnly).unwrap();
+    let (index, _) = rbl_index::load(&db).unwrap();
+    state.set_library(index, false, db.schema().db_version, 0, location.clone());
+    let app = tauri::test::mock_app();
+    app.manage(Arc::new(state));
+    app.manage(Arc::new(rbxport_lib::grid::GridEditor::at(
+        &dir.path().join("editor"),
+    )));
+    let config = wreckordbox_service::Config {
+        runtime_dir: dir.path().join("run"),
+        idle_exit: None,
+        recovery_dir: dir.path().join("backups"),
+    };
+    rbxport_lib::service_host::host_with(app.handle(), &location, &config).unwrap();
+    run(rbxport_lib::service_host::set_library_protection(
+        app.state::<Arc<AppState>>(),
+        false,
+    ))
+    .unwrap();
+    let sticks = tempfile::tempdir().unwrap();
+    let stick = sticks.path().join("GIGSTICK");
+    std::fs::create_dir_all(stick.join("Contents")).unwrap();
+    std::fs::write(stick.join("Contents/keep.txt"), b"the DJ's").unwrap();
+    std::fs::write(stick.join(STAND_IN_MARKER), b"").unwrap();
+    Rig {
+        dir,
+        app,
+        sticks,
+        stick,
+    }
+}
+
+/// The receipt Review's row Undo would hold for the edit now first in Undo.
+fn receipt(rig: &Rig) -> i64 {
+    rig.state()
+        .core()
+        .history()
+        .lock()
+        .latest_ledger_entry()
+        .expect("the edit first in Undo has a Ledger entry")
+}
+
+/// Review 5.1: with the real receipt of the edit first in Undo, the row
+/// Undo still refuses a key edit (it takes back only what Review accepts:
+/// a track's values, its tags, a Sidecar-only dimension), whether the
+/// Stick holding the audio is locked or not, and nothing on the Stick or in
+/// the Library changes. The plain Undo then takes it back.
+#[test]
+fn row_undo_with_a_real_receipt_refuses_a_key_edit_and_writes_nothing_to_the_stick() {
+    let rig = hosted_rig("library");
+    let handle = rig.app.handle().clone();
+    let (_audio, track) = track_on_stick(&rig);
+    rig.unlock();
+    run(details::set_track_field(
+        handle.clone(),
+        rig.app.state(),
+        vec![track.clone()],
+        "key".into(),
+        "Fm".into(),
+        Some(true),
+    ))
+    .unwrap();
+    let entry = receipt(&rig);
+    let key = || {
+        run(details::track_details(rig.app.state(), track.clone()))
+            .unwrap()
+            .key
+    };
+    let key_set = key();
+    for locked in [true, false] {
+        if locked {
+            rig.lock();
+        } else {
+            rig.unlock();
+        }
+        let before = bytes(&rig.stick);
+        assert_eq!(receipt(&rig), entry, "the key edit is still first in Undo");
+        let bound = run(commands::undo_edit_bound(
+            handle.clone(),
+            rig.app.state(),
+            entry,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            bound.kind,
+            rbxport_lib::ErrorKind::Conflict,
+            "locked={locked}: {bound:?}"
+        );
+        assert_eq!(bytes(&rig.stick), before, "locked={locked}: the Stick");
+        assert_eq!(key(), key_set, "locked={locked}: the Library's key");
+    }
+    // It was the kind of edit that was refused: the menu's Undo takes the
+    // same entry back (the Stick is unlocked now).
+    run(commands::undo_edit(handle.clone(), rig.app.state())).unwrap();
+    assert_ne!(key(), key_set);
+}
+
+/// Review 5.1: with the real receipt of a track edit, the row Undo on a
+/// Library that is on a protected Stick is refused by Stick Protection,
+/// and the edit stays.
+#[test]
+fn row_undo_with_a_real_receipt_is_refused_on_a_library_on_a_protected_stick() {
+    let rig = hosted_rig("GIGSTICK");
+    let handle = rig.app.handle().clone();
+    let track = track_id(0);
+    let title = || {
+        run(details::track_details(rig.app.state(), track.clone()))
+            .unwrap()
+            .title
+    };
+    let original = title();
+    run(details::set_track_field(
+        handle.clone(),
+        rig.app.state(),
+        vec![track.clone()],
+        "title".into(),
+        "Renamed".into(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(title(), "Renamed");
+    let entry = receipt(&rig);
+    // The Library's folder is a Stick now, and nobody unlocked it.
+    let library = rig.dir.path().join("GIGSTICK");
+    std::fs::write(library.join(STAND_IN_MARKER), b"").unwrap();
+    let database = std::fs::read(library.join("master.db")).ok();
+    // The Library's own refusal for a Stick it is on (not a Conflict: the
+    // receipt is right and the edit is of a kind the row Undo takes back).
+    let refused = run(commands::undo_edit_bound(
+        handle.clone(),
+        rig.app.state(),
+        entry,
+    ))
+    .unwrap_err();
+    assert_ne!(
+        refused.kind,
+        rbxport_lib::ErrorKind::Conflict,
+        "{refused:?}"
+    );
+    assert!(
+        refused.message.contains("GIGSTICK is protected") && refused.message.contains("unlock"),
+        "{refused:?}"
+    );
+    assert_eq!(title(), "Renamed", "the edit stays");
+    if let Some(database) = database {
+        assert_eq!(std::fs::read(library.join("master.db")).unwrap(), database);
+    }
+    // Not the receipt: with the Stick's marker gone the same receipt undoes it.
+    std::fs::remove_file(library.join(STAND_IN_MARKER)).unwrap();
+    run(commands::undo_edit_bound(handle, rig.app.state(), entry)).unwrap();
+    assert_eq!(title(), original);
 }
 
 #[test]

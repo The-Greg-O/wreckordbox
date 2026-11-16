@@ -193,7 +193,14 @@ impl Session {
         let by_us = || json!({"kind": "agent", "name": self.agent});
         let source = source.or_else(|| run.is_none().then(by_us));
         let mut args = arguments;
+        // A bulk change's `dry_run` is the caller's preview switch: a tool
+        // whose command has a fixed `dry_run` of its own (a rebuild, an
+        // artwork fill) must not have the preview overridden into a write.
+        let preview = args.get("dry_run").cloned();
         args.extend(tool.fixed.clone());
+        if let Some(preview) = preview {
+            args.insert("dry_run".into(), preview);
+        }
         let mut client = connect()?;
         if let Some(id) = run.as_ref().and_then(Value::as_i64) {
             refuse_the_djs_run(&mut client, id)?;

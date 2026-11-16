@@ -304,6 +304,23 @@ impl Worker {
             }
             Command::Unload => self.unload(),
             Command::Play(delay) => {
+                // Play at the end starts the track over. `Engine::play` sends
+                // the seek to zero itself when its clock already says so, but
+                // a drag released at the end is only parked there when this
+                // thread handles `ScrubEnd`, so a PLAY pressed straight after
+                // arrives here with the file spent and no seek ahead of it.
+                // Back to zero before playing, never after: the callback
+                // would take a playing deck with nothing left for the end of
+                // the track and stop it as played out.
+                let total = self.clock.total();
+                if !self.failed
+                    && self.input_finished()
+                    && total > 0
+                    && self.clock.position() >= total
+                {
+                    self.clock.bump_generation();
+                    self.seek(0, self.clock.position());
+                }
                 // Reassert in command order: a seek to the end queued just
                 // before Play must not cancel the later transport request.
                 self.clock.set_playing(true);
@@ -749,7 +766,18 @@ impl Worker {
         // so it has to be put where the drag finished before playback resumes.
         let total = self.clock.total();
         let at = if total > 0 {
-            scrubber.target().min(total)
+            let at = scrubber.target().min(total);
+            // A release within a millisecond of the end is at the end. The
+            // window sends its duration in milliseconds, rounded on release,
+            // and back in frames that lands up to half a millisecond short
+            // (one frame short even unrounded, for some lengths): PLAY would
+            // then play those few frames and stop as played out, instead of
+            // starting the track over as PLAY at the end does.
+            if total - at <= u64::from(self.device_rate / 1000) {
+                total
+            } else {
+                at
+            }
         } else {
             scrubber.target()
         };
@@ -1259,6 +1287,50 @@ mod tests {
         assert_eq!(rig.clock.position(), 0);
         rig.worker.handle(Command::Play(0));
         assert!(rig.worker.produce());
+    }
+
+    /// A drag released at the very end and PLAY pressed straight after.
+    ///
+    /// `Engine::play` only queues the seek back to zero when the clock already
+    /// says the deck is at its end, and after a drag it is the decode thread
+    /// that says so, when it handles `ScrubEnd`. Pressed before then, the
+    /// commands arrive as here: the drag's end, then Play, with no seek
+    /// between them. The deck must start over from zero, as it does after a
+    /// track plays out, rather than "play" an exhausted file and stop dead.
+    ///
+    /// Released past the end, one frame short of it and half a millisecond
+    /// short of it: the last two are what the window's duration in
+    /// milliseconds comes back as, unrounded and rounded.
+    #[test]
+    fn play_queued_behind_a_drag_released_at_the_end_starts_over_from_zero() {
+        for aim in [TOTAL + 10_000, TOTAL - 1, TOTAL - u64::from(RATE / 2000)] {
+            let mut rig = Rig::new(1.0, false);
+            rig.clock.set_scrubbing(true);
+            rig.worker.handle(Command::ScrubBegin);
+            rig.worker.handle(Command::ScrubTo(aim, 0, Instant::now()));
+            rig.clock.set_scrubbing(false);
+            rig.worker.handle(Command::ScrubEnd);
+            rig.worker.handle(Command::Wake);
+            assert_eq!(rig.clock.position(), TOTAL, "aimed at {aim}");
+            assert!(rig.clock.end_of_stream(), "aimed at {aim}");
+            // What `Engine::play` does when it has not yet seen the end.
+            rig.clock.set_start_in(0);
+            rig.clock.set_playing(true);
+            rig.worker.handle(Command::Play(0));
+
+            assert!(rig.clock.playing(), "aimed at {aim}: the deck stopped");
+            assert!(
+                !rig.clock.end_of_stream(),
+                "aimed at {aim}: the deck is still at its end"
+            );
+            assert_eq!(rig.clock.position(), 0, "aimed at {aim}");
+            let render = rig.render(BLOCK_FRAMES * 4);
+            assert_eq!(
+                render.frames[0], 0.0,
+                "aimed at {aim}: playback did not start from zero"
+            );
+            assert_eq!(render.blocks[0].0, 0, "aimed at {aim}");
+        }
     }
 
     /// Output frames between successive returns to the in point.

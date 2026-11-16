@@ -57,7 +57,15 @@ impl From<rbl_library::protection::ProtectionState> for Protection {
 #[serde(deny_unknown_fields)]
 pub struct SetProtection {
     pub protect_library: bool,
+    /// The caller says the DJ asked for exactly this turn (an agent's
+    /// `change_protection_off` must say so); kept with its Ledger entry.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dj_asked: bool,
 }
+
+/// The Ledger kind of a turn of Library Protection (review 1.2): payload
+/// `{"before", "after", "dj_asked"}`, in the caller's Run, not reversible.
+pub const LEDGER_KIND: &str = "library_protection";
 
 /// What turning the switch did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

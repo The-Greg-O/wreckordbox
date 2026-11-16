@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getBackend } from "@/ipc/client";
 import { coalescedRefresh, type Refresher } from "@/lib/coalescedRefresh";
 import type { IntakeQueueName, IntakeQueuePage } from "@/lib/intakeQueue";
+import { audioEvidenceStamp, noteRowsRead } from "@/store/audioAvailability";
 
 export interface IntakeQueueState {
   /** The page last read for this queue and offset; `null` before the first read succeeds. */
@@ -45,7 +46,10 @@ export function useIntakeQueue(queue: IntakeQueueName, offset: number, limit: nu
     const refresh = coalescedRefresh(async () => {
       const backend = await getBackend();
       try {
+        // What the rows say of their files is as new as this read (`audioAvailability`).
+        const at = audioEvidenceStamp();
         const page = await backend.intakeQueue(queue, offset, limit);
+        noteRowsRead(page.rows, at);
         if (live) setState({ key, page, failed: null, readAt: new Date() });
       } catch (error) {
         const failed = messageOf(error);

@@ -2062,3 +2062,46 @@ fn boundary_seeks_and_jumps_leave_a_stopped_retryable_deck() {
         }
     }
 }
+
+/// A drag released at the very end and PLAY pressed at once, without waiting
+/// for the decode thread to finish the drag: the deck starts over from zero
+/// and keeps playing, as it does after a track plays out. Repeated, because
+/// whether PLAY overtakes the drag's end is a race between two threads.
+///
+/// The end is reached three ways: past it, and at the window's duration in
+/// milliseconds both as it sends a move (unrounded) and as it sends a release
+/// (rounded to a whole millisecond). For this length the last two convert
+/// back to one and eleven frames short of the end, which is still the end to
+/// anybody holding a mouse.
+#[test]
+fn play_pressed_straight_after_a_drag_to_the_end_starts_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("thirty-seconds.wav");
+    ramp(&path, RATE as usize * 30 + 143);
+    for attempt in 0..30 {
+        let h = harness();
+        h.engine.load(Deck::A, &path);
+        h.wait_for_load(1);
+        let total = h.engine.snapshot().a.total_frames;
+        let duration_ms = total as f64 / f64::from(RATE) * 1000.0;
+        let end_ms = [90_000.0, duration_ms, duration_ms.round()][attempt % 3];
+        h.engine.scrub_begin(Deck::A);
+        h.engine.scrub_to_ms(Deck::A, end_ms);
+        h.engine.scrub_end(Deck::A);
+        h.engine.play(Deck::A);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while h.position(Deck::A) >= total - 64 || h.position(Deck::A) < 4096 {
+            h.sink.pull(512);
+            assert!(
+                Instant::now() < deadline,
+                "attempt {attempt}, released at {end_ms} ms: PLAY after a drag to the end did not start over: {:?}; {:?}",
+                h.engine.snapshot().a,
+                h.events()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let state = h.engine.snapshot().a;
+        assert!(state.playing, "attempt {attempt}: {state:?}");
+        assert!(!state.played_out, "attempt {attempt}: {state:?}");
+    }
+}

@@ -80,6 +80,29 @@ impl Window {
 }
 
 fn hosting_window() -> Window {
+    hosting_window_with(None)
+}
+
+/// A Tag schema with one dimension the deck carries (Situation, as the
+/// fixture's MyTag category) and one it does not (Texture: Sidecar-only).
+const SCHEMA: &str = r#"version = 1
+
+[dimensions.situation]
+terms = [
+  { id = "peak", name = "Peak" },
+  { id = "warm-up", name = "Warm-up" },
+]
+
+[dimensions.texture]
+terms = [{ id = "gritty", name = "Gritty" }]
+
+[deck]
+categories = [
+  { dimension = "situation", label = "Situation" },
+]
+"#;
+
+fn hosting_window_with(schema: Option<&str>) -> Window {
     let dir = tempfile::tempdir().unwrap();
     let library = dir.path().join("library");
     std::fs::create_dir_all(&library).unwrap();
@@ -91,6 +114,15 @@ fn hosting_window() -> Window {
         },
     )
     .unwrap();
+    if let Some(text) = schema {
+        let sidecar = location
+            .master_db
+            .parent()
+            .unwrap()
+            .join("wreckordbox-sidecar");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        std::fs::write(sidecar.join("tag-schema.toml"), text).unwrap();
+    }
     let state = AppState::with_backups(dir.path().join("backups"));
     let db = rbl_db::Library::open(location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
     let (index, _) = rbl_index::load(&db).unwrap();
@@ -309,4 +341,103 @@ fn row_undo_is_bound_to_the_acceptance_and_keeps_newer_edits_and_protection() {
     assert!(refused.is_err());
     assert_eq!(window.rating(1), 4);
     assert_eq!(window.rating(2), 3);
+}
+
+impl Window {
+    /// Records an agent's proposal of terms in a Tag schema dimension.
+    fn propose_terms(&self, track: usize, dimension: &str, terms: &[&str]) -> i64 {
+        self.call(
+            "facts.record",
+            json!({
+                "source": {"kind": "agent", "name": "tagger"},
+                "facts": [{"track": track_id(track), "kind": dimension, "value": terms, "confidence": 0.9}],
+            }),
+        )["facts"][0]["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    /// What the track has in `dimension`, as Intake's tag panel reads it.
+    fn terms(&self, track: usize, dimension: &str) -> Value {
+        rbxport_lib::intake_tags::tag_panel(&self.state(), Some(&track_id(track))).unwrap()["track"]
+            ["set"][dimension]
+            .clone()
+    }
+
+    fn undo_bound(&self, entry: i64) -> Result<(), String> {
+        tauri::async_runtime::block_on(rbxport_lib::commands::undo_edit_bound(
+            self.app.handle().clone(),
+            self.app.state(),
+            entry,
+        ))
+        .map(|_| ())
+        .map_err(|e| e.message)
+    }
+}
+
+/// Review 2.2: the row's own Undo takes back a single accepted tag on both
+/// kinds of Tag schema dimension: one the deck carries (a MyTag edit) and
+/// one only the Sidecar holds (the DJ's Fact, `LibraryEdit::Judgements`),
+/// which was refused as "a newer edit is now first in Undo".
+#[test]
+fn row_undo_takes_back_an_accepted_tag_on_a_deck_dimension_and_on_a_sidecar_only_one() {
+    let window = hosting_window_with(Some(SCHEMA));
+    window.protect(false);
+    let state = window.state();
+    for (dimension, term, deck) in [("situation", "peak", true), ("texture", "gritty", false)] {
+        let panel = rbxport_lib::intake_tags::tag_panel(&state, Some(&track_id(1))).unwrap();
+        let described = panel["dimensions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == dimension)
+            .unwrap_or_else(|| panic!("{dimension}: {panel}"));
+        assert_eq!(described["deck"], deck, "{described}");
+        let empty = window.terms(1, dimension);
+        let fact = window.propose_terms(1, dimension, &[term]);
+        let shown = review_view::waiting(&state).unwrap().listing;
+        let accepted = review_view::accept(&state, &[row(&shown, fact)]).unwrap();
+        assert_eq!(accepted["ok"], true, "{dimension}: {accepted}");
+        let set = window.terms(1, dimension);
+        assert_ne!(set, empty, "{dimension}: the accepted term is set");
+        let entry = accepted["undo_entry"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("{dimension}: a single-row Undo receipt: {accepted}"));
+        window
+            .undo_bound(entry)
+            .unwrap_or_else(|why| panic!("{dimension}: the row's Undo was refused: {why}"));
+        assert_eq!(window.terms(1, dimension), empty, "{dimension}: taken back");
+        assert!(
+            window.undo_bound(entry).is_err(),
+            "{dimension}: a receipt undoes its own entry once"
+        );
+    }
+}
+
+/// Review 2.2: an accept that makes no entry of its own (the Library held
+/// the value already) hands out no Undo receipt, so the row's Undo can
+/// never take back an older edit of another track.
+#[test]
+fn an_accept_that_changes_nothing_gives_no_receipt_for_an_older_edit() {
+    let window = hosting_window();
+    window.protect(false);
+    let state = window.state();
+    window.call("tracks.rate", json!({"id": track_id(1), "rating": 4}));
+    window.call("tracks.rate", json!({"id": track_id(2), "rating": 3}));
+    let fact = window.propose(1, 4, 0.9);
+    let shown = review_view::waiting(&state).unwrap().listing;
+    if !facts_of(&shown).contains(&fact) {
+        // A proposal of the value the track has does not wait: nothing to accept.
+        return;
+    }
+    let accepted = review_view::accept(&state, &[row(&shown, fact)]).unwrap();
+    if let Some(entry) = accepted["undo_entry"].as_i64() {
+        // Whatever the receipt undoes, it is this accept's own entry.
+        let _ = window.undo_bound(entry);
+    }
+    assert_eq!(
+        window.rating(2),
+        3,
+        "the other track's edit is kept: {accepted}"
+    );
 }

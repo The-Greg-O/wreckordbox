@@ -560,7 +560,29 @@ impl Shared {
                 // watcher below) and a hosting window (its own watcher) in
                 // order, with the change's revision.
                 let set: crate::protection::SetProtection = required_arguments(request)?;
-                to_value(&self.with_library(|library| library.protect(set.protect_library))??)
+                let turned =
+                    self.with_library(|library| library.protect(set.protect_library))??;
+                let mut answer = to_value(&turned)?;
+                // A turn is recorded with its caller's source (review 1.2);
+                // one that changed nothing records nothing.
+                if turned.previous != turned.protect_library {
+                    let label = if turned.protect_library {
+                        "Turn Library Protection on"
+                    } else {
+                        "Turn Library Protection off"
+                    };
+                    let payload = json!({"before": turned.previous, "after": turned.protect_library, "dj_asked": set.dj_asked});
+                    if let Err(error) =
+                        self.ledger
+                            .record_setting(crate::protection::LEDGER_KIND, label, &payload)
+                    {
+                        answer["recording_warning"] = json!(format!(
+                            "Library Protection was turned, but its Ledger entry could not be recorded: {}",
+                            error.message
+                        ));
+                    }
+                }
+                Ok(answer)
             }
             reading if crate::reading::answers(reading) => self
                 .with_library(|library| crate::reading::answer(library, reading, &request.args))?,
@@ -594,8 +616,11 @@ impl Shared {
                 Ok(result)
             }
             crate::artwork::TRACKS_ARTWORK_FILL => {
-                let (result, changed) =
-                    self.with_library(|library| crate::artwork::answer(library, &request.args))??;
+                // Only finding the tracks and the write take the Library;
+                // the audio files are read with it free (review 4.1).
+                let (result, changed) = crate::artwork::answer(&self.stems, &request.args, &|f| {
+                    self.with_library(|library| f(library))
+                })?;
                 if let Some(changed) = changed {
                     self.tell_host(&changed.event());
                 }
@@ -752,7 +777,7 @@ impl Shared {
             review if crate::review::answers(review) => self.review(request),
             intake if crate::intake::answers(intake) => {
                 let (result, changed) = self.with_library(|library| {
-                    crate::intake::answer(library, &self.stems, request)
+                    crate::intake::answer(library, &self.stems, &self.ledger, request)
                 })??;
                 // Only its Prep colour edit changes the Library; the
                 // hosting process is told of it here, as of a rating.

@@ -1,10 +1,28 @@
 //! Save the Track Filter bar's filter as an intelligent playlist (wbx-58).
 //!
-//! Fields are ANDed, with each field's alternatives grouped by OR. Flat
-//! rules use rekordbox's native format; compound rules carry an explicit
-//! WreckordboxCompound marker and round-trip through the index unchanged.
-//! The window freezes relative Key/BPM picks before sending concrete values.
-//! Saving uses the recorded edit path: Library Protection, Ledger and Undo.
+//! The filter is AND across fields and OR within one (several keys, several
+//! Prep colours, Energy 5 or unrated, a category's Any). An intelligent
+//! playlist holds one flat list of conditions, all of which must match or
+//! any one of which must: rekordbox's own editor makes no other kind, and
+//! rekordbox reads only the conditions directly inside the rule's first
+//! `NODE` (`rbl_index::smart`, upstream's observation of rekordbox; a rule
+//! with no condition there lists nothing). A filter that needs OR
+//! alternatives together with anything else, such as (8A or Am) and Green,
+//! would need a nested group, which rekordbox would read as a different
+//! rule (dropping the group lists more tracks; a rule of groups alone
+//! lists none). ADR 0001 keeps the Library one rekordbox reads as
+//! Wreckordbox does, so such a filter is refused with the rule it needs in
+//! the DJ's words, and the window offers to save the tracks it shows now as
+//! an ordinary playlist instead. Flat rules are written byte for byte in
+//! rekordbox's own form. Intelligent playlists an earlier build saved with
+//! nested groups (`WreckordboxCompound="1"`) are still read and shown, never
+//! rewritten.
+//!
+//! Keys are identities: a picked key takes every spelling the Library holds
+//! (`8A`, `Am`, Open Key `1m`), so one key spelled several ways is several
+//! choices. The window freezes relative Key/BPM picks before sending
+//! concrete values. Saving uses the recorded edit path: Library Protection,
+//! Ledger and Undo.
 #![allow(
     clippy::doc_markdown,
     reason = "MyTag is the glossary's word for the thing, not a code item"
@@ -73,6 +91,16 @@ pub async fn save_filter_playlist<R: tauri::Runtime>(
     let library = state.library()?;
     let rule = rule_for(&library, &filter).map_err(|reason| refused(&reason))?;
     drop(library);
+    // Never a nested rule into the Library: rekordbox would read it as
+    // another rule (see the module notes).
+    if rule
+        .root
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Group(_)))
+    {
+        return Err(refused("This filter needs a nested rule, which rekordbox would read differently, so it is not saved as an intelligent playlist."));
+    }
     let made: Arc<Mutex<Option<String>>> = Arc::default();
     let kept = Arc::clone(&made);
     let history = recorded_edit_with(
@@ -109,9 +137,10 @@ fn refused(reason: &str) -> AppError {
 }
 
 /// One field of the filter as rule conditions: the alternatives any one of
-/// which admits a track.
+/// which admits a track, each with how the DJ would say it (`Key is 8A`).
 struct Clause {
     choices: Vec<Condition>,
+    said: Vec<String>,
 }
 
 /// A condition as the intelligent-playlist editor stores one
@@ -194,6 +223,7 @@ pub fn rule_for(library: &Library, filter: &SaveFilterDto) -> Result<SmartRule, 
                 &bpm_text(low),
                 &bpm_text(high),
             )],
+            said: vec![format!("BPM {} to {}", bpm_text(low), bpm_text(high))],
         });
     }
     for pick in &filter.my_tag_picks {
@@ -222,28 +252,39 @@ pub fn rule_for(library: &Library, filter: &SaveFilterDto) -> Result<SmartRule, 
             },
         });
     }
-    // Keep each field's alternatives together, AND across fields. The
-    // serializer marks nested rules as Wreckordbox's compound extension.
-    let items = clauses
-        .into_iter()
-        .map(|c| {
-            let mut choices: Vec<Item> = c.choices.into_iter().map(Item::Condition).collect();
-            if choices.len() == 1 {
-                choices.remove(0)
-            } else {
-                Item::Group(Group {
-                    logic: Logic::Any,
-                    items: choices,
-                })
-            }
-        })
-        .collect();
+    if clauses.iter().any(|c| c.choices.len() > 1) {
+        return Err(nested_refusal(&clauses));
+    }
     Ok(SmartRule {
         root: Group {
             logic: Logic::All,
-            items,
+            items: clauses
+                .into_iter()
+                .flat_map(|c| c.choices)
+                .map(Item::Condition)
+                .collect(),
         },
     })
+}
+
+/// Why a filter of OR alternatives together with another field is not
+/// saved as an intelligent playlist, naming the rule it needs:
+/// `(Key is 8A or Key is Am) and Prep colour is Green`.
+fn nested_refusal(clauses: &[Clause]) -> String {
+    let needs: Vec<String> = clauses
+        .iter()
+        .map(|c| {
+            if c.said.len() > 1 {
+                format!("({})", c.said.join(" or "))
+            } else {
+                c.said.join("")
+            }
+        })
+        .collect();
+    format!(
+        "rekordbox's intelligent playlists hold one list of conditions that must all match, or any one of them. This filter needs {}, which rekordbox would read differently, so it is not saved as an intelligent playlist. Save the tracks it shows now as an ordinary playlist instead, or keep one choice in each field to save it as an intelligent playlist.",
+        needs.join(" and ")
+    )
 }
 
 fn join_and(parts: &[&str]) -> String {
@@ -295,6 +336,10 @@ fn keys(library: &Library, identities: &[String]) -> Result<Option<Clause>, Stri
         choices: spellings
             .iter()
             .map(|name| condition(Property::Key, Operator::Equal, name, ""))
+            .collect(),
+        said: spellings
+            .iter()
+            .map(|name| format!("Key is {name}"))
             .collect(),
     }))
 }
@@ -349,14 +394,17 @@ fn colours(names: &[String]) -> Result<Option<Clause>, String> {
         return Ok(None);
     }
     let mut choices = Vec::new();
+    let mut said = Vec::new();
     for name in names {
         let id = if name.eq_ignore_ascii_case("none") {
+            said.push("no Prep colour".to_owned());
             0
         } else {
             let at = COLOR_NAMES
                 .iter()
                 .position(|known| known.eq_ignore_ascii_case(name))
                 .ok_or_else(|| format!("{name:?} is not a Prep colour."))?;
+            said.push(format!("Prep colour is {}", COLOR_NAMES[at]));
             at + 1
         };
         choices.push(condition(
@@ -366,7 +414,7 @@ fn colours(names: &[String]) -> Result<Option<Clause>, String> {
             "",
         ));
     }
-    Ok(Some(Clause { choices }))
+    Ok(Some(Clause { choices, said }))
 }
 
 /// The picked Energy levels as the fewest rating conditions: one per run
@@ -392,6 +440,15 @@ fn energy(texts: &[String]) -> Result<Option<Clause>, String> {
             _ => runs.push((level, level)),
         }
     }
+    let said = runs
+        .iter()
+        .map(|&(low, high)| match (low, high) {
+            (0, 0) => "unrated".to_owned(),
+            (low, high) if low == high => format!("Energy {low}"),
+            (0, high) => format!("unrated or Energy 1 to {high}"),
+            (low, high) => format!("Energy {low} to {high}"),
+        })
+        .collect();
     let choices = runs
         .into_iter()
         .map(|(low, high)| {
@@ -407,7 +464,7 @@ fn energy(texts: &[String]) -> Result<Option<Clause>, String> {
             }
         })
         .collect();
-    Ok(Some(Clause { choices }))
+    Ok(Some(Clause { choices, said }))
 }
 
 /// A category's picks: one clause per tag (All), or one of them all (Any).
@@ -433,17 +490,21 @@ fn tags(library: &Library, pick: &MyTagPick) -> Result<Vec<Clause>, String> {
             .iter()
             .map(|id| condition(Property::MyTag, Operator::Contains, &id.to_string(), ""))
             .collect();
-        per_tag.push((tag, choices));
+        let said = vec![format!("{}: {tag}", pick.category); choices.len()];
+        per_tag.push(Clause { choices, said });
     }
     if pick.any && per_tag.len() > 1 {
-        return Ok(vec![Clause {
-            choices: per_tag.into_iter().flat_map(|(_, c)| c).collect(),
-        }]);
+        let mut any = Clause {
+            choices: Vec::new(),
+            said: Vec::new(),
+        };
+        for clause in per_tag {
+            any.choices.extend(clause.choices);
+            any.said.extend(clause.said);
+        }
+        return Ok(vec![any]);
     }
-    Ok(per_tag
-        .into_iter()
-        .map(|(_, choices)| Clause { choices })
-        .collect())
+    Ok(per_tag)
 }
 
 /// `N` or `low..high`, Energy 0 to 5; an open low end is 1, an open high 5

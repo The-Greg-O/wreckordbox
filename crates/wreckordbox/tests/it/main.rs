@@ -12,6 +12,7 @@
 mod common;
 
 mod agent_guide;
+mod artwork_fill;
 mod audio_check;
 mod backup;
 mod decisions;
