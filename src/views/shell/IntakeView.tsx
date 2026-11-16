@@ -611,7 +611,7 @@ export function IntakeView(props: IntakeViewProps) {
           <span className={styles.position} data-testid="intake-position">
             {queuePosition(index < 0 ? -1 : page.offset + index, page.total)}
           </span>
-          <span className={`${styles.counterOnly} ${styles.counterNeeds}`} data-testid="intake-counter-needs" title={selected ? t(needsLine(selected)) : undefined}>
+          <span className={`${styles.counterOnly} ${styles.counterNeeds}`} data-testid="intake-counter-needs" title={selected ? needsLine(selected, true) : undefined}>
             {selected ? t(needsLine(selected)) : ""}
           </span>
           <span className={`${styles.counterOnly} ${styles.counterSteps}`}>

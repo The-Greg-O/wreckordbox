@@ -18,7 +18,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 
 import { useTranslation } from "@/i18n";
 import type { IntakeColours, PrepColour } from "@/lib/intakeEdits";
-import { needsLine, type IntakeSuggestion, type QueuedTrack } from "@/lib/intakeQueue";
+import { INTAKE_RULE, needsLine, type IntakeSuggestion, type QueuedTrack } from "@/lib/intakeQueue";
 import { describeChord, type KeyChord, type Platform } from "@/lib/shortcuts";
 import { FieldSuggestions, useSuggestionKeys } from "./IntakeSuggestions";
 import { IntakeColourSettings } from "./IntakeColourSettings";
@@ -64,6 +64,14 @@ export interface IntakeTrackPanelProps {
   protectLibrary?: boolean;
 }
 
+/** A title or artist proposal the DJ accepted in this panel, until the queue's read carries it. */
+interface AcceptedHere {
+  fact: number;
+  value: string;
+  /** The queue's read the panel held when the accept answered. */
+  readAtSettle: QueuedTrack | null;
+}
+
 export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
   const { track, energy, prepColour, colours, coloursFailed, onRetryColours, busy, failure, note, keys, platform } = props;
   const t = useTranslation();
@@ -80,8 +88,47 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
   };
 
   const accepting = props.accepting ?? null;
-  const accept = (suggestion: IntakeSuggestion) => props.onAcceptSuggestion?.(suggestion);
   const proposed = (field: string) => track.suggestions.filter((s) => s.field === field);
+  // What this track's title and artist proposals have been while it is
+  // shown (round 3 of the user tests: an accepted proposal's row vanished
+  // and the next "accept" moved up under the pointer, and the field showed
+  // the old value until the queue was read again). Each field keeps the
+  // rows it has shown, and shows a proposal being accepted at once.
+  const shown = useRef<{ id: string; rows: Record<string, number>; picks: Map<string, AcceptedHere>; accepted: Set<string> }>(
+    { id: track.id, rows: {}, picks: new Map(), accepted: new Set() });
+  if (shown.current.id !== track.id) shown.current = { id: track.id, rows: {}, picks: new Map(), accepted: new Set() };
+  const reserve = (field: string) => {
+    const rows = Math.max(shown.current.rows[field] ?? 0, proposed(field).length);
+    shown.current.rows[field] = rows;
+    return rows;
+  };
+  const accept = (suggestion: IntakeSuggestion) => {
+    if (suggestion.field === "title" || suggestion.field === "artist") {
+      shown.current.picks.set(suggestion.field, { fact: suggestion.fact, value: suggestion.value, readAtSettle: null });
+    }
+    props.onAcceptSuggestion?.(suggestion);
+  };
+  /** The value of a proposal accepted here and not yet in the queue's read; `null` once it is, or it was refused. */
+  const acceptedValue = (field: "title" | "artist"): string | null => {
+    const pick = shown.current.picks.get(field);
+    if (!pick) return null;
+    if (!track.suggestions.some((s) => s.fact === pick.fact)) {
+      // Decided: the queue's own read carries the value now.
+      shown.current.picks.delete(field);
+      shown.current.accepted.add(field);
+      return null;
+    }
+    if (accepting === pick.fact) return pick.value;
+    // The accept has answered: the value stays until the next read of the
+    // queue, which either carries it or still lists the proposal (refused).
+    pick.readAtSettle ??= track;
+    if (pick.readAtSettle === track) return pick.value;
+    shown.current.picks.delete(field);
+    return null;
+  };
+  const titleValue = acceptedValue("title") ?? track.title;
+  const artistValue = acceptedValue("artist") ?? track.artist;
+  const settled = (field: string) => (shown.current.accepted.has(field) ? "Accepted" : "No longer waiting");
   const proposalKeys = useSuggestionKeys({
     shown: track.suggestions,
     busy: busy || accepting !== null,
@@ -102,12 +149,14 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
       <div className={styles.scroll} data-testid="intake-editor">
       <div className={styles.fields}>
         <div className={styles.fieldWithProposals}>
-          <InPlaceField key={`title:${track.id}`} label={t("Title")} value={track.title} onCommit={props.onTitle} onSaveThenMark={props.onSaveThenMark} />
-          <FieldSuggestions field={t("Title")} suggestions={proposed("title")} accepting={accepting} busy={busy || accepting !== null} onAccept={accept} />
+          <InPlaceField key={`title:${track.id}`} label={t("Title")} value={titleValue} onCommit={props.onTitle} onSaveThenMark={props.onSaveThenMark} />
+          <FieldSuggestions field={t("Title")} suggestions={proposed("title")} accepting={accepting} busy={busy || accepting !== null} onAccept={accept}
+            reserve={reserve("title")} settled={settled("title")} />
         </div>
         <div className={styles.fieldWithProposals}>
-          <InPlaceField key={`artist:${track.id}`} label={t("Artist")} value={track.artist} onCommit={props.onArtist} onSaveThenMark={props.onSaveThenMark} />
-          <FieldSuggestions field={t("Artist")} suggestions={proposed("artist")} accepting={accepting} busy={busy || accepting !== null} onAccept={accept} />
+          <InPlaceField key={`artist:${track.id}`} label={t("Artist")} value={artistValue} onCommit={props.onArtist} onSaveThenMark={props.onSaveThenMark} />
+          <FieldSuggestions field={t("Artist")} suggestions={proposed("artist")} accepting={accepting} busy={busy || accepting !== null} onAccept={accept}
+            reserve={reserve("artist")} settled={settled("artist")} />
         </div>
       </div>
       {proposalKeys.refused !== null ? <p className={styles.note} data-testid="intake-suggestion-key-refused" role="status">{t(proposalKeys.refused)}</p> : null}
@@ -193,7 +242,7 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
           {t("Mark done and next")}
         </button>
         {key(keys.markClean)}
-        <span className={styles.open} data-testid="intake-panel-needs">{t(needsLine(track))}</span>
+        <span className={styles.open} data-testid="intake-panel-needs" title={`${needsLine(track, true)}. ${t(INTAKE_RULE)}`}>{needsLine(track, true)}</span>
 
         <span className={styles.secondary}>
           {key(keys.markProblem)}
@@ -204,6 +253,7 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
           <button type="button" className={styles.small} disabled={busy} onClick={props.onSkip}>{t("Skip")}</button>
         </span>
       </div>
+      <p className={styles.rule} data-testid="intake-needs-rule">{t(INTAKE_RULE)}</p>
       </footer>
     </section>
   );

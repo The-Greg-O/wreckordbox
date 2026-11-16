@@ -73,6 +73,10 @@
 .proposedMark { color: var(--role-accent); font-style: normal; font-size: var(--f-size-shell-label); text-transform: uppercase; }
 .proposedValue { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--role-text-bright); }
 .proposal .key { margin-left: auto; font-style: normal; }
+/* The row a decided proposal leaves behind: the same height, so nothing below moves. */
+.proposal[data-settled] { box-sizing: border-box; border-color: transparent; cursor: default; }
+.proposal[data-settled] .proposedMark { color: var(--role-text-dim); }
+.proposal[data-settled] .key { visibility: hidden; }
 
 .pickers { display: flex; flex-wrap: wrap; gap: var(--s-shell-space-6) calc(var(--s-shell-space-6) * 2); }
 .picker { display: grid; gap: var(--s-shell-space-3); align-content: start; }
@@ -202,3 +206,7 @@
 }
 
 .markClean[data-choose] { border-color: var(--role-border); background: var(--role-control); color: var(--role-text); font-weight: normal; }
+
+/* What "needs" means, in one line under the actions. */
+.rule { margin: var(--s-shell-space-3) 0 0; color: var(--role-text-dim); font-size: var(--f-size-shell-label); }
+@container shell (max-width: 800px) { .rule { display: none; } }
