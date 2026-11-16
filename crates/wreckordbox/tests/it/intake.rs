@@ -539,3 +539,36 @@ fn choosing_the_intake_colours_is_recorded_with_its_source_and_both_values() {
     );
     assert_eq!(runs(&sandbox).len(), 2);
 }
+
+/// A change of the Intake colours is recorded (review 2.4), and that is
+/// all: reading the colours and the queues after one writes nothing to the
+/// Sidecar and tells no client anything.
+#[test]
+fn reading_after_choosing_the_intake_colours_writes_nothing_and_tells_nobody() {
+    let sandbox = Sandbox::new();
+    let set = ok(
+        &sandbox,
+        &[
+            "intake",
+            "--source",
+            "agent:colours",
+            "configure",
+            "--done",
+            "4",
+            "--problem",
+            "8",
+        ],
+    );
+    assert!(set["run"]["id"].is_i64(), "{set}");
+    let before = sandbox.sidecar_files();
+    assert!(!before.is_empty(), "the change was recorded in a Sidecar");
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+    ok(&sandbox, &["intake", "colours"]);
+    ok(&sandbox, &["intake", "list"]);
+    ok(&sandbox, &["intake", "problems"]);
+    ok(&sandbox, &["intake", "count"]);
+    ok(&sandbox, &["runs", "list"]);
+    common::barrier::told_nothing(&mut watcher);
+    assert_eq!(sandbox.sidecar_files(), before);
+}

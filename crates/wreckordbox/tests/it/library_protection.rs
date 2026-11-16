@@ -474,3 +474,33 @@ fn a_turn_of_library_protection_is_recorded_with_its_source() {
         "{listed:#?}"
     );
 }
+
+/// A turn of Library Protection is recorded (review 1.2), and that is all:
+/// reading the switch, the Runs and the Library after a turn writes nothing
+/// to the Sidecar and tells no client anything. (The event barrier is a
+/// turn that changes nothing; were it a real turn, it would be recorded
+/// here and fail this.)
+#[test]
+fn reading_after_a_turn_of_library_protection_writes_nothing_and_tells_nobody() {
+    let sandbox = Sandbox::new();
+    for turn in ["on", "off"] {
+        let turned = sandbox.cli(&["--json", "protection", "--source", "agent:helper", turn]);
+        assert!(turned.status.success(), "{}", turned.stderr);
+        assert!(turned.json()["run"]["id"].is_i64(), "{}", turned.stdout);
+    }
+    let before = sandbox.sidecar_files();
+    assert!(!before.is_empty(), "the turns were recorded in a Sidecar");
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+    for read in [
+        &["--json", "protection"][..],
+        &["protection"],
+        &["--json", "runs", "list"],
+        &["--json", "tracks", "list"],
+    ] {
+        let run = sandbox.cli(read);
+        assert!(run.status.success(), "{read:?}: {}", run.stderr);
+    }
+    common::barrier::told_nothing(&mut watcher);
+    assert_eq!(sandbox.sidecar_files(), before);
+}
