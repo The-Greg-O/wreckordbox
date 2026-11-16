@@ -153,6 +153,9 @@ function cleanup() {
 process.on("exit", cleanup);
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
 
+if (!existsSync(join(tree, "crates", "wreckordbox"))) {
+  die(`${tag} (${commit.slice(0, 12)}) has no crates/wreckordbox: it is one of upstream rbxport's tags, not a wreckordbox release. Release tags must not reuse upstream's names; see docs/development/releases.md.`);
+}
 const mismatches = versionMismatches(readVersions(tree), version);
 if (mismatches.length) die(`the app at ${tag} does not report ${version}:\n  ${mismatches.join("\n  ")}\nSet it with node scripts/sync-version.mjs --version ${version}, merge that, and tag again.`);
 say(`every version file says ${version}`);

@@ -45,9 +45,18 @@ nothing.
    or replaced; a broken release gets a new version.
 
    ```sh
-   git fetch origin && git tag -a v0.1.0 -m "wreckordbox 0.1.0" origin/main && git push origin v0.1.0
+   git fetch origin && git tag -a vX.Y.Z -m "wreckordbox X.Y.Z" origin/main && git push origin vX.Y.Z
    ```
 
+   **Upstream's tags.** This repository still carries upstream `rbxport`'s
+   own tags, `v0.1.0` to `v1.10.0`, on commits that are in `main`'s history.
+   A wreckordbox release must not reuse one of those names (a tag is never
+   moved), and the script refuses a tag whose tree has no `crates/wreckordbox`.
+   They also make `pnpm dev` (`sync-version.mjs` without arguments) set the
+   version to upstream's newest, `1.10.0`, in any checkout that has them.
+   Until the owner decides what to do with them (remove them from this
+   repository and from local clones, or number wreckordbox releases above
+   them), pick a version that is not one of them.
 3. **Notes.** Write the human part of the release notes in a file outside the
    checkout: a short summary first, then `## What is new` and `## Known
    issues` (any other `## ` section is kept after them):
