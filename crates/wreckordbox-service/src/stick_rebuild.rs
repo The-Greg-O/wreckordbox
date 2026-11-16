@@ -1653,6 +1653,15 @@ fn apply_track(
                     "artwork is outside the Stick".into(),
                 ));
             }
+            let extension = source
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_owned();
+            Ok((std::fs::read(source)?, extension))
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|(bytes, extension)| {
             let current: Option<String> = writer
                 .library()
                 .connection()
@@ -1661,11 +1670,15 @@ fn apply_track(
                     [&id],
                     |r| r.get(0),
                 )
-                .map_err(|e| wreckordbox_stick_outline::ReadError::Unreadable(e.to_string()))?;
+                .map_err(db)?;
             if current.is_none_or(|p| p.is_empty()) {
-                writer
-                    .set_artwork(&id, Some(&source))
-                    .map_err(|e| wreckordbox_stick_outline::ReadError::Unreadable(e.to_string()))?;
+                use std::io::Write as _;
+                let mut copy = tempfile::Builder::new()
+                    .suffix(&format!(".{extension}"))
+                    .tempfile()
+                    .map_err(|e| e.to_string())?;
+                copy.write_all(&bytes).map_err(|e| e.to_string())?;
+                writer.set_artwork(&id, Some(copy.path())).map_err(db)?;
             }
             Ok(())
         });
