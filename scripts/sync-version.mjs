@@ -16,10 +16,13 @@ if (args.length && (args.length !== 2 || args[0] !== "--version")) {
 }
 // Only tags included in this checkout: newer releases on other branches
 // must not make older source advertise their version.
-const version = args.length ? args[1] : execFileSync("git", [
+const tagged = args.length ? args[1] : execFileSync("git", [
   "tag", "--merged", "HEAD", "--sort=-version:refname",
 ], { cwd: root, encoding: "utf8" }).split("\n")
   .find(tag => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(tag))?.slice(1);
+// A checkout with no release tag (a fresh clone before the first release,
+// or one cloned without tags) keeps the version the files already carry.
+const version = tagged ?? JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 if (!version || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(version)) {
   throw new Error("No valid release version. Fetch release tags or pass --version VERSION.");
 }

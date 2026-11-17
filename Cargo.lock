@@ -3848,7 +3848,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "rbl-analysis"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "rbl-anlz",
  "rbl-audio",
@@ -3866,7 +3866,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-anlz"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "rbl-core",
@@ -3880,7 +3880,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-audio"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "mp3lame-encoder",
  "rbl-core",
@@ -3894,7 +3894,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-backup"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
  "dirs 5.0.1",
@@ -3916,7 +3916,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-core"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -3932,7 +3932,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-db"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "blowfish",
@@ -3956,7 +3956,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-dbserver"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "socket2",
  "thiserror 2.0.20",
@@ -3965,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-deck"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "cc",
  "cpal",
@@ -3983,7 +3983,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-devices"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "objc2-core-foundation",
@@ -4003,7 +4003,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-difftool"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "rbl-db",
@@ -4017,7 +4017,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-export"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "fs2",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-fakecdj"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "rbl-dbserver",
  "rbl-nfs",
@@ -4053,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-index"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
  "icu_collator",
@@ -4073,7 +4073,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-library"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "parking_lot",
  "rbl-backup",
@@ -4090,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-link"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "alphatheta-connect",
  "core-foundation",
@@ -4117,7 +4117,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-nfs"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "if-addrs",
  "nix",
@@ -4130,7 +4130,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-onelibrary"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "rbl-anlz",
@@ -4143,7 +4143,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-pdb"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "thiserror 2.0.20",
  "tracing",
@@ -4151,7 +4151,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-prolink"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4162,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "rbxport"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "drag",
@@ -7122,7 +7122,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wreckordbox"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "clap",
  "lewton",
@@ -7146,7 +7146,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-bounded"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
@@ -7155,7 +7155,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-intensity"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "rbl-audio",
  "realfft",
@@ -7167,7 +7167,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-mcp"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "lofty",
  "rbl-db",
@@ -7180,7 +7180,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-native-stems"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
  "lewton",
@@ -7196,7 +7196,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-render"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "mp3lame-encoder",
  "rbl-audio",
@@ -7208,7 +7208,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-service"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
  "image",
@@ -7243,7 +7243,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-setplan"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -7252,7 +7252,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-sidecar"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "blake3",
  "rusqlite",
@@ -7266,7 +7266,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-stick-outline"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "rbl-anlz",
  "rbl-core",
@@ -7284,7 +7284,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-stick-protection"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
@@ -7295,7 +7295,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-stick-write"
-version = "1.10.0"
+version = "0.1.0"
 dependencies = [
  "parking_lot",
  "rbl-backup",

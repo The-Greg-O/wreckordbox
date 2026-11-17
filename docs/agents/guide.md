@@ -352,7 +352,7 @@ Arguments: none.
 wreckordbox --json status
 ```
 ```json
-{"running": true, "pid": 1763103, "version": "1.10.0", "protocol": 1,
+{"running": true, "pid": 1763103, "version": "0.1.0", "protocol": 1,
  "library": {"path": "/.../master.db", "tracks": 40}, "socket": "/run/user/1000/wreckordbox/03f4....sock"}
 ```
 
