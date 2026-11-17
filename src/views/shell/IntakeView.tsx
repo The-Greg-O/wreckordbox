@@ -109,6 +109,11 @@ export interface IntakeViewProps {
   protectLibrary: boolean;
   platform: Platform;
   keyOverrides?: KeyOverrides | undefined;
+  /**
+   * The Library is still loading (wbx-m4v): a first read the service turned
+   * down for that is not a failure to show with Retry; `library:ready` reads again.
+   */
+  libraryLoading?: boolean | undefined;
 }
 
 /** When a page was read, as the stale note says it. */
@@ -117,7 +122,7 @@ function clock(at: Date | null): string {
 }
 
 export function IntakeView(props: IntakeViewProps) {
-  const { queue, onQueue, counts, loadedTrackId, onLoad, onProblem, onEdit, protectLibrary, platform, keyOverrides } = props;
+  const { queue, onQueue, counts, loadedTrackId, onLoad, onProblem, onEdit, protectLibrary, platform, keyOverrides, libraryLoading = false } = props;
   const t = useTranslation();
   // Only the page shown is read (bounded refreshes); paging moves the offset.
   const [offset, setOffset] = useState(0);
@@ -547,8 +552,8 @@ export function IntakeView(props: IntakeViewProps) {
     return (
       <div className={styles.emptyState} data-testid="intake-loading" data-own-activation="">
         <h2>{title}</h2>
-        <p>{failed ?? t("Reading the queue…")}</p>
-        {failed !== null ? <button type="button" className={styles.offer} onClick={retry}>{t("Retry")}</button> : null}
+        <p>{libraryLoading ? t("Loading the library…") : failed ?? t("Reading the queue…")}</p>
+        {failed !== null && !libraryLoading ? <button type="button" className={styles.offer} onClick={retry}>{t("Retry")}</button> : null}
       </div>
     );
   }

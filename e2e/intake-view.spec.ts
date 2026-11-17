@@ -212,6 +212,11 @@ test("a Library still loading at start shows the counts and the queue once it is
   await openIntake(page, "?slow");
   await expect(tabCount(page)).toHaveCount(0);
   await expect(page.getByTestId("intake-loading")).toBeVisible();
+  // Loading is not a failure: no backend refusal and no Retry (wbx-m4v).
+  await expect(page.getByTestId("intake-loading")).toContainText("Loading the library…");
+  await page.waitForTimeout(300);
+  await expect(page.getByText(/not finished loading/i)).toHaveCount(0);
+  await expect(page.getByTestId("intake-loading").getByRole("button", { name: "Retry" })).toHaveCount(0);
 
   await call(page, "__libraryReady");
 

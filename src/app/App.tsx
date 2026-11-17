@@ -608,11 +608,14 @@ function AppBody() {
   const shellOn = prefs.preferences.view.viewShell;
   // The old layout's own parts are a chunk of their own, here once loaded.
   const { parts: old, failed: oldLayoutFailed } = useOldLayout(!shellOn);
-  const setPlans = useSetPlans(shellOn);
+  // Read only once a Library is open (wbx-m4v): with none, the service's
+  // refusal is not these readers' error.
+  const libraryOpen = libraryState === "open";
+  const setPlans = useSetPlans(shellOn && libraryOpen);
   // Set during render, before any effect of this commit can read it.
   stickReadBack.current = !shellOn;
-  const intakeCounts = useIntakeCounts(shellOn);
-  const reviewCount = useReviewCount(shellOn);
+  const intakeCounts = useIntakeCounts(shellOn && libraryOpen);
+  const reviewCount = useReviewCount(shellOn && libraryOpen);
   // The views loaded on demand (wbx-45.13): fetched once the shell has painted.
   useEffect(() => { if (shellOn) { const at = setTimeout(preloadShellViews, 0); return () => clearTimeout(at); } return undefined; }, [shellOn]);
   // The shell's tree reads each Stick's playlists without writing to it
@@ -1032,7 +1035,7 @@ function AppBody() {
   // change ("Maximum update depth exceeded"): the typed character was lost.
   const deferredQuery = useDeferredValue(query);
   const listQuery = shellOn ? deferredQuery : query;
-  const shellFilter = useShellTrackFilter({ enabled: shellOn, libraryOpen: libraryState === "open", base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
+  const shellFilter = useShellTrackFilter({ enabled: shellOn, libraryOpen, base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
   // Selected tracks the filter hid and the list deselected, as last told;
   // said until the filter is cleared.
   const [filterDeselected, setFilterDeselected] = useState(0);
@@ -4224,6 +4227,7 @@ function AppBody() {
               queue={queue} onQueue={shellTree.showQueue} counts={intakeCounts}
               loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onProblem={reportIntakeProblem}
               onEdit={writeEdit} protectLibrary={advancedPrefs.protectLibrary} platform={platform} keyOverrides={keyOverrides}
+              libraryLoading={libraryState === "loading"}
             />
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}

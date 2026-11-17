@@ -2698,6 +2698,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     stickLoadReportReserve: () => stickLoad.stickLoadReportReserve(),
     intakeQueue: intake.intakeQueue,
     ...setPlans,
+    // As the app: with no Library open there is no service to ask (wbx-m4v).
+    setPlanRead: (command, args) => (ready ? setPlans.setPlanRead(command, args) : notReady()),
     reviewWaiting: review.reviewWaiting,
     reviewAccept: review.reviewAccept,
     reviewReject: review.reviewReject,
