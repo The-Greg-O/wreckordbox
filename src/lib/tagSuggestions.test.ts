@@ -60,6 +60,18 @@ describe("acceptEffect (wbx-hpd)", () => {
     expect(acceptEffect(several, [], { terms: ["peak"], before: "", value: "Peak" }, "Peak")).toEqual({ kind: "sets", text: "" });
   });
 
+  it("in the tree an implied parent of a set tag is not said to be added", () => {
+    const genre = {
+      single: false, tree: true, tags: [
+        { id: "house", name: "House", parent: null, depth: 0, myTag: null, unused: false },
+        { id: "deep", name: "Deep House", parent: "house", depth: 1, myTag: null, unused: false },
+        { id: "techno", name: "Techno", parent: null, depth: 0, myTag: null, unused: false },
+      ],
+    };
+    const houseTechno = { terms: ["house", "techno"], before: "Deep House", value: "House, Techno" };
+    expect(acceptEffect(genre, ["deep"], houseTechno, "Techno")).toEqual({ kind: "adds", text: "adds to “Deep House”" });
+  });
+
   it("a single-tag dimension's accept replaces its tag, and says so", () => {
     const warm = { terms: ["warm-up"], before: "Peak", value: "Warm-up" };
     expect(acceptEffect(one, ["peak"], warm, "Warm-up")).toEqual({ kind: "replaces", text: "replaces “Peak” with “Warm-up”" });

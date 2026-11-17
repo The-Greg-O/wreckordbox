@@ -622,7 +622,7 @@ pub fn catalogue() -> Vec<Tool> {
             ("tracks", texts("Only these tracks.")),
             (
                 "field",
-                json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist"]}),
+                json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "tag"]}),
             ),
         ],
         vec![],

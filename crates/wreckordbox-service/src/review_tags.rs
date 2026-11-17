@@ -245,17 +245,19 @@ fn label_of(dimension: &PanelDimension, terms: &[String]) -> String {
 }
 
 /// A proposal's row value: its terms, and what accepting it does (wbx-hpd).
-/// `accept` is `add` in a dimension of several tags (`adds` are the terms
-/// not set yet, `adds_label` their names) and `replace` in a single-tag one.
+/// `accept` is `add` in a dimension of several tags (`adds` are the tags
+/// the accept sets that are not set yet, an implied tree parent never among
+/// them; `adds_label` their names) and `replace` in a single-tag one.
 fn proposal(dimension: &PanelDimension, current: &[String], proposed: &[String]) -> Value {
     let mut value = payload(dimension, proposed);
     if dimension.single {
         value["accept"] = json!("replace");
     } else {
-        let adds: Vec<String> = proposed
-            .iter()
+        // What the accept actually leaves set and was not: an implied tree
+        // parent of a set child is already carried and adds nothing.
+        let adds: Vec<String> = tag_panel::accepted_selection(dimension, current, proposed)
+            .into_iter()
             .filter(|id| !current.contains(id))
-            .cloned()
             .collect();
         value["accept"] = json!("add");
         value["adds_label"] = json!(label_of(dimension, &adds));
@@ -315,4 +317,28 @@ fn read(stems: &Stems, dimensions: &[PanelDimension]) -> Result<TagFacts, Servic
 /// The slot two tag rows compete on: one dimension of one track.
 pub(crate) fn compete_slot(held: &Held) -> String {
     dimension_of(held).unwrap_or_else(|| held.field.name().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tag_panel::tests::{dimension, ids};
+
+    #[test]
+    fn an_implied_parent_in_a_proposal_is_not_among_what_it_adds() {
+        let tree = dimension(
+            false,
+            &[("house", None), ("deep", Some("house")), ("techno", None)],
+        );
+        // Deep set, House implied: a proposal of House and Techno adds Techno only.
+        let row = proposal(&tree, &ids(&["deep"]), &ids(&["house", "techno"]));
+        assert_eq!(row["accept"], "add");
+        assert_eq!(row["adds"], json!(["techno"]));
+        assert_eq!(row["adds_label"], "techno");
+        // The proposal's own terms are unchanged, so its rejection key is too.
+        assert_eq!(row["terms"], json!(["house", "techno"]));
+        // A proposed child of a set parent narrows to it: it is what is added.
+        let row = proposal(&tree, &ids(&["house"]), &ids(&["deep"]));
+        assert_eq!(row["adds"], json!(["deep"]));
+    }
 }

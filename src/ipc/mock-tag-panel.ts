@@ -333,7 +333,8 @@ export function createMockTagPanel(source: MockTagPanelSource) {
       return { accept: "replace" as const, result, adds: [] as string[], adds_label: "", unchanged: result.join() === set.join() };
     }
     const result = mostSpecific(dimension, [...set, ...terms.filter((id) => !set.includes(id))]);
-    const adds = terms.filter((id) => !set.includes(id));
+    // As the service: what the accept leaves set that was not (an implied tree parent adds nothing).
+    const adds = result.filter((id) => !set.includes(id));
     const adds_label = adds.map((id) => dimension.tags.find((tag) => tag.id === id)?.name ?? id).join(", ");
     return { accept: "add" as const, result, adds, adds_label, unchanged: result.join() === set.join() };
   };

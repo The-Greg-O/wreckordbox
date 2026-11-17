@@ -187,8 +187,10 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
         style={splitRows && dimension.tags.length + unmapped.length > 10 ? { gridTemplateRows: `repeat(${Math.ceil((dimension.tags.length + unmapped.length) / 2)}, auto)` } : undefined}>
         {dimension.tags.map((tag) => {
           const state = tagState(dimension, set, tag.id);
-          // A tag already set is shown as set: the proposal's rows are the ones it would add.
-          const proposal = onAccept && state !== "set" ? proposalFor(suggestions, dimension.id, tag.id) : null;
+          // A tag already set is shown as set, and a tree parent of a set tag
+          // as implied (its click still narrows to it): the proposal's rows
+          // are the ones it would add.
+          const proposal = onAccept && state === "off" ? proposalFor(suggestions, dimension.id, tag.id) : null;
           if (proposal) {
             const confidence = proposal.confidence.toFixed(2);
             // An accept adds to the tags set, or replaces a single tag (wbx-hpd): say which.
@@ -312,7 +314,7 @@ export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept 
     if (!option) return;
     if (option.dimension.edit === "fact" && panel?.track?.factsUnavailable) return;
     const state = tagState(option.dimension, store.shown(trackId, option.dimension), option.tag.id);
-    const proposal = state !== "set" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
+    const proposal = state === "off" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
     if (proposal && onAccept) onAccept(proposal);
     else store.toggle(trackId, option.dimension, option.tag.id);
     close();
@@ -344,7 +346,11 @@ export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept 
         {options.length === 0 ? <p role="status">{t("No matching tags")}</p> : null}
         <ul ref={list} id="intake-tag-options" className={styles.options} role="listbox" aria-label={t("Tags")}>
           {options.map((option, index) => {
-            const state = tagState(option.dimension, store.shown(trackId, option.dimension), option.tag.id);
+            const shown = store.shown(trackId, option.dimension);
+            const state = tagState(option.dimension, shown, option.tag.id);
+            const proposal = state === "off" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
+            // What accepting does, as the chip says it (wbx-hpd): "adds to …" or "replaces … with …".
+            const effect = proposal ? acceptEffect(option.dimension, shown, proposal, option.tag.name).text : "";
             return (
               <li
                 key={`${option.dimension.id}:${option.tag.id}`}
@@ -355,7 +361,7 @@ export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept 
                 className={styles.option}
                 onPointerDown={(event) => { event.preventDefault(); choose(index); }}
               >
-                {option.text}{state !== "set" && proposalFor(suggestions, option.dimension.id, option.tag.id) ? ` (${t("proposed")})` : ""}{state === "set" ? ` ✓` : state === "implied" ? ` (${t("implied")})` : ""}
+                {option.text}{proposal ? ` (${t("proposed")}${effect ? `; ${effect}` : ""})` : ""}{state === "set" ? ` ✓` : state === "implied" ? ` (${t("implied")})` : ""}
               </li>
             );
           })}

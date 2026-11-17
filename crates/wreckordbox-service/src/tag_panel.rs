@@ -1229,10 +1229,10 @@ fn not_recorded(library: &OpenLibrary, stems: &Stems, track: &str, kind: &str) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn dimension(single: bool, tags: &[(&str, Option<&str>)]) -> PanelDimension {
+    pub(crate) fn dimension(single: bool, tags: &[(&str, Option<&str>)]) -> PanelDimension {
         PanelDimension {
             id: "d".to_owned(),
             label: "D".to_owned(),
@@ -1256,7 +1256,7 @@ mod tests {
         }
     }
 
-    fn ids(items: &[&str]) -> Vec<String> {
+    pub(crate) fn ids(items: &[&str]) -> Vec<String> {
         items.iter().map(|id| (*id).to_owned()).collect()
     }
 

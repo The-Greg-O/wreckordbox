@@ -132,6 +132,32 @@ test("a tag already set keeps its set chip and its toggle when a proposal names 
   expect(await myTags(page, id)).toEqual(expect.arrayContaining(["Peak", "Warm-up"]));
 });
 
+test("in the Genre tree an implied parent stays implied: not a proposal, not added, and its click narrows", async ({ page }) => {
+  await openIntake(page);
+  const { id } = await choose(page);
+  const genre = tags(page).getByRole("group", { name: "Genre", exact: true });
+  await genre.getByRole("button", { name: "Deep", exact: true }).click();
+  await expect(genre.getByRole("button", { name: "Deep", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await hook(page, "__reviewProposeTag", id, "genre", ["house", "techno"], "House, Techno", "Genre");
+  const techno = genre.getByRole("button", { name: /^Accept proposed Genre “Techno”/ });
+  await expect(techno).toBeVisible();
+  // House is implied by Deep: accepting adds Techno only, and says so.
+  await expect(techno).toHaveAttribute("title", "Accept (Y): adds to “Deep”");
+  const house = genre.getByRole("button", { name: "House", exact: true });
+  await expect(house).toHaveAttribute("data-state", "implied");
+  await expect(genre.getByRole("button", { name: /^Accept proposed Genre “House”/ })).toHaveCount(0);
+  // Review says the same: what the accept adds is Techno, never House.
+  await tab(page, "Review").click();
+  await expect(page.getByTestId("review-view").getByRole("button", { name: /^Accept Tag Genre: House, Techno.*adds to/ })).toBeVisible();
+  await expect(page.getByTestId("review-view").getByRole("button", { name: /adds “House/ })).toHaveCount(0);
+  await tab(page, "Intake").click();
+  // Its click narrows to House, by hand, and accepts nothing.
+  await house.click();
+  await expect(house).toHaveAttribute("aria-pressed", "true");
+  await expect(genre.getByRole("button", { name: "Deep", exact: true })).toHaveAttribute("aria-pressed", "false");
+  expect(await accepts(page)).toHaveLength(0);
+});
+
 test("a single-tag dimension's accept replaces its tag, and the chip says what goes", async ({ page }) => {
   // The deck tree's schema has Vocals, which takes one tag.
   await openIntake(page, "?tagSchema=deckTree&tagProposals");
@@ -244,6 +270,7 @@ test("Y, Space and Enter accept the focused proposal once and never reach the de
   await page.waitForTimeout(300);
   expect(await accepts(page)).toHaveLength(1);
   expect(await myTags(page, id)).toContain("Warm-up");
+  expect(await myTags(page, id)).toContain("Peak");
   await expect(playButton(page)).toBeVisible();
   await expect(pauseButton(page)).toHaveCount(0);
   await expect(player(page)).toBeVisible();
@@ -297,6 +324,7 @@ test("a Stick-hosted Library refuses the accept; the refusal is shown and the pr
 
 test("Review's confidence bulk accept takes a proposed tag and still never a title", async ({ page }) => {
   await openIntake(page, "?proposals&tagSchema=five&tagProposals");
+  const id = (await options(page).first().getAttribute("data-track"))!;
   await tab(page, "Review").click();
   const review = page.getByTestId("review-view");
   const tagging = review.locator('[data-run="41"]');
@@ -310,6 +338,7 @@ test("Review's confidence bulk accept takes a proposed tag and still never a tit
   expect(call!.facts).toHaveLength(6);
   await expect(tagging.getByRole("button", { name: /^Accept Title A Better Title/ })).toBeVisible();
   await expect(tagging.getByRole("button", { name: /^Accept Tag Situation: Warm-up/ })).toHaveCount(0);
+  expect(await myTags(page, id)).toEqual(expect.arrayContaining(["Peak", "Warm-up"]));
 });
 
 test("under a light theme the proposed tag's name is the theme text, not the yellow", async ({ page }) => {

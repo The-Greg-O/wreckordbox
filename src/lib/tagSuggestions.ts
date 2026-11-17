@@ -29,7 +29,7 @@ export function proposalFor(
 
 /** What accepting `proposal` on the chip of `tagName` does, in words; "" when it only sets tags where none were. */
 export function acceptEffect(
-  dimension: Pick<PanelDimension, "single" | "tags">,
+  dimension: Pick<PanelDimension, "single" | "tags"> & Partial<Pick<PanelDimension, "tree">>,
   set: readonly string[],
   proposal: Pick<IntakeSuggestion, "terms" | "before" | "value">,
   tagName: string,
@@ -42,7 +42,15 @@ export function acceptEffect(
   const name = (id: string) => dimension.tags.find((tag) => tag.id === id)?.name ?? id;
   const held = set.map(name);
   if (held.length === 0) return { kind: "sets", text: "" };
-  const added = (proposal.terms ?? []).filter((id) => !set.includes(id)).map(name);
+  // A tree parent of a set tag is implied already: accepting adds nothing for it.
+  const parentOf = new Map(dimension.tags.map((tag) => [tag.id, tag.parent]));
+  const implied = new Set<string>();
+  if (dimension.tree) {
+    for (const id of set) {
+      for (let at = parentOf.get(id) ?? null; at !== null && !implied.has(at); at = parentOf.get(at) ?? null) implied.add(at);
+    }
+  }
+  const added = (proposal.terms ?? []).filter((id) => !set.includes(id) && !implied.has(id)).map(name);
   const to = held.join(", ");
   return added.length === 1 && added[0] === tagName
     ? { kind: "adds", text: `adds to “${to}”` }

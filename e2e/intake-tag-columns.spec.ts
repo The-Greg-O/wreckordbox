@@ -102,7 +102,7 @@ test("the tag popup accepts a proposal with Review's decision, adding it to the 
   await page.getByRole("button", { name: "Find a tag T" }).click();
   const dialog = page.getByRole("dialog", { name: "Tag the track" });
   await page.keyboard.type("situation warm");
-  await expect(dialog.getByRole("option")).toContainText("proposed");
+  await expect(dialog.getByRole("option")).toContainText("(proposed; adds to “Peak”)");
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
   const group = page.getByTestId("intake-tags").getByRole("group", { name: "Situation", exact: true });
