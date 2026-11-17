@@ -74,6 +74,8 @@ export interface MockReviewSource {
   applyTag?: (track: string, dimension: string, terms: readonly string[]) => Promise<unknown>;
   /** What a track holds in a dimension now: a tag row's `before`. Late-bound too. */
   tagsNow?: (track: string, dimension: string) => { terms: string[]; label: string };
+  /** What accepting a tag row does now (wbx-hpd): added or replacing, and whether it would change nothing. */
+  tagAccept?: (track: string, dimension: string, terms: readonly string[]) => { accept: "add" | "replace"; adds: string[]; adds_label: string; unchanged: boolean } | null;
 }
 
 interface Held {
@@ -164,6 +166,19 @@ export function createMockReview(source: MockReviewSource) {
     const after = h.after as { dimension?: string };
     return { ...(h.before as object), ...(source.tagsNow?.(h.track, String(after.dimension ?? "")) ?? {}) };
   };
+  /** A tag row's `after` as the service lists it: with what an accept does (wbx-hpd). */
+  const effectOf = (h: Held) => {
+    if (h.field !== "tag") return null;
+    const after = h.after as { dimension?: string; terms?: string[] };
+    return source.tagAccept?.(h.track, String(after.dimension ?? ""), after.terms ?? []) ?? null;
+  };
+  const afterOf = (h: Held): unknown => {
+    const effect = effectOf(h);
+    if (effect === null) return h.after;
+    return { ...(h.after as object), accept: effect.accept, ...(effect.accept === "add" ? { adds: effect.adds, adds_label: effect.adds_label } : {}) };
+  };
+  /** A tag whose accept would change nothing (every tag set already) does not wait, as in the service. */
+  const listed = () => waiting.filter((h) => effectOf(h)?.unchanged !== true);
   if (url.get("review") !== "empty") {
     const confidences = [0.91, 0.62, 0.74, 0.83, 0.58, 0.88, 0.81, 0.44, 0.97];
     confidences.forEach((confidence, i) => {
@@ -212,18 +227,19 @@ export function createMockReview(source: MockReviewSource) {
   const token = () => `mock.${version}`;
 
   const answer = () => {
-    const titled = waiting.map((h) => ({
+    const shown = listed();
+    const titled = shown.map((h) => ({
       track: h.track, title: source.all.find((r) => r.id === h.track)?.title ?? h.track, field: h.field,
-      before: beforeOf(h), after: h.after, fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
+      before: beforeOf(h), after: afterOf(h), fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
       ...(h.threshold === undefined ? {} : { threshold: h.threshold }),
     }));
-    const used = runs.filter((r) => waiting.some((h) => h.run === r.id));
-    const tracks = [...new Set(waiting.map((h) => h.track))];
+    const used = runs.filter((r) => shown.some((h) => h.run === r.id));
+    const tracks = [...new Set(shown.map((h) => h.track))];
     return {
       listing: {
         waiting: titled, count: titled.length, library_protected: source.protectedNow(), token: token(),
-        row_tokens: Object.fromEntries(waiting.map((h) => [String(h.fact), rowToken(h.fact)])),
-        runs: used.map((r) => ({ ...r, outcome: null, facts: waiting.filter((h) => h.run === r.id).map((h) => h.fact) })),
+        row_tokens: Object.fromEntries(shown.map((h) => [String(h.fact), rowToken(h.fact)])),
+        runs: used.map((r) => ({ ...r, outcome: null, facts: shown.filter((h) => h.run === r.id).map((h) => h.fact) })),
       },
       rows: tracks.map((id) => source.all.find((r) => r.id === id)).filter((r): r is RowDto => r !== undefined),
     };
@@ -355,7 +371,7 @@ export function createMockReview(source: MockReviewSource) {
 
   return {
     /** The track's proposals, as the service's Intake queue lists them (wbx-66, wbx-45.26). */
-    suggestionsOf: (trackId: string): IntakeSuggestion[] => waiting
+    suggestionsOf: (trackId: string): IntakeSuggestion[] => listed()
       .filter((h) => h.track === trackId && (h.field === "title" || h.field === "artist" || h.field === "tag"))
       .sort((a, b) => b.fact - a.fact)
       .map((h) => {

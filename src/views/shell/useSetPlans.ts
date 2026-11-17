@@ -4,6 +4,13 @@ import { getBackend } from "@/ipc/client";
 import type { Backend, RowDto } from "@/ipc/types";
 import type { PlanTrack, Recipe, SetPlan, SetPlanData, SetPlanListing, TrackMeasurement } from "@/lib/setPlan";
 
+/**
+ * The Library's Set plans, read while `enabled`: the shell is on and a
+ * Library is open (wbx-m4v). With none open the service cannot answer, and
+ * that is not the listing's failure: the tree says "No Set plans yet" rather
+ * than "Set plans unavailable" behind the no-Library dialog. A failure to
+ * read an open Library is still shown.
+ */
 export function useSetPlans(enabled: boolean) {
   const [plans, setPlans] = useState<SetPlanListing[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -16,7 +23,7 @@ export function useSetPlans(enabled: boolean) {
     } catch (e) { setError(errorMessage(e)); }
   }, []);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) { setError(null); return; }
     let live = true;
     const stops: (() => void)[] = [];
     const visible = () => { if (!document.hidden) void refresh(); };
@@ -28,7 +35,7 @@ export function useSetPlans(enabled: boolean) {
     document.addEventListener("visibilitychange", visible);
     return () => { live = false; stops.forEach(stop => stop()); document.removeEventListener("visibilitychange", visible); };
   }, [enabled, refresh]);
-  return { plans, error, selected, select, refresh };
+  return { plans, error: enabled ? error : null, selected, select, refresh };
 }
 
 export async function measured(backend: Backend, track: PlanTrack, row?: RowDto): Promise<PlanTrack> {

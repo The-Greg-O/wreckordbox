@@ -19,7 +19,8 @@ export function FilterImpact({ count, filtering, playlist, onClear }: {
   if (!filtering) return null;
   return <div className={styles.impact} data-testid="filter-impact" data-own-activation="">
     <span>{count.state === "known" ? `${Math.max(0, count.total - count.matching)} of ${count.total} hidden by the filter`
-      : count.state === "reading" ? "Filter active · Counting hidden tracks…" : "Filter active · Hidden count unavailable"}</span>
+      : count.state === "reading" ? "Filter active · Counting hidden tracks…"
+      : count.state === "noLibrary" ? "Filter active · No Library open" : "Filter active · Hidden count unavailable"}</span>
     <span aria-hidden> · </span><button type="button" onClick={onClear}>Clear filter</button>
     <span className={styles.explanation}>{playlist ? "Reordering is off while filtered. Clear filter to reorder." : "Filter stays active when you open another list."}</span>
   </div>;

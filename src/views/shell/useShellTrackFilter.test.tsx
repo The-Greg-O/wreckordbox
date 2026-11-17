@@ -128,3 +128,36 @@ it("default Any without selected tags is not a filter to clear or save", async (
   expect(hasPicks(shown!.model)).toBe(false);
   expect(shown!.filtering).toBe(false);
 });
+
+it("with no Library open it reads nothing and says nothing went wrong (wbx-m4v)", async () => {
+  // What the backend answers while there is no Library to read.
+  filterValues.mockRejectedValue(new Error("The library has not finished loading yet."));
+  openView.mockRejectedValue(new Error("The library has not finished loading yet."));
+  function Closed({ open }: { open: boolean }) {
+    shown = useShellTrackFilter({
+      enabled: true, libraryOpen: open, base: TAG_LIST, query: "", setQuery: () => undefined, generation: 1, tagListRevision: 1, loaded: NO_TRACK,
+    });
+    return null;
+  }
+  await act(async () => root.render(<Closed open={false} />));
+  await settle();
+  expect(filterValues).not.toHaveBeenCalled();
+  expect(openView).not.toHaveBeenCalled();
+  expect(shown!.valuesError).toBeNull();
+  expect(shown!.count).toEqual({ state: "noLibrary" });
+
+  // The Library opens: the bar reads it like any other start.
+  filterValues.mockImplementation(async () => ({ bpms: [], keys: [], tags }));
+  openView.mockImplementation(async (spec: ViewSpec) => ({ viewId: 1, gen: 1, len: spec.filter ? Math.max(0, tagList - 2) : tagList }));
+  await act(async () => root.render(<Closed open />));
+  await settle();
+  expect(shown!.valuesError).toBeNull();
+  expect(shown!.count).toEqual({ state: "known", matching: 5, total: 5 });
+});
+
+it("a real failure to read the choices of an open Library is still said", async () => {
+  filterValues.mockRejectedValue(new Error("the database is locked"));
+  await act(async () => root.render(<Probe revision={1} />));
+  await settle();
+  expect(shown!.valuesError).toBe("the database is locked");
+});

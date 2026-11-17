@@ -9,7 +9,9 @@ import {
 export type FilterCount =
   | { state: "known"; matching: number; total: number }
   | { state: "reading" }
-  | { state: "failed"; message: string };
+  | { state: "failed"; message: string }
+  /** No Library is open (none yet, or still loading): nothing to count, and nothing went wrong. */
+  | { state: "noLibrary" };
 
 export interface ShellTrackFilter {
   /** The model, with the list's search text as its `text`. */
@@ -60,14 +62,21 @@ const COLLECTION: ViewSpec = { source: { kind: "collection" }, sort: "trackNo", 
  *   kept for the Library. Until the Stick's categories are read for this
  *   list, the count reads; if they cannot be read, it says why.
  *
+ * While no Library is open (`libraryOpen` false: none on this machine, the
+ * chosen copy missing, or still loading) nothing is read and nothing is
+ * said to have failed (wbx-m4v): a missing Library is not the filter's
+ * error. The count says so quietly; the reads start when it opens.
+ *
  * Reads settle for `SETTLE_MS` after a change; an answer for an earlier
  * state is dropped, and a read that fails is shown as failed rather than
  * leaving the last number up.
  */
 export function useShellTrackFilter({
-  enabled, base, query, listQuery = query, setQuery, generation, tagListRevision, loaded,
+  enabled: shellOn, libraryOpen = true, base, query, listQuery = query, setQuery, generation, tagListRevision, loaded,
 }: {
   enabled: boolean;
+  /** Whether a Library is open to read; while not, the bar reads nothing. */
+  libraryOpen?: boolean;
   base: ViewSpec;
   query: string;
   listQuery?: string;
@@ -76,6 +85,7 @@ export function useShellTrackFilter({
   tagListRevision: number;
   loaded: LoadedTrack;
 }): ShellTrackFilter {
+  const enabled = shellOn && libraryOpen;
   const [picks, setPicks] = useState<ShellFilter>(EMPTY_SHELL_FILTER);
   const [allCategories, setAllCategories] = useState<string[]>([]);
   const [answered, setValues] = useState<{ base: string; values: FilterValues } | null>(null);
@@ -204,7 +214,9 @@ export function useShellTrackFilter({
     };
   }, [enabled, filtering, baseKey, filterKey, listQuery, generation, tagListRevision, countedOf]);
 
-  const count: FilterCount = tagsPending && valuesError !== null
+  const count: FilterCount = !libraryOpen
+    ? { state: "noLibrary" }
+    : tagsPending && valuesError !== null
     ? { state: "failed", message: `this Stick's MyTags could not be read: ${valuesError}` }
     : total.state !== "known"
     ? total
@@ -226,5 +238,7 @@ export function useShellTrackFilter({
     if (next.text !== query) setQuery(next.text);
   }, [query, setQuery, categoryNames]);
 
-  return { model, onChange, viewFilter, values, valuesError, categories, dropped, onStick, filtering, count };
+  // An answer from before the Library closed is not this Library's problem.
+  const shownError = libraryOpen ? valuesError : null;
+  return { model, onChange, viewFilter, values, valuesError: shownError, categories, dropped, onStick, filtering, count };
 }

@@ -2629,6 +2629,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   // The tag panel is built after Review, so a tag accept calls it through this cell.
   const tagApply: { fn: ((track: string, dimension: string, terms: readonly string[]) => Promise<unknown>) | null } = { fn: null };
   const tagsNow: { fn: ((track: string, dimension: string) => { terms: string[]; label: string }) | null } = { fn: null };
+  const tagAccept: { fn: ((track: string, dimension: string, terms: readonly string[]) => { accept: "add" | "replace"; adds: string[]; adds_label: string; unchanged: boolean }) | null } = { fn: null };
   // The Review queue (wbx-74): `mock-review.ts`.
   const setPlans = createMockSetPlan(all);
   const review = createMockReview({
@@ -2647,6 +2648,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     proposalTracks: () => all.filter((_, at) => (colors[at] ?? 0) === 0).slice(0, 2).map((row) => row.id),
     applyTag: (track, dimension, terms) => tagApply.fn?.(track, dimension, terms) ?? Promise.resolve(),
     tagsNow: (track, dimension) => tagsNow.fn?.(track, dimension) ?? { terms: [], label: "" },
+    tagAccept: (track, dimension, terms) => tagAccept.fn?.(track, dimension, terms) ?? null,
   });
   // The Intake tag panel (wbx-65): `mock-tag-panel.ts`.
   const tagPanel = createMockTagPanel({
@@ -2657,6 +2659,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   });
   tagApply.fn = tagPanel.applyProposed;
   tagsNow.fn = tagPanel.selectionOf;
+  tagAccept.fn = tagPanel.acceptOf;
   // Stems split from Intake (wbx-67): `mock-stems.ts`, a fake separation.
   const stems = createMockStems({
     titleOf: (id) => all.find((row) => row.id === id)?.title ?? id,
@@ -2695,6 +2698,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     stickLoadReportReserve: () => stickLoad.stickLoadReportReserve(),
     intakeQueue: intake.intakeQueue,
     ...setPlans,
+    // As the app: with no Library open there is no service to ask (wbx-m4v).
+    setPlanRead: (command, args) => (ready ? setPlans.setPlanRead(command, args) : notReady()),
     reviewWaiting: review.reviewWaiting,
     reviewAccept: review.reviewAccept,
     reviewReject: review.reviewReject,

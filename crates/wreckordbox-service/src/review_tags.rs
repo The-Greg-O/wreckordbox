@@ -10,9 +10,12 @@
 //! every dimension.
 //!
 //! The Intake queue shows exactly these rows, each with the token Review
-//! gives it. Accepting is `review.accept`: the tag panel's own edit
-//! (`assert`, so a deck dimension is the DJ's `MyTags` and a vocabulary
-//! dimension is the DJ's Fact), outside the native asserting edit so the
+//! gives it. Accepting is `review.accept`: the tag panel's own edit, which
+//! ADDS the proposed tags to those set in a dimension of several tags and
+//! replaces the tag of a single-tag one (wbx-hpd,
+//! [`tag_panel::accepted_selection`]); the row's `after.accept` says which.
+//! The edit is asserted (so a deck dimension is the DJ's `MyTags` and a
+//! vocabulary dimension is the DJ's Fact), outside the native asserting edit so the
 //! two writers are not nested. A rejection is keyed on the dimension and
 //! the terms, not on the word `tag`.
 use std::collections::{HashMap, HashSet};
@@ -153,7 +156,11 @@ pub(crate) fn of_dimension(
         .filter(|fact| decided.is_none_or(|decision| fact.id > decision))
         .filter_map(|fact| {
             let proposed = tag_panel::explicit_terms(dimension, &tag_panel::term_ids(&fact.value));
-            if proposed.is_empty() || proposed == current {
+            // Nothing to decide when accepting would change nothing: in a
+            // dimension of several tags, every proposed tag is set already.
+            if proposed.is_empty()
+                || tag_panel::accepted_selection(dimension, current, &proposed) == current
+            {
                 return None;
             }
             let suggestion = Suggestion::new(
@@ -170,7 +177,7 @@ pub(crate) fn of_dimension(
                 title: title.to_owned(),
                 field: Field::Tag,
                 before: payload(dimension, current),
-                after: payload(dimension, &proposed),
+                after: proposal(dimension, current, &proposed),
                 fact: fact.id,
                 source: fact.source.clone(),
                 confidence: fact.confidence,
@@ -223,8 +230,8 @@ pub(crate) fn apply(
     Ok(changed)
 }
 
-fn payload(dimension: &PanelDimension, terms: &[String]) -> Value {
-    let label = terms
+fn label_of(dimension: &PanelDimension, terms: &[String]) -> String {
+    terms
         .iter()
         .filter_map(|id| {
             dimension
@@ -234,7 +241,33 @@ fn payload(dimension: &PanelDimension, terms: &[String]) -> Value {
                 .map(|tag| tag.name.as_str())
         })
         .collect::<Vec<_>>()
-        .join(", ");
+        .join(", ")
+}
+
+/// A proposal's row value: its terms, and what accepting it does (wbx-hpd).
+/// `accept` is `add` in a dimension of several tags (`adds` are the tags
+/// the accept sets that are not set yet, an implied tree parent never among
+/// them; `adds_label` their names) and `replace` in a single-tag one.
+fn proposal(dimension: &PanelDimension, current: &[String], proposed: &[String]) -> Value {
+    let mut value = payload(dimension, proposed);
+    if dimension.single {
+        value["accept"] = json!("replace");
+    } else {
+        // What the accept actually leaves set and was not: an implied tree
+        // parent of a set child is already carried and adds nothing.
+        let adds: Vec<String> = tag_panel::accepted_selection(dimension, current, proposed)
+            .into_iter()
+            .filter(|id| !current.contains(id))
+            .collect();
+        value["accept"] = json!("add");
+        value["adds_label"] = json!(label_of(dimension, &adds));
+        value["adds"] = json!(adds);
+    }
+    value
+}
+
+fn payload(dimension: &PanelDimension, terms: &[String]) -> Value {
+    let label = label_of(dimension, terms);
     json!({
         "dimension": dimension.id,
         "terms": terms,
@@ -284,4 +317,28 @@ fn read(stems: &Stems, dimensions: &[PanelDimension]) -> Result<TagFacts, Servic
 /// The slot two tag rows compete on: one dimension of one track.
 pub(crate) fn compete_slot(held: &Held) -> String {
     dimension_of(held).unwrap_or_else(|| held.field.name().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tag_panel::tests::{dimension, ids};
+
+    #[test]
+    fn an_implied_parent_in_a_proposal_is_not_among_what_it_adds() {
+        let tree = dimension(
+            false,
+            &[("house", None), ("deep", Some("house")), ("techno", None)],
+        );
+        // Deep set, House implied: a proposal of House and Techno adds Techno only.
+        let row = proposal(&tree, &ids(&["deep"]), &ids(&["house", "techno"]));
+        assert_eq!(row["accept"], "add");
+        assert_eq!(row["adds"], json!(["techno"]));
+        assert_eq!(row["adds_label"], "techno");
+        // The proposal's own terms are unchanged, so its rejection key is too.
+        assert_eq!(row["terms"], json!(["house", "techno"]));
+        // A proposed child of a set parent narrows to it: it is what is added.
+        let row = proposal(&tree, &ids(&["house"]), &ids(&["deep"]));
+        assert_eq!(row["adds"], json!(["deep"]));
+    }
 }

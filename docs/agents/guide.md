@@ -1683,7 +1683,14 @@ selection. Library Protection and Stick-hosted refusals still apply.
 title or artist is accepted only by naming its Fact: `--all` and a filter or
 confidence never take one, and `--field title|artist` is refused. A proposed
 tag is field `tag`; `before` and `after` carry `dimension`, `terms`, `label`
-and `dimension_label`. A rejection is keyed on the dimension and the terms,
+and `dimension_label`. Accepting a proposed tag **adds** its terms to the tags
+the track already has in that dimension, and takes none off; only a dimension
+that takes one tag (such as `vocals`) has its tag replaced. `after.accept`
+says which (`add` or `replace`); for `add`, `after.adds` and `after.adds_label`
+name the terms not set yet. A proposal whose terms are all set already does not
+wait. So propose only the tags to add: a proposal that leaves out a set tag
+does not remove it, and a removal cannot be proposed (the DJ takes a tag off in
+Intake). A rejection is keyed on the dimension and the terms,
 not on the word `tag`. `--all` and a confidence filter do take tag rows.
 Two proposals for the same track and field (for a tag, the same dimension)
 in one accept are refused (`review_competing`): the DJ chooses one. Each

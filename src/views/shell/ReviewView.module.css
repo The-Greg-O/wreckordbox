@@ -144,6 +144,8 @@
 .row[data-marked] { outline: var(--s-shell-border) dashed var(--role-accent); outline-offset: -1px; }
 .track { color: var(--role-text-bright); }
 .proposed { color: var(--role-text-bright); }
+/* What a tag's accept does to the tags set: "adds to …" or "replaces …" (wbx-hpd). */
+.acceptNote { color: var(--role-text-dim); }
 .sure { display: inline-flex; align-items: center; gap: var(--s-shell-space-3); }
 .bar {
   flex: 0 0 auto;

@@ -1,4 +1,5 @@
 import { setShellFolderOpen } from "@/lib/shellTreeActions";
+import { libraryAbsentNote, libraryActivity, libraryPresence } from "@/lib/libraryPresence";
 import { useLibraryEnergy } from "@/views/shell/useLibraryEnergy";
 import { audioEvidenceStamp, noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
@@ -73,6 +74,7 @@ import { useShellWidth } from "@/store/useShellWidth";
 import { libraryWidthOf } from "@/lib/libraryFit";
 import { libraryLookFor } from "@/views/shell/libraryFitLook";
 import { SHELL_PLAYER_LAYOUT, ViewShell } from "@/views/shell/ViewShell";
+import { EmptyView } from "@/views/shell/EmptyView";
 import { useShellTree } from "@/views/shell/useShellTree";
 import { WaveformThemeChooser } from "@/views/shell/WaveformThemeChooser";
 import { breadcrumbOf } from "@/lib/shellTreeOverlay";
@@ -267,6 +269,9 @@ function AppBody() {
   /** File › Display All Missing Files: the Missing File Manager is open. */
   const [missingFilesOpen, setMissingFilesOpen] = useState(false);
   const [summary, setSummary] = useState<LibrarySummary | null>(null);
+  // Whether there is a Library to show at all (wbx-m4v): with none, the
+  // views say so quietly instead of each reporting a failure to read it.
+  const libraryState = libraryPresence({ open: summary !== null, failed: loadError !== null, asking: missingLibrary !== null || welcome !== null });
   // Do not write the empty bootstrap selection over the session while the
   // backend is still restoring the node that was open at exit. WebKit gets
   // to the effect before the mock backend answers, which exposed the same
@@ -603,11 +608,14 @@ function AppBody() {
   const shellOn = prefs.preferences.view.viewShell;
   // The old layout's own parts are a chunk of their own, here once loaded.
   const { parts: old, failed: oldLayoutFailed } = useOldLayout(!shellOn);
-  const setPlans = useSetPlans(shellOn);
+  // Read only once a Library is open (wbx-m4v): with none, the service's
+  // refusal is not these readers' error.
+  const libraryOpen = libraryState === "open";
+  const setPlans = useSetPlans(shellOn && libraryOpen);
   // Set during render, before any effect of this commit can read it.
   stickReadBack.current = !shellOn;
-  const intakeCounts = useIntakeCounts(shellOn);
-  const reviewCount = useReviewCount(shellOn);
+  const intakeCounts = useIntakeCounts(shellOn && libraryOpen);
+  const reviewCount = useReviewCount(shellOn && libraryOpen);
   // The views loaded on demand (wbx-45.13): fetched once the shell has painted.
   useEffect(() => { if (shellOn) { const at = setTimeout(preloadShellViews, 0); return () => clearTimeout(at); } return undefined; }, [shellOn]);
   // The shell's tree reads each Stick's playlists without writing to it
@@ -1027,7 +1035,7 @@ function AppBody() {
   // change ("Maximum update depth exceeded"): the typed character was lost.
   const deferredQuery = useDeferredValue(query);
   const listQuery = shellOn ? deferredQuery : query;
-  const shellFilter = useShellTrackFilter({ enabled: shellOn, base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
+  const shellFilter = useShellTrackFilter({ enabled: shellOn, libraryOpen, base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
   // Selected tracks the filter hid and the list deselected, as last told;
   // said until the filter is cleared.
   const [filterDeselected, setFilterDeselected] = useState(0);
@@ -4160,7 +4168,7 @@ function AppBody() {
           total: analysis.total,
           waiting: analysis.waiting,
         } : undefined}
-        activity={statusActivity || (summary ? "" : "Loading the library…")}
+        activity={statusActivity || libraryActivity(libraryState)}
         // Everything that went wrong, in one place and in red: the deck's
         // refusals, a library that would not open, and a write the library
         // turned down.
@@ -4210,12 +4218,16 @@ function AppBody() {
           tree={shellTree.tree}
           intakeQueue={shellTree.intakeQueue}
           tabCounts={{ intake: intakeCounts?.intake ?? null, review: reviewCount }}
-          review={<ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
+          // Intake shows its own loading state and reads once the Library is up.
+          libraryAbsent={libraryState === "open" || libraryState === "loading" ? null : libraryAbsentNote(libraryState)}
+          review={libraryState === "loading" ? <EmptyView title="Review" note={libraryAbsentNote("loading")} />
+            : <ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
           intake={(queue) => (
             <IntakeOnDemand.View
               queue={queue} onQueue={shellTree.showQueue} counts={intakeCounts}
               loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onProblem={reportIntakeProblem}
               onEdit={writeEdit} protectLibrary={advancedPrefs.protectLibrary} platform={platform} keyOverrides={keyOverrides}
+              libraryLoading={libraryState === "loading"}
             />
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
