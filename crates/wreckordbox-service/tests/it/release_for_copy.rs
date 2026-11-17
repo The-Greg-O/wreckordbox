@@ -39,7 +39,8 @@ fn an_idle_service_is_stopped_before_a_copy_and_none_starts_while_it_is_held() {
     );
     assert!(Client::connect(&config.socket_path(&location)).is_ok());
 
-    wreckordbox_service::release_library(&location, &config).unwrap();
+    // That probe's connection is let go of on the service's own thread.
+    release_once_the_client_left(&location, &config);
     assert!(library_released(&location.master_db), "the service let go");
     drop(service);
 
