@@ -1459,7 +1459,10 @@ pub(crate) mod tests {
         };
         let result = accepted_delta(&tree, &ids(&["house"]), &narrow);
         assert_eq!(result, ids(&["deep"]));
-        assert!(removed_terms(&tree, &ids(&["house"]), &result).is_empty());
+        assert_eq!(
+            removed_terms(&tree, &ids(&["house"]), &result),
+            Vec::<String>::new()
+        );
         // Single-valued dimension can be cleared by removing its set term.
         let one = dimension(true, &[("male", None), ("female", None)]);
         assert_eq!(
