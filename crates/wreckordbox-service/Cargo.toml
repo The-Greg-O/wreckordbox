@@ -36,6 +36,8 @@ wreckordbox-native-stems = { path = "../wreckordbox-native-stems" }
 wreckordbox-stick-protection = { path = "../wreckordbox-stick-protection" }
 # Offline copies: what the Stems and artwork readers open in a track's place.
 wreckordbox-offline = { path = "../wreckordbox-offline" }
+# Bounded probes: reading audio files without hanging on a silent mount.
+wreckordbox-bounded = { path = "../wreckordbox-bounded" }
 # Loading a Stick (wbx-70): the window's planner, export selection and
 # confirmation, shared; the export itself, unchanged (ADR 0003); the
 # volumes the window offers; the Stick read without recovering it.

@@ -257,6 +257,30 @@ printf '%s\n' '{"track":"10003","kind":"genre","value":["Tech House"],"confidenc
 `project --dry-run` then shows what Projection would write into the Library
 from standing Facts, and what it holds back for the DJ (`review waiting`).
 
+### What does the file itself say
+
+Before searching the web, read everything the audio file's own tags say. Shops
+often write their track identifier, ISRC, label, genre, dates, key and BPM into
+the file, and rekordbox imports only some of them.
+
+```sh
+wreckordbox --json tracks file-tags 10001 10002          # summary with frame provenance + raw frames (up to 50 tracks)
+wreckordbox --json tracks file-tags 10001 --summary-only # interpreted summary only
+wreckordbox --json facts record 10001 genre "Tech House" --source tool:file-tag --confidence 0.7
+```
+
+Record what you take from the file as a Fact with `--source tool:file-tag`. Any
+non-empty `tool:<NAME>` is accepted — `tool:` source names do not need to be
+registered — though the Fact's kind must be one `wreckordbox facts kinds` lists
+(or declared in `fact-kinds.toml`).
+
+Note on provenance: for a shop purchase (such as a Beatport download), the
+file's tag is the shop's own value, **not** an independent confirmation of that
+shop's web page. In particular, Beatport's `TKEY` and `TBPM` are computed by
+Beatport's own algorithm, and `TDRL` is often the shop publish date rather than
+the original release (`TDOR`). Count the file tag and the shop's page as one
+source, not two.
+
 ### Look a track up on the web
 
 Wreckordbox never uses the network: you search, with your own tools, and
@@ -393,6 +417,35 @@ wreckordbox --json tracks show 10001
 ```
 
 Fails: `track_not_found`.
+
+### `wreckordbox tracks file-tags`
+
+Reads one or more tracks' audio files directly (never changes the Library, the
+Sidecar or the files). Arguments: `<ID>...` (1 to 50 tracks per call). Options:
+`--summary-only` (omit the raw frame list and return only the interpreted
+summary).
+
+Covers ID3v2 in MP3, AIFF, WAV and FLAC; RIFF INFO in WAV; Vorbis comments in
+FLAC, Ogg Vorbis and Ogg Opus; and MP4/M4A `ilst` atoms. Reads the track's
+offline copy when present; otherwise probes the original with a timeout so an
+unresponsive mount fails per track rather than hanging. Missing or unreadable
+tracks report a per-track `error` without failing the rest of the batch.
+
+```sh
+wreckordbox --json tracks file-tags 10001 10002
+```
+```json
+{"tracks": [{"id": "10001", "path": "/.../12345678_Track.mp3", "read_from": "original",
+  "format": "mp3", "tag_formats": ["ID3v2.3"],
+  "summary": {"title": {"value": "Night Signal", "from": "ID3v2 TIT2"}, "isrc": {"value": "USRC12345678", "from": "ID3v2 TSRC"},
+    "release_date": {"value": "2024-03-15", "from": "ID3v2 TDRL"}, "original_release_date": {"value": "2023-11-01", "from": "ID3v2 TDOR"},
+    "artwork": {"present": true, "count": 1, "from": "ID3v2 APIC", "items": ["image/jpeg (4096 bytes)"]},
+    "shop_ids": [{"shop": "beatport", "kind": "track_id", "value": "12345678", "from": "ID3v2 UFID (http://www.beatport.com)"}]},
+  "raw": [{"container": "ID3v2", "id": "TIT2", "value": "Night Signal"}]}]}
+```
+
+Fails: `bad_request` (0 or more than 50 track ids); per-track errors:
+`track_not_found`, `audio_missing`, `mount_unresponsive`, `file_unreadable`.
 
 ### `wreckordbox tracks query`
 
@@ -1845,7 +1898,7 @@ name (or `RBXPORT_OPTIONS`), `WRECKORDBOX_RUNTIME_DIR`,
 ### Tools
 
 Reads (each named after the CLI command it mirrors in its description):
-`read_status`, `read_tracks`, `read_track`, `read_tracks_query`, `read_mytags`,
+`read_status`, `read_tracks`, `read_track`, `read_tracks_file_tags`, `read_tracks_query`, `read_mytags`,
 `read_track_mytags`, `read_mytag_tracks`, `read_playlists`,
 `read_playlist_tracks`, `read_history`, `read_history_tracks`,
 `read_protection`, `read_intake`, `read_problems`, `read_intake_counts`,

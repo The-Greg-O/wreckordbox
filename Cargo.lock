@@ -7245,6 +7245,7 @@ dependencies = [
  "toml 0.8.2",
  "tracing",
  "unicode-normalization",
+ "wreckordbox-bounded",
  "wreckordbox-intensity",
  "wreckordbox-native-stems",
  "wreckordbox-offline",

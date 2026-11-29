@@ -631,6 +631,11 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::file_tags::TRACKS_FILE_TAGS => {
+                crate::file_tags::answer(&request.args, &|f| {
+                    self.with_library(|library| f(library))
+                })
+            }
             crate::tracks::TRACKS_GET | crate::tracks::TRACKS_QUERY => {
                 self.with_library(|library| crate::tracks::answer(library, request))?
             }
