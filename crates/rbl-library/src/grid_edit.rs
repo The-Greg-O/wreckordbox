@@ -45,9 +45,10 @@ pub struct DownbeatOutcome {
     /// ID of the newly inserted memory cue, when one was added (`None` if a
     /// memory cue already sat within [`MEMORY_CUE_TOLERANCE_MS`] ms of the beat).
     pub memory_cue_id: Option<String>,
-    /// Position in ms of the earliest existing memory cue strictly before the
-    /// accepted beat (more than [`MEMORY_CUE_TOLERANCE_MS`] ms earlier), if any.
-    pub earlier_memory_cue_ms: Option<u32>,
+    /// Positions in ms of the memory cues that sat before the accepted beat
+    /// (more than [`MEMORY_CUE_TOLERANCE_MS`] ms earlier) and were removed, so
+    /// the entry point is the track's first memory cue. Ascending.
+    pub removed_memory_cues_ms: Vec<u32>,
 }
 
 impl DownbeatOutcome {
@@ -56,6 +57,76 @@ impl DownbeatOutcome {
     pub fn memory_cue_added(&self) -> bool {
         self.memory_cue_id.is_some()
     }
+
+    /// Whether the track's cues changed at all (one added, or earlier ones removed).
+    #[must_use]
+    pub fn cues_changed(&self) -> bool {
+        self.memory_cue_id.is_some() || !self.removed_memory_cues_ms.is_empty()
+    }
+}
+
+/// What making a beat the track's entry point did to its cues.
+struct EntryCueWrite {
+    added: Option<String>,
+    removed_ms: Vec<u32>,
+    revision: Option<rbl_db::write::CueRevision>,
+}
+
+/// The live memory cues of `track` more than the tolerance before `time_ms`:
+/// `(id, position)`, ascending by position. Hot cues are never included.
+fn earlier_memory_cues(
+    conn: &rusqlite::Connection,
+    track: &str,
+    time_ms: u32,
+) -> Result<Vec<(String, u32)>, DbError> {
+    let cutoff = i64::from(time_ms.saturating_sub(MEMORY_CUE_TOLERANCE_MS));
+    let mut stmt = conn.prepare(
+        "SELECT ID, InMsec FROM djmdCue WHERE ContentID = ?1 AND Kind IN (0, 4) \
+         AND COALESCE(rb_local_deleted, 0) = 0 AND InMsec < ?2 ORDER BY InMsec, ID",
+    )?;
+    let rows = stmt
+        .query_map(rusqlite::params![track, cutoff], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, ms)| u32::try_from(ms).ok().map(|ms| (id, ms)))
+        .collect())
+}
+
+/// Makes `cue_time_ms` the track's entry point: removes the memory cues before
+/// it and adds a memory cue on it unless one is there. One cue revision covers
+/// both, so one Undo puts every cue back. Hot cues are never touched.
+fn write_entry_cue(
+    writer: &mut rbl_db::write::Writer,
+    track: &str,
+    cue_time_ms: u32,
+) -> Result<EntryCueWrite, DbError> {
+    let (has_at, _) = memory_cue_state(writer.library().connection(), track, cue_time_ms)?;
+    let earlier = earlier_memory_cues(writer.library().connection(), track, cue_time_ms)?;
+    if has_at && earlier.is_empty() {
+        return Ok(EntryCueWrite {
+            added: None,
+            removed_ms: Vec::new(),
+            revision: None,
+        });
+    }
+    let before = writer.cue_rows(track)?;
+    for (id, _) in &earlier {
+        writer.delete_cue(id)?;
+    }
+    let added = if has_at {
+        None
+    } else {
+        Some(writer.add_cue(track, 0, cue_time_ms)?)
+    };
+    let after = writer.cue_rows(track)?;
+    Ok(EntryCueWrite {
+        added,
+        removed_ms: earlier.into_iter().map(|(_, ms)| ms).collect(),
+        revision: Some(rbl_db::write::CueRevision::between(track, &before, &after)),
+    })
 }
 
 /// Inspects live memory cues (`Kind IN (0, 4)`, never touching hot cues) for
@@ -236,7 +307,10 @@ impl LibraryCore {
     /// bit `0x80` or legacy `grid-locks.json`) or Library Protection is on,
     /// and with `DbError::Conflict` when `expected_grid_hash` does not match
     /// the current `.DAT` grid on disk.
-    #[allow(clippy::too_many_lines, reason = "single atomic-guarded grid + cue edit path")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "single atomic-guarded grid + cue edit path"
+    )]
     pub fn apply_grid_downbeat(
         &self,
         host: &dyn Host,
@@ -303,7 +377,7 @@ impl LibraryCore {
             inspect_memory_cues(&location, track, cue_time_ms)?;
         let grid_changed = next != beats;
 
-        if !grid_changed && has_cue_at {
+        if !grid_changed && has_cue_at && earlier_memory_cue_ms.is_none() {
             return Ok((
                 DownbeatOutcome {
                     written: false,
@@ -311,7 +385,7 @@ impl LibraryCore {
                     bpm_changed: false,
                     beats,
                     memory_cue_id: None,
-                    earlier_memory_cue_ms,
+                    removed_memory_cues_ms: Vec::new(),
                 },
                 Change {
                     kind: ChangeKind::Library,
@@ -333,6 +407,7 @@ impl LibraryCore {
                 "before": values(&beats),
                 "after": values(&next),
                 "memory_cue_ms": (!has_cue_at).then_some(cue_time_ms),
+                "removes_earlier_memory_cues": earlier_memory_cue_ms.is_some(),
                 "step": "write",
             }),
         )?;
@@ -342,27 +417,21 @@ impl LibraryCore {
             // memory cue is not there yet: add the cue under the same guarded
             // grid-edit intent and history step.
             let cue_result = record.write_history_row(host, |writer| {
-                let (now_has, now_earlier) =
-                    memory_cue_state(writer.library().connection(), track, cue_time_ms)?;
-                if now_has {
-                    return Ok((None, None, now_earlier));
+                let wrote = write_entry_cue(writer, track, cue_time_ms)?;
+                if wrote.revision.is_some() {
+                    rbl_index::reload_cues_of(writer.library(), &library, track)?;
                 }
-                let before_cues = writer.cue_rows(track)?;
-                let cue_id = writer.add_cue(track, 0, cue_time_ms)?;
-                let after_cues = writer.cue_rows(track)?;
-                let rev = rbl_db::write::CueRevision::between(track, &before_cues, &after_cues);
-                rbl_index::reload_cues_of(writer.library(), &library, track)?;
-                Ok((Some(cue_id), Some(rev), now_earlier))
+                Ok(wrote)
             });
-            let (cue_id, cue_rev, earlier) = match cue_result {
+            let wrote = match cue_result {
                 Ok(found) => found,
                 Err(refused) => {
                     record.cancelled();
                     return Err(refused);
                 }
             };
-            let memory_cue_added = cue_id.is_some();
-            if memory_cue_added {
+            let cues_changed = wrote.revision.is_some();
+            if cues_changed {
                 record.written_in_history();
                 self.history().lock().record_grid(
                     GridStep {
@@ -370,7 +439,7 @@ impl LibraryCore {
                         before: shared_beats(&beats),
                         after: shared_beats(&beats),
                         transaction: None,
-                        cues: cue_rev,
+                        cues: wrote.revision,
                     },
                     "Set Entry Point",
                 );
@@ -380,12 +449,12 @@ impl LibraryCore {
             }
             return Ok((
                 DownbeatOutcome {
-                    written: memory_cue_added,
+                    written: cues_changed,
                     grid_written: false,
                     bpm_changed: false,
                     beats,
-                    memory_cue_id: cue_id,
-                    earlier_memory_cue_ms: earlier,
+                    memory_cue_id: wrote.added,
+                    removed_memory_cues_ms: wrote.removed_ms,
                 },
                 Change {
                     kind: ChangeKind::Library,
@@ -436,33 +505,24 @@ impl LibraryCore {
             return Err(err);
         }
         let db_result = record.write_history_row(host, |writer| {
-            let (now_has, now_earlier) =
-                memory_cue_state(writer.library().connection(), track, cue_time_ms)?;
-            let mut added_cue: Option<(String, rbl_db::write::CueRevision)> = None;
-            if !now_has {
-                let before_cues = writer.cue_rows(track)?;
-                let cue_id = writer.add_cue(track, 0, cue_time_ms)?;
-                let after_cues = writer.cue_rows(track)?;
-                let rev = rbl_db::write::CueRevision::between(track, &before_cues, &after_cues);
-                added_cue = Some((cue_id, rev));
-            }
+            let wrote = write_entry_cue(writer, track, cue_time_ms)?;
             if let Err(err) = writer.save_grid_revision(track, new_bpm) {
-                if let Some((_, ref rev)) = added_cue {
+                if let Some(rev) = &wrote.revision {
                     if let Err(back) = writer.undo_cue_revision(rev) {
                         tracing::error!(
                             error = %back,
-                            "could not roll back added entry-point memory cue after grid save failed"
+                            "could not roll back the entry-point cue change after grid save failed"
                         );
                     }
                 }
                 return Err(err);
             }
-            if added_cue.is_some() {
+            if wrote.revision.is_some() {
                 rbl_index::reload_cues_of(writer.library(), &library, track)?;
             }
-            Ok((added_cue, now_earlier))
+            Ok(wrote)
         });
-        let (added_cue, earlier_memory_cue_ms) = match db_result {
+        let wrote = match db_result {
             Ok(found) => found,
             Err(refused) => {
                 journal.reconcile(&location)?;
@@ -472,10 +532,9 @@ impl LibraryCore {
         journal.commit()?;
         record.written_in_history();
 
-        let (memory_cue_id, cue_rev) = match added_cue {
-            Some((id, rev)) => (Some(id), Some(rev)),
-            None => (None, None),
-        };
+        let memory_cue_id = wrote.added;
+        let cue_rev = wrote.revision;
+        let removed_memory_cues_ms = wrote.removed_ms;
 
         self.history().lock().record_grid(
             GridStep {
@@ -496,7 +555,7 @@ impl LibraryCore {
                 bpm_changed,
                 beats: next,
                 memory_cue_id,
-                earlier_memory_cue_ms,
+                removed_memory_cues_ms,
             },
             Change {
                 kind: ChangeKind::Library,

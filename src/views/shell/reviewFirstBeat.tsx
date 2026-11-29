@@ -89,11 +89,16 @@ export function firstBeatCueActionText(after: unknown): string {
   return asObj(after).adds_memory_cue === false ? "memory cue already here" : "adds a memory cue here";
 }
 
-/** Warning shown when an earlier memory cue sits before the proposed entry point. */
+/** What accepting does to memory cues before the proposed entry point: it removes them. */
 export function firstBeatEarlierCueNotice(after: unknown, before?: unknown): string | null {
-  const ms = asNum(asObj(after).earlier_memory_cue_ms) ?? asNum(asObj(before).earlier_memory_cue_ms);
-  if (ms === null) return null;
-  return `an earlier memory cue at ${formatFirstBeatTime(ms)} will still be the first: the player would load there`;
+  const raw = asObj(after).removes_memory_cues_ms;
+  const listed = Array.isArray(raw) ? raw.map(asNum).filter((ms): ms is number => ms !== null) : [];
+  // A row from a service that names only the earliest one.
+  const one = asNum(asObj(after).earlier_memory_cue_ms) ?? asNum(asObj(before).earlier_memory_cue_ms);
+  const times = listed.length > 0 ? listed : one !== null ? [one] : [];
+  if (times.length === 0) return null;
+  if (times.length === 1) return `removes the earlier memory cue at ${formatFirstBeatTime(times[0] ?? 0)}`;
+  return `removes ${times.length} earlier memory cues (${times.map(formatFirstBeatTime).join(", ")})`;
 }
 
 /** Proposed-side text (for table rows and aria-labels). */

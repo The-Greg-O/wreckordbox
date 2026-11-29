@@ -1227,7 +1227,7 @@ export const Player = memo(function Player({
     if (!proposed) return null;
     const earlier = earlierMemoryCues(cues, proposed.timeMs).length;
     return `Showing the proposed grid and entry cue · not saved${earlier > 0
-      ? ` · ${earlier} earlier memory cue${earlier === 1 ? "" : "s"} hidden here, still saved` : ""}`;
+      ? ` · accepting removes ${earlier} earlier memory cue${earlier === 1 ? "" : "s"}` : ""}`;
   }, [cues, proposed]);
 
   // The tempo, for the bar count the frame loop prints.

@@ -516,11 +516,14 @@ fn existing_memory_cue_at_entry_point_is_not_duplicated_and_hot_cues_stay_untouc
     );
     assert_eq!(read_beat_at(&s, &relative, 1790).beat_number, 1);
     // Still exactly the original memory cue at 1795 ms and Hot Cue A at 4000 ms.
-    assert_eq!(read_live_cues(&s, &track), vec![(0, 1795, None), (1, 4000, None)]);
+    assert_eq!(
+        read_live_cues(&s, &track),
+        vec![(0, 1795, None), (1, 4000, None)]
+    );
 }
 
 #[test]
-fn earlier_memory_cue_is_reported_beforehand_and_on_accept_and_kept_untouched() {
+fn earlier_memory_cue_is_reported_beforehand_and_removed_on_accept() {
     let s = Sandbox::new();
     let (track, relative) = setup_shifted_track(&s, "earlier_cue.wav", 3);
     // Earlier memory cue at 0:00.46 (460 ms), plus Hot Cue B at 300 ms (hot cue ignored).
@@ -530,12 +533,18 @@ fn earlier_memory_cue_is_reported_beforehand_and_on_accept_and_kept_untouched() 
     let measured = ok(&s, &["grid", "first-beat", &track]);
     let fact_id = record_first_beat(&s, &track, &measured["tracks"][0]["proposal"], "0.91");
     let waiting = ok(&s, &["review", "waiting", "--field", "first_beat"]);
-    assert_eq!(waiting["waiting"][0]["before"]["earlier_memory_cue_ms"], 460);
-    assert_eq!(waiting["waiting"][0]["after"]["earlier_memory_cue_ms"], 460);
+    assert_eq!(
+        waiting["waiting"][0]["before"]["earlier_memory_cue_ms"],
+        460
+    );
+    assert_eq!(
+        waiting["waiting"][0]["after"]["removes_memory_cues_ms"],
+        json!([460])
+    );
     assert_eq!(waiting["waiting"][0]["after"]["adds_memory_cue"], true);
     let tok = waiting["token"].as_str().unwrap().to_owned();
 
-    // Accept in JSON mode and verify notices carries the exact DJ warning.
+    // Accept in JSON mode and verify notices says what was removed.
     let accepted = ok(
         &s,
         &[
@@ -551,15 +560,16 @@ fn earlier_memory_cue_is_reported_beforehand_and_on_accept_and_kept_untouched() 
     assert_eq!(accepted["count"], 1, "{accepted}");
     assert_eq!(
         accepted["notices"],
-        json!(["an earlier memory cue at 0:00.46 will still be the first: the player would load there"]),
+        json!(["removed the earlier memory cue at 0:00.46"]),
         "{accepted}"
     );
     assert_eq!(read_beat_at(&s, &relative, 1790).beat_number, 1);
-    // Earlier memory cue at 460 ms AND Hot Cue B at 300 ms are kept untouched;
-    // new memory cue is added at 1790 ms.
+    // The earlier memory cue at 460 ms is removed so the entry point is the
+    // first memory cue; Hot Cue B at 300 ms is kept untouched; the new memory
+    // cue is added at 1790 ms.
     assert_eq!(
         read_live_cues(&s, &track),
-        vec![(2, 300, None), (0, 460, None), (0, 1790, None)]
+        vec![(2, 300, None), (0, 1790, None)]
     );
 }
 
@@ -660,7 +670,8 @@ fn grid_first_beat_prints_both_candidates_and_agreement_on_structured_track() {
             }
             let t = k as f64 / f64::from(SAMPLE_RATE);
             let env = (-t / 0.014).exp();
-            buf[pos] += (f64::from(amp) * env * (2.0 * std::f64::consts::PI * 3600.0 * t).sin()) as f32;
+            buf[pos] +=
+                (f64::from(amp) * env * (2.0 * std::f64::consts::PI * 3600.0 * t).sin()) as f32;
         }
     };
     for (idx, beat) in beats.iter().enumerate() {
@@ -685,7 +696,9 @@ fn grid_first_beat_prints_both_candidates_and_agreement_on_structured_track() {
                     break;
                 }
                 let t = k as f64 / f64::from(SAMPLE_RATE);
-                pcm[pos] += (0.20 * (-t / 0.15).exp() * (2.0 * std::f64::consts::PI * 980.0 * t).sin()) as f32;
+                pcm[pos] +=
+                    (0.20 * (-t / 0.15).exp() * (2.0 * std::f64::consts::PI * 980.0 * t).sin())
+                        as f32;
             }
         } else if (71..103).contains(&idx) || idx >= 135 {
             // Drop (full bass + bright synths + loud kick)
@@ -750,12 +763,24 @@ fn grid_first_beat_prints_both_candidates_and_agreement_on_structured_track() {
     let measured = ok(&s, &["grid", "first-beat", &track]);
     let entry = &measured["tracks"][0];
     assert_eq!(entry["status"], "propose", "{measured}");
-    assert_eq!(entry["measurement"]["first_kick"]["beat_index"], 3, "{measured}");
-    assert_eq!(entry["measurement"]["phrase_anchored"]["beat_index"], 7, "{measured}");
+    assert_eq!(
+        entry["measurement"]["first_kick"]["beat_index"], 3,
+        "{measured}"
+    );
+    assert_eq!(
+        entry["measurement"]["phrase_anchored"]["beat_index"], 7,
+        "{measured}"
+    );
     assert_eq!(entry["measurement"]["agreement"], "disagree", "{measured}");
-    assert_eq!(entry["measurement"]["chosen"], "phrase_anchored", "{measured}");
+    assert_eq!(
+        entry["measurement"]["chosen"], "phrase_anchored",
+        "{measured}"
+    );
     assert_eq!(entry["proposal"]["time_ms"], beats[7].time_ms, "{measured}");
-    assert_eq!(entry["proposal"]["candidate"], "phrase_anchored", "{measured}");
+    assert_eq!(
+        entry["proposal"]["candidate"], "phrase_anchored",
+        "{measured}"
+    );
     assert_eq!(entry["proposal"]["agreement"], "disagree", "{measured}");
     assert!(
         entry["proposal"]["agreeing_landmarks"].as_u64().unwrap() >= 3,
@@ -767,7 +792,11 @@ fn grid_first_beat_prints_both_candidates_and_agreement_on_structured_track() {
     assert!(text.status.success(), "{}", text.stderr);
     assert!(text.stdout.contains("first kick:"), "{}", text.stdout);
     assert!(text.stdout.contains("phrase-anchored:"), "{}", text.stdout);
-    assert!(text.stdout.contains("agreement: disagree"), "{}", text.stdout);
+    assert!(
+        text.stdout.contains("agreement: disagree"),
+        "{}",
+        text.stdout
+    );
     assert!(text.stdout.contains("memory cue"), "{}", text.stdout);
     assert!(text.stdout.contains("landmarks agree"), "{}", text.stdout);
 }

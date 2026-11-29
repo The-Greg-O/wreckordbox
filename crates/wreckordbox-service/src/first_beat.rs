@@ -56,11 +56,11 @@ pub struct MeasureArgs {
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Confident and something to do: the entry point is not on beat 1
-    /// (`shift_beats` 1..=3), or it is but has no memory cue on it
-    /// (`shift_beats` 0, a cue-only proposal). No uncertainty flags were raised.
+    /// (`shift_beats` 1..=3), or it is but has no memory cue on it or has one
+    /// before it (`shift_beats` 0, a cue-only proposal). No uncertainty flags were raised.
     Propose,
-    /// Confident and nothing to do: the entry point is on beat 1 and a memory
-    /// cue already sits on it.
+    /// Confident and nothing to do: the entry point is on beat 1, a memory
+    /// cue already sits on it and none sits before it.
     Aligned,
     /// One or more uncertainty flags were raised; held back for the DJ.
     Uncertain,
@@ -98,7 +98,8 @@ pub struct EntryCue {
     /// A memory cue already sits on the entry point.
     pub present: bool,
     /// The earliest memory cue before the entry point, if any: a player set
-    /// to load at the first memory cue would load there instead.
+    /// to load at the first memory cue would load there instead. Accepting a
+    /// `first_beat` proposal removes the memory cues before the entry point.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub earlier_memory_cue_ms: Option<u32>,
 }
@@ -371,7 +372,8 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
     });
     // Accepting a `first_beat` proposal also puts a memory cue on the entry
     // point, so a right grid with no cue there is still worth proposing.
-    let needs_entry_cue = entry_cue.is_some_and(|cue| !cue.present);
+    let needs_entry_cue =
+        entry_cue.is_some_and(|cue| !cue.present || cue.earlier_memory_cue_ms.is_some());
 
     let proposal = match (
         measurement.time_ms,

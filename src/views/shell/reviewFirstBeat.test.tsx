@@ -101,7 +101,7 @@ describe("reviewFirstBeat helpers", () => {
     expect(firstBeatCueActionText({ adds_memory_cue: true })).toBe("adds a memory cue here");
     expect(firstBeatCueActionText({ adds_memory_cue: false })).toBe("memory cue already here");
     expect(firstBeatEarlierCueNotice({ earlier_memory_cue_ms: 460 })).toBe(
-      "an earlier memory cue at 0:00.46 will still be the first: the player would load there",
+      "removes the earlier memory cue at 0:00.46",
     );
     expect(firstBeatFlags({ flags: ["possible_count_in", "phrase_overrides_first_kick"] })).toEqual([
       "possible count-in",
@@ -118,7 +118,7 @@ describe("reviewFirstBeat helpers", () => {
         earlier_memory_cue_ms: 460,
       }),
     ).toBe(
-      "first phrase starts here: 3 landmarks agree · adds a memory cue here (first phrase starts after first kick) — an earlier memory cue at 0:00.46 will still be the first: the player would load there",
+      "first phrase starts here: 3 landmarks agree · adds a memory cue here (first phrase starts after first kick) — removes the earlier memory cue at 0:00.46",
     );
   });
 
@@ -127,12 +127,12 @@ describe("reviewFirstBeat helpers", () => {
       ok: true,
       count: 1,
       decided: [{ fact: 201 }],
-      notices: ["an earlier memory cue at 0:00.46 will still be the first: the player would load there"],
+      notices: ["removed the earlier memory cue at 0:00.46"],
     });
     expect(out.kind).toBe("done");
     if (out.kind === "done") {
       expect(out.notices).toEqual([
-        "an earlier memory cue at 0:00.46 will still be the first: the player would load there",
+        "removed the earlier memory cue at 0:00.46",
       ]);
     }
   });
@@ -218,7 +218,7 @@ describe("ReviewCards first_beat line", () => {
     expect(proposedCard?.querySelector('[data-testid="review-first-beat-flags"]')?.textContent)
       .toContain("first phrase starts after first kick");
     expect(proposedCard?.querySelector('[data-testid="review-first-beat-earlier-cue"]')?.textContent)
-      .toContain("an earlier memory cue at 0:00.46 will still be the first: the player would load there");
+      .toContain("removes the earlier memory cue at 0:00.46");
 
     const showBtn = proposedCard?.querySelector<HTMLButtonElement>('[data-testid="review-first-beat-show"]');
     expect(showBtn).not.toBeNull();

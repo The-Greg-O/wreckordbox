@@ -123,7 +123,7 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
         if let Some(earlier) = cue.earlier_memory_cue_ms {
             let _ = write!(
                 line,
-                "; an earlier memory cue at {} would still be the load point",
+                "; an earlier memory cue at {} is the load point now (accepting removes it)",
                 format_time(earlier)
             );
         }
@@ -149,7 +149,7 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
                 if p.shift_beats == 0 {
                     let _ = writeln!(
                         out,
-                        "  would propose: memory cue at {} (grid already right, shift 0; {why})",
+                        "  would propose: entry cue at {} (grid already right, shift 0; {why})",
                         format_time(p.time_ms),
                     );
                 } else {
@@ -166,7 +166,7 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
         Status::Aligned => {
             let _ = writeln!(
                 out,
-                "  would propose: nothing (already beat 1, memory cue in place)"
+                "  would propose: nothing (already beat 1, entry cue in place)"
             );
         }
         Status::Uncertain => {

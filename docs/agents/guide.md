@@ -277,8 +277,8 @@ wreckordbox --json runs finish 12
 Recorded `first_beat` Facts never project automatically; they wait in Review
 (`review waiting --field first_beat`) so the DJ can inspect each beat in the
 Wave and accept or reject it by hand. Accepting aligns bar 1 to that beat and
-adds a memory cue there (without moving or deleting existing cues, and warning
-if an earlier memory cue sits before it); on Pioneer/AlphaTheta players with
+adds a memory cue there, removing any memory cue before it (hot cues are never
+touched, and the Review row names the cues that would go); on Pioneer/AlphaTheta players with
 Auto Cue set to **Memory**, that first memory cue is what makes the player load
 directly onto the entry point.
 
@@ -1621,11 +1621,11 @@ Per track, `status` is one of:
   sits on the entry point. Record it the same way in both cases;
   `proposal` holds `{time_ms, shift_beats, grid_bar, grid_beat, flags, grid_hash, candidate, agreement, agreeing_landmarks?, phrase_beats?}`
   ready for `facts record <ID> first_beat '<json>'`. Accepting in Review sets
-  bar 1 there and ensures a memory cue sits on that beat (on Pioneer/AlphaTheta
+  bar 1 there and makes that beat the first memory cue (on Pioneer/AlphaTheta
   players, setting Auto Cue to **Memory** is what makes the first memory cue
   the track's load point).
-- `aligned`: the entry point already sits on beat 1 and a memory cue is
-  already on it. Nothing to propose.
+- `aligned`: the entry point already sits on beat 1, a memory cue is already
+  on it and none sits before it. Nothing to propose.
 - `uncertain`: a blocking flag was raised (`grid_off_beats`, `no_clear_kick`,
   `half_or_double_tempo`, `possible_count_in`, `tempo_drift`,
   `weak_phrase_evidence`); hold the track back for the DJ instead of guessing.
@@ -1633,8 +1633,12 @@ Per track, `status` is one of:
 
 `entry_cue` reports the track's memory cues against the entry point:
 `{present, earlier_memory_cue_ms?}`. `earlier_memory_cue_ms` means an earlier
-memory cue would still be the player's load point after accepting; say so to
-the DJ, since no command removes a cue for them.
+memory cue is the player's load point today. Accepting a `first_beat`
+proposal removes every memory cue before the entry point (hot cues are never
+touched), in the same Undo step, so the entry point becomes the first memory
+cue; a track whose only fault is an earlier memory cue is `propose` too. Tell
+the DJ which cues would go: the Review row lists them in
+`after.removes_memory_cues_ms`.
 
 A `first_beat` proposal is tied to the grid it was measured on (`grid_hash`).
 If the grid changes afterwards the proposal can no longer be accepted: measure
@@ -2036,10 +2040,11 @@ memory cue on the accepted beat (when none already sits within 20 ms) as one
 edit through the shared edit path — one Undo step taking back both, same grid
 lock, Library Protection and analysis journal as the window's Wave editor — and
 refuses (writing neither) if the grid is locked or changed since the proposal
-was made. Existing memory cues and all hot cues are never moved or deleted; if
-an earlier memory cue sits before the entry point, both `review waiting` and
-`review accept` (`notices`) warn the DJ because Pioneer/AlphaTheta players with
-Auto Cue set to **Memory** load at the earliest memory cue. A proposed tag is field `tag`;
+was made. Memory cues before the entry point are removed in that same edit and
+come back with its Undo, because Pioneer/AlphaTheta players with Auto Cue set
+to **Memory** load at the earliest memory cue: `review waiting` lists them in
+`after.removes_memory_cues_ms` and `review accept` says what went in `notices`.
+Later memory cues and all hot cues are never moved or deleted. A proposed tag is field `tag`;
 `before` and `after` carry `dimension`, `terms`, `label` and `dimension_label`.
 Plain list proposals **add** their terms to the tags the track already has in a
 multi-tag dimension (and replace the tag in a single-tag one); proposals

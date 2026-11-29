@@ -408,7 +408,7 @@ export function createMockReview(source: MockReviewSource) {
         const result = await source.applyFirstBeat?.(h.track, Number(after.time_ms ?? 0));
         if (result && !result.ok) return outcomeOf(refuse("library_write_failed", result.message));
         if (result?.ok && typeof result.earlierMemoryCueMs === "number") {
-          notices.push(`an earlier memory cue at ${fmtMs(result.earlierMemoryCueMs)} will still be the first: the player would load there`);
+          notices.push(`removed the earlier memory cue at ${fmtMs(result.earlierMemoryCueMs)}`);
         }
       } else await source.colour(h.track, Number((h.after as { id: number }).id));
     }

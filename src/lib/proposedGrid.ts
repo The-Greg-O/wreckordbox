@@ -59,7 +59,7 @@ export const PROPOSED_CUE_ID = "proposed-entry-cue";
 /** A memory cue this close to the proposed beat is the same cue (as the accept rule has it). */
 const SAME_CUE_MS = 20;
 
-/** The memory cues that sit before the proposed entry point: they stay after an accept. */
+/** The memory cues that sit before the proposed entry point: an accept removes them. */
 export function earlierMemoryCues(cues: readonly Cue[], timeMs: number): Cue[] {
   return cues.filter((cue) => cue.memory && cue.positionMs < timeMs - SAME_CUE_MS);
 }
@@ -67,8 +67,8 @@ export function earlierMemoryCues(cues: readonly Cue[], timeMs: number): Cue[] {
 /**
  * The cues to draw while a proposal is shown: the proposed memory cue added
  * when accepting would add one, and the memory cues before it left out, so the
- * entry point reads alone. Drawing only: the earlier cues are still saved, and
- * the Wave's note says so.
+ * entry point reads alone, as accepting would leave it (accepting removes the
+ * memory cues before the entry point).
  */
 export function cuesWithProposed(cues: readonly Cue[], timeMs: number, addsCue: boolean): Cue[] {
   const kept = cues.filter((cue) => !(cue.memory && cue.positionMs < timeMs - SAME_CUE_MS));

@@ -481,3 +481,80 @@ fn hosted_accept_aligned_entry_point_adds_only_memory_cue_and_undo_removes_it() 
     );
     let _keep = &h.dir;
 }
+
+#[test]
+fn hosted_accept_removes_earlier_memory_cues_and_one_undo_puts_them_back() {
+    let h = Hosted::new();
+    let state = h.state();
+    let measured = h.call("grid.first_beat", json!({ "ids": [&h.track_id] }));
+    let grid_hash = measured["tracks"][0]["grid_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let propose = |time_ms: u32| {
+        h.call(
+            "facts.record",
+            json!({
+                "source": { "kind": "agent", "name": "first-beat" },
+                "facts": [{
+                    "track": &h.track_id,
+                    "kind": "first_beat",
+                    "value": {
+                        "time_ms": time_ms,
+                        "shift_beats": 0,
+                        "flags": [],
+                        "grid_hash": grid_hash,
+                        "candidate": "phrase_anchored",
+                    },
+                    "confidence": 0.85,
+                }],
+            }),
+        )["facts"][0]["id"]
+            .as_i64()
+            .unwrap()
+    };
+
+    // An entry cue on the first downbeat of bar 2 ...
+    let first = h.beat_at(2270);
+    assert_eq!(first.beat_number, 1);
+    let fact = propose(first.time_ms);
+    let shown = review_view::waiting(&state).unwrap().listing;
+    review_view::accept(&state, &[row_token(&shown, fact)]).unwrap();
+    assert_eq!(h.index_memory_cues(), vec![first.time_ms]);
+
+    // ... then a later entry point: a downbeat one bar on.
+    let later =
+        h.beat_at(first.time_ms + 4 * (first.time_ms - h.beat_at(first.time_ms - 400).time_ms));
+    assert_eq!(later.beat_number, 1);
+    assert!(later.time_ms > first.time_ms);
+    let fact = propose(later.time_ms);
+    let shown = review_view::waiting(&state).unwrap().listing;
+    let row = shown["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["fact"] == fact)
+        .unwrap();
+    assert_eq!(
+        row["after"]["removes_memory_cues_ms"],
+        json!([first.time_ms]),
+        "{shown}"
+    );
+    let accepted = review_view::accept(&state, &[row_token(&shown, fact)]).unwrap();
+    assert_eq!(accepted["ok"], true, "{accepted}");
+
+    // The earlier memory cue is gone: the entry point is the first memory cue.
+    assert_eq!(h.index_memory_cues(), vec![later.time_ms]);
+    assert_eq!(h.live_cues(), vec![(0, i64::from(later.time_ms))]);
+
+    // One Undo takes the new cue away and puts the earlier one back.
+    tauri::async_runtime::block_on(commands::undo_edit_bound(
+        h.app.handle().clone(),
+        h.app.state(),
+        accepted["undo_entry"].as_i64().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(h.index_memory_cues(), vec![first.time_ms]);
+    assert_eq!(h.live_cues(), vec![(0, i64::from(first.time_ms))]);
+    let _keep = &h.dir;
+}

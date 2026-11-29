@@ -124,12 +124,33 @@ fn format_cue_time(ms: u32) -> String {
     format!("{mins}:{secs:02}.{hundredths:02}")
 }
 
-/// Plain-English warning when a memory cue sits earlier than the accepted entry point.
-pub(crate) fn earlier_cue_notice(earlier_ms: u32) -> String {
-    format!(
-        "an earlier memory cue at {} will still be the first: the player would load there",
-        format_cue_time(earlier_ms)
-    )
+/// Plain-English note of the earlier memory cues an accept removed, so the
+/// entry point is the first memory cue (the player's load point).
+pub(crate) fn removed_cues_notice(removed_ms: &[u32]) -> String {
+    let times: Vec<String> = removed_ms.iter().map(|ms| format_cue_time(*ms)).collect();
+    if times.len() == 1 {
+        format!("removed the earlier memory cue at {}", times[0])
+    } else {
+        format!(
+            "removed {} earlier memory cues ({})",
+            times.len(),
+            times.join(", ")
+        )
+    }
+}
+
+/// Positions of the memory cues before `time_ms` (beyond the accept tolerance), ascending.
+pub(crate) fn earlier_memory_cues_ms(
+    memory_cues_ms: impl IntoIterator<Item = u32>,
+    time_ms: u32,
+) -> Vec<u32> {
+    let cutoff = time_ms.saturating_sub(rbl_library::grid_edit::MEMORY_CUE_TOLERANCE_MS);
+    let mut out: Vec<u32> = memory_cues_ms
+        .into_iter()
+        .filter(|ms| *ms < cutoff)
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 /// Inspects a track's memory cues from the loaded index around `time_ms`:
@@ -241,9 +262,17 @@ pub(crate) fn waiting(
                     nearest.beat_number == 1 && nearest.time_ms.abs_diff(parsed.time_ms) <= 15;
                 let (has_memory_cue_at, earlier_memory_cue_ms) =
                     index_memory_cue_state(&track_cues, nearest.time_ms);
-                // Already beat 1 AND already has a memory cue at the entry point:
-                // proposal has already taken effect (by accept or by hand).
-                if grid_aligned && has_memory_cue_at {
+                let removes = earlier_memory_cues_ms(
+                    track_cues
+                        .iter()
+                        .filter(|cue| cue.is_memory())
+                        .map(|cue| cue.position_ms),
+                    nearest.time_ms,
+                );
+                // Already beat 1, a memory cue on the entry point and none
+                // before it: the proposal has already taken effect (by accept
+                // or by hand).
+                if grid_aligned && has_memory_cue_at && removes.is_empty() {
                     return None;
                 }
                 let grid_bar = bar_of(&beats, nearest_idx);
@@ -276,8 +305,8 @@ pub(crate) fn waiting(
                 if let Some(phrase_beats) = parsed.phrase_beats {
                     after_obj.insert("phrase_beats".into(), json!(phrase_beats));
                 }
-                if let Some(earlier) = earlier_memory_cue_ms {
-                    after_obj.insert("earlier_memory_cue_ms".into(), json!(earlier));
+                if !removes.is_empty() {
+                    after_obj.insert("removes_memory_cues_ms".into(), json!(removes));
                 }
 
                 Some(Held {
@@ -341,11 +370,11 @@ pub(crate) fn apply(library: &OpenLibrary, stems: &Stems, items: &[Held]) -> App
                 if outcome.grid_written {
                     stems.publish(GRID_CHANGED_EVENT, json!({ "track_id": held.track }));
                 }
-                if outcome.memory_cue_added() {
+                if outcome.cues_changed() {
                     stems.publish(CUES_CHANGED_EVENT, json!({ "track_id": held.track }));
                 }
-                if let Some(earlier_ms) = outcome.earlier_memory_cue_ms {
-                    notices.push(earlier_cue_notice(earlier_ms));
+                if !outcome.removed_memory_cues_ms.is_empty() {
+                    notices.push(removed_cues_notice(&outcome.removed_memory_cues_ms));
                 }
             }
             Err(error) => return Err((applied, changed, error)),
