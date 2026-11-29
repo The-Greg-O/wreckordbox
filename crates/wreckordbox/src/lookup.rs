@@ -1,7 +1,6 @@
-//! `lookup`: describing a track for an agent's search and checking a
-//! candidate the agent found against it (ADR 0005). Wreckordbox fetches
-//! nothing: the agent searches with its own tools and hands the candidate
-//! over.
+//! `lookup`: describing a track, fetching candidates from named metadata
+//! sources in the CLI process (ADR 0009), and checking a candidate against it
+//! (ADR 0005). The Library service never uses the network.
 
 use std::fmt::Write as _;
 
@@ -58,6 +57,31 @@ pub enum LookupCommands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Fetch metadata candidates for a track from configured outside sources
+    /// (MusicBrainz, Discogs, AcoustID). Runs in the CLI process only and
+    /// records nothing. Pass `--check` to run dry-run `lookup check` verdicts
+    /// beside each candidate.
+    #[allow(
+        clippy::doc_markdown,
+        reason = "this is the command's help, where MusicBrainz and AcoustID are proper names"
+    )]
+    Fetch {
+        /// The ID column of `tracks list`.
+        #[arg(value_name = "TRACK_ID")]
+        id: String,
+        /// Which metadata sources to query (`musicbrainz`, `discogs`,
+        /// `acoustid`); repeatable. Left out, all three are queried.
+        #[arg(long = "source", value_name = "NAME")]
+        sources: Vec<String>,
+        /// Run dry-run `lookup check` on each candidate and show verdicts
+        /// beside them. Records nothing.
+        #[arg(long)]
+        check: bool,
+        /// How far apart durations may be when `--check` is set, in seconds
+        /// (default 3).
+        #[arg(long, value_name = "SECONDS")]
+        tolerance: Option<f64>,
+    },
 }
 
 pub fn run(
@@ -106,6 +130,12 @@ pub fn run(
                 checked_text(&checked)
             })
         }
+        LookupCommands::Fetch {
+            id,
+            sources,
+            check,
+            tolerance,
+        } => crate::lookup_fetch::run(client, as_json, id, sources, *check, *tolerance),
     }
 }
 

@@ -554,15 +554,22 @@ fn dependencies_of(root: &str) -> BTreeMap<String, Option<String>> {
 }
 
 #[test]
-fn no_command_in_wreckordbox_uses_the_network() {
-    let built_from = dependencies_of("wreckordbox");
+fn library_service_never_uses_the_network_or_lookup_crate() {
+    // ADR 0009 amends ADR 0005: the CLI process may fetch from named sources
+    // via `wreckordbox-lookup`, while the Library service (`wreckordbox-service`)
+    // must remain completely offline with zero network crates or sockets.
+    let built_from = dependencies_of("wreckordbox-service");
     assert!(
         built_from.contains_key("wreckordbox-service"),
         "{built_from:?}"
     );
+    assert!(
+        !built_from.contains_key("wreckordbox-lookup"),
+        "ADR 0009 violation: wreckordbox-service must never depend on wreckordbox-lookup"
+    );
 
     // No client of the web, of name lookups or of encrypted connections is
-    // built into the program at all.
+    // built into the Library service at all.
     const NETWORK_CRATES: &[&str] = &[
         "reqwest",
         "ureq",

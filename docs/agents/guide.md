@@ -4,8 +4,11 @@ This guide is for an agent outside the app (Claude Code, Codex, a script) that
 works on a DJ's Library for them through the `wreckordbox` command, or through
 the `wreckordbox-mcp` server that wraps the same service (see
 [The MCP server](#the-mcp-server)). There is no agent inside wreckordbox, and
-the Library service never uses the network (ADR 0005): everything an agent
-does, it does through these commands.
+the Library service never uses the network (ADR 0005, amended by ADR 0009):
+only the `wreckordbox` CLI and `wreckordbox-mcp` processes may reach the four
+named lookup sources, and only when an explicit fetch command (`lookup fetch`
+or `lyrics fetch`) is run. Everything an agent does, it does through these
+commands.
 
 Every command below was taken from the built binary's own `--help` and run
 against a fixture Library. A test (`crates/wreckordbox/tests/it/agent_guide.rs`)
@@ -47,6 +50,10 @@ protected. They are not suggestions.
   and only to an unlocked Stick. Show the DJ the dry run first.
 - **Group your work in a Run** (`runs start` ... `runs finish`) so the DJ can
   see in one place what you changed, with every value before and after.
+- **Never paste lyric text into chat, Facts, Run descriptions or commit
+  messages.** Fetch lyrics with `wreckordbox lyrics fetch` (or MCP
+  `change_lyrics_fetch`), which never outputs lyric text, and work from the
+  stored Sidecar record (`lyrics search`, `lyrics list`).
 - **Read the JSON, not the text.** Pass `--json` and parse standard output.
   The text form is for people and may change.
 - When something fails, tell the DJ the error's `message`; do not retry the
@@ -379,12 +386,18 @@ wreckordbox --json review waiting --compact
 
 ### Look a track up on the web
 
-Wreckordbox never uses the network: you search, with your own tools, and
-hand it what you found. Describe the track, search for it, then check the
-candidate before anything is recorded.
+The Library service never uses the network, while the `wreckordbox` CLI and
+`wreckordbox-mcp` processes can fetch candidates from MusicBrainz, Discogs and
+AcoustID via `lookup fetch` (ADR 0009). Prefer `lookup fetch` for those three
+sources — it uses the DJ's stored keys without exposing them, honours each
+source's rate limit and `User-Agent` rules, and returns candidates in the exact
+shape `lookup check` expects. Use your own web search only for sources outside
+those three (such as Beatport or Bandcamp), then hand what you found to
+`lookup check`.
 
 ```sh
 wreckordbox --json lookup describe 10001          # artist, title, mix name, duration, label, release date, the file's own tags, "search"
+wreckordbox --json lookup fetch 10001 --check     # fetch from MusicBrainz, Discogs, AcoustID with dry-run verdicts; records nothing
 wreckordbox --json lookup check 10001 --address https://shop.example.test/release/4471 --date 2026-11-10 \
   --candidate '{"artist":"Kessler, Vane","title":"Night Signal (Extended Mix)","duration":"6:12","genre":["Tech House"]}' --dry-run
 wreckordbox --json lookup check 10001 --address https://shop.example.test/release/4471 --date 2026-11-10 \
@@ -400,7 +413,8 @@ candidate yourself.
 #### Lookup sources and keys
 
 The DJ can configure accounts and keys for three outside metadata sources in
-**Preferences › Sources** (wreckordbox itself never calls them):
+**Preferences › Sources** (read directly by `wreckordbox lookup fetch` in the
+CLI/MCP process; the Library service never reads them or calls the network):
 
 - **MusicBrainz** (and the Cover Art Archive, `musicbrainz.org/ws/2/`): no API
   key; needs a descriptive `User-Agent` header naming the tool and the DJ's
@@ -436,22 +450,62 @@ the DJ.**
 
 ### Match tracks on the themes of their lyrics
 
-wreckordbox never fetches lyrics. It keeps the words already in a file's own
-tags, and the words you hand it with the page you took them from; you judge the
-themes. Lyrics are Facts in the Sidecar (a Judgement that follows the music);
-they never reach the Library's fields or a Stick.
+Wreckordbox keeps lyrics in the Sidecar (a Judgement that follows the music;
+never written to the Library or a Stick). They arrive from embedded audio tags
+(`lyrics import-embedded`), from LRCLIB via `lyrics fetch` (in the CLI/MCP
+process, ADR 0009), or supplied with their source (`lyrics set`). **Never paste
+lyric text into chat, Facts, Run descriptions or commit messages**: fetch with
+`lyrics fetch` (whose output never contains lyric text) and work from the
+stored record (`lyrics search`, `lyrics list`).
 
 ```sh
 wreckordbox --json lyrics import-embedded --dry-run                 # which files carry lyrics; writes nothing
-wreckordbox --json lyrics import-embedded --source agent:claude     # record them
-wreckordbox --json lyrics list --status unknown                     # the tracks still to look up
-# Found on the web: give the page and the day you took them.
-wreckordbox --json lyrics set 10002 words.txt --source agent:claude \
-  --source-url https://lyrics.example/song --date 2026-11-15 --language en
-wreckordbox --json lyrics set 10003 --instrumental --source agent:claude   # none: stop looking
+wreckordbox --json lyrics import-embedded --source agent:claude     # record embedded lyrics first
+wreckordbox --json lyrics list --status unknown                     # the tracks still to fetch
+wreckordbox --json lyrics fetch 10002 10003 --dry-run               # check LRCLIB matches; prints no lyric text
+wreckordbox --json lyrics fetch 10002 10003 --source agent:claude   # record verified LRCLIB matches in one Run
+wreckordbox --json lyrics set 10004 --instrumental --source agent:claude   # none: stop looking
 wreckordbox --json lyrics search harbour night                      # every word must appear
-# Record the themes you read as ordinary Facts:
+# Record the themes you read as ordinary Facts (never quote lyrics in Facts or chat):
 wreckordbox --json facts record 10002 themes longing travel --source agent:claude --confidence 0.7
+```
+
+### Fill in a track's label, release and lyrics
+
+Check the audio file's own tags first, then prefer `lookup fetch` over your own
+web search whenever MusicBrainz, Discogs or AcoustID can answer: `lookup fetch`
+uses the DJ's configured keys in the CLI/MCP process without exposing them,
+honours each source's rate limits and `User-Agent` rules, and returns
+candidates already shaped for `lookup check`. Use your own web search only for
+sources outside those three (such as Beatport or Bandcamp). For lyrics, never
+scrape web pages or paste lyric text into chat, Facts, Run descriptions or
+commit messages — fetch with `lyrics fetch` and work from the stored Sidecar
+record.
+
+```sh
+# 1. Start a Run for the track's metadata and lyrics pass
+wreckordbox --json runs start --source agent:claude --description "Fill in label, release and lyrics for track 10001"
+# -> {"id": 14, ...}
+
+# 2. Check the file's own tags first (offline)
+wreckordbox --json tracks file-tags 10001 --summary-only
+
+# 3. Fetch metadata candidates from MusicBrainz, Discogs and AcoustID with dry-run verdicts
+wreckordbox --json lookup fetch 10001 --check
+# Pick an accepted candidate from the output and record it through lookup check:
+wreckordbox --json lookup check 10001 \
+  --candidate '<candidate JSON from lookup fetch>' \
+  --address '<address from lookup fetch>' \
+  --date '<date from lookup fetch>' \
+  --run 14
+
+# 4. Import any embedded lyrics first, then fetch from LRCLIB (never prints lyric text;
+#    skips tracks that already have DJ-supplied or embedded lyrics unless --replace is given)
+wreckordbox --json lyrics import-embedded --tracks 10001 --run 14
+wreckordbox --json lyrics fetch 10001 --run 14
+
+# 5. Finish the Run
+wreckordbox --json runs finish 14 --outcome "Checked release metadata and fetched lyrics"
 ```
 
 ### Start and finish a Run so changes are grouped and undoable
@@ -1412,8 +1466,9 @@ cannot answer, nothing is recorded. Also `--fact`, `--fact-track`,
 
 ### `wreckordbox lookup`
 
-The group for lookups (ADR 0005): describing a track for your search and
-checking a candidate you found. Wreckordbox itself never uses the network.
+The group for lookups (ADR 0005, amended by ADR 0009): describing a track,
+fetching candidates from named metadata sources in the CLI process, and
+checking a candidate against the track. The Library service stays offline.
 
 ### `wreckordbox lookup describe`
 
@@ -1424,6 +1479,36 @@ Reads one track as a search wants it. Argument: `<TRACK_ID>`. Answers
 "album", "genre", "label", "comment", "year", "key", "duration_seconds"} | null,
 "problem": text | null}}`. A missing or unreadable file is said in `problem`,
 never guessed. Writes nothing, not even the Sidecar.
+
+### `wreckordbox lookup fetch`
+
+Reads the track via `lookup describe` and queries named outside metadata
+sources from the CLI process (ADR 0009): `musicbrainz`, `discogs` and
+`acoustid`. Records nothing anywhere. Argument: `<TRACK_ID>`. Options:
+`--source NAME` (repeatable; left out, queries all three), `--check` (run
+dry-run `lookup check` on each candidate and include the verdict and reason
+beside it), `--tolerance SECONDS` (duration tolerance when `--check` is set;
+default 3). Reads credentials from environment variables first, falling back to
+the DJ's **Preferences › Sources** file (`sources.json`) without ever printing
+secrets. A source with missing settings (or `acoustid` without `fpcalc` on
+`PATH`) reports `not_configured` / `source_unavailable` in `sources` while the
+other sources still answer. Each candidate carries `source`, `address` (the
+page a person can open), `date` (`YYYY-MM-DD`) and `candidate` in the exact
+shape `lookup check --candidate` takes.
+
+```sh
+wreckordbox --json lookup fetch 10001 --source musicbrainz --source discogs --check
+```
+```json
+{"track": "10001", "query": {"artist": "Kessler & Vane", "title": "Night Signal", ...},
+ "sources": [{"source": "musicbrainz", "status": "ok", "candidates": 1},
+             {"source": "discogs", "status": "not_configured", "candidates": 0, "message": "..."}],
+ "candidates": [{"source": "musicbrainz", "address": "https://musicbrainz.org/recording/...", "date": "2026-11-28",
+                 "candidate": {"artist": "Kessler & Vane", "title": "Night Signal", "duration": 372, "label": "Lowfield", ...},
+                 "check": {"verdict": "accepted", "dry_run": true, ...}}]}
+```
+
+Fails: `track_not_found`, `bad_request` (unknown source name or `lrclib`).
 
 ### `wreckordbox lookup check`
 
@@ -1802,9 +1887,10 @@ Reads the kept Set plans, newest first.
 ### `wreckordbox lyrics`
 
 The group for Lyrics: the words of a track, in the Sidecar, so tracks can be
-matched on their themes. Never fetched by wreckordbox, never written to the
-Library or a Stick. Each record is a Fact of the reserved Judgement kind
-`lyrics` (it follows the music through a re-add, never goes stale), its value
+matched on their themes. Never written to the Library or a Stick; `lyrics fetch`
+queries LRCLIB from the CLI process (ADR 0009) while the Library service stays
+offline. Each record is a Fact of the reserved Judgement kind `lyrics` (it
+follows the music through a re-add, never goes stale), its value
 `{"instrumental", "text", "synced", "lines": [{"at_ms", "text"}], "language",
 "origin": "embedded" | "supplied", "tag", "address", "retrieved"}`. Which
 record stands follows the DJ's source rules (`facts standing`).
@@ -1855,6 +1941,35 @@ a Stick (`sidecar_on_stick`).
  "tracks": [{"track": {"id": "10010", "title": "..."}, "found": "found", "tag": "ID3v2 USLT", "synced": false,
              "language": "eng", "fact": 12}, ...]}
 ```
+
+### `wreckordbox lyrics fetch`
+
+Changes the Sidecar (none of it with `--dry-run`): queries LRCLIB from the CLI
+process (ADR 0009; no key needed) for `<TRACK_ID>...` using each track's
+artist, title, album and duration. Accepts a result only when duration is
+within tolerance (`--tolerance SECONDS`, default 3) and artist and title match
+by the same rules `lookup check` uses, then records it through `lyrics set`
+with origin `supplied`, source `web:<address>` and today's date, all in one Run
+(`--source` required unless `--run` or `--dry-run`; `--description`). **Output
+never contains lyric text** in either text or `--json`: per track it reports
+only `status` (`found`, `instrumental`, `not_found`, `ambiguous`, `skipped`,
+`failed`), `synced`, `line_count`, `language` when known, `address`, `date`,
+`fact` ID and `reason`. Never overwrites a DJ-supplied or embedded lyrics
+record unless `--replace` is given.
+
+```sh
+wreckordbox --json lyrics fetch 10001 10002 --source agent:claude
+```
+```json
+{"dry_run": false, "run": {"id": 9, ...}, "found": 1, "instrumental": 0, "not_found": 1, "ambiguous": 0, "skipped": 0, "failed": 0,
+ "tracks": [{"track": "10001", "artist": "Kessler", "title": "Night Signal", "status": "found",
+             "synced": true, "line_count": 24, "address": "https://lrclib.net/api/get/12345",
+             "date": "2026-11-28", "fact": 15},
+            {"track": "10002", "artist": "Vane", "title": "Quiet Pulse", "status": "not_found",
+             "synced": false, "line_count": 0}]}
+```
+
+Fails: `track_not_found`, `invalid_source`, `run_finished`, `sidecar_on_stick`.
 
 ### `wreckordbox lyrics list`
 
@@ -2176,7 +2291,9 @@ demand. Refuses (`service_already_running`) when a service owns the Library.
 `wreckordbox-mcp` (crate `crates/wreckordbox-mcp`) speaks the Model Context
 Protocol over stdio, so an MCP client such as Claude Code can call the Library
 service's commands as tools. It is a thin client of the service, exactly like
-the `wreckordbox` command: it has no Library access of its own and no network.
+the `wreckordbox` command: it has no Library access of its own, the Library
+service stays offline, and only the explicit fetch tools (`read_lookup_fetch`,
+`change_lyrics_fetch`) reach the four named lookup sources (ADR 0009).
 Each tool call connects to the service for this machine's Library (starting
 one with the `wreckordbox` command beside it, as the CLI does), sends one
 service command, and answers the service's result. A change therefore goes
@@ -2260,6 +2377,7 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_prep_colours`, `read_track_tag_panel`, `read_fact_kinds`,
 `read_track_facts`, `read_standing_fact`, `read_runs`, `read_run`,
 `read_decisions`, `read_decision`, `read_lookup_description`,
+`read_lookup_fetch` (queries MusicBrainz, Discogs and AcoustID; records nothing),
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
 `read_review_waiting`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
@@ -2283,6 +2401,7 @@ Changes to the Sidecar: `change_run_start`, `change_run_finish`,
 web source are the service's),
 `change_mutant_create`, `change_mutant_edit`, `change_mutant_remove`,
 `change_lyrics_set`, `change_lyrics_import_embedded`,
+`change_lyrics_fetch` (fetches from LRCLIB and records via `lyrics.set`; never returns lyric text),
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).
 
 Artwork: `read_artwork_fill` (`tracks artwork fill`, the dry run) and

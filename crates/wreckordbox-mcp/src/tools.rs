@@ -109,7 +109,7 @@ impl Tool {
                 "readOnlyHint": !self.changes(),
                 "destructiveHint": self.consequential(),
                 "idempotentHint": !self.changes(),
-                "openWorldHint": false,
+                "openWorldHint": matches!(self.command, LOOKUP_FETCH | LYRICS_FETCH),
             },
         })
     }
@@ -170,6 +170,16 @@ const WAIT_MS: &str = "How long to wait, in milliseconds, for the comparison wit
 /// Not a service command: the set planning guide, answered by this server
 /// from the document built into it, with no service and no Library.
 pub const SET_PLANNING_GUIDE: &str = "(the set planning guide, built in)";
+/// Client-side metadata fetch (ADR 0009): queries MusicBrainz, Discogs and
+/// AcoustID from the MCP server process without touching the Library service.
+#[allow(
+    clippy::doc_markdown,
+    reason = "MusicBrainz and AcoustID are proper names, not code identifiers"
+)]
+pub const LOOKUP_FETCH: &str = "(lookup.fetch, client-side)";
+/// Client-side lyrics fetch (ADR 0009): queries LRCLIB from the MCP server
+/// process and records matched lyrics through `lyrics.set`.
+pub const LYRICS_FETCH: &str = "(lyrics.fetch, client-side)";
 const OFFSET: &str = "How many rows to skip; each page's `next_offset` fetches the next.";
 const LIBRARY_EDIT: &str =
     "Changes the Library through its single edit path: one step of the window's Undo, \
@@ -578,8 +588,37 @@ pub fn catalogue() -> Vec<Tool> {
         "lookup.describe",
         "A track described for a web search: artist, title, mix name, duration, label, release date, \
          a ready search line, and the audio file's own tags (`wreckordbox lookup describe`). \
-         Wreckordbox never searches: you do, with your own tools.",
+         Use `read_lookup_fetch` for MusicBrainz, Discogs or AcoustID, or your own search for other sources.",
         vec![("id", text(TRACK_ID))],
+        vec!["id"],
+    );
+    b.read(
+        "read_lookup_fetch",
+        LOOKUP_FETCH,
+        "Fetches metadata candidates for one track from configured outside sources (MusicBrainz, \
+         Discogs, AcoustID) (`wreckordbox lookup fetch`). Returns candidates in the exact shape \
+         `read_lookup_check` and `change_lookup_check` take, with each candidate's `source`, \
+         `address` and `date`. Records nothing. Set `check: true` to run dry-run matching verdicts \
+         beside each candidate.",
+        vec![
+            ("id", text(TRACK_ID)),
+            (
+                "sources",
+                json!({
+                    "type": "array",
+                    "description": "Which metadata sources to query; left out, all three.",
+                    "items": {"type": "string", "enum": ["musicbrainz", "discogs", "acoustid"]}
+                }),
+            ),
+            (
+                "check",
+                boolean("Run dry-run `lookup check` on each candidate and include verdicts beside them."),
+            ),
+            (
+                "tolerance_seconds",
+                json!({"type": "number", "minimum": 0, "description": "Duration tolerance in seconds when `check` is true (default 3)."}),
+            ),
+        ],
         vec!["id"],
     );
     b.add(
@@ -1260,6 +1299,42 @@ pub fn catalogue() -> Vec<Tool> {
          failed per track.",
         vec![("tracks", texts("The tracks' identifiers; left out, every track."))],
         vec![],
+        json!({}),
+    );
+    b.add(
+        "change_lyrics_fetch",
+        LYRICS_FETCH,
+        Effect::Sidecar,
+        Who::InArgs,
+        "Fetches lyrics from LRCLIB for the named tracks (`wreckordbox lyrics fetch`), verifying \
+         artist, title and duration before recording matched results through `lyrics.set` in a Run. \
+         Output never contains lyric text: only per-track status (found, instrumental, not_found, \
+         ambiguous, skipped, failed), whether lines are synced, line count, language and source \
+         address. Never overwrites DJ-supplied or embedded lyrics unless `replace` is true.",
+        vec![
+            (
+                "tracks",
+                json!({
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string"},
+                    "description": "The tracks' identifiers to fetch lyrics for."
+                }),
+            ),
+            (
+                "dry_run",
+                boolean("Fetch and evaluate without recording anything."),
+            ),
+            (
+                "replace",
+                boolean("Allow fetching even when DJ-supplied or embedded lyrics already exist."),
+            ),
+            (
+                "tolerance_seconds",
+                json!({"type": "number", "minimum": 0, "description": "Duration tolerance in seconds (default 3)."}),
+            ),
+        ],
+        vec!["tracks"],
         json!({}),
     );
     b.add(

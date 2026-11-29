@@ -165,6 +165,35 @@ impl Session {
         if tool.command == crate::tools::SET_PLANNING_GUIDE {
             return Ok(wreckordbox_setplan::guide::sections());
         }
+        if tool.command == crate::tools::LOOKUP_FETCH {
+            return crate::fetch::lookup_fetch(&mut connect()?, &arguments);
+        }
+        if tool.command == crate::tools::LYRICS_FETCH {
+            let run = arguments.remove("run").and_then(|v| v.as_i64());
+            let description = arguments
+                .remove("description")
+                .and_then(|v| v.as_str().map(str::to_owned));
+            let source = match arguments.remove("source") {
+                Some(Value::String(text)) => Some(source(&text)?),
+                Some(_) => return Err(invalid_source()),
+                None => None,
+            };
+            let by_us = || json!({"kind": "agent", "name": self.agent});
+            let source = source.or_else(|| run.is_none().then(by_us));
+            let mut client = connect()?;
+            if let Some(id) = run {
+                refuse_the_djs_run(&mut client, id)?;
+            }
+            let mut result = crate::fetch::lyrics_fetch(
+                &mut client,
+                &arguments,
+                run,
+                source.as_ref(),
+                description.as_deref(),
+            )?;
+            crate::guardrails::receipt(tool, &arguments, &mut result);
+            return Ok(result);
+        }
         if matches!(
             tool.name,
             "read_tracks"
