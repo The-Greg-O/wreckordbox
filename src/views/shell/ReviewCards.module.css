@@ -1,0 +1,113 @@
+/* Review as cards: a track now and as proposed, side by side. The diff
+   colours are the view's own yes and no (`--rv-yes`, `--rv-no`, set on the
+   Review view), mixed thin so the text on them keeps its contrast. */
+.desk { display: grid; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); height: 100%; min-height: 0; min-width: 0; }
+
+/* The tracks with something proposed: Intake's queue, in the same shape. */
+.queue { min-height: 0; overflow: auto; border-right: var(--s-shell-border) solid var(--c-black); background: var(--c-top); outline: none; }
+.queueRow { display: grid; gap: 1px; padding: var(--s-shell-space-3) var(--s-shell-space-4); border-left: 3px solid transparent; cursor: default; }
+.queueRow > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queueRow:hover { background: color-mix(in srgb, var(--role-selection) 45%, transparent); }
+.queueRow[aria-selected="true"] { background: var(--role-selection); border-left-color: var(--role-accent); }
+.queueRow[data-low] { border-left-color: var(--rv-low); }
+.queueRow[data-decided] { opacity: 0.55; }
+.queueRow[data-loaded] .queueTitle { text-decoration: underline; text-underline-offset: 3px; }
+.queueTitle { color: var(--role-text-bright); }
+.queueFacts, .queueNeeds { color: var(--role-text-dim); font-size: var(--f-size-shell-label); }
+
+/* The chosen track: the two cards take the whole panel, split in the middle; its changes sit under them. */
+.detail { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; }
+
+.card { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: auto; background: var(--c-panel); border: 0; }
+.card + .card { border-left: var(--s-shell-border) solid var(--c-black); }
+.card[data-side="now"] { border-top: 3px solid color-mix(in srgb, var(--rv-no) 70%, var(--role-border)); }
+.card[data-side="proposed"] { border-top: 3px solid color-mix(in srgb, var(--rv-yes) 70%, var(--role-border)); }
+.cardHead { padding: var(--s-shell-space-2) var(--s-shell-space-4); border-bottom: var(--s-shell-border) solid var(--role-hairline); }
+.sideName { font-size: var(--f-size-shell-label); letter-spacing: var(--f-tracking-shell-label); text-transform: uppercase; color: var(--role-text-dim); }
+/* Compact (DJ, 2026-11-28): the sleeve small beside the lines, short lines, so tags and later kinds of field fit. */
+.cardBody { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--s-shell-space-4); padding: var(--s-shell-space-3) var(--s-shell-space-4); align-content: start; }
+.art { width: 72px; height: 72px; display: grid; background: var(--c-black); }
+.art > * { width: 72px; height: 72px; }
+
+.lines { display: grid; gap: 1px; margin: 0; min-width: 0; align-content: start; }
+/* One height for every line, with or without a decision on it, so the two cards stay level field for field. */
+.line { display: grid; grid-template-columns: 13ch minmax(0, 1fr); gap: var(--s-shell-space-3); padding: 0 var(--s-shell-space-3); min-height: 28px; align-items: center; }
+.line dt { color: var(--role-text-dim); font-size: var(--f-size-shell-label); letter-spacing: var(--f-tracking-shell-label); text-transform: uppercase; }
+.line dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--role-text-bright); }
+.line[data-field="title"] dd { font-weight: 700; }
+/* The changed field: taken away on the left, added on the right. */
+.card[data-side="now"] .line[data-changed] { background: color-mix(in srgb, var(--rv-no) 26%, transparent); box-shadow: inset 3px 0 0 var(--rv-no); }
+.card[data-side="proposed"] .line[data-changed] { background: color-mix(in srgb, var(--rv-yes) 26%, transparent); box-shadow: inset 3px 0 0 var(--rv-yes); }
+.card[data-side="now"] .line[data-changed] dd { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--rv-no) 80%, transparent); }
+.none { color: var(--role-text-dim); font-style: italic; font-weight: 400; }
+
+.energy { display: inline-flex; align-items: center; gap: 3px; }
+.pip { width: 10px; height: 10px; background: var(--role-hairline); }
+.pip[data-on] { background: var(--role-text-bright); }
+.energyNumber { margin-left: var(--s-shell-space-2); }
+
+/* A changed line of the Proposed card, with its own decision at the end. */
+.hunk { grid-template-columns: 13ch minmax(0, 1fr) auto auto; }
+.hunk[data-low] { box-shadow: inset 3px 0 0 var(--rv-low) !important; }
+.hunk[data-ghost] > :not(.decide) { opacity: 0.6; }
+.hunk[data-marked] { outline: var(--s-shell-border) dashed var(--role-accent); outline-offset: -1px; }
+.hunk:focus-within { outline: calc(2 * var(--s-shell-border)) solid var(--role-accent); outline-offset: -2px; }
+
+/* The track's one bar: listen, or decide everything shown at once. */
+.trackBar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-shell-space-3);
+  min-height: 44px;
+  padding: var(--s-shell-space-2) var(--s-shell-space-4);
+  border-top: var(--s-shell-border) solid var(--c-black);
+  background: var(--c-top);
+}
+.barSummary { flex: 1; min-width: 0; color: var(--role-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dim { color: var(--role-text-dim); }
+.sure { display: inline-flex; align-items: center; gap: var(--s-shell-space-3); }
+.bar { width: 48px; height: 6px; background: var(--role-hairline); border-radius: 1px; overflow: hidden; }
+.fill { display: block; height: 100%; background: var(--rv-sure); }
+.hunk[data-low] .fill { background: var(--rv-low); }
+.lowTag { padding: 0 var(--s-shell-space-2); border: var(--s-shell-border) solid var(--role-border); border-radius: var(--s-shell-radius); font-size: var(--f-size-shell-label); text-transform: uppercase; }
+.ghostTag { color: var(--role-text-dim); font-style: italic; }
+.decide { display: inline-flex; gap: var(--s-shell-space-3); align-items: center; justify-content: flex-end; }
+.button, .yes, .no {
+  font: inherit;
+  color: var(--role-text);
+  background: var(--role-control);
+  border: var(--s-shell-border) solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  padding: var(--s-shell-space-2) var(--s-shell-space-4);
+  min-height: 30px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.button:disabled, .yes:disabled, .no:disabled { opacity: 0.45; cursor: default; }
+:is(.button, .yes, .no):focus-visible { outline: calc(2 * var(--s-shell-border)) solid var(--role-accent); outline-offset: 1px; }
+.yes { box-shadow: inset 0 -2px 0 var(--rv-yes); }
+.no { box-shadow: inset 0 -2px 0 var(--rv-no); }
+
+@container shell (max-width: 800px) {
+  .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 30%) minmax(0, 1fr); }
+  .queue { border-right: 0; border-bottom: var(--s-shell-border) solid var(--c-black); }
+}
+
+/* The decision on a changed line: small enough to sit inside the line's own height. */
+.hunk .yes, .hunk .no { min-height: 0; height: 22px; width: 28px; padding: 0; }
+.hunk .button { min-height: 0; height: 22px; padding: 0 var(--s-shell-space-3); }
+
+/* Several short facts on one line, and a dimension's tags as chips. */
+.pairs { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-shell-space-5); min-width: 0; }
+.pair2 { display: inline-flex; align-items: baseline; gap: var(--s-shell-space-2); min-width: 0; }
+.pairLabel { color: var(--role-text-dim); font-size: var(--f-size-shell-label); letter-spacing: var(--f-tracking-shell-label); text-transform: uppercase; }
+.line dd:has(.chips) { white-space: normal; overflow: visible; padding: 3px 0; }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 3px 4px; }
+.chip { padding: 0 6px; line-height: 1.5; border: var(--s-shell-border) solid var(--role-border); border-radius: 2px; color: var(--role-text); font-weight: 400; white-space: nowrap; }
+.chip[data-how="added"] { border-color: var(--rv-yes); background: color-mix(in srgb, var(--rv-yes) 35%, transparent); color: var(--role-text-bright); font-weight: 700; }
+.chip[data-how="removed"] { border-color: var(--rv-no); background: color-mix(in srgb, var(--rv-no) 35%, transparent); text-decoration: line-through; }
+/* A changed tags line strikes only the chips taken away, not the ones that stay. */
+.card[data-side="now"] .line[data-changed] dd:has(.chips) { text-decoration: none; }
+/* "none" and "not set" on the Now card are never struck through: nothing is being taken away. */
+.card[data-side="now"] .line[data-changed] .none { display: inline-block; text-decoration: none; }

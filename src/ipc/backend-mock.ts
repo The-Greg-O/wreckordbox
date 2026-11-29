@@ -43,6 +43,7 @@ import { STICK_MY_TAGS, passesStickTags, stickRowMyTags } from "./mock-stick-myt
 import { createMockIntake } from "./mock-intake";
 import { createMockReview } from "./mock-review";
 import { createMockStickLoad } from "./mock-stick-load";
+import { createMockOffline } from "./mock-offline";
 import { fromKeptReport, fromServiceDryRun, fromServiceLoad, fromServiceSticks } from "@/lib/stickLoad";
 import { mockCueHooks } from "./mock-cue-pads";
 import { createMockTagPanel } from "./mock-tag-panel";
@@ -2667,6 +2668,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     ready: () => ready,
   });
   // The Stick view's load (wbx-71): `mock-stick-load.ts`.
+  const offline = createMockOffline();
   const stickLoad = createMockStickLoad({
     devices: () => devices, tree: () => tree, wait,
     tracksOf: (id) => membership.get(id) ?? seededMembers(id).map((i) => all[i]?.id ?? ""),
@@ -2689,6 +2691,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
   }
 
   return withStickSafetyLog({
+    offline: offline.api,
     stickViewSticks: async () => fromServiceSticks(await stickLoad.stickViewSticks()),
     stickViewDryRun: async (stick, playlists) => fromServiceDryRun(await stickLoad.stickViewDryRun(stick, playlists)),
     stickViewLoad: async (stick, playlists, plan, _approval, operation) =>
@@ -2861,7 +2864,9 @@ export function createMockBackend(options: MockOptions = {}): Backend {
           .filter((tag) => tag.id === id)
           .map((tag) => ({ id: tag.id, name: tag.name, category: category.name }))));
       const project = (row: RowDto): RowDto => {
-        const { extra, ...base } = row;
+        const { extra, ...plain } = row;
+        const state = offline.stateOf(row.id);
+        const base: RowDto = state === undefined ? plain : { ...plain, offline: state };
         if (extraColumns.length === 0) return base;
         return {
           ...base,

@@ -31,6 +31,7 @@ import {
 } from "@/lib/reviewQueue";
 
 import { readReviewNow, requestReviewRead, restartReviewRead, useReviewRead } from "./reviewQueueStore";
+import { ReviewCards } from "./ReviewCards";
 import { useReviewRowKeys } from "./reviewRowKeys";
 import { useServiceActivity } from "./useServiceActivity";
 import styles from "./ReviewView.module.css";
@@ -41,11 +42,18 @@ export const DEFAULT_THRESHOLD = 0.8;
 export interface ReviewViewProps {
   /** Loads a track into the deck and plays it, staying in the view. */
   onListen?: ((row: RowDto) => void) | undefined;
+  /** A track of the list is being dragged (to the Player band, as from the List), or the drag is over. */
+  onDragRow?: ((row: RowDto | null) => void) | undefined;
   /** The deck's track, marked on its rows. */
   loadedTrackId?: string | null | undefined;
 }
 
 type Verb = "accept" | "reject" | "reopen";
+export type ReviewLayout = "cards" | "rows";
+const LAYOUT_KEY = "wbx.review.layout";
+function storedLayout(): ReviewLayout {
+  try { return window.localStorage.getItem(LAYOUT_KEY) === "rows" ? "rows" : "cards"; } catch { return "cards"; }
+}
 export const ROW_UNDO_MS = 8_000;
 interface RowUndo { fact: number; verb: "accept" | "reject"; entry?: number; until: number }
 
@@ -118,12 +126,18 @@ function changeLine(c: ListingChanges): string {
   return parts.join(", ");
 }
 
-export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) {
+export function ReviewView({ onListen, onDragRow, loadedTrackId = null }: ReviewViewProps) {
   const read = useReviewRead(true);
   const [board, setBoard] = useState<Board>(emptyBoard);
   const seen = useRef<unknown>(null);
   const [thresholds, setThresholds] = useState<ReadonlyMap<number | null, number>>(new Map());
   const [field, setField] = useState("all");
+  // Cards (a track now and as proposed, side by side) or the table's rows; the DJ's choice is kept.
+  const [layout, setLayout] = useState<ReviewLayout>(storedLayout);
+  const chooseLayout = (next: ReviewLayout) => {
+    setLayout(next);
+    try { window.localStorage.setItem(LAYOUT_KEY, next); } catch { /* a choice that cannot be kept still applies now */ }
+  };
   const [minimum, setMinimum] = useState(0);
   const [ceiling, setCeiling] = useState(0.6);
   const [rowUndo, setRowUndo] = useState<RowUndo | null>(null);
@@ -156,7 +170,14 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
     return () => clearTimeout(timer);
   }, [rowUndo]);
 
-  const pinned = pointerIn || focusIn || busy || confirming || rowUndo !== null;
+  // The table holds a new listing back while the pointer or the focus is
+  // anywhere on it, because a row arriving would move the rows under the
+  // hand. The cards do not move like that: a track's changes are drawn in
+  // place, so what an assistant records shows as it arrives (DJ,
+  // 2026-11-28: changes only appeared after clicking away and back). They
+  // hold only while the pointer or focus is on a control that decides.
+  const [cardHold, setCardHold] = useState(false);
+  const pinned = (layout === "cards" ? cardHold : pointerIn || focusIn) || busy || confirming || rowUndo !== null;
   useEffect(() => { setBoard((b) => pinBoard(b, pinned)); }, [pinned]);
 
   const allGroups = useMemo(() => shownGroups(board), [board]);
@@ -366,6 +387,7 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
   const protectedLibrary = protectedNow ?? shown?.libraryProtected ?? false;
   const stale = board.held;
   const total = (board.latest ?? shown)?.facts.filter(f => !board.deciding.has(f.fact)).length ?? 0;
+  const trackCount = new Set((board.latest ?? shown)?.facts.filter((f) => !board.deciding.has(f.fact)).map((f) => f.track)).size;
   const selected = [...board.selected];
 
   // Y and N on the focused row (wbx-mvr): the same decision as its ✓ and ✕.
@@ -386,7 +408,7 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
       <header className={styles.head}>
         <h2 className={styles.title}><span className={styles.hidden}>Review: </span>Waiting for you</h2>
         <span className={styles.summary} data-testid="review-summary">
-          {shown ? `${factWord(total)} waiting` : "Reading…"}
+          {shown ? `${trackCount} ${trackCount === 1 ? "track" : "tracks"} · ${factWord(total)} waiting` : "Reading…"}
         </span>
         <span className={styles.readAt}>
           {read.at !== null ? `read ${new Date(read.at).toLocaleTimeString()}` : null}
@@ -396,6 +418,10 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
 
 
       {total > 0 || allGroups.length > 0 ? <div className={styles.filters} data-testid="review-filters">
+        <span className={styles.layout} role="group" aria-label="How the proposals are shown">
+          <button type="button" className={styles.button} aria-pressed={layout === "cards"} data-testid="review-layout-cards" onClick={() => chooseLayout("cards")}>Cards</button>
+          <button type="button" className={styles.button} aria-pressed={layout === "rows"} data-testid="review-layout-rows" onClick={() => chooseLayout("rows")}>Rows</button>
+        </span>
         <label>Field <select aria-label="Review field" value={field} onChange={event => { setField(event.target.value); setBoard(clearSelected); }}>
           <option value="all">All fields</option>
           {fieldChoices(allGroups.flatMap(group => group.rows.map(row => row.fact.field)), field).map(value => <option key={value} value={value}>{fieldText(value)}</option>)}
@@ -430,7 +456,14 @@ export function ReviewView({ onListen, loadedTrackId = null }: ReviewViewProps) 
           </div>
         ) : null}
 
-        {groups.map((group) => (
+        {layout === "cards" && groups.length > 0 ? (
+          <ReviewCards rows={groups.flatMap((group) => group.rows)} deckOf={(track) => shown?.decks[track]} board={board}
+            busy={busy || stale} protectedLibrary={protectedLibrary} loadedTrackId={loadedTrackId}
+            canListen={(track) => onListen !== undefined && shown?.decks[track] !== undefined} onListen={listen}
+            onDecide={(verb, facts) => void decide(verb, facts)} onDragRow={onDragRow} onHold={setCardHold}
+            undo={rowUndo} onUndo={() => void undoRow()} once={firstOfGesture} />
+        ) : null}
+        {layout === "cards" ? null : groups.map((group) => (
           <RunGroupView
             key={group.run?.id ?? "unknown"}
             group={group}

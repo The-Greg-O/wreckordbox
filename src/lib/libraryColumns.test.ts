@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   energyLevel,
   LIBRARY_OPTIONAL,
-  libraryDefaultLayout,
+  libraryDefaultLayout, migrateLibraryColumns,
   rowMyTags,
   prepColour,
   resolveLibrary,
@@ -15,7 +15,14 @@ const labels = (layout = libraryDefaultLayout()) => resolveLibrary(layout).map((
 
 describe("the Library view's columns", () => {
   it("opens with the columns the DJ chooses tracks by, in the agreed order", () => {
-    expect(labels()).toEqual(["#", "Artwork", "Title", "Artist", "Preview waveform", "BPM", "Key", "Energy", "MyTags", "Time", "Date added"]);
+    expect(labels()).toEqual(["#", "Artwork", "Title", "Artist", "Preview waveform", "BPM", "Key", "Energy", "MyTags", "Time", "Date added", "Offline"]);
+  });
+
+  it("adds the Offline column once to a layout stored before it was on by default", () => {
+    const stored = { order: ["title", "artist", "artwork", "preview"], widths: {}, version: 1 };
+    expect(migrateLibraryColumns(stored).order).toEqual(["title", "artist", "artwork", "preview", "offline"]);
+    // Hidden since: it stays hidden.
+    expect(migrateLibraryColumns({ ...stored, version: 2 }).order).not.toContain("offline");
   });
 
   it("fits its default columns beside the tree in a 1600 px window", () => {
@@ -33,7 +40,7 @@ describe("the Library view's columns", () => {
 
   it("puts a column turned on at its place in the list, not at the end", () => {
     expect(labels(toggleLibraryColumn(libraryDefaultLayout(), "album"))).toEqual(
-      ["#", "Artwork", "Title", "Artist", "Preview waveform", "Album", "BPM", "Key", "Energy", "MyTags", "Time", "Date added"],
+      ["#", "Artwork", "Title", "Artist", "Preview waveform", "Album", "BPM", "Key", "Energy", "MyTags", "Time", "Date added", "Offline"],
     );
     expect(labels(toggleLibraryColumn(libraryDefaultLayout(), "artwork"))).not.toContain("Artwork");
   });

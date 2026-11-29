@@ -293,6 +293,10 @@ impl OutsideSteps for PreparedFiles {
                 .recheck()
                 .map_err(error)
                 .and_then(|()| files[index].file.publish().map_err(error));
+            if result.is_ok() {
+                // Its offline copy is made again, not flagged stale.
+                crate::offline::original_rewritten(files[index].file.path());
+            }
             if let Err(why) = result {
                 let mut stranded = 0;
                 for &done in order[..at].iter().rev() {
@@ -403,6 +407,8 @@ pub fn write_analysis_key_tag(
             .map_err(write_error)?;
         match plan.publish() {
             Ok(()) => {
+                // Its offline copy is made again, not flagged stale.
+                crate::offline::original_rewritten(plan.path());
                 let written = snapshot(plan);
                 record.written();
                 drop(files);

@@ -11,6 +11,7 @@ import type { SetPlanView } from "./SetPlanView";
 import type { IntakeView } from "./IntakeView";
 import type { ReviewView } from "./ReviewView";
 import type { StickLoadView } from "./StickLoadView";
+import type { TagsView } from "./TagsView";
 import type { TargetList } from "./TargetList";
 import { onDemand } from "./onDemand";
 
@@ -29,6 +30,11 @@ export const ReviewOnDemand = onDemand<ComponentProps<typeof ReviewView>>(
   () => import("./ReviewView").then((m) => m.ReviewView),
 );
 
+export const TagsOnDemand = onDemand<ComponentProps<typeof TagsView>>(
+  "Tags",
+  () => import("./TagsView").then((m) => m.TagsView),
+);
+
 export const SetPlanOnDemand = onDemand<ComponentProps<typeof SetPlanView>>("Set plan", () => import("./SetPlanView").then(m => m.SetPlanView));
 
 /** The Library view's second list (wbx-59): hidden until the DJ shows it, every session. */
@@ -39,5 +45,5 @@ export const TargetListOnDemand = onDemand<ComponentProps<typeof TargetList>>(
 
 /** Fetches every on-demand view's code; a failure is shown when that view is drawn. */
 export function preloadShellViews(): void {
-  for (const view of [IntakeOnDemand, ReviewOnDemand, StickLoadOnDemand, TargetListOnDemand]) view.preload().catch(() => {});
+  for (const view of [IntakeOnDemand, ReviewOnDemand, TagsOnDemand, StickLoadOnDemand, TargetListOnDemand]) view.preload().catch(() => {});
 }

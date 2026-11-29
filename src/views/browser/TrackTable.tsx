@@ -31,7 +31,7 @@ import {
   deleteKeyAction, deviceTrackMenu, MISSING_TRACK_MENU, MISSING_TRACK_TITLE, trackMenuFor, type MenuTarget,
 } from "@/lib/contextMenus";
 import { hasLooseId } from "@/lib/explorer";
-import { previewFromClick, WaveformPreview } from "./WaveformPreview";
+import { holdPreviewPrewarm, prewarmPreviews, previewFromClick, WaveformPreview } from "./WaveformPreview";
 import styles from "./TrackTable.module.css";
 import { ArtworkAllIcon, ArtworkPartIcon, FilterIcon, SortDownIcon, SortUpIcon } from "@/components/icons";
 import { Artwork } from "@/components/Artwork";
@@ -50,6 +50,8 @@ import { usePreferences, useTooltip } from "@/store/usePreferences";
 import { usePlayedTracks } from "@/store/usePlayedTracks";
 import type { KeyDisplay } from "@/ipc/types";
 import { ColumnMenu } from "./ColumnMenu";
+import { OfflineCell } from "./OfflineCell";
+import { offlineActions, offlineCell, offlineLabel, withOfflineCopies } from "@/lib/offline";
 import type { ColumnFill, ListLook } from "./listLook";
 import { layoutIndexFor } from "@/lib/libraryFit";
 import { createDragAutoscroll } from "@/lib/dragAutoscroll";
@@ -83,6 +85,8 @@ const MAC = detectPlatform().mac;
  * pages behind that are still cached — the fetches skew to the way of travel.
  */
 const PREFETCH_MARGIN = PAGE_SIZE * 2;
+/** How many rows either side of the view have their waveforms made ready in the background. */
+const PREWARM_ROWS = 600;
 /** A few bar widths, picked per cell so loading rows do not read as a rigid grid. */
 const SKELETON_WIDTHS = ["42%", "66%", "54%"];
 /// --s-col-header-h. The column header sits inside the scroller so it moves
@@ -169,6 +173,7 @@ export function cellText(row: RowDto, key: Column["key"]): string {
     case "color": return typeof value === "number" && value > 0 ? COLOR_NAMES[value - 1] ?? "" : "";
     case "publishTrackInfo": return value === true ? "On" : value === false ? "Off" : "";
     case "cloud": return value === true ? "Cloud" : "";
+    case "offline": return offlineLabel(offlineCell(row));
     case "sampleRate": return typeof value === "number" && value > 0 ? `${value / 1000} kHz` : "";
     case "bitrate": return typeof value === "number" ? formatBitrate(value) : "";
     case "bitDepth": return typeof value === "number" && value > 0 ? `${value} bit` : "";
@@ -698,6 +703,13 @@ const TrackRow = memo(function TrackRow({
               ) : (
                 <span className={styles.cue}>{row.hotCues.length > 0 ? "CUE" : ""}</span>
               )}
+            </div>
+          );
+        }
+        if (col.key === "offline") {
+          return (
+            <div key={col.key} className={styles.cell} data-col={col.key} role="gridcell">
+              <OfflineCell row={row} tooltips={tooltips} />
             </div>
           );
         }
@@ -1480,10 +1492,11 @@ export const TrackTable = memo(function TrackTable({
     count: view.count + pendingRows,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowH,
-    // Mount a half-screen of rows past the viewport each way. Beyond drawing
-    // them ready, it starts their waveforms loading before they scroll into
-    // view, so a steady scroll meets rows that already have one.
-    overscan: 16,
+    // Mount more than a screen of rows past the viewport each way, so a fast
+    // scroll meets rows that are already drawn (DJ, hands-on 2026-11-28: a
+    // quick scroll flashed black where rows had not been mounted yet). Their
+    // waveforms are made ready further out still: see `prewarmPreviews`.
+    overscan: 48,
     // The sticky column header is in the scroller's flow, so the list starts
     // this far down it. Without this the virtualizer's idea of which rows are
     // visible is a header's worth out.
@@ -1533,6 +1546,27 @@ export const TrackTable = memo(function TrackTable({
     // margin runs past both ends; `ensureRange` clamps it to [0, count].
     view.ensureRange(firstIndex - PREFETCH_MARGIN, lastIndex + 1 + PREFETCH_MARGIN);
   }, [firstIndex, lastIndex, view, view.count, view.token]);
+
+  // Row waveforms are made ready well past what is mounted, nearest first,
+  // whenever the list comes to rest; while it moves, the rows in view come first.
+  const scrolling = virtualizer.isScrolling;
+  useEffect(() => { holdPreviewPrewarm(scrolling); }, [scrolling]);
+  useEffect(() => () => holdPreviewPrewarm(false), []);
+  useEffect(() => {
+    if (scrolling || firstIndex < 0 || view.count === 0) return undefined;
+    let gone = false;
+    const from = Math.max(0, firstIndex - PREWARM_ROWS);
+    const to = Math.min(view.count - 1, lastIndex + PREWARM_ROWS);
+    const middle = (firstIndex + lastIndex) / 2;
+    const timer = window.setTimeout(() => {
+      void view.idsInRange(from, to).then((ids) => {
+        if (gone) return;
+        const nearest = ids.map((id, at) => ({ id, far: Math.abs(from + at - middle) })).sort((a, b) => a.far - b.far);
+        prewarmPreviews(nearest.map((entry) => entry.id).filter((id) => !id.startsWith("file:")));
+      }).catch(() => {});
+    }, 250);
+    return () => { gone = true; window.clearTimeout(timer); };
+  }, [scrolling, firstIndex, lastIndex, view, view.count, view.token]);
 
   // Up/Down move a single highlight through the list, and PageUp/PageDown and
   // Home/End jump it, wherever the focus is — the keyboard counterpart of
@@ -2078,7 +2112,17 @@ export const TrackTable = memo(function TrackTable({
     run([...selection.ids]);
     return true;
   };
+  // Offline copies (`lib/offline.ts`): the backend's, on the selection;
+  // the rows follow its `offline:changed` reports.
+  const offlineRun = (run: "make" | "refresh" | "remove") => (ids: string[]) => {
+    void getBackend().then((backend): Promise<unknown> => backend.offline[run](ids)).catch((error: unknown) => {
+      console.warn(`offline ${run} failed`, error);
+    });
+  };
   useCommands({
+    offlineMake: onSelection(offlineRun("make")),
+    offlineRefresh: onSelection(offlineRun("refresh")),
+    offlineRemove: onSelection(offlineRun("remove")),
     importToCollection: onSelection(onImportToCollection),
     analysisLockOn: onSelection(onAnalysisLock && ((ids) => onAnalysisLock(ids, true))),
     analysisLockOff: onSelection(onAnalysisLock && ((ids) => onAnalysisLock(ids, false))),
@@ -2627,7 +2671,13 @@ export const TrackTable = memo(function TrackTable({
           key={view.sourceKey}
           className={styles.inner}
           ref={rowsRef}
-          style={{ height: `${virtualizer.getTotalSize()}px` }}
+          style={{
+            height: `${virtualizer.getTotalSize()}px`,
+            // The rows' own stripes, drawn under them: a place the scroll
+            // reaches before its rows are mounted reads as empty rows, not as
+            // a black hole.
+            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0 ${rowH}px, var(--c-panel) ${rowH}px ${rowH * 2}px)`,
+          }}
         >
           {items.map((item) => {
             // Past the last real row are the ones still arriving: skeletons.
@@ -2695,10 +2745,14 @@ export const TrackTable = memo(function TrackTable({
         <ContextMenu
           x={trackMenu.x}
           y={trackMenu.y}
-          rows={withLibraryEnergy(trackMenu.row.missing === true ? MISSING_TRACK_MENU : trackMenuFor(players, playlists, devices, {
-            tagList: spec.source.kind === "tagList",
-            explorer: spec.source.kind === "folder",
-          }), !!look && !!onRate)}
+          rows={trackMenu.row.missing === true
+            ? withLibraryEnergy(MISSING_TRACK_MENU, !!look && !!onRate)
+            : withOfflineCopies(withLibraryEnergy(trackMenuFor(players, playlists, devices, {
+              tagList: spec.source.kind === "tagList",
+              explorer: spec.source.kind === "folder",
+            }), !!look && !!onRate), offlineActions(
+              (selection.ids.has(trackMenu.row.id) ? selectedRows() : [trackMenu.row]).map((row) => offlineCell(row).state),
+            ))}
           title={trackMenu.row.missing === true ? MISSING_TRACK_TITLE : undefined}
           label="Track"
           context={{
@@ -2771,6 +2825,15 @@ export const TrackTable = memo(function TrackTable({
                 break;
               case "relocate":
                 runCommand("relocate", { scope: listScope });
+                break;
+              case "offlineMake":
+                runCommand("offlineMake", { scope: listScope });
+                break;
+              case "offlineRefresh":
+                runCommand("offlineRefresh", { scope: listScope });
+                break;
+              case "offlineRemove":
+                runCommand("offlineRemove", { scope: listScope });
                 break;
               case "loadPlayer1":
                 onLoadTrack?.("a", trackMenu.row);

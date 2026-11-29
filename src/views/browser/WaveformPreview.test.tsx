@@ -92,18 +92,15 @@ function mount(trackId: string) {
 }
 
 describe("WaveformPreview", () => {
-  it("defers layout reads and waveform requests until a long scroll stops", async () => {
+  it("loads and draws a row while the list scrolls, without a layout read", async () => {
+    // The measured palettes do not depend on the row's ground, so a
+    // scrolling list need not wait: rows used to come into view black.
     const styles = vi.spyOn(window, "getComputedStyle");
     try {
       act(() => root.render(<WaveformPreview trackId="scrolling" width={120} height={20} hotCues={[]} durationSec={300} defer />));
       void act(() => vi.advanceTimersByTime(1000));
       await settle();
       expect(styles).not.toHaveBeenCalled();
-      expect(asked).toEqual([]);
-      mount("scrolling");
-      void act(() => vi.advanceTimersByTime(200));
-      await settle();
-      expect(styles).toHaveBeenCalled();
       expect(asked).toEqual(["scrolling"]);
     } finally {
       styles.mockRestore();

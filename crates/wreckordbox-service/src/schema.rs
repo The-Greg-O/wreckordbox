@@ -29,8 +29,9 @@ use wreckordbox_sidecar::{Kinds, SidecarError, TagSchema, TAG_SCHEMA_FILE};
 
 pub(crate) use self::convert::my_tags;
 pub use self::convert::{
-    Conflict, Convert, Converted, ConvertedCategory, Disambiguated, FileState, ImpliedParents,
-    OddEntry, Tree, RUN_DESCRIPTION,
+    Carried, Conflict, Convert, Converted, ConvertedCategory, Disambiguated, FileState,
+    ImpliedParents, OddEntry, PlacedBy, Placement, Tree, EVIDENCE_MIN_PERCENT, EVIDENCE_MIN_TRACKS,
+    RUN_DESCRIPTION,
 };
 use crate::protocol::{codes as service_codes, Request, ServiceError};
 use crate::stems::{self, Stems};

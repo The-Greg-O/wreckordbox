@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { IntakeColourSettings } from "../shell/IntakeColourSettings";
 import { CommandLineToolSection } from "./CommandLineToolSection";
+import { OfflineCopiesSection } from "./OfflineCopiesSection";
 import { getBackend } from "@/ipc/client";
 import type { DatabaseDrive, LibrarySummary } from "@/ipc/types";
 import { makeMineQuestion, switchLibraryCopy } from "@/lib/libraryCopy";
@@ -310,6 +311,7 @@ export function AdvancedPane({ tab, summary }: {
         </dl>
       </Section>
       <LibraryCopySection />
+      <OfflineCopiesSection />
       {/* Last, as in rekordbox, under the external-drive settings. */}
       <DatabaseManagementSection readOnly={summary?.readOnly ?? false} />
     </>

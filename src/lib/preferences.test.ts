@@ -26,19 +26,25 @@ describe("sanitisePreferences", () => {
   });
   it("fills new shell fields in older blobs without replacing later choices", () => {
     const old = sanitisePreferences({ view: { viewShell: true, tooltips: true } });
-    expect(old.view).toMatchObject({ skin: "system", libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    expect(old.view).toMatchObject({ skin: "system", libraryWaveformOpen: true, libraryWaveformHeight: 240, shellTreeWidth: 186 });
     const changed = { ...old, view: { ...old.view, skin: "graphite", libraryWaveformOpen: true, libraryWaveformHeight: 300, shellTreeWidth: 250 } };
     expect(sanitisePreferences(changed).view).toMatchObject(changed.view);
   });
 
-  it("starts with a closed drawer and bounds remembered shell dimensions", () => {
-    expect(sanitisePreferences({}).view).toMatchObject({ libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+  it("starts with the expanded wave shown and bounds remembered shell dimensions", () => {
+    expect(sanitisePreferences({}).view).toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 240, shellTreeWidth: 186 });
     expect(sanitisePreferences({ view: { libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 } }).view)
       .toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 });
     expect(sanitisePreferences({ view: { libraryWaveformHeight: -10, shellTreeWidth: 900 } }).view)
       .toMatchObject({ libraryWaveformHeight: 140, shellTreeWidth: 420 });
     expect(sanitisePreferences({ view: { libraryWaveformOpen: "true", libraryWaveformHeight: NaN, shellTreeWidth: "wide" } }).view)
-      .toMatchObject({ libraryWaveformOpen: false, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+      .toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    // A "closed" stored before the wave was shown by default was only the old default: opened once.
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: false } }).view)
+      .toMatchObject({ libraryWaveformOpen: true, libraryWaveformShownByDefault: true });
+    // Closed by the DJ since then: it stays closed.
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: false, libraryWaveformShownByDefault: true } }).view.libraryWaveformOpen)
+      .toBe(false);
   });
   it("keeps the chosen output device and treats anything else as the system default (#799)", () => {
     expect(DEFAULT_PREFERENCES.audio.outputDevice).toBeNull();

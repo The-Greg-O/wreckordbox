@@ -4215,6 +4215,7 @@ dependencies = [
  "windows-core 0.61.2",
  "windows-sys 0.61.2",
  "wreckordbox-bounded",
+ "wreckordbox-offline",
  "wreckordbox-service",
  "wreckordbox-sidecar",
  "wreckordbox-stick-outline",
@@ -7195,6 +7196,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wreckordbox-offline"
+version = "0.1.0"
+dependencies = [
+ "rbl-core",
+ "rbl-db",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tracing",
+ "wreckordbox-bounded",
+]
+
+[[package]]
 name = "wreckordbox-render"
 version = "0.1.0"
 dependencies = [
@@ -7232,6 +7247,7 @@ dependencies = [
  "unicode-normalization",
  "wreckordbox-intensity",
  "wreckordbox-native-stems",
+ "wreckordbox-offline",
  "wreckordbox-render",
  "wreckordbox-service",
  "wreckordbox-setplan",
@@ -7308,6 +7324,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+ "wreckordbox-offline",
  "wreckordbox-stick-outline",
  "wreckordbox-stick-protection",
 ]

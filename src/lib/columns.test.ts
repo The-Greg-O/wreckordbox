@@ -36,11 +36,13 @@ describe("the catalogue", () => {
     // not among them: it is a fixed column, and neither the capture nor
     // german.lang's column names has it.
     // RBXport's one column of its own (#308) follows them.
-    const rekordbox = MENU_COLUMNS.filter((column) => column.key !== "fileCreated");
+    // So does wreckordbox's Offline column, before it.
+    const rekordbox = MENU_COLUMNS.filter((column) => column.key !== "fileCreated" && column.key !== "offline");
     expect(rekordbox).toHaveLength(39);
     expect(rekordbox[0]?.label).toBe("Attribute");
     expect(rekordbox.at(-1)?.label).toBe("Cloud");
     expect(MENU_COLUMNS.at(-1)?.key).toBe("fileCreated");
+    expect(MENU_COLUMNS.at(-2)?.key).toBe("offline");
     expect(MENU_COLUMNS.slice(3, 8).map((column) => column.label)).toEqual([
       "Track Title", "Release Date", "Artist", "Genre", "Comments",
     ]);
@@ -90,7 +92,8 @@ describe("the catalogue", () => {
     // column does not show. Summary, the whole artwork's, is sortable by
     // `isSortableColumn` but `ListViewSorter::setCompFunc` binds it no
     // comparator, as for Artwork (rekordbox 7.2.19), so it has no order.
-    const unsortable = ["attr", "preview", "artwork", "summary", "hotCue", "myTag", "cloud"];
+    // wreckordbox's Offline column is a state, not a field the Library sorts.
+    const unsortable = ["attr", "preview", "artwork", "summary", "hotCue", "myTag", "cloud", "offline"];
     for (const column of CATALOGUE) {
       expect(column.sortable, column.key).toBe(!unsortable.includes(column.key));
     }

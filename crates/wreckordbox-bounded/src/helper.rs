@@ -238,6 +238,33 @@ fn created_here(path: &Path) -> Option<i64> {
     })
 }
 
+/// The size in bytes of the file at `path` and when it was last modified,
+/// in nanoseconds since the Unix epoch; `None` when there is no such file.
+/// Asked in-process only when no helper took the question.
+#[must_use]
+pub fn stamp(path: &Path) -> Option<(u64, i64)> {
+    match asked('M', path) {
+        Some(answer) => parse_stamp(&answer),
+        None => stamp_here(path),
+    }
+}
+
+fn stamp_here(path: &Path) -> Option<(u64, i64)> {
+    // perf-ok: this is the look itself, in a helper or a bounded lookout.
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let nanos = match modified.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_nanos()).unwrap_or(i64::MAX),
+        Err(before) => i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |ns| -ns),
+    };
+    Some((meta.len(), nanos))
+}
+
+fn parse_stamp(answer: &str) -> Option<(u64, i64)> {
+    let (size, modified) = answer.split_once(' ')?;
+    Some((size.parse().ok()?, modified.parse().ok()?))
+}
+
 /// The size of the mount at `point` (`statvfs`), and its root's device.
 #[cfg(target_os = "linux")]
 #[must_use]
@@ -371,6 +398,9 @@ fn answer(question: &str) -> String {
         // perf-ok: this is the look itself.
         "E" => if path.exists() { "1" } else { "0" }.to_owned(),
         "C" => created_here(&path).map_or_else(|| "-".to_owned(), |secs| secs.to_string()),
+        "M" => {
+            stamp_here(&path).map_or_else(|| "-".to_owned(), |(size, ns)| format!("{size} {ns}"))
+        }
         #[cfg(target_os = "linux")]
         "S" => space_here(&path).map_or_else(
             || "-".to_owned(),
@@ -459,6 +489,10 @@ mod tests {
             "the creation time, where this file system keeps one"
         );
         assert_eq!(created(&there), created_here(&there));
+        assert_eq!(said('M', &gone).as_deref(), Some("-"));
+        assert_eq!(stamp(&there), stamp_here(&there));
+        assert_eq!(stamp(&there).map(|(size, _)| size), Some(1));
+        assert_eq!(stamp(&gone), None);
         assert!(exists(&there));
         assert!(!exists(&gone));
         // An answer that does not say "nothing there" stands as it is: the

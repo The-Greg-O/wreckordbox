@@ -45,6 +45,12 @@ export type Action =
   | "analysisLockOn"
   | "analysisLockOff"
   | "reloadTag"
+  /** Offline copies of the selection (`lib/offline.ts`). */
+  | "offlineMake"
+  // Opens the assistant in a terminal straight away (the palette), as Preferences › Assistant would.
+  | "assistantLaunch"
+  | "offlineRefresh"
+  | "offlineRemove"
   | "removeFromCollection"
   | "showInFinder"
   | "autoRelocate"
@@ -148,6 +154,7 @@ export type Action =
   | "viewLibrary"
   | "viewIntake"
   | "viewReview"
+  | "viewTags"
   | "viewStick"
   // The Library view's second list, a target playlist (wbx-59). No row in
   // `BINDINGS`: the keys are the shell's own while the list is shown. See
@@ -524,6 +531,9 @@ const WHILE_TYPING: ReadonlySet<Action> = new Set<Action>([
   "uiScaleReset",
 ]);
 
+/** Where Space still presses the focused control and never plays or pauses. */
+const SPACE_STAYS = '[role="dialog"], [role="alertdialog"], [role="menu"], dialog';
+
 /** The action to run for an event, accounting for where the focus is. */
 export function dispatch(
   chord: KeyChord,
@@ -546,7 +556,13 @@ export function dispatchBinding(
   if (isTyping(target) && !WHILE_TYPING.has(binding.action)) return null;
   // Space is Play/Pause and Enter loads a track, but on a focused control that
   // marks itself (the zoom buttons) they press that control, not the deck.
-  if ((chord.key === " " || chord.key === "Enter") && target?.closest?.(`[${OWN_ACTIVATION}]`)) return null;
+  // Enter still does. Space does not (DJ, hands-on 2026-11-16 and 11-28):
+  // it is Play/Pause wherever the DJ last clicked, text fields aside, so a
+  // button or a queue row that happens to hold the focus never takes it.
+  // The exceptions are a dialog and a menu, which are not the window's own
+  // surface: there Space presses what is focused, as anywhere else.
+  if (chord.key === "Enter" && target?.closest?.(`[${OWN_ACTIVATION}]`)) return null;
+  if (chord.key === " " && target?.closest?.(SPACE_STAYS)) return null;
   return binding;
 }
 

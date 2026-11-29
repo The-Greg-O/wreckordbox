@@ -11,7 +11,10 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 use serde_json::json;
-use wreckordbox_service::schema::{commands, Check, Checked, Convert, Converted, FileState};
+use wreckordbox_service::schema::{
+    commands, Check, Checked, Convert, Converted, FileState, PlacedBy, Placement,
+    EVIDENCE_MIN_PERCENT, EVIDENCE_MIN_TRACKS,
+};
 use wreckordbox_service::{codes, Client, ServiceError};
 
 #[derive(Subcommand)]
@@ -33,10 +36,12 @@ pub enum SchemaCommands {
     ///
     /// The Library is not changed. The category whose tags are written as
     /// children (`> Name` after their parent) becomes the genre tree; the
-    /// others become dimensions as they are. The deck view of the schema
-    /// written is exactly the MyTags there are now. Run again, it records
-    /// only what has changed, and it leaves a Tag schema that has been
-    /// edited alone.
+    /// others become dimensions as they are. A child's parent is the tag
+    /// at the top of the tree that most of its tracks carry beside it, when
+    /// they clearly do, and else the one before it in the list; both are
+    /// reported. The deck view of the schema written is the MyTags there
+    /// are now, the tree listed as it is. Run again, it records only what
+    /// has changed, and it leaves a Tag schema that has been edited alone.
     Convert {
         /// The MyTag category that is the genre tree, by identifier or
         /// name, or `none`. Left out: the one whose tags are written as
@@ -47,6 +52,12 @@ pub enum SchemaCommands {
         /// underscores). The name is the kind of its Facts. Repeatable.
         #[arg(long = "name", value_name = "CATEGORY=NAME")]
         names: Vec<String>,
+        /// Make the genre tree's child CHILD (its tag's text, as written or
+        /// without the `>`) a child of PARENT (a tag at the top of the
+        /// tree), whatever its tracks carry or its place in the list says.
+        /// Repeatable.
+        #[arg(long = "parent", value_name = "CHILD=PARENT")]
+        parents: Vec<String>,
         /// Write over a Tag schema that is already there.
         #[arg(long)]
         replace: bool,
@@ -85,6 +96,7 @@ pub fn run(
         SchemaCommands::Convert {
             tree,
             names,
+            parents,
             replace,
             reimport,
             dry_run,
@@ -99,11 +111,27 @@ pub fn run(
                 };
                 named.insert(category.to_owned(), dimension.to_owned());
             }
+            let mut placed = BTreeMap::new();
+            for parent in parents {
+                let Some((child, above)) = parent.rsplit_once('=') else {
+                    return Err(ServiceError::new(
+                        codes::BAD_REQUEST,
+                        format!("--parent takes CHILD=PARENT, not \"{parent}\""),
+                    ));
+                };
+                if placed.insert(child.to_owned(), above.to_owned()).is_some() {
+                    return Err(ServiceError::new(
+                        codes::BAD_REQUEST,
+                        format!("--parent gives \"{child}\" a parent twice"),
+                    ));
+                }
+            }
             let converted: Converted = client.call(
                 commands::SCHEMA_CONVERT,
                 json!(Convert {
                     tree: tree.clone(),
                     names: named,
+                    parents: placed,
                     replace: *replace,
                     reimport: *reimport,
                     dry_run: *dry_run,
@@ -214,6 +242,7 @@ fn converted_text(converted: &Converted) -> String {
         }
         None => text.push_str("\n\nNo category is a genre tree."),
     }
+    placements_text(&mut text, converted);
     if !converted.disambiguated.is_empty() {
         let _ = write!(
             text,
@@ -310,4 +339,64 @@ fn converted_text(converted: &Converted) -> String {
         let _ = write!(text, "\n\n{}", schema.trim_end());
     }
     text
+}
+
+/// Where a child's tag stood in the list, in words.
+fn position_words(placement: &Placement) -> String {
+    match &placement.position {
+        Some(parent) => format!("under {parent}"),
+        None => "at the top".to_owned(),
+    }
+}
+
+/// The children of the tree placed against the list's order, and those
+/// left on it for want of evidence.
+fn placements_text(text: &mut String, converted: &Converted) {
+    if !converted.reparented.is_empty() {
+        let _ = write!(
+            text,
+            "\n\n{} placed by what {} tracks carry or as told, not by the list's order:",
+            plural(converted.reparented.len(), "child", "children"),
+            if converted.reparented.len() == 1 {
+                "its"
+            } else {
+                "their"
+            }
+        );
+        for placement in &converted.reparented {
+            let _ = write!(
+                text,
+                "\n  \"{}\" is under {} ({}){}, not {}: {}",
+                placement.tag,
+                placement.parent.as_deref().unwrap_or("nothing"),
+                placement.id,
+                if placement.by == PlacedBy::Told {
+                    " as told"
+                } else {
+                    ""
+                },
+                position_words(placement),
+                placement.evidence
+            );
+        }
+    }
+    if !converted.unsettled.is_empty() {
+        let _ = write!(
+            text,
+            "\n\n{} left where the list puts {}: what {} tracks carry does not settle it (a parent needs {EVIDENCE_MIN_PERCENT}% of a child's tracks and at least {EVIDENCE_MIN_TRACKS}). Check by hand; --parent CHILD=PARENT moves one:",
+            plural(converted.unsettled.len(), "child", "children"),
+            if converted.unsettled.len() == 1 { "it" } else { "them" },
+            if converted.unsettled.len() == 1 { "its" } else { "their" }
+        );
+        for placement in &converted.unsettled {
+            let _ = write!(
+                text,
+                "\n  \"{}\" {} ({}): {}",
+                placement.tag,
+                position_words(placement),
+                placement.id,
+                placement.evidence
+            );
+        }
+    }
 }

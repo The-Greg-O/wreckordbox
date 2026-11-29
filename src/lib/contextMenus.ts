@@ -36,6 +36,10 @@ export type TrackAction =
   | "loadPlayer2"
   | "autoRelocate"
   | "relocate"
+  /** Offline copies (`lib/offline.ts`): wreckordbox's own, after rekordbox's rows. */
+  | "offlineMake"
+  | "offlineRemove"
+  | "offlineRefresh"
   /** A device track into one of its own library's playlists. */
   | `deviceAddToPlaylist:${string}`;
 

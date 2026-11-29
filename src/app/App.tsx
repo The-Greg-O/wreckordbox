@@ -82,7 +82,9 @@ import { crumbTally } from "@/lib/crumbTally";
 import { useTargetList } from "@/views/shell/useTargetList";
 import { useSetPlans } from "@/views/shell/useSetPlans";
 import type { PlanDraft } from "@/views/shell/SetPlanView";
-import { SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand } from "@/views/shell/shellOnDemand";
+import { getAssistant } from "@/ipc/assistant";
+import { chosenTerminal, readiness as assistantReadiness, starterPrompt } from "@/lib/assistant";
+import { SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand, TagsOnDemand } from "@/views/shell/shellOnDemand";
 import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
@@ -2843,6 +2845,38 @@ function AppBody() {
   const mutedFrom = useRef<number | null>(null);
   // The shell's own commands (see `src/lib/commands.ts`): the keys below, the
   // Track menu's Analyze Track and anything else that asks run these.
+  // "Launch the assistant now" (the palette): what Preferences › Assistant's
+  // Open in terminal does, without the trip there. Anything that pane would
+  // refuse for (the agent not found, the folder not set up, or set up for
+  // another wreckordbox) opens the pane instead and says why.
+  const launchAssistant = useEventCallback(() => {
+    void (async () => {
+      const chosen = prefs.preferences.assistant;
+      const assistant = getAssistant();
+      try {
+        const status = await assistant.status({ agent: chosen.agent, customCommand: chosen.customCommand, folder: chosen.folder, fresh: false });
+        const plan = status.mcpPath !== null && status.folderProblem === null
+          ? await assistant.plan(chosen.agent, chosen.folder).catch(() => null)
+          : null;
+        const blocked = assistantReadiness(status, plan, chosen).openBlocked;
+        if (blocked !== null) {
+          refuse(`The assistant was not opened: ${blocked}`);
+          openPreferences("assistant");
+          return;
+        }
+        await assistant.launch({
+          agent: chosen.agent, customCommand: chosen.customCommand, folder: chosen.folder, prompt: starterPrompt(chosen),
+          terminal: chosenTerminal(status, chosen), terminalCommand: chosen.terminalCommand,
+        });
+        report(t("The assistant is opening in a terminal."));
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : String(error));
+      }
+    })();
+    return true;
+  });
+  useCommands({ assistantLaunch: launchAssistant });
+
   useCommands({
     // A knob reading a step: rekordbox's command + F12 and F11.
     volumeUp: () => {
@@ -3776,7 +3810,8 @@ function AppBody() {
             simple={!isFullDeck(layout)}
             compact={shellOn}
             large={shellOn && shellView === "intake"}
-            libraryDrawer={shellOn && shellView === "library"}
+            // The Wave is the Library's and Review's (DJ, 2026-11-28: a proposal is judged by ear, with the Wave in view).
+            libraryDrawer={shellOn && (shellView === "library" || shellView === "review")}
             dragging={draggedTracks !== null}
             onDropTrack={loadDroppedInto.a}
             onLoadSelected={loadSelectedInto.a}
@@ -3861,6 +3896,11 @@ function AppBody() {
   // answer says whether it loaded; a refresh that failed is said in the
   // status line, and cleared there when it recovers, if it is still ours.
   const loadFromIntake = useCallback((row: RowDto) => openInDeckA(row), [openInDeckA]);
+  // A row carried out of the Intake queue: the Player band takes it as it takes one from the List.
+  const [intakeDragged, setIntakeDragged] = useState<RowDto | null>(null);
+  const loadIntakeDragged = useCallback(() => {
+    setIntakeDragged((row) => { if (row) void openInDeckA(row); return null; });
+  }, [openInDeckA]);
   // The Review view's Listen (wbx-74): load, then play once the deck is ready.
   const listenFromReview = useCallback((row: RowDto) => {
     void (async () => {
@@ -4137,7 +4177,7 @@ function AppBody() {
   );
   const linkStrip = (
       <div className={styles.linkStrip}>
-        {(link?.on ?? false) || linkPeers.some((peer) => peer.kind === "player" || peer.kind === "mixer") ? <Suspense fallback={null}><LinkDeckStrip
+        {(link?.on ?? false) || (prefs.preferences.djSystem.showLinkBar && linkPeers.some((peer) => peer.kind === "player" || peer.kind === "mixer")) ? <Suspense fallback={null}><LinkDeckStrip
           peers={linkPeers}
           link={link}
           busy={linkBusy}
@@ -4215,17 +4255,19 @@ function AppBody() {
           platform={platform}
           keyOverrides={keyOverrides}
           player={deckA}
+          onDropOnPlayer={draggedTracks !== null ? loadDroppedInto.a : intakeDragged !== null ? loadIntakeDragged : undefined}
           tree={shellTree.tree}
           intakeQueue={shellTree.intakeQueue}
           tabCounts={{ intake: intakeCounts?.intake ?? null, review: reviewCount }}
           // Intake shows its own loading state and reads once the Library is up.
           libraryAbsent={libraryState === "open" || libraryState === "loading" ? null : libraryAbsentNote(libraryState)}
           review={libraryState === "loading" ? <EmptyView title="Review" note={libraryAbsentNote("loading")} />
-            : <ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
+            : <ReviewOnDemand.View onListen={listenFromReview} onDragRow={setIntakeDragged} loadedTrackId={playerTrack?.id ?? null} />}
+          tags={<TagsOnDemand.View libraryAbsent={libraryState === "open" ? null : libraryAbsentNote(libraryState)} />}
           intake={(queue) => (
             <IntakeOnDemand.View
               queue={queue} onQueue={shellTree.showQueue} counts={intakeCounts}
-              loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onProblem={reportIntakeProblem}
+              loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onDragRow={setIntakeDragged} onProblem={reportIntakeProblem}
               onEdit={writeEdit} protectLibrary={advancedPrefs.protectLibrary} platform={platform} keyOverrides={keyOverrides}
               libraryLoading={libraryState === "loading"}
             />

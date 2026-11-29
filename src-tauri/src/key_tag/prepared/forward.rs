@@ -34,7 +34,11 @@ impl PreparedFiles {
                     .map_err(|e| AppError::new(crate::error::ErrorKind::ReadOnly, e.to_string()))
             });
             match result {
-                Ok(()) => crate::test_holds::point(super::super::TAG_WRITTEN, &self.state_dir),
+                Ok(()) => {
+                    // Its offline copy is made again, not flagged stale.
+                    crate::offline::original_rewritten(plan.file.path());
+                    crate::test_holds::point(super::super::TAG_WRITTEN, &self.state_dir);
+                }
                 Err(why) => {
                     stopped = Some(why);
                     break;

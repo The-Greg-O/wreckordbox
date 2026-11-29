@@ -23,7 +23,7 @@ import {
   chordMatches, isTyping, type Action, type FocusTarget, type KeyChord, type KeyOverrides, type Platform,
 } from "./shortcuts";
 
-export type ShellView = "library" | "intake" | "review" | "stick";
+export type ShellView = "library" | "intake" | "review" | "tags" | "stick";
 
 export interface ShellViewInfo {
   id: ShellView;
@@ -40,7 +40,9 @@ export const SHELL_VIEWS: readonly ShellViewInfo[] = [
   { id: "library", label: "Library", action: "viewLibrary", chord: { key: "1" } },
   { id: "intake", label: "Intake", action: "viewIntake", chord: { key: "2" } },
   { id: "review", label: "Review", action: "viewReview", chord: { key: "3" } },
-  { id: "stick", label: "Stick", action: "viewStick", chord: { key: "4" } },
+  // Between Review and Stick (DJ, 2026-11-28): the tag vocabulary and which four dimensions the deck gets.
+  { id: "tags", label: "Tags", action: "viewTags", chord: { key: "4" } },
+  { id: "stick", label: "Stick", action: "viewStick", chord: { key: "5" } },
 ];
 
 /**

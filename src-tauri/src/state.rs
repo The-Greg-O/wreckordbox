@@ -875,6 +875,10 @@ fn rows_with_missing(
     first_position: usize,
     missing: &[Option<bool>],
 ) -> Vec<RowDto> {
+    // A hash lookup a row (wreckordbox_offline), never a look at a mount.
+    let offline = crate::offline::row_states(
+        &rows.iter().map(|&row| library.folder_path.get(row as usize)).collect::<Vec<_>>(),
+    );
     rows.iter()
         .enumerate()
         .map(|(offset, &row)| {
@@ -908,6 +912,7 @@ fn rows_with_missing(
                 file_name: library.file_name.get(index).to_owned(),
                 missing: missing == Some(true),
                 missing_unchecked: missing.is_none(),
+                offline: offline.get(offset).copied().flatten(),
                 extra: None,
             }
         })

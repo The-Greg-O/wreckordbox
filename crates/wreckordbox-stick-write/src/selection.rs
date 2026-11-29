@@ -641,7 +641,15 @@ fn source_track(
 /// `rb_LocalFolderPath`, then `OrgFolderPath` — are tried in turn, and
 /// the first that exists is the source. None existing leaves `FolderPath`,
 /// so the export reports the track as skipped under the name the row gives.
+///
+/// An offline copy of `FolderPath` comes before all of them
+/// (`wreckordbox_offline`): it is read from the offline folder without
+/// asking the original's mount, and carries the original's name, size and
+/// modification time, so the Stick gets the same file under the same name.
 fn source_audio(folder_path: &str, alternates: &[String]) -> std::path::PathBuf {
+    if let Some(copy) = wreckordbox_offline::shared().and_then(|store| store.resolve(folder_path)) {
+        return copy;
+    }
     let first = std::path::PathBuf::from(folder_path);
     if first.is_file() {
         return first;

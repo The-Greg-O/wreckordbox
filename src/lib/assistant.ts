@@ -83,6 +83,19 @@ export function isSetUp(plan: readonly PlannedFile[] | null): boolean {
   return plan !== null && plan.length > 0 && !hasWork(plan);
 }
 
+/**
+ * Why the folder is not ready, said so the DJ knows which of two things it
+ * is: nothing has been set up there, or it was set up by another wreckordbox
+ * (another build, or a window on another Library), so its settings point the
+ * agent somewhere else (DJ, hands-on 2026-11-28: "Set up the folder first"
+ * read as wrong for a folder that had been set up).
+ */
+export function needsSetUp(plan: readonly PlannedFile[] | null): string {
+  return plan !== null && plan.some((file) => file.action === "merge")
+    ? "This folder is set up for another wreckordbox (a different build or Library). Press Set up folder to point it at this one."
+    : "Set up the folder first.";
+}
+
 /** Whether Set up has anything to write. */
 export function hasWork(plan: readonly PlannedFile[]): boolean {
   return plan.some((file) => file.action === "create" || file.action === "merge");
@@ -114,7 +127,7 @@ export function readiness(status: AssistantStatus | null, plan: readonly Planned
     : null;
   const openBlocked = setUpBlocked
     ?? (status.agentPath === null ? `${preferences.agent === "custom" ? "The command" : AGENTS[preferences.agent].label} was not found.` : null)
-    ?? (isSetUp(plan) ? null : "Set up the folder first.")
+    ?? (isSetUp(plan) ? null : needsSetUp(plan))
     ?? missingTerminal
     ?? (customTerminal ? "Type the terminal command first." : null);
   return { setUpBlocked, openBlocked };

@@ -7,6 +7,7 @@ import styles from "./StatusLine.module.css";
 import { ThemeFileStatus } from "./ThemeFileStatus";
 import { StatusStickLoad } from "./StickLoadProgress";
 import { StatusStemSplits } from "./StatusStemSplits";
+import { StatusOffline } from "./StatusOffline";
 import { isShownSplitRun } from "@/lib/stemSplits";
 import { useStemSplits } from "@/store/stemSplits";
 import { UnderrunCount } from "@/views/topbar/UnderrunCount";
@@ -53,6 +54,7 @@ export function StatusLine(props: StatusBarProps) {
       <UnderrunCount />
       <StatusStickLoad />
       <StatusStemSplits />
+      <StatusOffline />
       {(props.sticks ?? []).map((stick) => <button type="button" key={stick.path} className={styles.clip}
         data-stick-protection={stick.protected ? "protected" : "unlocked"}
         title={stick.protected ? t("Nothing is written to {name} until it is unlocked", { name: stick.name }) : t("{name} is unlocked until it is ejected or removed", { name: stick.name })}

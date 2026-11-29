@@ -44,6 +44,8 @@ mod rubberband;
 mod scrub;
 pub use health::AudioHealth;
 mod sink;
+#[cfg(target_os = "linux")]
+mod system_output;
 mod smooth;
 mod stretch;
 mod xrun;

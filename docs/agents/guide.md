@@ -1534,11 +1534,30 @@ Fails with `tag_schema_missing` when there is none.
 
 Changes the Sidecar (never the Library): writes a first Tag schema from the
 MyTags and records every tag on a track as the DJ's Fact. `--dry-run` writes
-nothing; `--tree CATEGORY`, `--name CATEGORY=NAME`, `--replace`, `--reimport`.
-Run it only when the DJ asks; the dry run is always safe.
+nothing; `--tree CATEGORY`, `--name CATEGORY=NAME`, `--parent CHILD=PARENT`,
+`--replace`, `--reimport`. Run it only when the DJ asks; the dry run is always
+safe.
+
+The genre tree's parents come from evidence first and the list's order second:
+a first-level child (`> Name`) goes under the top tag that at least 60% of its
+tracks, and at least 2, carry beside it, when that tag leads alone (more than
+any other top tag, so more than the positional parent); otherwise it stays under
+the un-prefixed tag above it in the list. `> >` tags follow the child above
+them. `reparented` lists children moved against the list's order (`by`:
+`evidence` or `told`), `unsettled` those left on their positional parent
+because no track carries them or the evidence is weak or tied; each has its
+`evidence` in words. `--parent CHILD=PARENT` (repeatable; the child's text as
+written or without the `>`, the parent a top tag's text) wins over both; a
+name the tree does not have is `bad_request`. The file lists the tree as it
+is, each parent followed by its children, and so does the deck view. Show the
+DJ the dry run's `reparented` and `unsettled` before converting for real.
 
 ```json
 {"file_state": "not_written", "categories": [{"category": "Situation", "dimension": "situation", "terms": 2, ...}],
+ "reparented": [{"tag": "> Fusion", "id": "jazz-fusion", "parent": "Jazz", "parent_id": "jazz", "position": "Rock",
+   "by": "evidence", "tracks": 3, "carried": [{"tag": "Jazz", "tracks": 3}, {"tag": "Rock", "tracks": 0}],
+   "evidence": "3 of 3 tracks carry Jazz; 0 carry Rock"}],
+ "unsettled": [{"tag": "> Smooth", "position": "Rock", "by": "position", "evidence": "no track carries it", ...}],
  "facts_recorded": 3, "conflicts": [], "text": "# The Tag schema: ...", "run": null}
 ```
 

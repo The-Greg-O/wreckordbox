@@ -199,6 +199,20 @@ impl Mounts {
         (place.at, key, place.asking)
     }
 
+    /// Whether `path` is on a network or cloud mount (a FUSE mount such as
+    /// rclone's, NFS, SMB, or a macOS cloud provider's folder): a file that
+    /// is streamed when it is read, not one on a disk of this machine or a
+    /// drive plugged into it. Found as [`Self::key`] finds the mount, so no
+    /// mount is asked.
+    pub fn remote(&mut self, path: &Path) -> bool {
+        let place = self.place(path);
+        place.provider.is_some()
+            || self
+                .table
+                .get(place.mount)
+                .is_some_and(|mount| remote_file_system(&mount.file_system))
+    }
+
     fn place(&mut self, path: &Path) -> Place {
         let absolute;
         let path = if path.is_absolute() {
@@ -324,6 +338,32 @@ fn local_on_linux(file_system: &str, point: &Path) -> bool {
                 | "ramfs"
                 | "squashfs"
                 | "erofs"
+        )
+}
+
+/// Whether a file system of this name (Linux's or macOS's) reaches its
+/// files over a network or through a program: what [`Mounts::remote`]
+/// calls remote. `fuseblk` is FUSE over a local block device (NTFS, exFAT
+/// drives) and is not.
+fn remote_file_system(file_system: &str) -> bool {
+    (file_system.starts_with("fuse") && file_system != "fuseblk")
+        || matches!(
+            file_system,
+            "nfs"
+                | "nfs4"
+                | "cifs"
+                | "smb3"
+                | "smbfs"
+                | "9p"
+                | "afs"
+                | "ceph"
+                | "glusterfs"
+                | "davfs"
+                | "sshfs"
+                | "afpfs"
+                | "webdav"
+                | "macfuse"
+                | "osxfuse"
         )
 }
 
@@ -660,6 +700,25 @@ mod tests {
             |_| None,
         );
         assert_eq!(plain.key(Path::new(&format!("{cloud}/a.mp3"))), "/");
+    }
+
+    /// Offline copies: a cloud or network mount is remote, and so is a path
+    /// that reaches one through a link; the machine's own disks and a Stick
+    /// are not, whatever it carries. Nothing on the remote mounts is asked.
+    #[test]
+    fn a_cloud_or_network_mount_is_remote_and_a_local_disk_or_stick_is_not() {
+        let (mut mounts, asked) = machine(&[("/home/dj/Music/Drive", "/home/dj/GoogleDrive")]);
+        assert!(mounts.remote(Path::new("/home/dj/GoogleDrive/DJ/a.mp3")));
+        assert!(mounts.remote(Path::new("/home/dj/Music/Drive/DJ/a.mp3")));
+        assert!(mounts.remote(Path::new("/net/home/a.mp3")));
+        assert!(mounts.remote(Path::new("/net/cloud/a.mp3")));
+        assert!(!mounts.remote(Path::new("/home/dj/Music/a.mp3")));
+        assert!(!mounts.remote(Path::new("/run/media/dj/GIG STICK/Contents/a.mp3")));
+        assert!(!mounts.remote(Path::new("/run/media/dj/EXT/a.mp3")));
+        assert!(!mounts.remote(Path::new("/mnt/auto/a.mp3")));
+        never_asked_under(&asked, &["/home/dj/GoogleDrive", "/net"]);
+        assert!(!remote_file_system("fuseblk"));
+        assert!(remote_file_system("fuse.sshfs") && remote_file_system("smbfs"));
     }
 
     #[test]

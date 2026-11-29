@@ -66,6 +66,7 @@ pub mod omarchy_theme;
 pub mod theme_file;
 mod protocol;
 mod relocate;
+pub mod offline;
 mod sync_window;
 mod scripting;
 pub mod service_host;
@@ -551,6 +552,9 @@ pub fn run() {
             // scriptable classes, before any Apple Event can arrive.
             crate::scripting::install(app.handle());
             spawn_library_load(app.handle().clone());
+            // Offline copies: their events, and the looks for stale copies
+            // and for tracks to keep offline once the Library is loaded.
+            crate::offline::start(app.handle());
             // Join the network on start: a passive watcher that hears every
             // player and mixer and reports them, so the shell can offer LINK
             // the moment one appears. Nothing is transmitted until LINK is on.
@@ -764,6 +768,12 @@ pub fn run() {
             commands::track_vocals,
             relocate::missing_tracks,
             relocate::track_missing,
+            offline::offline_make,
+            offline::offline_refresh,
+            offline::offline_remove,
+            offline::offline_status,
+            offline::offline_set_settings,
+            offline::offline_check,
             relocate::tracks_missing,
             relocate::sort_missing_tracks,
             relocate::remove_missing_tracks,

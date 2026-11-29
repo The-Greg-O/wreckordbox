@@ -603,7 +603,8 @@ pub async fn track_pcm_waveform(
         let Some(path) = library.audio_path_of(&track_id).map(std::path::PathBuf::from) else {
             return Ok(Vec::new());
         };
-        let path = crate::device_library::openable(&state, &track_id, path);
+        // Its offline copy when it has one (wreckordbox_offline).
+        let path = crate::offline::readable(&state, &track_id, path);
         if !path.exists() || to_ms <= from_ms {
             return Ok(Vec::new());
         }
@@ -2320,7 +2321,12 @@ pub async fn deck_load<R: tauri::Runtime>(
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(format!("track {track}")));
     };
-    let path = crate::device_library::openable(&state, &track, path);
+    // Its offline copy when it has a good one: answered from the offline
+    // folder alone, so a track with a copy loads while its cloud mount is
+    // not answering, and the missing-file look below is of the copy.
+    let original = path.clone();
+    let path = crate::offline::readable(&state, &track, path);
+    tracing::info!(%track, file = %path.display(), offline = path != original, "deck load");
     // [OBS rekordbox 7.2.19 static] `UiPlayer::handleMessageDragAndDrop`
     // @0x101abadc4 opens a track only when its file is there; otherwise the
     // status bar says `kPlayerOperateErrorLoadMissingFile` (@0x101abb0f4)
@@ -2985,7 +2991,8 @@ pub async fn preview_play<R: tauri::Runtime>(
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(format!("track {track}")));
     };
-    let path = crate::device_library::openable(&state, &track, path);
+    // Its offline copy when it has one (wreckordbox_offline).
+    let path = crate::offline::readable(&state, &track, path);
     let decks = Arc::clone(&player);
     let preview = Arc::clone(&preview);
     // Waits on the file opening, which may be a disk waking up: off the
@@ -4199,7 +4206,8 @@ pub async fn export_loop_wav(
         let Some(source) = library.audio_path_of(&track).map(std::path::PathBuf::from) else {
             return Err(AppError::new(ErrorKind::NotFound, "That track has no file to read."));
         };
-        let source = crate::device_library::openable(&state, &track, source);
+        // Its offline copy when it has one (wreckordbox_offline).
+        let source = crate::offline::readable(&state, &track, source);
         rbl_audio::write_range_wav(&source, in_ms / 1000.0, out_ms / 1000.0, std::path::Path::new(&path))
             .map_err(|e| AppError::new(ErrorKind::Malformed, format!("The loop could not be written: {e}")))
     })

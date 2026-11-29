@@ -93,6 +93,8 @@ export interface ViewShellProps {
   review?: ReactNode | undefined;
   /** The Intake view: given the queue it shows, so the shell stays out of its data. */
   intake?: ((queue: IntakeQueue) => ReactNode) | undefined;
+  /** The Tags view, loaded on demand by the window like Review. */
+  tags?: ReactNode | undefined;
   /**
    * Said in place of Intake and Review while no Library is open (wbx-m4v):
    * none yet, the chosen copy missing, or still loading. Those views read
@@ -100,6 +102,13 @@ export interface ViewShellProps {
    * data is an empty state, not an error (spec #45). `null` once one is open.
    */
   libraryAbsent?: string | null | undefined;
+  /**
+   * Loads the tracks being dragged into the player, while a drag that the
+   * player can take is under way; absent otherwise. With it, the whole band
+   * above the working area (the top bar and the player, expanded wave
+   * included) takes the drop, so the DJ does not have to aim at the strip.
+   */
+  onDropOnPlayer?: (() => void) | undefined;
 }
 
 function tabId(view: ShellView): string {
@@ -107,7 +116,7 @@ function tabId(view: ShellView): string {
 }
 
 export function ViewShell({
-  view, onViewChange, tree, player, status, library, libraryTarget, libraryCrumb, libraryTally, topBarEnd, platform, keyOverrides, intakeQueue, stick, stickHoldsLibrary, tabCounts, intake, review, libraryAbsent = null,
+  view, onViewChange, tree, player, status, library, libraryTarget, libraryCrumb, libraryTally, topBarEnd, platform, keyOverrides, intakeQueue, stick, stickHoldsLibrary, tabCounts, intake, review, tags, libraryAbsent = null, onDropOnPlayer,
 }: ViewShellProps) {
   const t = useTranslation();
   const { preferences, update } = usePreferencesContext();
@@ -127,6 +136,7 @@ export function ViewShell({
     viewLibrary: () => { onViewChange("library"); return true; },
     viewIntake: () => { onViewChange("intake"); return true; },
     viewReview: () => { onViewChange("review"); return true; },
+    viewTags: () => { onViewChange("tags"); return true; },
     viewStick: () => { onViewChange("stick"); return true; },
   });
 
@@ -155,7 +165,15 @@ export function ViewShell({
   // mark are what they were. At full width the command moves the keyboard
   // to it.
   const shellWidth = useShellWidth();
-  const narrow = shellWidth !== null && shellWidth <= SHELL_NARROW_MAX_PX;
+  // Put away by the DJ in this view (each view remembers its own): the
+  // working area takes its room, exactly as when the shell is too narrow,
+  // so "Go to the Tree" draws it over the view here as well.
+  const hiddenIn = preferences.view.shellTreeHiddenIn ?? [];
+  const collapsed = hiddenIn.includes(view);
+  const toggleTree = () => update("view", {
+    shellTreeHiddenIn: collapsed ? hiddenIn.filter((name) => name !== view) : [...hiddenIn, view],
+  });
+  const narrow = collapsed || (shellWidth !== null && shellWidth <= SHELL_NARROW_MAX_PX);
   const [treeOpen, setTreeOpen] = useState(false);
   const treeRef = useRef<HTMLElement>(null);
   useEffect(() => { if (!narrow) setTreeOpen(false); }, [narrow]);
@@ -218,10 +236,25 @@ export function ViewShell({
     },
   } : {};
 
+  // The drop band: the top bar and the player. A drop the player's own
+  // strip already took (it prevents the default) is not taken twice.
+  const dropBand = onDropOnPlayer ? {
+    "data-drop-band": "",
+    onDragOver: (event: React.DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    },
+    onDrop: (event: React.DragEvent<HTMLElement>) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      onDropOnPlayer();
+    },
+  } : {};
+
   return (
     <div className={styles.shell} data-testid="shell" data-shell-roles="" data-view={view} ref={observeShellWidth}>
-      <div className={styles.frame} style={{ "--shell-tree-width": `${treeWidth}px` } as React.CSSProperties} data-tree-open={(treeOpen && narrow) || undefined}>
-        <header className={styles.topBar} data-testid="shell-top-bar">
+      <div className={styles.frame} style={{ "--shell-tree-width": `${treeWidth}px` } as React.CSSProperties} data-tree-open={(treeOpen && narrow) || undefined} data-tree-collapsed={collapsed || undefined}>
+        <header className={styles.topBar} data-testid="shell-top-bar" {...dropBand}>
           <div className={styles.tabs} role="tablist" aria-label={t("Views")}>
             {SHELL_VIEWS.map((entry) => {
               const chord = shellViewChord(entry.id, keyOverrides);
@@ -251,8 +284,24 @@ export function ViewShell({
           </div>
           <div className={styles.topBarEnd} data-testid="shell-top-bar-end">{topBarEnd}</div>
         </header>
-        <section className={styles.player} data-testid="shell-player" aria-label={t("Player")}>{player}</section>
-        <aside className={styles.tree} data-testid="shell-tree" aria-label={t("Tree")} ref={treeRef} {...treeProps}>{tree}</aside>
+        <section className={styles.player} data-testid="shell-player" aria-label={t("Player")} {...dropBand}>{player}</section>
+        <aside className={styles.tree} data-testid="shell-tree" aria-label={t("Tree")} ref={treeRef} {...treeProps}>
+          {/* The Tree's own edge: put it away here, and bring it back from the rail it leaves. */}
+          <div className={styles.treeHead}>
+            <button
+              type="button"
+              className={styles.treeToggle}
+              data-testid="shell-tree-toggle"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? t("Show the Tree") : t("Hide the Tree")}
+              title={collapsed ? t("Show the Tree") : t("Hide the Tree in this view")}
+              onClick={toggleTree}
+            >
+              <span aria-hidden>{collapsed ? "»" : "«"}</span>
+            </button>
+          </div>
+          {tree}
+        </aside>
         <ResizeHandle className={styles.treeResize} label="Tree width" axis="x" value={treeWidth} bounds={treeBounds} onChange={width => update("view", { shellTreeWidth: Math.round(width / textScale) })} />
         <main
           className={styles.working}
@@ -273,6 +322,7 @@ export function ViewShell({
             : intake?.(intakeQueue ?? "intake") ?? null : null}
           {view === "review" ? libraryAbsent !== null ? <EmptyView title="Review" note={libraryAbsent} />
             : review ?? <EmptyView title="Review" note="Nothing to show here." /> : null}
+          {view === "tags" ? tags ?? <EmptyView title="Tags" note="Nothing to show here." /> : null}
           {view === "stick" ? <StickView stick={stick} /> : null}
         </main>
         <footer className={styles.status} data-testid="shell-status">{status}</footer>

@@ -268,14 +268,16 @@ fn gather(targets: &[Target], staging: Option<&Path>) -> Vec<Option<Gathered>> {
             if !target.image.is_empty() {
                 return None;
             }
-            let volume = volume_of(&mounts, Path::new(&target.path));
+            // Read from its offline copy when it has one (wreckordbox_offline).
+            let file = wreckordbox_offline::readable(Path::new(&target.path));
+            let volume = volume_of(&mounts, &file);
             if quiet.contains(&volume) {
                 return Some(Gathered::NotRead(
                     "not tried: an earlier file on the same disk did not answer".to_owned(),
                 ));
             }
             let staged = staging.map(|dir| dir.join(&target.id));
-            let read = read_one(PathBuf::from(&target.path), staged, deadline);
+            let read = read_one(file, staged, deadline);
             if matches!(read, Gathered::NotRead(_)) {
                 quiet.push(volume);
             }

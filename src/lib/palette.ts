@@ -436,6 +436,22 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "mcp", "chat"],
     run: { kind: "preferences", pane: "assistant" },
   },
+  // Straight to the terminal, with what Preferences › Assistant holds; that
+  // pane opens instead when something there still needs the DJ.
+  {
+    id: "assistantLaunch", label: "Launch the assistant now", group: "Assistant",
+    keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "start", "open", "run"],
+    run: { kind: "command", action: "assistantLaunch" },
+  },
+  // Offline copies of the list's selection (`lib/offline.ts`): live while a
+  // track list is on screen; none of them changes the Library.
+  ...([
+    ["offlineMake", "Make available offline", ["offline", "copy", "download", "local", "cloud", "drive"]],
+    ["offlineRefresh", "Refresh offline copy", ["offline", "stale", "copy again", "update"]],
+    ["offlineRemove", "Remove offline copy", ["offline", "delete copy", "streaming", "free space"]],
+  ] as const).map(([action, label, keywords]): PaletteEntry => ({
+    id: action, label, group: "Track", keywords, run: { kind: "command", action, scope: "browser" },
+  })),
 ];
 
 /** The commands the explicit entries already run, so the key map's rows for them are not listed twice. */

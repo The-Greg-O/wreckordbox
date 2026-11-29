@@ -22,7 +22,7 @@ import { previewPositionMs, startPreview, stopPreview, usePreview } from "@/stor
 import styles from "./TrackTable.module.css";
 
 /** Shared across every row: bounded, and released when entries fall out. */
-const cache = new WaveformCache(500);
+const cache = new WaveformCache(2400);
 
 /**
  * Each row's waveform bytes as last read, by track and tag kind: a change of
@@ -31,7 +31,7 @@ const cache = new WaveformCache(500);
  * kilobytes each, at most `RAW_MOST` of them, the least recently used first
  * to go.
  */
-const RAW_MOST = 1000;
+const RAW_MOST = 3000;
 const raw = new Map<string, Uint8Array>();
 
 function rawKey(trackId: string, palette: WavePalette): string {
@@ -55,6 +55,8 @@ function forgetRaw(trackId: string): void {
 export function clearWaveformPreviewCache(): void {
   cache.clear();
   raw.clear();
+  nothingToDraw.clear();
+  warmQueue = [];
 }
 // A re-analysed track's renderings are stale; its rows draw afresh when they
 // next settle. One subscription for the module rather than one per row.
@@ -62,6 +64,7 @@ void getBackend().then((backend) => {
   backend.onAnalysisChanged((trackId) => {
     cache.forget(trackId);
     forgetRaw(trackId);
+    nothingToDraw.delete(trackId);
   });
 });
 
@@ -162,6 +165,59 @@ async function load(
   return pending;
 }
 
+/**
+ * Waveforms made ready ahead of the rows that will show them.
+ *
+ * A row draws its waveform from a cached bitmap in one `drawImage`; the
+ * black a fast scroll flashed was rows whose bitmap did not exist yet. The
+ * list hands over the tracks around what is on screen whenever it comes to
+ * rest, and they are read and rendered here in the background, a few at a
+ * time, in the size and colours the rows last drew in. Scrolling then meets
+ * rows whose picture is already made.
+ */
+interface PreviewSpec {
+  prefix: string; width: number; boxWidth: number; boxHeight: number; dpr: number;
+  palette: WavePalette; half: boolean; colours: WaveColours;
+}
+let lastSpec: PreviewSpec | null = null;
+/** Tracks that turned out to have nothing to draw: not asked for again until their analysis changes. */
+const nothingToDraw = new Set<string>();
+let warmQueue: string[] = [];
+let warming = 0;
+let warmHeld = false;
+const WARM_AT_ONCE = 3;
+
+function warmNext(): void {
+  if (warmHeld || lastSpec === null) return;
+  while (warming < WARM_AT_ONCE && warmQueue.length > 0) {
+    const trackId = warmQueue.shift();
+    if (trackId === undefined) break;
+    const spec = lastSpec;
+    const key = `${spec.prefix}:${WaveformCache.key(trackId, spec.width, spec.dpr)}`;
+    if (cache.get(key) || nothingToDraw.has(trackId)) continue;
+    warming += 1;
+    void load(trackId, key, spec.boxWidth, spec.boxHeight, spec.dpr, spec.palette, spec.half, spec.colours)
+      .then((rendered) => { if (!rendered) nothingToDraw.add(trackId); })
+      .finally(() => {
+        warming -= 1;
+        // A breath between pictures, so a row the DJ scrolls to is never behind these.
+        window.setTimeout(warmNext, 0);
+      });
+  }
+}
+
+/** Makes these tracks' row waveforms ready, nearest first; replaces what was still waiting. */
+export function prewarmPreviews(trackIds: readonly string[]): void {
+  warmQueue = [...trackIds];
+  warmNext();
+}
+
+/** While the list is moving the rows in view come first: held, the background work waits. */
+export function holdPreviewPrewarm(held: boolean): void {
+  warmHeld = held;
+  if (!held) warmNext();
+}
+
 export interface WaveformPreviewProps {
   trackId: string;
   width: number;
@@ -185,6 +241,9 @@ export interface WaveformPreviewProps {
 }
 
 const serverPixelRatio = () => 1;
+
+/** The well a settled row last read, for rows drawn while the list scrolls (Theme palette only). */
+let lastWell: ReturnType<typeof wellOf> | null = null;
 
 export const WaveformPreview = memo(function WaveformPreview({
   trackId,
@@ -219,14 +278,23 @@ export const WaveformPreview = memo(function WaveformPreview({
   const boxHeight = storeHeight / dpr;
 
   useEffect(() => {
-    // Resolving the row's well reads computed styles. Even a cache lookup
-    // must wait: doing that for each newly mounted row forces layout while
-    // scrolling. Existing canvases keep their pixels until the list settles.
-    if (defer) return;
+    // Resolving the row's well reads computed styles, which forces layout
+    // for each newly mounted row while the list scrolls. Only the Theme
+    // palette needs the well (its bands are made legible on it); the
+    // measured palettes (3Band, RGB, Blue) are the same on any ground. So a
+    // scrolling list still draws and loads its rows (DJ, hands-on
+    // 2026-11-28: rows came into view black and filled in only once the
+    // scroll stopped), and under the Theme palette it uses the well last
+    // read until the list settles and each row reads its own.
+    if (defer && palette === "theme" && lastWell === null) return;
     let cancelled = false;
+    const well = palette !== "theme" ? undefined : defer && lastWell !== null ? lastWell : (lastWell = wellOf(ref.current));
     // Each Theme band legible on the row behind this preview.
-    const colours = waveColoursFrom(palette, theme, wellOf(ref.current));
-    const key = `${startupCache ? "startup" : "live"}:${palette}:${waveColoursKey(colours)}:${half ? "half" : "full"}:${height}:${WaveformCache.key(trackId, width, dpr)}`;
+    const colours = waveColoursFrom(palette, theme, well);
+    const prefix = `${startupCache ? "startup" : "live"}:${palette}:${waveColoursKey(colours)}:${half ? "half" : "full"}:${height}`;
+    const key = `${prefix}:${WaveformCache.key(trackId, width, dpr)}`;
+    // What the rows around this one will be drawn like: see `prewarmPreviews`.
+    if (!startupCache && !defer) lastSpec = { prefix, width, boxWidth, boxHeight, dpr, palette, half, colours };
 
     const paint = (entry: { bitmap: CanvasImageSource }) => {
       const canvas = ref.current;

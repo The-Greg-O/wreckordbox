@@ -54,6 +54,11 @@ pub struct RowDto {
     /// list asks again off the row path. Left out when false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub missing_unchecked: bool,
+    /// The track's offline copy (`wreckordbox_offline`): `offline`,
+    /// `stale`, `copying` or `streaming`. Left out for a file on a local
+    /// disk, and where offline copies are not available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offline: Option<wreckordbox_offline::State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Map<String, serde_json::Value>>,
 }

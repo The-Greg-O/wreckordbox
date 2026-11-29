@@ -1400,6 +1400,18 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "deck_clear_loop",
     "deck_key_shift",
     "deck_load",
+    // Offline copies (offline.rs): the settings are in the data folder and
+    // the copies in the offline folder, which is wreckordbox's own unless the
+    // DJ chooses one. A chosen folder is checked with stick_guard when it is
+    // chosen, and every copy, refresh and removal enters stick_guard for it
+    // as well, so a folder on a protected Stick is refused. Not called by the
+    // protected-Stick test above: under test there is no data folder.
+    "offline_check",
+    "offline_make",
+    "offline_refresh",
+    "offline_remove",
+    "offline_set_settings",
+    "offline_status",
     "deck_loop_active",
     "deck_master_tempo",
     "deck_metronome",

@@ -15,6 +15,16 @@
   color: var(--c-text);
 }
 
+/* The tree's own scrollbar: a slim thumb on the panel, in its own column so
+   it never lies over the counts. The default overlay bar drew an outlined
+   thumb on top of the counts, which beside the width handle read as two
+   scrollbars (DJ, hands-on 2026-11-28). */
+.tree::-webkit-scrollbar { width: var(--s-filter-scrollbar-w); }
+.tree::-webkit-scrollbar-track { background: transparent; }
+.tree::-webkit-scrollbar-thumb { background: var(--c-scroll-thumb); border-radius: var(--s-filter-scrollbar-w); }
+.tree::-webkit-scrollbar-thumb:hover { background: var(--c-scrub); }
+.tree::-webkit-scrollbar-button { display: none; }
+
 .content { position: relative; }
 .group { position: absolute; left: 0; right: 0; }
 

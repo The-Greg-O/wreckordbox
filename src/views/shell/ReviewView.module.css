@@ -256,3 +256,8 @@
   .bulk { grid-template-columns: minmax(0, 1fr); }
   .bulk > button { text-align: left; }
 }
+
+/* Cards or Rows: the pressed one is the layout shown. */
+.layout { display: inline-flex; gap: 0; }
+.layout > button[aria-pressed="true"] { background: var(--role-selection); color: var(--role-text-bright); border-color: var(--role-accent); }
+.table[hidden] { display: none; }

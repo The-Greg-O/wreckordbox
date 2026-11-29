@@ -158,8 +158,12 @@ export function useReviewRead(enabled: boolean): ReviewRead {
   return enabled ? read : { listing: null, error: null, at: null };
 }
 
-/** How many Facts wait: the Review tab's count; `null` when unknown. */
+/**
+ * How many TRACKS have something waiting: the Review tab's count; `null`
+ * when unknown. Tracks, not Facts (DJ, 2026-11-28): Review is worked through
+ * a track at a time, and one track with five proposals is one thing to do.
+ */
 export function useReviewCount(enabled: boolean): number | null {
   const read = useReviewRead(enabled);
-  return read.error === null && read.listing ? read.listing.facts.length : null;
+  return read.error === null && read.listing ? new Set(read.listing.facts.map((fact) => fact.track)).size : null;
 }

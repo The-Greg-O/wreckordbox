@@ -1579,3 +1579,390 @@ fn a_tree_with_grandchildren_orphans_jumps_and_names_that_collide_converts_exact
         json!({"with_parent": 2, "without_parent": 4, "tag_parents": false})
     );
 }
+
+/// A tree whose list order is not its hierarchy: the parent most children
+/// belong to was added last, so by position they sit under the first
+/// group. Every name is made up.
+const OUT_OF_ORDER: [&str; 11] = [
+    "Rock",
+    "> Fusion",
+    "> Garage",
+    "> Modal",
+    "> > Spiritual",
+    "> Smooth",
+    "> Modal (R)",
+    "Pop",
+    "> Indie",
+    "> Synth",
+    "Jazz",
+];
+
+/// A Library with [`OUT_OF_ORDER`] as its Sub-genre category, and what its
+/// tracks carry: Fusion and Modal with Jazz (all of their tracks), Garage
+/// with Rock, Indie with Rock and Pop alike, Synth mostly alone, Smooth and
+/// Modal (R) on no track.
+fn out_of_order() -> (Sandbox, Vec<(String, Vec<String>)>) {
+    let sandbox = Sandbox::new();
+    let [_, _, _, sub_genre] = sandbox.four_categories();
+    let tags: Vec<String> = OUT_OF_ORDER
+        .iter()
+        .map(|text| sandbox.create_my_tag_in(&sub_genre, text))
+        .collect();
+    let tag = |text: &str| tags[OUT_OF_ORDER.iter().position(|at| *at == text).unwrap()].as_str();
+    for (index, carried) in [
+        (0, vec!["> Fusion", "Jazz"]),
+        (1, vec!["> Fusion", "Jazz", "> Modal"]),
+        (2, vec!["> Fusion", "Jazz", "> Modal", "> Synth"]),
+        (3, vec!["> Garage", "Rock"]),
+        (4, vec!["> Garage", "Rock"]),
+        (5, vec!["> Indie", "Rock", "Pop"]),
+        (6, vec!["> Indie", "Rock", "Pop"]),
+        (7, vec!["> Synth"]),
+        (8, vec!["> Synth", "> > Spiritual"]),
+    ] {
+        let carried: Vec<&str> = carried.into_iter().map(tag).collect();
+        sandbox.detail_track(
+            index,
+            &common::Details {
+                my_tags: &carried,
+                ..common::Details::default()
+            },
+        );
+    }
+    let there = my_tags_there(&sandbox);
+    (sandbox, there)
+}
+
+/// The `[genre]` lines of the Tag schema written, remarks left off.
+fn genre_lines(sandbox: &Sandbox) -> Vec<String> {
+    std::fs::read_to_string(schema_file(sandbox))
+        .unwrap()
+        .lines()
+        .skip_while(|line| *line != "[genre]")
+        .skip(2)
+        .take_while(|line| *line != "]")
+        .map(|line| line.split(" # ").next().unwrap().to_owned())
+        .collect()
+}
+
+/// `(tag, parent, position, by, evidence)` of each placement listed.
+fn placements(list: &Value) -> Vec<(String, Value, Value, String, String)> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|placed| {
+            (
+                placed["tag"].as_str().unwrap().to_owned(),
+                placed["parent"].clone(),
+                placed["position"].clone(),
+                placed["by"].as_str().unwrap().to_owned(),
+                placed["evidence"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_child_goes_under_the_parent_its_tracks_carry_whatever_the_list_order_says() {
+    let (sandbox, there) = out_of_order();
+    assert_eq!(there[3].1, OUT_OF_ORDER);
+
+    // The dry run already says how the tree was worked out.
+    let dry = sandbox.cli(&["schema", "convert", "--dry-run"]);
+    assert!(dry.status.success(), "{}", dry.stderr);
+    for said in [
+        "2 children placed by what their tracks carry or as told, not by the list's order:",
+        "\"> Fusion\" is under Jazz (jazz-fusion), not under Rock: 3 of 3 tracks carry Jazz; 0 carry Rock",
+        "\"> Modal\" is under Jazz (jazz-modal), not under Rock: 2 of 2 tracks carry Jazz; 0 carry Rock",
+        "4 children left where the list puts them",
+        "\"> Smooth\" under Rock (rock-smooth): no track carries it",
+        "\"> Indie\" under Pop (pop-indie): a tie: 2 of 2 tracks carry Rock; 2 carry Pop",
+        "\"> Synth\" under Pop (pop-synth): too little to go on: 1 of 3 tracks carries Jazz; 0 carry Pop",
+    ] {
+        assert!(dry.stdout.contains(said), "{said}: {}", dry.stdout);
+    }
+    assert!(!schema_file(&sandbox).exists());
+
+    let converted = ok(&sandbox, &["schema", "convert"]);
+
+    // Parents first, then names and identifiers from them: the children
+    // its tracks put under Jazz are Jazz's, a grandchild moves with its
+    // parent, and the marker that told the two Modals apart under one
+    // parent is dropped now they stand under two. Written as the tree is:
+    // each parent, then its children in the list's order.
+    assert_eq!(
+        genre_lines(&sandbox),
+        [
+            r#"  { id = "rock", name = "Rock" },"#,
+            r#"  { id = "rock-garage", name = "Garage", parent = "rock" },"#,
+            r#"  { id = "rock-smooth", name = "Smooth", parent = "rock" },"#,
+            r#"  { id = "rock-modal", name = "Modal", parent = "rock", deck = "> Modal (R)" },"#,
+            r#"  { id = "pop", name = "Pop" },"#,
+            r#"  { id = "pop-indie", name = "Indie", parent = "pop" },"#,
+            r#"  { id = "pop-synth", name = "Synth", parent = "pop" },"#,
+            r#"  { id = "jazz", name = "Jazz" },"#,
+            r#"  { id = "jazz-fusion", name = "Fusion", parent = "jazz" },"#,
+            r#"  { id = "jazz-modal", name = "Modal", parent = "jazz" },"#,
+            r#"  { id = "jazz-modal-spiritual", name = "Spiritual", parent = "jazz-modal" },"#,
+        ]
+    );
+    assert_eq!(
+        converted["disambiguated"],
+        json!([{"id": "rock-modal", "name": "Modal", "parent": "rock", "tag": "> Modal (R)"}])
+    );
+    // The deck view is every MyTag, to the character, in the tree's order.
+    let checked = ok(&sandbox, &["schema", "check"]);
+    assert_eq!(
+        deck(&checked)[3],
+        (
+            "Sub-genre".to_owned(),
+            [
+                "Rock",
+                "> Garage",
+                "> Smooth",
+                "> Modal (R)",
+                "Pop",
+                "> Indie",
+                "> Synth",
+                "Jazz",
+                "> Fusion",
+                "> Modal",
+                "> > Spiritual",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        )
+    );
+    assert_eq!(converted["tree"]["parents"], 3);
+    assert_eq!(converted["tree"]["children"], 8);
+
+    assert_eq!(
+        placements(&converted["reparented"]),
+        [
+            (
+                "> Fusion".to_owned(),
+                json!("Jazz"),
+                json!("Rock"),
+                "evidence".to_owned(),
+                "3 of 3 tracks carry Jazz; 0 carry Rock".to_owned()
+            ),
+            (
+                "> Modal".to_owned(),
+                json!("Jazz"),
+                json!("Rock"),
+                "evidence".to_owned(),
+                "2 of 2 tracks carry Jazz; 0 carry Rock".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(converted["reparented"][0]["id"], "jazz-fusion");
+    assert_eq!(converted["reparented"][0]["parent_id"], "jazz");
+    assert_eq!(converted["reparented"][0]["tracks"], 3);
+    assert_eq!(
+        converted["reparented"][0]["carried"],
+        json!([{"tag": "Jazz", "tracks": 3}, {"tag": "Rock", "tracks": 0}])
+    );
+    // A child no track carries, a tie and weak evidence keep the parent the
+    // list gives them, and are listed to check by hand. A child whose
+    // tracks confirm its place (Garage) is not.
+    assert_eq!(
+        placements(&converted["unsettled"]),
+        [
+            (
+                "> Smooth".to_owned(),
+                json!("Rock"),
+                json!("Rock"),
+                "position".to_owned(),
+                "no track carries it".to_owned()
+            ),
+            (
+                "> Modal (R)".to_owned(),
+                json!("Rock"),
+                json!("Rock"),
+                "position".to_owned(),
+                "no track carries it".to_owned()
+            ),
+            (
+                "> Indie".to_owned(),
+                json!("Pop"),
+                json!("Pop"),
+                "position".to_owned(),
+                "a tie: 2 of 2 tracks carry Rock; 2 carry Pop".to_owned()
+            ),
+            (
+                "> Synth".to_owned(),
+                json!("Pop"),
+                json!("Pop"),
+                "position".to_owned(),
+                "too little to go on: 1 of 3 tracks carries Jazz; 0 carry Pop".to_owned()
+            ),
+        ]
+    );
+
+    // The Facts and the implied parents are the final tree's: a child of
+    // Jazz on a track with Jazz carries its parent.
+    assert_eq!(
+        dj_facts(&sandbox, "10001"),
+        [("genre".to_owned(), json!(["jazz-fusion", "jazz-modal"]))]
+    );
+    assert_eq!(
+        dj_facts(&sandbox, "10008"),
+        [(
+            "genre".to_owned(),
+            json!(["pop-synth", "jazz-modal-spiritual"])
+        )]
+    );
+    assert_eq!(
+        converted["implied_parents"],
+        json!({"with_parent": 9, "without_parent": 4, "tag_parents": true})
+    );
+}
+
+#[test]
+fn a_parent_given_on_the_command_wins_over_evidence_and_position() {
+    let (sandbox, _) = out_of_order();
+
+    let converted = ok(
+        &sandbox,
+        &[
+            "schema",
+            "convert",
+            // By its text as written, and by its name.
+            "--parent",
+            "> Synth=Jazz",
+            "--parent",
+            "Indie=Rock",
+            // Back where the list puts it, whatever its tracks say.
+            "--parent",
+            "> Fusion=Rock",
+        ],
+    );
+
+    let lines = genre_lines(&sandbox);
+    for line in [
+        r#"  { id = "rock-fusion", name = "Fusion", parent = "rock" },"#,
+        r#"  { id = "rock-indie", name = "Indie", parent = "rock" },"#,
+        r#"  { id = "jazz-synth", name = "Synth", parent = "jazz" },"#,
+        // Not named, still by evidence.
+        r#"  { id = "jazz-modal", name = "Modal", parent = "jazz" },"#,
+    ] {
+        assert!(lines.contains(&line.to_owned()), "{line}: {lines:#?}");
+    }
+    assert_eq!(
+        placements(&converted["reparented"]),
+        [
+            (
+                "> Modal".to_owned(),
+                json!("Jazz"),
+                json!("Rock"),
+                "evidence".to_owned(),
+                "2 of 2 tracks carry Jazz; 0 carry Rock".to_owned()
+            ),
+            (
+                "> Indie".to_owned(),
+                json!("Rock"),
+                json!("Pop"),
+                "told".to_owned(),
+                "2 of 2 tracks carry Rock; 2 carry Pop".to_owned()
+            ),
+            (
+                "> Synth".to_owned(),
+                json!("Jazz"),
+                json!("Pop"),
+                "told".to_owned(),
+                "1 of 3 tracks carries Jazz; 0 carry Pop".to_owned()
+            ),
+        ]
+    );
+    // What was told is settled; only what nothing settles is listed.
+    let unsettled: Vec<String> = placements(&converted["unsettled"])
+        .into_iter()
+        .map(|placed| placed.0)
+        .collect();
+    assert_eq!(unsettled, ["> Smooth", "> Modal (R)"]);
+    assert_eq!(
+        dj_facts(&sandbox, "10000"),
+        // Back under Rock, its track's Jazz is no longer its parent's.
+        [("genre".to_owned(), json!(["rock-fusion", "jazz"]))]
+    );
+    let text = sandbox.cli(&["schema", "convert", "--dry-run", "--parent", "> Synth=Jazz"]);
+    assert!(
+        text.stdout
+            .contains("\"> Synth\" is under Jazz (jazz-synth) as told, not under Pop: 1 of 3 tracks carries Jazz; 0 carry Pop"),
+        "{}",
+        text.stdout
+    );
+}
+
+#[test]
+fn a_parent_given_for_a_tag_the_tree_does_not_have_is_refused_and_nothing_is_written() {
+    let (sandbox, _) = out_of_order();
+
+    let error = refused(
+        &sandbox,
+        &[
+            "schema",
+            "convert",
+            "--parent",
+            "> Nonesuch=Jazz",
+            "--parent",
+            "> Fusion=Nowhere",
+            "--parent",
+            "Jazz=Rock",
+            "--parent",
+            "> Garage=> Fusion",
+        ],
+    );
+    assert_eq!(error["code"], "bad_request", "{error}");
+    let message = error["message"].as_str().unwrap();
+    for named in [
+        "there is no child \"> Nonesuch\"",
+        "there is no tag \"Nowhere\" at the top of the tree",
+        "\"Jazz\" is at the top of the tree, not a child",
+        "\"> Fusion\" is a child, not a tag at the top of the tree",
+    ] {
+        assert!(message.contains(named), "{named}: {message}");
+    }
+    assert!(!schema_file(&sandbox).exists());
+    assert_eq!(
+        code(&sandbox.cli(&["--json", "schema", "convert", "--parent", "Fusion"])),
+        "bad_request"
+    );
+    assert_eq!(
+        code(&sandbox.cli(&[
+            "--json",
+            "schema",
+            "convert",
+            "--tree",
+            "none",
+            "--parent",
+            "> Fusion=Jazz"
+        ])),
+        "bad_request"
+    );
+    assert!(!schema_file(&sandbox).exists());
+}
+
+#[test]
+fn a_list_whose_order_is_its_tree_converts_as_it_always_did() {
+    // The Library of the conversion tests above: every child's tracks, if
+    // any, carry its positional parent or too few say otherwise.
+    let Deck { sandbox, .. } = converted_deck();
+    let converted = ok(&sandbox, &["schema", "convert", "--dry-run"]);
+    assert_eq!(converted["reparented"], json!([]));
+    let unsettled: Vec<String> = placements(&converted["unsettled"])
+        .into_iter()
+        .map(|placed| placed.0)
+        .collect();
+    assert_eq!(
+        unsettled,
+        [
+            "> Deep",
+            ">  Acid",
+            "> Tribal",
+            "> Deep (T)",
+            "> Hypnotic",
+            "> Nu Skool"
+        ]
+    );
+}

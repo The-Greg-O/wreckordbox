@@ -183,8 +183,28 @@ export interface ViewPreferences {
   /** The view shell's compact player: the beat jump size on its selector (#51). */
   shellJumpBeats: CompactJumpBeats;
   libraryWaveformOpen: boolean;
+  /**
+   * Set once the expanded wave became shown by default (2026-11-28). Stored
+   * preferences from before have no such mark, and their "closed" was only
+   * the old default, so they are opened once; a DJ who closes it after that
+   * keeps it closed.
+   */
+  libraryWaveformShownByDefault: boolean;
   libraryWaveformHeight: number;
   shellTreeWidth: number;
+  /**
+   * The views in which the DJ has put the Tree away (hands-on 2026-11-28:
+   * it is not needed while working through Intake). Each view remembers its
+   * own; "Go to the Tree" still draws it over the view.
+   */
+  shellTreeHiddenIn: readonly ("library" | "intake" | "review" | "tags" | "stick")[];
+  /**
+   * Set once Review started with the Tree put away (DJ, 2026-11-28: Review
+   * has its own list of tracks and does not need the Tree again). A stored
+   * choice from before has no such mark and gets Review added once; shown
+   * again by the DJ after that, it stays shown.
+   */
+  shellTreeReviewDecided: boolean;
   libraryRows: "compact" | "comfortable";
   libraryInfoOpen: boolean;
   setPlanJourneyHeight: number;
@@ -327,6 +347,13 @@ export interface DjSystemPreferences {
   linkInterface: string | null;
   /** Start PRO DJ LINK when a player or mixer first appears on the network. */
   autoJoinLink: boolean;
+  /**
+   * Draw the LINK bar above the status line whenever a player or mixer is
+   * heard on the network. Off unless the DJ turns it on (hands-on
+   * 2026-11-28: the bar appeared by itself next to an XDJ and meant nothing
+   * to a DJ who loads Sticks). It is always drawn while LINK is on.
+   */
+  showLinkBar: boolean;
   linkKeySort: "alphabetical" | "musical";
 }
 
@@ -484,9 +511,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
     skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,
-    libraryWaveformOpen: false,
+    libraryWaveformOpen: true,
+    libraryWaveformShownByDefault: true,
     libraryWaveformHeight: WAVEFORM_HEIGHT.initial,
     shellTreeWidth: TREE_WIDTH.initial,
+    shellTreeHiddenIn: ["review"],
+    shellTreeReviewDecided: true,
     keyDisplay: "alphanumeric",
     keySort: "auto",
     overviewWaveform: "half",
@@ -535,6 +565,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     createDatabaseFolders: true,
     linkInterface: null,
     autoJoinLink: false,
+    showLinkBar: false,
     linkKeySort: "musical",
   },
   usbExport: { deleteUnlistedMusic: false, maximumCompatibility: false, conversionFormat: "wav", verifyAllFiles: false, importButtonCues: true, importButtonHistory: true, importButtonSettings: false, importButtonRatings: true },
@@ -689,9 +720,14 @@ export function sanitisePreferences(value: unknown): Preferences {
       shellJumpBeats: compactJumpBeats(view.shellJumpBeats),
       libraryInfoOpen: bool(view.libraryInfoOpen, false),
       setPlanJourneyHeight: shellDimension(view.setPlanJourneyHeight, JOURNEY_HEIGHT),
-      libraryWaveformOpen: bool(view.libraryWaveformOpen, false),
+      libraryWaveformOpen: view.libraryWaveformShownByDefault === true ? bool(view.libraryWaveformOpen, true) : true,
+      libraryWaveformShownByDefault: true,
       libraryWaveformHeight: shellDimension(view.libraryWaveformHeight, WAVEFORM_HEIGHT),
       shellTreeWidth: shellDimension(view.shellTreeWidth, TREE_WIDTH),
+      shellTreeHiddenIn: (["library", "intake", "review", "tags", "stick"] as const).filter((name) =>
+        (Array.isArray(view.shellTreeHiddenIn) && (view.shellTreeHiddenIn as unknown[]).includes(name))
+        || (name === "review" && view.shellTreeReviewDecided !== true)),
+      shellTreeReviewDecided: true,
       keyDisplay: oneOf(view.keyDisplay, KEY_DISPLAYS, d.view.keyDisplay),
       keySort: oneOf(
         view.keySort,
@@ -746,6 +782,7 @@ export function sanitisePreferences(value: unknown): Preferences {
         : null,
       createDatabaseFolders: bool(dj.createDatabaseFolders, d.djSystem.createDatabaseFolders),
       autoJoinLink: bool(dj.autoJoinLink, d.djSystem.autoJoinLink),
+      showLinkBar: bool(dj.showLinkBar, d.djSystem.showLinkBar),
       linkKeySort: oneOf(dj.linkKeySort, ["alphabetical", "musical"] as const, d.djSystem.linkKeySort),
       linkInterface: typeof dj.linkInterface === "string" && dj.linkInterface !== "" ? dj.linkInterface : null,
     },

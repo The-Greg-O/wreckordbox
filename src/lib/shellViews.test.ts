@@ -7,17 +7,18 @@ const linux: Platform = { mac: false, linux: true };
 const list = { tagName: "DIV" };
 
 describe("the shell's views", () => {
-  it("are Library, Intake, Review and Stick, in that order", () => {
-    expect(SHELL_VIEWS.map((view) => view.id)).toEqual(["library", "intake", "review", "stick"]);
-    expect(SHELL_VIEWS.map((view) => view.label)).toEqual(["Library", "Intake", "Review", "Stick"]);
+  it("are Library, Intake, Review, Tags and Stick, in that order", () => {
+    expect(SHELL_VIEWS.map((view) => view.id)).toEqual(["library", "intake", "review", "tags", "stick"]);
+    expect(SHELL_VIEWS.map((view) => view.label)).toEqual(["Library", "Intake", "Review", "Tags", "Stick"]);
   });
 
-  it("are on keys 1 to 4", () => {
+  it("are on keys 1 to 5", () => {
     expect(shellViewForKey({ key: "1" }, linux, list)).toBe("library");
     expect(shellViewForKey({ key: "2" }, linux, list)).toBe("intake");
     expect(shellViewForKey({ key: "3" }, linux, list)).toBe("review");
-    expect(shellViewForKey({ key: "4" }, linux, list)).toBe("stick");
-    expect(shellViewForKey({ key: "5" }, linux, list)).toBeNull();
+    expect(shellViewForKey({ key: "4" }, linux, list)).toBe("tags");
+    expect(shellViewForKey({ key: "5" }, linux, list)).toBe("stick");
+    expect(shellViewForKey({ key: "6" }, linux, list)).toBeNull();
     expect(shellViewForKey({ key: "a" }, linux, list)).toBeNull();
   });
 
@@ -45,7 +46,7 @@ describe("the shell's views", () => {
     const overrides = { viewIntake: { key: "F5" }, viewStick: { key: "" } };
     expect(shellViewForKey({ key: "F5" }, linux, list, overrides)).toBe("intake");
     expect(shellViewForKey({ key: "2" }, linux, list, overrides)).toBeNull();
-    expect(shellViewForKey({ key: "4" }, linux, list, overrides)).toBeNull();
+    expect(shellViewForKey({ key: "5" }, linux, list, overrides)).toBeNull();
     expect(shellViewForKey({ key: "1" }, linux, list, overrides)).toBe("library");
   });
 

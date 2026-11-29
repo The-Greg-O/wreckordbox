@@ -97,6 +97,8 @@ export interface IntakeViewProps {
   loadedTrackId: string | null;
   /** Loads a queued track into the deck, replacing what is there; `false` when it did not load. */
   onLoad: (row: RowDto) => Promise<boolean>;
+  /** A queue row is being dragged (to the Player band, as from the List), or the drag is over. */
+  onDragRow?: ((row: RowDto | null) => void) | undefined;
   /** A refresh failed (the message, for the status line), or recovered (`null`). */
   onProblem?: ((message: string | null) => void) | undefined;
   /**
@@ -122,7 +124,7 @@ function clock(at: Date | null): string {
 }
 
 export function IntakeView(props: IntakeViewProps) {
-  const { queue, onQueue, counts, loadedTrackId, onLoad, onProblem, onEdit, protectLibrary, platform, keyOverrides, libraryLoading = false } = props;
+  const { queue, onQueue, counts, loadedTrackId, onLoad, onDragRow, onProblem, onEdit, protectLibrary, platform, keyOverrides, libraryLoading = false } = props;
   const t = useTranslation();
   // Only the page shown is read (bounded refreshes); paging moves the offset.
   const [offset, setOffset] = useState(0);
@@ -191,13 +193,13 @@ export function IntakeView(props: IntakeViewProps) {
       case "ArrowUp": to = index < 0 ? 0 : Math.max(0, index - 1); break;
       case "Home": to = 0; break;
       case "End": to = last; break;
-      case "Enter":
-      case " ": to = index < 0 ? 0 : index; break;
+      // Space is not the queue's: it plays and pauses the deck from anywhere.
+      case "Enter": to = index < 0 ? 0 : index; break;
       default: return;
     }
     event.preventDefault();
     event.stopPropagation();
-    if (to !== index || event.key === "Enter" || event.key === " ") void choose(to);
+    if (to !== index || event.key === "Enter") void choose(to);
   };
 
   const title = t(TITLES[queue]);
@@ -655,7 +657,7 @@ export function IntakeView(props: IntakeViewProps) {
             const at = item.index;
             const track = page.tracks[at]!;
             return <div key={track.id} data-index={at} ref={virtual.measureElement} style={{ position: "absolute", top: 0, width: "100%", transform: `translateY(${item.start}px)` }}>
-              <QueueRow track={track} row={page.rows[at]!} listedMissing={listedMissing(page.rows[at]!)} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
+              <QueueRow onDragRow={onDragRow} track={track} row={page.rows[at]!} listedMissing={listedMissing(page.rows[at]!)} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
             </div>;
           })}
           </div>
@@ -725,7 +727,7 @@ function optionId(trackId: string): string {
   return `intake-track-${trackId}`;
 }
 
-function QueueRow({ track, row, listedMissing, media, deferMedia, selected, onChoose }: { track: QueuedTrack; row: RowDto; listedMissing: boolean; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void }) {
+function QueueRow({ track, row, listedMissing, media, deferMedia, selected, onChoose, onDragRow }: { track: QueuedTrack; row: RowDto; listedMissing: boolean; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void; onDragRow?: ((row: RowDto | null) => void) | undefined }) {
   // The newest look at the file, whatever made it (`audioAvailability`), as `RowEdge` in the Library list.
   const missing = useMissingAudio(track.id, listedMissing);
   const t = useTranslation();
@@ -744,6 +746,14 @@ function QueueRow({ track, row, listedMissing, media, deferMedia, selected, onCh
       data-track={track.id}
       // The pointer chooses; the keys are the listbox's.
       onPointerDown={(event) => { if (event.button === 0) onChoose(); }}
+      // And it can be carried to the Player band, as a row of the List can.
+      draggable={onDragRow !== undefined}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData("text/plain", row.id);
+        onDragRow?.(row);
+      }}
+      onDragEnd={() => onDragRow?.(null)}
     >
       {media.artwork ? <span className={styles.rowArt} data-col="artwork"><TrackArtwork row={row} /></span> : null}
       <div className={styles.rowText}>

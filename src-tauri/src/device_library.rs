@@ -1609,6 +1609,7 @@ fn row_dto(row: &DeviceRow) -> RowDto {
         // file that rekordbox could mark missing.
         missing: false,
         missing_unchecked: false,
+        offline: None,
     }
 }
 

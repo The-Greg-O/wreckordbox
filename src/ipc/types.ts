@@ -60,6 +60,12 @@ export interface RowDto {
    * yet. The list asks again once the page is drawn. Sent only when true.
    */
   missingUnchecked?: boolean;
+  /**
+   * The track's offline copy (`wreckordbox_offline`): it has one, it has
+   * one whose original changed since, one is being made, or it is read by
+   * streaming from a cloud mount. Left out for a file on a local disk.
+   */
+  offline?: OfflineState;
   /** Extra database fields requested for visible browser columns. */
   extra?: Record<string, string | number | boolean | null>;
   /**
@@ -372,7 +378,56 @@ export interface LibraryProtection {
   revision: number;
 }
 
+/** A track's offline copy, as its row shows it (`offline.rs`). */
+export type OfflineState = "offline" | "stale" | "copying" | "streaming";
+
+/** One track's offline state, as `offline:changed` reports it. */
+export interface OfflineTrack {
+  id: string;
+  state: OfflineState | "local";
+  /** 0 to 1 while its copy is being made. */
+  progress?: number;
+}
+
+/** The offline folder and what it holds. */
+export interface OfflineStatus {
+  /** Offline copies can be made here (there is a data folder). */
+  available: boolean;
+  folder: string;
+  defaultFolder: string;
+  customFolder: boolean;
+  keepAll: boolean;
+  count: number;
+  bytes: number;
+  /** Copies being made or waiting to be. */
+  copying: number;
+  lastError?: string;
+}
+
+export interface OfflineQueued {
+  queued: number;
+  /** On a disk of this machine: nothing to copy. */
+  local: number;
+  /** Had a copy already, or were already queued. */
+  already: number;
+}
+
+/** Offline copies (`offline.rs`): local copies of tracks on a cloud mount, read in their place. */
+export interface OfflineApi {
+  make(tracks: string[]): Promise<OfflineQueued>;
+  refresh(tracks: string[]): Promise<OfflineQueued>;
+  remove(tracks: string[]): Promise<number>;
+  status(): Promise<OfflineStatus>;
+  /** `folder` null for the default. */
+  setSettings(folder: string | null, keepAll: boolean): Promise<OfflineStatus>;
+  /** A folder picked in the system's chooser, or null when cancelled. */
+  chooseFolder(): Promise<string | null>;
+  onChanged(listener: (change: { tracks: OfflineTrack[]; status: OfflineStatus }) => void): () => void;
+}
+
 export interface Backend {
+  /** Offline copies of tracks whose originals are on a cloud mount. */
+  offline: OfflineApi;
   /** The installed rekordbox browseSetting.xml, when present. Read-only. */
   rekordboxBrowseSettings(): Promise<string | null>;
   librarySummary(): Promise<LibrarySummary>;

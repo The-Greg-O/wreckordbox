@@ -27,6 +27,10 @@ A Stick the user performs from, which must never be used for testing.
 A Stick the user has declared safe to overwrite.
 _Avoid_: Test stick, disposable stick
 
+**Offline copy**:
+A copy of a track's audio file that wreckordbox keeps on this machine, in one folder, when the original is on a cloud or network mount, and reads in the original's place: on a deck, in the preview and waveforms, for analysis and for a Stick load. The Library keeps the original's path, and writing to the file or showing it in the file manager uses the original. A copy whose original changed after it was made is stale, and is marked so until the DJ refreshes it.
+_Avoid_: Cache, download, local file
+
 **Safe to remove**:
 The state of a Stick after wreckordbox has ejected it successfully and seen it unmounted. A finished load alone is not safe to remove.
 _Avoid_: Done, finished
@@ -141,3 +145,37 @@ _Avoid_: Setlist, set, generated playlist
 **Round-trip**:
 Bringing cues, ratings and play history changed on a Stick at a gig back into the Library.
 _Avoid_: Sync back, import (import means adding audio files to the Library)
+
+### The window's parts
+
+**Top bar**:
+The row at the top of the window with the view tabs and the Commands button.
+_Avoid_: Header, tab bar, toolbar
+
+**Strip**:
+The always-visible player row under the Top bar: CUE, PLAY, the loaded track's title and readouts, the Overview and the beat jump.
+_Avoid_: Compact player, player bar, deck
+
+**Overview**:
+The small waveform of the whole track in the Strip. A click or a drag on it moves the playhead.
+_Avoid_: Full-track waveform, timeline, scrubber, mini waveform
+
+**Wave**:
+The expanded, zoomed waveform under the Strip, shown by default in the Library view and put away with its button in the Strip.
+_Avoid_: Drawer, detail waveform, expanded wave view, zoomed waveform
+
+**Player band**:
+The Top bar, the Strip and the Wave together: everything above the working area. A track dropped anywhere on it loads into the player.
+_Avoid_: Drop zone, player area
+
+**Tree**:
+The left side of the window: the Library's places, playlists, Set plans and Sticks. Each view can put it away.
+_Avoid_: Sidebar, side view, navigator
+
+**List**:
+The track rows of the open playlist or of All Tracks in the Library view.
+_Avoid_: Table, grid, browser
+
+**Row wave**:
+The small waveform in a row of the List.
+_Avoid_: Preview waveform (the column's heading in the window still says so), thumbnail

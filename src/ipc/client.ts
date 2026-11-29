@@ -17,6 +17,7 @@ import type {
   LinkStatus, MissingExportFile, MissingTrack, MissingTracks, PreviewState, UnanalysedTracks, ReferenceStickSettings, RelocateReport, RowDto, ScriptRequest, Tick,
   TreeNode, ViewHandle,
   PlaylistEntry, SelectionDetails, TrackDetails, TrackLookups, RelatedPlaylist, StickOutline,
+  OfflineQueued, OfflineStatus,
 } from "./types";
 import { tauriInvoke } from "./invoke";
 import { importRecordingWarning } from "./importRecording";
@@ -201,6 +202,19 @@ async function subscribeListening<T>(event: string, listener: (payload: T) => vo
 async function realBackend(): Promise<Backend> {
   const invoke = await tauriInvoke();
   return {
+    offline: {
+      make: (tracks) => invoke<OfflineQueued>("offline_make", { tracks }),
+      refresh: (tracks) => invoke<OfflineQueued>("offline_refresh", { tracks }),
+      remove: (tracks) => invoke<number>("offline_remove", { tracks }),
+      status: () => invoke<OfflineStatus>("offline_status"),
+      setSettings: (folder, keepAll) => invoke<OfflineStatus>("offline_set_settings", { folder, keepAll }),
+      chooseFolder: async () => {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const picked = await open({ multiple: false, directory: true, title: "Choose the folder for offline copies" });
+        return typeof picked === "string" ? picked : null;
+      },
+      onChanged: (listener) => subscribe("offline:changed", listener),
+    },
     rekordboxBrowseSettings: () => invoke<string | null>("rekordbox_browse_settings"),
     librarySummary: () => invoke<LibrarySummary>("library_summary"),
     disableReadOnly: () => invoke<void>("disable_read_only"),

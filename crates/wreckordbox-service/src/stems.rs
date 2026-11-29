@@ -215,7 +215,8 @@ pub(crate) fn audio_at(index: &Arc<rbl_index::Library>, row: rbl_index::Row) -> 
             id: index.ids.get(at).copied().unwrap_or(0).to_string(),
             title: index.title.get(at).to_owned(),
         },
-        path: PathBuf::from(index.folder_path.get(at)),
+        // Read from its offline copy when it has one (wreckordbox_offline).
+        path: wreckordbox_offline::readable(Path::new(index.folder_path.get(at))),
     }
 }
 

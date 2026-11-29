@@ -82,3 +82,12 @@ describe("stored Assistant preferences", () => {
     expect(odd).toEqual(prefs);
   });
 });
+
+describe("needsSetUp", () => {
+  it("tells a folder never set up from one set up for another wreckordbox", async () => {
+    const { needsSetUp } = await import("./assistant");
+    expect(needsSetUp(null)).toBe("Set up the folder first.");
+    expect(needsSetUp([{ name: ".mcp.json", action: "create" } as never])).toBe("Set up the folder first.");
+    expect(needsSetUp([{ name: ".mcp.json", action: "merge" } as never])).toContain("another wreckordbox");
+  });
+});

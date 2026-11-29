@@ -2060,16 +2060,20 @@ export const Player = memo(function Player({
     const held = grab.current;
     grab.current = null;
     const click = held !== null && event.type === "pointerup" && isClick(event.clientX - held.x, event.clientY - held.y);
-    // A click is PLAY or CUE, not a move, so it is left where it is. A drag
-    // on a locked deck lands on the master's beat: see `inPhase`.
-    playback.scrubEnd(!click && phaseLocked && playback.playing ? inPhase : undefined);
+    // In the Library's expanded wave a click moves the head to where it
+    // landed. It is aimed as the last move of the press's own drag, so it is
+    // what the drag lands on: a separate seek raced the drag's end, which put
+    // the head back where the press began (hands-on 2026-11-28).
+    const box = event.currentTarget.getBoundingClientRect();
+    const moves = click && drawerOpen && held !== null && box.width > 0;
+    if (moves) playback.scrubTo(held.at + ((event.clientX - box.left) / box.width - headPercent() / 100) * span * total);
+    // Otherwise a click is PLAY or CUE, not a move, so it is left where it
+    // is. A drag on a locked deck lands on the master's beat: see `inPhase`.
+    playback.scrubEnd((moves || !click) && phaseLocked && playback.playing ? inPhase : undefined);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (click && drawerOpen && held) {
-      const box = event.currentTarget.getBoundingClientRect();
-      if (box.width > 0) seek(held.at + ((event.clientX - box.left) / box.width - headPercent() / 100) * span * total);
-    } else if (click) clickDetail();
+    if (click && !moves) clickDetail();
   };
 
   // A beat's length, for phrases whose time the grid did not resolve.

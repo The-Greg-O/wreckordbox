@@ -7,14 +7,29 @@
 //! - **Which category is the genre tree**: the one most of whose tags are
 //!   written as children, with a leading `>`; [`Convert::tree`] says
 //!   otherwise. The others become dimensions as they are.
-//! - **The tree**, from the list's order: a tag with no `>` starts a group
-//!   and is the parent of the `>` tags that follow it. `> >` is a child of
-//!   the child before it. Spacing around the `>` is not significant.
-//! - **Names**: a term's name is the tag's text without its `>` prefix. A
-//!   child whose name ends in a short marker in brackets, `(T)`, loses the
-//!   marker when the same name stands under another parent, which is what
-//!   such a marker was written for. Whenever the deck view's rule would not
-//!   give the tag's exact text back, the term keeps that text as its `deck`.
+//! - **The tree**, from what the tracks carry first and the list's order
+//!   second. By position, a tag with no `>` starts a group and is the
+//!   parent of the `>` tags that follow it, and `> >` is a child of the
+//!   child before it; spacing around the `>` is not significant. But a
+//!   rekordbox list's order need not be its hierarchy (a parent added last
+//!   stands at the bottom), so each first-level child (one `>`) is put
+//!   under the tag at the top of the tree that its tracks clearly carry
+//!   beside it, whatever its position says: carried by at least
+//!   [`EVIDENCE_MIN_TRACKS`] of its tracks and [`EVIDENCE_MIN_PERCENT`]% of
+//!   them, by more than any other tag at the top, and by more than its
+//!   positional parent. A child no track carries, and one whose evidence is
+//!   weak or tied, keeps its positional parent and is reported as
+//!   unsettled. [`Convert::parents`] names a child's parent outright, over
+//!   both. Deeper levels (`> >`) keep their positional parent and move with
+//!   it. The file, and so the deck view, lists the tree as it now is: each
+//!   parent followed by its children, in the list's order.
+//! - **Names**, once every parent is settled: a term's name is the tag's
+//!   text without its `>` prefix, and a child's identifier is its parent's
+//!   followed by its name. A child whose name ends in a short marker in
+//!   brackets, `(T)`, loses the marker when the same name stands under
+//!   another parent, which is what such a marker was written for. Whenever
+//!   the deck view's rule would not give the tag's exact text back, the
+//!   term keeps that text as its `deck`.
 //! - **Odd entries** (a child before any parent, a tag with no letter or
 //!   digit, a divider) stay terms, with a remark in the file, and are
 //!   reported.
@@ -23,7 +38,7 @@
 //!   child implies its parents, so a parent's tag on a track that also
 //!   carries one of its children is not recorded; whether the deck shows
 //!   such parents is the schema's `tag_parents`, set from what most tracks
-//!   have today.
+//!   have today against the tree's final parents.
 //!
 //! Running it again records only what has changed, and a Tag schema that is
 //! not the one the conversion would write is left alone unless
@@ -62,6 +77,17 @@ const CHILD_MARK: char = '>';
 /// What the Run of a conversion is called.
 pub const RUN_DESCRIPTION: &str = "Convert the Library's MyTags to Facts";
 
+/// The fewest of a child's tracks that must carry a tag at the top of the
+/// tree before that tag is taken for its parent against the list's order.
+/// One track is an accident as easily as a habit.
+pub const EVIDENCE_MIN_TRACKS: usize = 2;
+
+/// The smallest share, in percent, of a child's tracks that must carry a
+/// tag at the top of the tree before that tag is taken for its parent
+/// against the list's order: a clear majority, so a tag the DJ puts on
+/// many tracks for other reasons does not pull children under it.
+pub const EVIDENCE_MIN_PERCENT: usize = 60;
+
 /// The arguments of `schema.convert`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +102,11 @@ pub struct Convert {
     /// changed later without leaving its Facts behind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, String>,
+    /// A child's parent in the genre tree, over what its tracks carry and
+    /// the list's order: the child tag's text (as written, or its name
+    /// without the `>`) to the text of a tag at the top of the tree.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parents: BTreeMap<String, String>,
     /// Write the Tag schema even where there is another one already.
     #[serde(default)]
     pub replace: bool,
@@ -142,6 +173,53 @@ pub struct Disambiguated {
     pub tag: String,
 }
 
+/// What decided a child's parent in the genre tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlacedBy {
+    /// What its tracks carry.
+    Evidence,
+    /// The command, with `parents`.
+    Told,
+    /// The list's order, for want of evidence.
+    Position,
+}
+
+/// How many of a child's tracks carry one tag at the top of the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carried {
+    /// The tag's text.
+    pub tag: String,
+    pub tracks: usize,
+}
+
+/// A first-level child of the genre tree whose parent is worth a look: put
+/// under another parent than the list's order gives it, or left there with
+/// too little evidence to say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Placement {
+    /// The child's tag text, as written.
+    pub tag: String,
+    /// Its term's identifier.
+    pub id: String,
+    /// The text of the tag it is now a child of; `null` when it stands at
+    /// the top.
+    pub parent: Option<String>,
+    /// That parent's identifier.
+    pub parent_id: Option<String>,
+    /// The text of the tag the list's order makes its parent; `null` when
+    /// no parent comes before it.
+    pub position: Option<String>,
+    pub by: PlacedBy,
+    /// How many tracks carry the child.
+    pub tracks: usize,
+    /// The tags at the top of the tree its tracks carry most, most first,
+    /// and its positional parent.
+    pub carried: Vec<Carried>,
+    /// The evidence in words: "36 of 38 tracks carry House; 0 carry Bass".
+    pub evidence: String,
+}
+
 /// A tag that does not look like a term. It is one all the same.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OddEntry {
@@ -191,6 +269,16 @@ pub struct Converted {
     pub categories: Vec<ConvertedCategory>,
     /// `null` when no category is a tree.
     pub tree: Option<Tree>,
+    /// Children of the tree put under another parent than the list's order
+    /// gives them, by what their tracks carry or as told; in the list's
+    /// order.
+    #[serde(default)]
+    pub reparented: Vec<Placement>,
+    /// Children left on the parent the list's order gives them because no
+    /// track carries them, or what their tracks carry is weak or tied: for
+    /// the DJ to check by hand. In the list's order.
+    #[serde(default)]
+    pub unsettled: Vec<Placement>,
     pub disambiguated: Vec<Disambiguated>,
     pub odd: Vec<OddEntry>,
     pub implied_parents: ImpliedParents,
@@ -271,10 +359,16 @@ struct Plan {
     schema: TagSchema,
     categories: Vec<ConvertedCategory>,
     tree: Option<Tree>,
+    reparented: Vec<Placement>,
+    unsettled: Vec<Placement>,
     disambiguated: Vec<Disambiguated>,
     odd: Vec<OddEntry>,
     /// A tag's index key to its dimension (by position) and term.
     terms: HashMap<i32, (usize, String)>,
+    /// What the deck view must list: each Library category's label and its
+    /// tags' texts, in the order the schema writes their terms (the
+    /// Library's order, but for the tree, which is listed as it now is).
+    deck_texts: Vec<(String, Vec<String>)>,
 }
 
 /// One conversion at a time in this process: what a conversion finds (the
@@ -303,7 +397,7 @@ pub(super) fn convert(
 
     // Everything that could be wrong is found before anything is written,
     // in a dry run as in a real one: the schema, then every Fact.
-    let text = checked_text(&plan.schema, &library, &declared)?;
+    let text = checked_text(&plan.schema, &plan.deck_texts, &declared)?;
     let kinds = declared.with_schema(&plan.schema).map_err(invalid)?;
     for (_, at, value) in &wanted {
         let kind = kind_of(&kinds, &plan.schema, *at)?;
@@ -384,6 +478,8 @@ pub(super) fn convert(
         file_state,
         categories: plan.categories,
         tree: plan.tree,
+        reparented: plan.reparented,
+        unsettled: plan.unsettled,
         disambiguated: plan.disambiguated,
         odd: plan.odd,
         implied_parents: implied,
@@ -675,10 +771,11 @@ fn most_specific(
 
 /// The schema's file text, having made sure the schema is one that may be
 /// used, that its text reads back as itself, and that its deck view is the
-/// Library's MyTags exactly.
+/// Library's MyTags exactly: every category and every tag's text, in the
+/// Library's order but for the tree's, which is `there`'s.
 fn checked_text(
     schema: &TagSchema,
-    library: &MyTags,
+    there: &[(String, Vec<String>)],
     declared: &Kinds,
 ) -> Result<String, ServiceError> {
     let problems = schema.problems();
@@ -698,17 +795,7 @@ fn checked_text(
             )
         })
         .collect();
-    let there: Vec<(String, Vec<String>)> = library
-        .categories
-        .iter()
-        .map(|category| {
-            (
-                category.name.clone(),
-                category.tags.iter().map(|(_, text)| text.clone()).collect(),
-            )
-        })
-        .collect();
-    if made != there {
+    if made.as_slice() != there {
         return Err(ServiceError::new(
             service_codes::SERVICE_FAILED,
             "the conversion did not reproduce the Library's MyTags exactly; nothing was written. This is a fault in wreckordbox, not in the Library",
@@ -816,39 +903,30 @@ fn plan(library: &MyTags, convert: &Convert, declared: &Kinds) -> Result<Plan, S
             })
     };
 
-    let children_of = |category: &Category| {
-        category
-            .tags
-            .iter()
-            .filter(|(_, text)| levels(text).0 > 0)
-            .count()
-    };
     let (tree_at, told) = match convert.tree.as_deref() {
         Some("none") => (None, true),
         Some(named) => (Some(find(named)?), true),
-        None => {
-            // The category most of whose tags are written as children; the
-            // first of them when two tie.
-            let mut best: Option<(usize, usize)> = None;
-            for (at, category) in categories.iter().enumerate() {
-                let children = children_of(category);
-                if children > 0 && best.is_none_or(|(_, most)| children > most) {
-                    best = Some((at, children));
-                }
-            }
-            (best.map(|(at, _)| at), false)
-        }
+        None => (written_as_tree(categories), false),
     };
 
     let names = dimension_names(categories, convert, tree_at, declared, &find)?;
+    if tree_at.is_none() && !convert.parents.is_empty() {
+        return Err(ServiceError::new(
+            service_codes::BAD_REQUEST,
+            "--parent places a child in the genre tree, and no category is the genre tree here",
+        ));
+    }
 
     let mut plan = Plan {
         schema: TagSchema::default(),
         categories: Vec::new(),
         tree: None,
+        reparented: Vec::new(),
+        unsettled: Vec::new(),
         disambiguated: Vec::new(),
         odd: Vec::new(),
         terms: HashMap::new(),
+        deck_texts: vec![(String::new(), Vec::new()); categories.len()],
     };
     let mut deck = Deck::default();
     // The tree goes first in the schema, as it does in the file.
@@ -862,7 +940,12 @@ fn plan(library: &MyTags, convert: &Convert, declared: &Kinds) -> Result<Plan, S
         let made = if tree {
             let prefix = child_prefix(category);
             deck.child_prefix.clone_from(&prefix);
-            let made = tree_terms(category, &prefix);
+            let made = tree_terms(
+                category,
+                &prefix,
+                &carried_by_tracks(category, library),
+                &convert.parents,
+            )?;
             plan.tree = Some(Tree {
                 category: category.name.clone(),
                 told,
@@ -882,7 +965,10 @@ fn plan(library: &MyTags, convert: &Convert, declared: &Kinds) -> Result<Plan, S
         } else {
             list_terms(category)
         };
-        for ((tag, text), term) in category.tags.iter().zip(&made.terms) {
+        let mut texts = vec![String::new(); made.terms.len()];
+        for ((tag, text), &written_at) in category.tags.iter().zip(&made.of_tag) {
+            let term = &made.terms[written_at];
+            texts[written_at].clone_from(text);
             plan.terms
                 .insert(my_tag_key(tag), (position, term.id.clone()));
             if let Some(why) = made.odd.get(&term.id) {
@@ -900,7 +986,10 @@ fn plan(library: &MyTags, convert: &Convert, declared: &Kinds) -> Result<Plan, S
                 });
             }
         }
+        plan.deck_texts[at] = (category.name.clone(), texts);
         plan.disambiguated.extend(made.disambiguated);
+        plan.reparented.extend(made.reparented);
+        plan.unsettled.extend(made.unsettled);
         dimension_at[at] = position;
         plan.schema.dimensions.push(Dimension {
             name,
@@ -929,6 +1018,23 @@ fn plan(library: &MyTags, convert: &Convert, declared: &Kinds) -> Result<Plan, S
     }
     plan.schema.deck = deck;
     Ok(plan)
+}
+
+/// The category most of whose tags are written as children; the first of
+/// them when two tie; none when no category has a child.
+fn written_as_tree(categories: &[Category]) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (at, category) in categories.iter().enumerate() {
+        let children = category
+            .tags
+            .iter()
+            .filter(|(_, text)| levels(text).0 > 0)
+            .count();
+        if children > 0 && best.is_none_or(|(_, most)| children > most) {
+            best = Some((at, children));
+        }
+    }
+    best.map(|(at, _)| at)
 }
 
 /// What each category's dimension is called: what the command says, else
@@ -1062,12 +1168,18 @@ fn unique_id(wanted: &str, taken: &mut HashSet<String>) -> String {
 }
 
 /// The terms a category makes.
+#[derive(Default)]
 struct Made {
-    /// One per tag, in the category's order.
+    /// One per tag, in the order the schema writes them: the category's,
+    /// but for the tree, which is each parent followed by its children.
     terms: Vec<Term>,
+    /// For each tag, in the category's order, where its term is in `terms`.
+    of_tag: Vec<usize>,
     /// Why a term is odd, by its identifier.
     odd: HashMap<String, String>,
     disambiguated: Vec<Disambiguated>,
+    reparented: Vec<Placement>,
+    unsettled: Vec<Placement>,
 }
 
 /// Why a tag's text does not look like a term, when it does not.
@@ -1086,9 +1198,8 @@ fn oddity(name: &str) -> Option<String> {
 /// A category that is not the tree: each tag a term, as it is.
 fn list_terms(category: &Category) -> Made {
     let mut made = Made {
-        terms: Vec::new(),
-        odd: HashMap::new(),
-        disambiguated: Vec::new(),
+        of_tag: (0..category.tags.len()).collect(),
+        ..Made::default()
     };
     let mut ids = HashSet::new();
     let mut names = HashSet::new();
@@ -1172,21 +1283,50 @@ fn child_prefix(category: &Category) -> String {
     )
 }
 
-/// The genre tree a flat list makes.
-fn tree_terms(category: &Category, prefix: &str) -> Made {
-    let mut made = Made {
-        terms: Vec::new(),
-        odd: HashMap::new(),
-        disambiguated: Vec::new(),
-    };
-    // Each term's parent, by position; identifiers come last, from the
-    // names the terms end up with.
-    let mut parents: Vec<Option<usize>> = Vec::new();
-    let mut odd: Vec<Option<String>> = Vec::new();
-    let mut names: HashMap<Option<usize>, HashSet<String>> = HashMap::new();
-    // The term open at each level: `open[0]` the parent of the group.
+/// Each track's tags of `category`, by their place in the category: for
+/// each track that carries any, the places in order, each once.
+fn carried_by_tracks(category: &Category, library: &MyTags) -> Vec<Vec<usize>> {
+    let place: HashMap<i32, usize> = category
+        .tags
+        .iter()
+        .enumerate()
+        .map(|(at, (tag, _))| (my_tag_key(tag), at))
+        .collect();
+    library
+        .tracks
+        .iter()
+        .filter_map(|(_, keys)| {
+            let mut places: Vec<usize> = keys
+                .iter()
+                .filter_map(|key| place.get(key).copied())
+                .collect();
+            places.sort_unstable();
+            places.dedup();
+            (!places.is_empty()).then_some(places)
+        })
+        .collect()
+}
+
+/// One tag of the tree as the flat list writes it.
+struct Written<'a> {
+    /// How many `>` stand before its name.
+    depth: usize,
+    /// The name it asks for.
+    wanted: &'a str,
+    /// Its parent by the list's order, by place.
+    position: Option<usize>,
+    /// Why its place in the list is odd, when it is.
+    why: Option<String>,
+}
+
+/// The tree's tags as the list writes them, each with the parent its
+/// position gives it: a tag with no `>` is the parent of the `>` tags after
+/// it, a `> >` the child of the `>` before it.
+fn written(category: &Category) -> Vec<Written<'_>> {
+    let mut out = Vec::new();
+    // The tag open at each level: `open[0]` the parent of the group.
     let mut open: Vec<usize> = Vec::new();
-    for (_, text) in &category.tags {
+    for (at, (_, text)) in category.tags.iter().enumerate() {
         let (depth, rest) = levels(text);
         let mut why = None;
         if depth == 0 {
@@ -1203,23 +1343,293 @@ fn tree_terms(category: &Category, prefix: &str) -> Made {
                 open.len() - 1
             ));
         }
-        let parent = open.last().copied();
-        let wanted = if rest.is_empty() { text.trim() } else { rest };
-        let (name, clash) = term_name(wanted, text, names.entry(parent).or_default());
-        why = why.or(clash).or_else(|| oddity(&name));
+        let position = open.last().copied();
         // A child with no parent stands at the top, and is nobody's parent.
-        if depth == 0 || parent.is_some() {
-            open.push(made.terms.len());
+        if depth == 0 || position.is_some() {
+            open.push(at);
         }
-        parents.push(parent);
-        odd.push(why);
-        made.terms.push(Term::new(String::new(), name));
+        out.push(Written {
+            depth,
+            wanted: if rest.is_empty() { text.trim() } else { rest },
+            position,
+            why,
+        });
     }
-    let stripped = strip_markers(&mut made.terms, &parents);
+    out
+}
+
+/// The parents the command gives, `parents` (a child's text to a parent's),
+/// by place: child to parent. Every name must be a first-level child's or
+/// a top tag's of this category.
+fn told_parents(
+    category: &Category,
+    written: &[Written<'_>],
+    parents: &BTreeMap<String, String>,
+) -> Result<HashMap<usize, usize>, ServiceError> {
+    // The tag's exact text, else the only tag of that depth with the name.
+    let find = |named: &str, depth: usize| -> Option<usize> {
+        category
+            .tags
+            .iter()
+            .position(|(_, text)| text == named)
+            .or_else(|| {
+                let (_, name) = levels(named);
+                let mut found = (0..written.len())
+                    .filter(|&at| written[at].depth == depth && written[at].wanted == name);
+                match (found.next(), found.next()) {
+                    (Some(at), None) => Some(at),
+                    _ => None,
+                }
+            })
+    };
+    let mut told = HashMap::new();
+    let mut wrong = Vec::new();
+    for (child, parent) in parents {
+        let child_at = match find(child, 1) {
+            Some(at) if written[at].depth == 1 => Some(at),
+            Some(at) if written[at].depth == 0 => {
+                wrong.push(format!(
+                    "\"{child}\" is at the top of the tree, not a child"
+                ));
+                None
+            }
+            Some(at) => {
+                wrong.push(format!(
+                    "\"{child}\" is written {} levels down; only a child written with one {CHILD_MARK} can be given a parent",
+                    written[at].depth
+                ));
+                None
+            }
+            None => {
+                wrong.push(format!("there is no child \"{child}\""));
+                None
+            }
+        };
+        let parent_at = match find(parent, 0) {
+            Some(at) if written[at].depth == 0 => Some(at),
+            Some(_) => {
+                wrong.push(format!(
+                    "\"{parent}\" is a child, not a tag at the top of the tree"
+                ));
+                None
+            }
+            None => {
+                wrong.push(format!(
+                    "there is no tag \"{parent}\" at the top of the tree"
+                ));
+                None
+            }
+        };
+        if let (Some(child_at), Some(parent_at)) = (child_at, parent_at) {
+            if told.insert(child_at, parent_at).is_some() {
+                wrong.push(format!("\"{child}\" is given a parent twice"));
+            }
+        }
+    }
+    if wrong.is_empty() {
+        Ok(told)
+    } else {
+        Err(ServiceError::new(
+            service_codes::BAD_REQUEST,
+            format!(
+                "--parent does not fit the genre tree {}: {}. Nothing was written and no Fact was recorded",
+                category.name,
+                wrong.join("; ")
+            ),
+        ))
+    }
+}
+
+/// A first-level child whose placing is reported, before its identifier is
+/// known.
+struct Pending {
+    child: usize,
+    by: PlacedBy,
+    /// Put under another parent than its position's; else unsettled.
+    reparented: bool,
+    tracks: usize,
+    /// `(place of a top tag, how many of the child's tracks carry it)`.
+    carried: Vec<(usize, usize)>,
+    evidence: String,
+}
+
+/// The evidence in words: "36 of 38 tracks carry House; 0 carry Bass".
+fn evidence_words(category: &Category, tracks: usize, carried: &[(usize, usize)]) -> String {
+    let tracks_word = if tracks == 1 { "track" } else { "tracks" };
+    if tracks == 0 {
+        return "no track carries it".to_owned();
+    }
+    if carried.is_empty() {
+        return format!("none of its {tracks} {tracks_word} carries a tag at the top of the tree");
+    }
+    let verb = |count: usize| if count == 1 { "carries" } else { "carry" };
+    carried
+        .iter()
+        .enumerate()
+        .map(|(at, &(top, count))| {
+            let tag = category.tags[top].1.trim();
+            if at == 0 {
+                format!("{count} of {tracks} {tracks_word} {} {tag}", verb(count))
+            } else {
+                format!("{count} {} {tag}", verb(count))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Every tag's final parent, by place: a first-level child's from what its
+/// tracks carry (`carried`, each track's tags by place) or the command
+/// (`told`), else from its position; everything else from its position.
+/// With what is to be reported of the first-level children.
+fn settle(
+    category: &Category,
+    written: &[Written<'_>],
+    carried: &[Vec<usize>],
+    told: &HashMap<usize, usize>,
+) -> (Vec<Option<usize>>, Vec<Pending>) {
+    let mut parents: Vec<Option<usize>> = written.iter().map(|tag| tag.position).collect();
+    // The tags that may be a parent on evidence: at the top, and terms.
+    let tops: Vec<usize> = (0..written.len())
+        .filter(|&at| written[at].depth == 0 && oddity(written[at].wanted).is_none())
+        .collect();
+    let mut tracks = vec![0; written.len()];
+    let mut beside: HashMap<(usize, usize), usize> = HashMap::new();
+    for places in carried {
+        for &child in places.iter().filter(|&&at| written[at].depth == 1) {
+            tracks[child] += 1;
+            for &other in places.iter().filter(|&&at| written[at].depth == 0) {
+                *beside.entry((child, other)).or_default() += 1;
+            }
+        }
+    }
+    let mut pending = Vec::new();
+    for child in (0..written.len()).filter(|&at| written[at].depth == 1) {
+        let position = written[child].position;
+        let count = |top: usize| beside.get(&(child, top)).copied().unwrap_or(0);
+        // What its tracks carry, most first (ties in the list's order): the
+        // three most carried, and its positional parent whatever it has.
+        let mut listed: Vec<(usize, usize)> = tops
+            .iter()
+            .map(|&top| (top, count(top)))
+            .filter(|&(_, times)| times > 0)
+            .collect();
+        listed.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        listed.truncate(3);
+        if let Some(at) = position.filter(|at| !listed.iter().any(|(top, _)| top == at)) {
+            listed.push((at, count(at)));
+        }
+        let best = tops.iter().map(|&top| count(top)).max().unwrap_or(0);
+        let leaders: Vec<usize> = tops
+            .iter()
+            .copied()
+            .filter(|&top| best > 0 && count(top) == best)
+            .collect();
+        // Enough of its tracks carry the leader to go by.
+        let strong =
+            best >= EVIDENCE_MIN_TRACKS && best * 100 >= tracks[child] * EVIDENCE_MIN_PERCENT;
+        let evidence = evidence_words(category, tracks[child], &listed);
+        let report = |by: PlacedBy, reparented: bool, evidence: String| Pending {
+            child,
+            by,
+            reparented,
+            tracks: tracks[child],
+            carried: listed.clone(),
+            evidence,
+        };
+        if let Some(&parent) = told.get(&child) {
+            parents[child] = Some(parent);
+            if Some(parent) != position {
+                pending.push(report(PlacedBy::Told, true, evidence));
+            }
+            continue;
+        }
+        // One leader only, so it carries more than the positional parent
+        // whenever it is not that parent.
+        match leaders.as_slice() {
+            // Its tracks say what its position says.
+            [leader] if strong && Some(*leader) == position => {}
+            [leader] if strong => {
+                parents[child] = Some(*leader);
+                pending.push(report(PlacedBy::Evidence, true, evidence));
+            }
+            _ if tracks[child] == 0 => {
+                pending.push(report(PlacedBy::Position, false, evidence));
+            }
+            [_, _, ..] => {
+                pending.push(report(
+                    PlacedBy::Position,
+                    false,
+                    format!("a tie: {evidence}"),
+                ));
+            }
+            _ => pending.push(report(
+                PlacedBy::Position,
+                false,
+                format!("too little to go on: {evidence}"),
+            )),
+        }
+    }
+    (parents, pending)
+}
+
+/// Places in the tree's order: each term, then its children, each group in
+/// the list's order.
+fn depth_first(parents: &[Option<usize>], parent: Option<usize>, out: &mut Vec<usize>) {
+    for (at, above) in parents.iter().enumerate() {
+        if *above == parent && !out.contains(&at) {
+            out.push(at);
+            depth_first(parents, Some(at), out);
+        }
+    }
+}
+
+/// The genre tree a flat list makes. Parents are settled first (what the
+/// tracks carry, `carried`; what the command says, `told`; the list's
+/// order), then names, which a sibling can change, then identifiers, which
+/// are made from the parent's.
+fn tree_terms(
+    category: &Category,
+    prefix: &str,
+    carried: &[Vec<usize>],
+    told: &BTreeMap<String, String>,
+) -> Result<Made, ServiceError> {
+    let written = written(category);
+    let told = told_parents(category, &written, told)?;
+    let (parents, pending) = settle(category, &written, carried, &told);
+    let mut why: Vec<Option<String>> = written.iter().map(|tag| tag.why.clone()).collect();
+    for (at, tag) in written.iter().enumerate() {
+        // Written before any parent, and given one all the same.
+        if tag.depth > 0 && tag.position.is_none() && parents[at].is_some() {
+            why[at] = None;
+        }
+    }
+    let mut order = Vec::with_capacity(written.len());
+    depth_first(&parents, None, &mut order);
+
+    let mut terms: Vec<Term> = vec![Term::new(String::new(), String::new()); written.len()];
+    let mut siblings: HashMap<Option<usize>, HashSet<String>> = HashMap::new();
+    for &at in &order {
+        let text = &category.tags[at].1;
+        let (name, clash) = term_name(
+            written[at].wanted,
+            text,
+            siblings.entry(parents[at]).or_default(),
+        );
+        why[at] = why[at].take().or(clash).or_else(|| oddity(&name));
+        terms[at].name = name;
+    }
+    let stripped = strip_markers(&mut terms, &parents);
+
+    let mut made = Made {
+        of_tag: vec![0; written.len()],
+        ..Made::default()
+    };
     let mut ids = HashSet::new();
-    for at in 0..made.terms.len() {
-        let parent = parents[at].map(|parent| made.terms[parent].id.clone());
-        let name = slug(&made.terms[at].name, '-');
+    let mut id_of: Vec<String> = vec![String::new(); written.len()];
+    for &at in &order {
+        let parent = parents[at].map(|parent| id_of[parent].clone());
+        let name = slug(&terms[at].name, '-');
         let wanted = match &parent {
             Some(parent) if name.is_empty() => parent.clone(),
             Some(parent) => format!("{parent}-{name}"),
@@ -1232,7 +1642,7 @@ fn tree_terms(category: &Category, prefix: &str) -> Made {
             above = parents[parent];
         }
         let text = &category.tags[at].1;
-        let mut term = Term::new(unique_id(&wanted, &mut ids), made.terms[at].name.clone());
+        let mut term = Term::new(unique_id(&wanted, &mut ids), terms[at].name.clone());
         term.parent = parent;
         // Where the deck view's rule does not give the tag's text, keep it.
         if format!("{}{}", prefix.repeat(depth), term.name) != *text {
@@ -1246,10 +1656,40 @@ fn tree_terms(category: &Category, prefix: &str) -> Made {
                 tag: text.clone(),
             });
         }
-        note(&mut made, &mut term, odd[at].take());
-        made.terms[at] = term;
+        note(&mut made, &mut term, why[at].take());
+        id_of[at].clone_from(&term.id);
+        made.of_tag[at] = made.terms.len();
+        made.terms.push(term);
     }
-    made
+
+    let text = |at: usize| category.tags[at].1.clone();
+    for placed in pending {
+        let child = placed.child;
+        let placement = Placement {
+            tag: text(child),
+            id: id_of[child].clone(),
+            parent: parents[child].map(text),
+            parent_id: parents[child].map(|at| id_of[at].clone()),
+            position: written[child].position.map(text),
+            by: placed.by,
+            tracks: placed.tracks,
+            carried: placed
+                .carried
+                .iter()
+                .map(|&(top, tracks)| Carried {
+                    tag: text(top),
+                    tracks,
+                })
+                .collect(),
+            evidence: placed.evidence,
+        };
+        if placed.reparented {
+            made.reparented.push(placement);
+        } else {
+            made.unsettled.push(placement);
+        }
+    }
+    Ok(made)
 }
 
 /// A name that ends in a short marker in brackets, `Deep (T)`: the name

@@ -1,0 +1,73 @@
+/* The Tags view: the tag vocabulary, and which four dimensions reach the
+   deck. Chrome colours are the theme's roles, as in the Review view. */
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-shell-space-5);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--s-shell-space-5);
+  overflow: auto;
+  font-family: var(--f-shell);
+  font-size: var(--f-size-shell);
+  color: var(--role-text);
+  background: var(--role-working);
+}
+.head { display: grid; gap: var(--s-shell-space-2); max-width: 110ch; }
+.title { margin: 0; font-size: var(--f-size-shell-title); font-weight: 700; color: var(--c-text); }
+.lede, .source, .note, .problem { margin: 0; line-height: 1.5; }
+.lede { color: var(--c-text); }
+.source, .note { color: var(--c-text-dim); }
+.problem { color: var(--c-comment-yellow); }
+
+.band { display: grid; gap: var(--s-shell-space-3); min-width: 0; }
+.bandTitle {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-shell-space-3);
+  margin: 0;
+  font-size: var(--f-size-shell-label);
+  font-weight: 400;
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+  color: var(--c-text-dim);
+}
+.mark { color: var(--c-accent); }
+.bandCount { color: var(--c-text); font-variant-numeric: tabular-nums; }
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-shell-space-4);
+  align-items: start;
+}
+@container shell (max-width: 800px) { .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.card {
+  display: grid;
+  gap: var(--s-shell-space-2);
+  min-width: 0;
+  padding: var(--s-shell-space-4);
+  background: var(--c-panel);
+  border: var(--s-shell-border) solid var(--role-border, var(--c-raised));
+}
+.card[data-deck] { border-top-color: var(--c-accent); }
+.free { border-style: dashed; color: var(--c-text-dim); }
+.cardHead { display: flex; align-items: baseline; gap: var(--s-shell-space-3); min-width: 0; }
+.slot {
+  flex: none;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  text-align: center;
+  color: var(--c-black);
+  background: var(--c-accent);
+  font-variant-numeric: tabular-nums;
+}
+.free .slot { background: var(--c-raised); color: var(--c-text-dim); }
+.cardName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--c-text); }
+.cardNote { margin: 0; color: var(--c-text-dim); font-size: var(--f-size-shell-label); }
+
+.tags { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
+.tag[data-unused] { color: var(--c-text-dim); font-style: italic; }
+.tag[data-off-deck] { text-decoration: underline dashed; text-underline-offset: 3px; }
