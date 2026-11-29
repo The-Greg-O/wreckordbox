@@ -2866,7 +2866,7 @@ function AppBody() {
         }
         await assistant.launch({
           agent: chosen.agent, customCommand: chosen.customCommand, folder: chosen.folder, prompt: starterPrompt(chosen),
-          terminal: chosenTerminal(status, chosen), terminalCommand: chosen.terminalCommand,
+          terminal: chosenTerminal(status, chosen), terminalCommand: chosen.terminalCommand, passSourcesKeys: chosen.passSourcesKeys,
         });
         report(t("The assistant is opening in a terminal."));
       } catch (error) {

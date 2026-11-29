@@ -12,6 +12,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { getAssistant, type AssistantStatus, type Launched, type PlannedFile } from "@/ipc/assistant";
 import { getBackend } from "@/ipc/client";
+import { getSources, type SourcesView } from "@/ipc/sources";
 import {
   AGENTS, DEFAULT_STARTER_PROMPT, chosenTerminal, describeAction, hasWork, homeShort, isSetUp, readiness, starterPrompt, wordCount,
 } from "@/lib/assistant";
@@ -20,7 +21,7 @@ import type { AssistantAgent, AssistantTerminal } from "@/lib/preferences";
 import { usePreferencesContext } from "@/store/usePreferences";
 import styles from "./AssistantPane.module.css";
 import layout from "./PaneLayout.module.css";
-import { Button, Note, Radios, Section, Select } from "./controls";
+import { Button, Note, Radios, Section, Select, Toggle } from "./controls";
 
 const AGENT_CHOICES: readonly { value: AssistantAgent; label: string }[] = [
   { value: "claude", label: "Claude Code" },
@@ -49,6 +50,7 @@ export function AssistantPane() {
   const [launched, setLaunched] = useState<Launched | null>(null);
   const [busy, setBusy] = useState(false);
   const [protection, setProtection] = useState<boolean | null>(null);
+  const [sourcesView, setSourcesView] = useState<SourcesView | null>(null);
   const asked = useRef(0);
 
   const look = useCallback(async (fresh = false) => {
@@ -88,6 +90,14 @@ export function AssistantPane() {
       if (live) setProtection(now.protectLibrary);
     }).catch(() => undefined);
     return () => { live = false; stop?.(); };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void getSources().read(null).then((next) => {
+      if (live) setSourcesView(next);
+    }).catch(() => undefined);
+    return () => { live = false; };
   }, []);
 
   const ready = readiness(status, plan, prefs);
@@ -150,7 +160,7 @@ export function AssistantPane() {
     try {
       const done = await getAssistant().launch({
         agent: prefs.agent, customCommand: prefs.customCommand, folder: prefs.folder, prompt,
-        terminal, terminalCommand: prefs.terminalCommand,
+        terminal, terminalCommand: prefs.terminalCommand, passSourcesKeys: prefs.passSourcesKeys,
       });
       setLaunched(done);
     } catch (error) {
@@ -298,6 +308,36 @@ export function AssistantPane() {
       <div className={styles.promptFoot}>
         <span className={styles.dim}>{wordCount(prompt)} words</span>
         {prefs.prompt !== null ? <button type="button" className={styles.link} onClick={() => set({ prompt: null })}>Use the default prompt</button> : null}
+      </div>
+    </Section>
+
+    <Section title="Sources keys">
+      <Toggle
+        label="Give the assistant my Sources keys"
+        checked={prefs.passSourcesKeys}
+        onChange={(passSourcesKeys) => set({ passSourcesKeys })}
+      />
+      <p className={layout.help}>
+        Off by default. When on, wreckordbox sets these environment variables on the assistant process it launches.
+        They are never written into <code>.mcp.json</code>, <code>AGENTS.md</code> or any file in the working folder.
+      </p>
+      <div className={styles.server} data-testid="assistant-sources-vars">
+        {(() => {
+          const allFields = (sourcesView?.sources ?? []).flatMap((s) => s.fields);
+          const setFields = allFields.filter((f) => f.isSet);
+          if (allFields.length === 0) return null;
+          return <>
+            <p className={styles.dim}>
+              Variables that can be given:{" "}
+              {allFields.map((f) => <code key={f.envVar}>{f.envVar}</code>)}
+            </p>
+            <p className={styles.dim}>
+              {setFields.length > 0
+                ? <>Currently saved in Preferences › Sources (will be given when on): {setFields.map((f) => <code key={f.envVar}>{f.envVar}</code>)}</>
+                : "None of these are saved yet. Add them in Preferences › Sources."}
+            </p>
+          </>;
+        })()}
       </div>
     </Section>
 

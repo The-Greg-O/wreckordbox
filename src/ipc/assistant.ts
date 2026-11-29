@@ -52,7 +52,7 @@ export interface AssistantBackend {
   status(choice: AssistantChoice): Promise<AssistantStatus>;
   plan(agent: AssistantAgent, folder: string): Promise<PlannedFile[]>;
   setUp(agent: AssistantAgent, folder: string, seen: PlannedFile[]): Promise<PlannedFile[]>;
-  launch(choice: AssistantChoice & { prompt: string; terminal: AssistantTerminal; terminalCommand: string }): Promise<Launched>;
+  launch(choice: AssistantChoice & { prompt: string; terminal: AssistantTerminal; terminalCommand: string; passSourcesKeys?: boolean }): Promise<Launched>;
   /** Runs `status.register`'s command (Antigravity's own settings), on the DJ's click only. Answers what it printed. */
   register(agent: AssistantAgent): Promise<string>;
   /** A folder picked in the system's panel, or null when cancelled. */
@@ -71,9 +71,9 @@ function tauriAssistant(): AssistantBackend {
     setUp: async (agent, folder, seen) => (await tauriInvoke())<PlannedFile[]>("assistant_set_up", {
       agent, folder: orNull(folder), seen: seen.map(({ name, before }) => ({ name, before })),
     }),
-    launch: async ({ agent, customCommand, folder, prompt, terminal, terminalCommand }) =>
+    launch: async ({ agent, customCommand, folder, prompt, terminal, terminalCommand, passSourcesKeys }) =>
       (await tauriInvoke())<Launched>("assistant_launch", {
-        agent, customCommand, folder: orNull(folder), prompt, terminal, terminalCommand,
+        agent, customCommand, folder: orNull(folder), prompt, terminal, terminalCommand, passSourcesKeys: passSourcesKeys ?? false,
       }),
     register: async (agent) => (await tauriInvoke())<string>("assistant_register", { agent }),
     pickFolder: async (start) => {
