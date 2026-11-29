@@ -111,6 +111,15 @@ fn forbidden(state: &AppState) -> Forbidden {
     if let Some(data) = dirs::data_dir() {
         app.push(data.join("wreckordbox"));
     }
+    if let Some(config) = dirs::config_dir() {
+        app.push(config.join("wreckordbox"));
+    }
+    if let Some(parent) = wreckordbox_sources::sources_file()
+        .as_deref()
+        .and_then(Path::parent)
+    {
+        app.push(parent.to_path_buf());
+    }
     if let Ok(config) = wreckordbox_service::Config::from_env() {
         app.push(config.runtime_dir);
     }
@@ -428,6 +437,22 @@ fn launch_path(agent_path: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// Sources environment variables to set on the launched terminal process when
+/// the DJ turned on "Give the assistant my Sources keys". Empty when off;
+/// never written into any file in the working folder.
+pub fn sources_launch_env(
+    pass_sources_keys: bool,
+    sources_path: Option<&Path>,
+) -> Result<BTreeMap<String, String>, String> {
+    if !pass_sources_keys {
+        return Ok(BTreeMap::new());
+    }
+    let Some(path) = sources_path else {
+        return Ok(BTreeMap::new());
+    };
+    wreckordbox_sources::env_vars(path).map_err(|e| e.to_string())
+}
+
 /// Opens a terminal in the working folder running the agent with `prompt`
 /// as its first message. Only on the DJ's click; only the terminal chosen,
 /// running the launcher written here.
@@ -441,6 +466,7 @@ pub async fn assistant_launch(
     prompt: String,
     terminal: Terminal,
     terminal_command: Option<String>,
+    pass_sources_keys: Option<bool>,
 ) -> AppResult<Launched> {
     let state = Arc::clone(&state);
     crate::commands::blocking("assistant_launch", move || {
@@ -506,6 +532,11 @@ pub async fn assistant_launch(
             }
             (Os::Mac, t) => (t, None),
         };
+        let sources_env = sources_launch_env(
+            pass_sources_keys.unwrap_or(false),
+            wreckordbox_sources::sources_file().as_deref(),
+        )
+        .map_err(|why| AppError::new(ErrorKind::Malformed, why))?;
         let launched = prepare_launch(&folder, agent, &runs, &path_dirs, &prompt, |script| {
             launch::terminal_argv(os, terminal, program.as_deref(), &terminal_command, script)
         })
@@ -518,7 +549,7 @@ pub async fn assistant_launch(
         } else {
             Duration::from_secs(1)
         };
-        launch::start_terminal(&launched.argv, &folder, budget).map_err(refuse)?;
+        launch::start_terminal(&launched.argv, &folder, &sources_env, budget).map_err(refuse)?;
         Ok(launched)
     })
     .await
@@ -700,5 +731,116 @@ mod tests {
         assert!(antigravity_registration(Path::new("/agy"), &spaced)
             .shown
             .ends_with("-- '/My Apps/wreckordbox-mcp'"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sources_keys_reach_the_launched_process_only_when_enabled_and_never_enter_folder_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        fn walk_files(root: &Path, found: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(root).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk_files(&path, found);
+                } else if path.is_file() {
+                    found.push(path);
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let sources_file = dir.path().join("config").join("sources.json");
+        let secrets = [
+            ("musicbrainz", "contact", "dj@example.test"),
+            ("acoustid", "application_key", "acoustid-app-key-999"),
+            ("acoustid", "user_key", "acoustid-user-key-888"),
+            ("discogs", "token", "discogs-secret-token-777"),
+        ];
+        for (source, field, value) in secrets {
+            wreckordbox_sources::save_source(
+                &sources_file,
+                source,
+                &BTreeMap::from([(field.into(), value.into())]),
+            )
+            .unwrap();
+        }
+
+        // Set up a working folder (including .mcp.json, AGENTS.md, CLAUDE.md).
+        let folder = dir.path().join("work");
+        std::fs::create_dir(&folder).unwrap();
+        let server = files::Server {
+            command: PathBuf::from("/opt/bin/wreckordbox-mcp"),
+            env: BTreeMap::new(),
+        };
+        let plan = files::plan_folder(&folder, Agent::Claude, &server).unwrap();
+        let seen: Vec<Seen> = plan
+            .iter()
+            .map(|p| Seen {
+                name: p.name.clone(),
+                before: p.before.clone(),
+            })
+            .collect();
+        files::set_up_folder(&folder, Agent::Claude, &server, &seen).unwrap();
+
+        // A stand-in agent that writes the four Sources env vars to a file.
+        let env_out = dir.path().join("seen-env.txt");
+        let agent = dir.path().join("fake-agent");
+        std::fs::write(
+            &agent,
+            format!(
+                "#!/bin/sh\nprintf 'MB=%s\\nAK=%s\\nAU=%s\\nDT=%s\\n' \
+                 \"$WRECKORDBOX_MUSICBRAINZ_CONTACT\" \
+                 \"$WRECKORDBOX_ACOUSTID_KEY\" \
+                 \"$WRECKORDBOX_ACOUSTID_USER_KEY\" \
+                 \"$WRECKORDBOX_DISCOGS_TOKEN\" > {}\n",
+                launch::single_quoted(&env_out.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let launched = prepare_launch(
+            &folder,
+            Agent::Claude,
+            &Runs::Program(agent),
+            &[],
+            "hello",
+            |script| Ok(vec!["/bin/sh".into(), script.to_string_lossy().into_owned()]),
+        )
+        .unwrap();
+
+        // 1. Switch OFF: none of the variables reach the launched process.
+        let off_env = sources_launch_env(false, Some(&sources_file)).unwrap();
+        assert!(off_env.is_empty());
+        launch::start_terminal(&launched.argv, &folder, &off_env, Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&env_out).unwrap(),
+            "MB=\nAK=\nAU=\nDT=\n"
+        );
+
+        // 2. Switch ON: all four variables reach the launched process.
+        let on_env = sources_launch_env(true, Some(&sources_file)).unwrap();
+        assert_eq!(on_env.len(), 4);
+        launch::start_terminal(&launched.argv, &folder, &on_env, Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&env_out).unwrap(),
+            "MB=dj@example.test\nAK=acoustid-app-key-999\nAU=acoustid-user-key-888\nDT=discogs-secret-token-777\n"
+        );
+
+        // 3. Every file in the working folder contains none of the secrets.
+        let mut written = Vec::new();
+        walk_files(&folder, &mut written);
+        assert_ne!(written.len(), 0);
+        for path in written {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (_, _, secret) in secrets {
+                assert!(
+                    !text.contains(secret),
+                    "{} must never contain secret values",
+                    path.display()
+                );
+            }
+        }
     }
 }

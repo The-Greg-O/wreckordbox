@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { __setAssistant, createMockAssistant, type AssistantBackend } from "@/ipc/assistant";
 import { __setBackend } from "@/ipc/client";
+import { __setSources, createMockSources } from "@/ipc/sources";
 import type { Backend } from "@/ipc/types";
 import { DEFAULT_STARTER_PROMPT } from "@/lib/assistant";
 import { DEFAULT_PREFERENCES, type Preferences } from "@/lib/preferences";
@@ -67,6 +68,7 @@ afterEach(() => {
   host.remove();
   __setAssistant(null);
   __setBackend(null);
+  __setSources(null);
 });
 
 it("finds Claude Code, sets the folder up after showing what it writes, then opens the terminal", async () => {
@@ -246,4 +248,42 @@ it("does not open in iTerm when iTerm is not installed", async () => {
   await settle();
   expect(button("Open in terminal")?.disabled).toBe(true);
   expect(byTest("assistant-open-blocked")?.textContent).toBe("iTerm was not found. Choose another terminal.");
+});
+
+it("offers the Sources keys switch (default off), lists the variables, and passes the choice to launch", async () => {
+  __setSources(createMockSources({
+    values: { discogs: { token: "discogs-secret-token-9999" } },
+  }));
+  const assistant = createMockAssistant();
+  const launchSpy = vi.spyOn(assistant, "launch");
+  await show(assistant);
+
+  const varsText = byTest("assistant-sources-vars")?.textContent ?? "";
+  expect(varsText).toContain("WRECKORDBOX_MUSICBRAINZ_CONTACT");
+  expect(varsText).toContain("WRECKORDBOX_ACOUSTID_KEY");
+  expect(varsText).toContain("WRECKORDBOX_ACOUSTID_USER_KEY");
+  expect(varsText).toContain("WRECKORDBOX_DISCOGS_TOKEN");
+  expect(varsText).not.toContain("discogs-secret-token-9999");
+
+  const toggle = host.querySelector<HTMLInputElement>('input[role="switch"]')!;
+  expect(toggle.checked).toBe(false);
+  expect(current.assistant.passSourcesKeys).toBe(false);
+
+  // Set up folder so Open in terminal is enabled.
+  act(() => button("Set up folder")?.click());
+  await settle();
+  act(() => button("Write these files")?.click());
+  await settle();
+
+  act(() => button("Open in terminal")?.click());
+  await settle();
+  expect(launchSpy).toHaveBeenLastCalledWith(expect.objectContaining({ passSourcesKeys: false }));
+
+  // Turn the switch on and launch again.
+  act(() => toggle.click());
+  await settle();
+  expect(current.assistant.passSourcesKeys).toBe(true);
+  act(() => button("Open in terminal")?.click());
+  await settle();
+  expect(launchSpy).toHaveBeenLastCalledWith(expect.objectContaining({ passSourcesKeys: true }));
 });

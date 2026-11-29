@@ -1,0 +1,18 @@
+[package]
+name = "wreckordbox-sources"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Per-user storage for outside metadata lookup accounts and keys, never kept in the Library, Sidecar, backups or localStorage."
+
+[lints]
+workspace = true
+
+[dependencies]
+dirs = "5"
+rbl-core = { path = "../rbl-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = "3"
+thiserror = { workspace = true }

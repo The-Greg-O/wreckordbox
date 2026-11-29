@@ -4218,6 +4218,7 @@ dependencies = [
  "wreckordbox-offline",
  "wreckordbox-service",
  "wreckordbox-sidecar",
+ "wreckordbox-sources",
  "wreckordbox-stick-outline",
  "wreckordbox-stick-protection",
  "wreckordbox-stick-write",
@@ -7141,6 +7142,7 @@ dependencies = [
  "wreckordbox-service",
  "wreckordbox-setplan",
  "wreckordbox-sidecar",
+ "wreckordbox-sources",
  "wreckordbox-stick-outline",
  "wreckordbox-stick-protection",
 ]
@@ -7278,6 +7280,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "toml 0.8.2",
+]
+
+[[package]]
+name = "wreckordbox-sources"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "rbl-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
 ]
 
 [[package]]

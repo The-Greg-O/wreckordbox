@@ -443,6 +443,12 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "start", "open", "run"],
     run: { kind: "command", action: "assistantLaunch" },
   },
+  // Preferences › Sources: lookup accounts and keys for outside agents.
+  {
+    id: "sources", label: "Sources", group: "Preferences",
+    keywords: ["sources", "lookup", "keys", "api", "token", "musicbrainz", "acoustid", "discogs"],
+    run: { kind: "preferences", pane: "sources" },
+  },
   // Offline copies of the list's selection (`lib/offline.ts`): live while a
   // track list is on screen; none of them changes the Library.
   ...([

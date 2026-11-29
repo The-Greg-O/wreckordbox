@@ -591,6 +591,7 @@ fn the_assistant_refuses_a_folder_on_a_stick_in_the_library_or_linked_onto_a_sti
             "hi".into(),
             Terminal::Custom,
             Some("/usr/bin/true".into()),
+            None,
         ))
     };
     for (folder, says) in [
@@ -1356,6 +1357,11 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "assistant_register",
     "assistant_set_up",
     "assistant_status",
+    // Per-user lookup sources config file, never on a Stick (sources.rs).
+    "sources_read",
+    "sources_save",
+    "sources_clear",
+    "sources_set_cli_read",
     // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs).
     "cli_tool_install",
     "cli_tool_remove",

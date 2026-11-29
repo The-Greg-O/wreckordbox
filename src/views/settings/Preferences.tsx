@@ -32,8 +32,9 @@ import { DjSystemPane, DJ_SYSTEM_TABS, type DjSystemTab } from "./DjSystemPane";
 import { KeyboardPane } from "./KeyboardPane";
 import { USB_EXPORT_SECTIONS, UsbExportPane } from "./UsbExportPane";
 import { BackupsPane } from "./BackupsPane";
-import { ArchiveRestore, RefreshCw, SquareTerminal } from "lucide-react";
+import { ArchiveRestore, KeyRound, RefreshCw, SquareTerminal } from "lucide-react";
 import { AssistantPane } from "./AssistantPane";
+import { SourcesPane } from "./SourcesPane";
 import { LinkPane } from "./LinkPane";
 import { RekordboxPane } from "./RekordboxPane";
 import styles from "./Preferences.module.css";
@@ -44,7 +45,7 @@ import { ViewPane, VIEW_TABS, type ViewTab } from "./ViewPane";
  * The sidebar, in the capture's order and wording, less PLAN and CLOUD, and
  * with About at the end — ours, for the version, the credit and the licence.
  */
-export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "assistant" | "about";
+export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "assistant" | "sources" | "about";
 
 /** A place in Preferences that opens a pane at one of its sections. */
 type SectionTarget = "usbExportSync" | "usbExportImport" | "libraryCopy";
@@ -88,6 +89,7 @@ const PANES: readonly { id: Pane; label: string; Icon: ComponentType<SVGProps<SV
   { id: "usbExport", label: "USB Export", Icon: UsbStickIcon },
   { id: "backups", label: "Backups", Icon: ArchiveRestore },
   { id: "assistant", label: "Assistant", Icon: SquareTerminal },
+  { id: "sources", label: "Sources", Icon: KeyRound },
   { id: "about", label: "About", Icon: PrefAboutIcon },
 ];
 
@@ -340,6 +342,8 @@ export function Preferences({
                   <RekordboxPane />
                 ) : pane === "assistant" ? (
                   <AssistantPane />
+                ) : pane === "sources" ? (
+                  <SourcesPane />
                 ) : pane === "about" ? (
                   <AboutPane />
                 ) : (

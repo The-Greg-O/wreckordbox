@@ -19,6 +19,7 @@ mod file_ledger_tests;
 mod grid_history_tests;
 pub mod analysis;
 pub mod assistant;
+pub mod sources;
 pub mod bulk_writes;
 mod import_recording;
 mod player_ledger;
@@ -636,6 +637,10 @@ pub fn run() {
             assistant::assistant_set_up,
             assistant::assistant_launch,
             assistant::assistant_register,
+            sources::sources_read,
+            sources::sources_save,
+            sources::sources_clear,
+            sources::sources_set_cli_read,
             new_library::library_problem,
             service_host::service_problem,
             intake_stems::intake_stems_separate,
