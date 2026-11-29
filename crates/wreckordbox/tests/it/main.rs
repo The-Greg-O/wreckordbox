@@ -21,6 +21,7 @@ mod dj_facts_review;
 mod fact_attachment;
 mod fact_producers_hold;
 mod facts;
+mod first_beat;
 mod intake;
 mod intake_tags;
 mod intensity;

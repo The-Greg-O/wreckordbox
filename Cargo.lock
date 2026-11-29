@@ -4076,6 +4076,7 @@ name = "rbl-library"
 version = "0.1.0"
 dependencies = [
  "parking_lot",
+ "rbl-anlz",
  "rbl-backup",
  "rbl-core",
  "rbl-db",
@@ -4085,6 +4086,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "uuid",
  "wreckordbox-stick-protection",
 ]
 
@@ -7229,7 +7231,9 @@ dependencies = [
  "image",
  "lofty",
  "parking_lot",
+ "rbl-analysis",
  "rbl-anlz",
+ "rbl-audio",
  "rbl-backup",
  "rbl-core",
  "rbl-db",
@@ -7245,6 +7249,7 @@ dependencies = [
  "toml 0.8.2",
  "tracing",
  "unicode-normalization",
+ "wreckordbox-bounded",
  "wreckordbox-intensity",
  "wreckordbox-native-stems",
  "wreckordbox-offline",

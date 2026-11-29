@@ -241,6 +241,35 @@ A track with no Prep colour is in Intake; the chosen Problem colour
 puts it in Problems (`intake problems`). Hot cues and the beat grid are set in
 the window.
 
+### Sweep Intake for first-beat fixes
+
+Measure tracks in Intake, record `first_beat` Facts only when the measurement
+is confident (`status == "propose"`), and list the doubtful ones for the DJ to
+check by hand:
+
+```sh
+# 1. Start a Run for the sweep
+wreckordbox --json runs start --source agent:first-beat --description "Intake first-beat sweep"
+# -> {"id": 12, ...}
+
+# 2. Measure the Intake tracks (read-only; prefers any offline copy)
+wreckordbox --json intake list --limit 50
+wreckordbox --json grid first-beat 10001 10002 10003
+
+# 3. For each track where status is "propose" (flags empty, shift_beats 1..3),
+#    record its proposal as a first_beat Fact in the Run. Never record uncertain
+#    tracks as proposals: report their flags to the DJ instead.
+wreckordbox --json facts record 10001 first_beat \
+  '{"time_ms":1790,"shift_beats":3,"flags":[],"grid_hash":"bg1:..."}' \
+  --source agent:first-beat --confidence 0.91 --run 12
+
+wreckordbox --json runs finish 12
+```
+
+Recorded `first_beat` Facts never project automatically; they wait in Review
+(`review waiting --field first_beat`) so the DJ can inspect each beat in the
+Wave and accept or reject it by hand.
+
 ### Record a Fact
 
 When you know something rekordbox cannot hold, or you are not sure enough to
@@ -1356,6 +1385,29 @@ MyTags save without a Tag schema. If their separate Fact cannot be recorded,
 Library tags. The window reports that partial outcome once in its status line;
 `intake list` computes missing tag dimensions from the Library, not Facts.
 
+### `wreckordbox grid`
+
+The group for beat-grid inspection commands.
+
+### `wreckordbox grid first-beat`
+
+Read-only. Measures where a track's first bar starts by locating the first grid
+beat that carries a full-level low-frequency kick onset. Arguments:
+`<TRACK_ID>...` (with `--json` for machine-readable output). Uses the offline
+copy when one exists, otherwise probes the original audio file without writing
+to the Library or Sidecar.
+
+Per track, `status` is one of:
+
+- `propose`: a shifted first bar was found with high confidence and no
+  uncertainty flags; `proposal` holds `{time_ms, shift_beats, flags, grid_hash}`
+  ready for `facts record <ID> first_beat '<json>'`.
+- `aligned`: the first full-level kick already sits on beat 1 (`shift_beats: 0`).
+- `uncertain`: the measurement flagged ambiguity (`grid_off_beats`,
+  `no_clear_kick`, `half_or_double_tempo`, `possible_count_in`, `tempo_drift`)
+  or low confidence; hold the track back for the DJ instead of guessing.
+- `unavailable`: missing beat grid or unreadable audio (`reason` says why).
+
 ### `wreckordbox intensity`
 
 The group for Intensity: a Measurement from the audio, in the Sidecar.
@@ -1670,9 +1722,9 @@ asked for that barrier. Not an MCP tool.
 ### `wreckordbox review`
 
 The group for Facts Projection held back for the DJ, and for the titles,
-artists and tags agents proposed (never projected: they wait for the DJ, and
-the Intake queue shows the same rows). Filters on every subcommand: `--track`,
-`--field energy|prep_colour|title|artist|tag`, `--from SOURCE`,
+artists, tags and first-beat fixes agents proposed (never projected: they wait
+for the DJ). Filters on every subcommand: `--track`,
+`--field energy|prep_colour|title|artist|tag|first_beat`, `--from SOURCE`,
 `--at-least CONFIDENCE`.
 
 ### `wreckordbox review waiting`
@@ -1699,8 +1751,12 @@ selection. Library Protection and Stick-hosted refusals still apply.
 **Changes the Library** as the DJ's own hand set. `--source dj` and
 `--token` (from the listing the DJ decided from) are required; `[FACT]...` or
 `--all`. Refused with `review_not_the_djs` for any other source. A proposed
-title or artist is accepted only by naming its Fact: `--all` and a filter or
-confidence never take one, and `--field title|artist` is refused. A proposed
+title, artist or first beat is accepted only by naming its Fact: `--all` and a
+filter or confidence never take one, and `--field title|artist|first_beat` is
+refused. Accepting a `first_beat` Fact applies the Downbeat grid edit through
+the shared edit path (same Undo history, grid lock, Library Protection and
+analysis journal as the window's Wave editor) and refuses if the grid is locked
+or changed since the proposal was made. A proposed
 tag is field `tag`; `before` and `after` carry `dimension`, `terms`, `label`
 and `dimension_label`. Accepting a proposed tag **adds** its terms to the tags
 the track already has in that dimension, and takes none off; only a dimension
