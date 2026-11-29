@@ -57,6 +57,8 @@ wreckordbox-stick-protection = { path = "../crates/wreckordbox-stick-protection"
 wreckordbox-bounded = { path = "../crates/wreckordbox-bounded" }
 # Offline copies of tracks on a cloud mount, read in their place.
 wreckordbox-offline = { path = "../crates/wreckordbox-offline" }
+# Per-user lookup accounts and keys (Preferences > Sources).
+wreckordbox-sources = { path = "../crates/wreckordbox-sources" }
 # The plan, selection and confirmation of a Stick write, shared with the service (wbx-70).
 wreckordbox-stick-write = { path = "../crates/wreckordbox-stick-write" }
 rbl-devices = { path = "../crates/rbl-devices" }

@@ -357,17 +357,26 @@ pub fn auto_linux(
 pub fn start_terminal(
     argv: &[String],
     folder: &Path,
+    extra_env: &std::collections::BTreeMap<String, String>,
     budget: std::time::Duration,
 ) -> Result<(), String> {
     use std::io::Read as _;
     use std::process::{Command, Stdio};
     let (program, rest) = argv.split_first().ok_or("Nothing to start.")?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(rest)
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Clear any ambient Sources variables first so they only reach the child
+    // process when explicitly supplied in `extra_env`.
+    for name in wreckordbox_sources::all_env_vars() {
+        command.env_remove(name);
+    }
+    command.envs(extra_env);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("Could not open the terminal: {e}"))?;
     // Read the error output on its own thread, so a chatty terminal never
@@ -730,6 +739,7 @@ mod tests {
     #[test]
     fn a_terminal_that_fails_at_once_is_reported_and_one_still_running_is_opened() {
         let here = std::env::temp_dir();
+        let none = std::collections::BTreeMap::new();
         let failing: Vec<String> = [
             "/bin/sh",
             "-c",
@@ -737,17 +747,18 @@ mod tests {
         ]
         .map(String::from)
         .into();
-        let why = start_terminal(&failing, &here, std::time::Duration::from_secs(5)).unwrap_err();
+        let why = start_terminal(&failing, &here, &none, std::time::Duration::from_secs(5))
+            .unwrap_err();
         assert!(
             why.contains("Unable to find application named iTerm"),
             "{why}"
         );
         let fine: Vec<String> = ["/bin/sh", "-c", "exit 0"].map(String::from).into();
-        start_terminal(&fine, &here, std::time::Duration::from_secs(5)).unwrap();
+        start_terminal(&fine, &here, &none, std::time::Duration::from_secs(5)).unwrap();
         let running: Vec<String> = ["/bin/sh", "-c", "sleep 3"].map(String::from).into();
         let started = std::time::Instant::now();
-        start_terminal(&running, &here, std::time::Duration::from_millis(200)).unwrap();
+        start_terminal(&running, &here, &none, std::time::Duration::from_millis(200)).unwrap();
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
-        assert!(start_terminal(&[], &here, std::time::Duration::ZERO).is_err());
+        assert!(start_terminal(&[], &here, &none, std::time::Duration::ZERO).is_err());
     }
 }
