@@ -96,6 +96,30 @@ pub fn search(
     query: &TrackQuery,
     date: &str,
 ) -> Result<Vec<FetchedCandidate>, LookupError> {
+    // As written first, then by first artist and bare title (see `search_terms`).
+    let mut last = None;
+    for (artist, title) in crate::search_terms(&query.artist, &query.title) {
+        let loose = TrackQuery {
+            artist,
+            title,
+            ..query.clone()
+        };
+        match search_as_named(http, base_url, &loose, date) {
+            Err(not_found @ LookupError::NotFound { .. }) => last = Some(not_found),
+            other => return other,
+        }
+    }
+    Err(last.unwrap_or(LookupError::NotFound {
+        source_name: SourceId::MusicBrainz.display_name(),
+    }))
+}
+
+fn search_as_named(
+    http: &HttpLayer,
+    base_url: Option<&str>,
+    query: &TrackQuery,
+    date: &str,
+) -> Result<Vec<FetchedCandidate>, LookupError> {
     // Validate MusicBrainz contact before doing anything else.
     let _ = http.user_agent(SourceId::MusicBrainz)?;
 

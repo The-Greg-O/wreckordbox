@@ -261,3 +261,119 @@ mod tests {
         assert_eq!(&today[7..8], "-");
     }
 }
+
+/// The artist and title to ask a source for, strictest first.
+///
+/// A Library names a track the way a DJ shop does: every artist in one field
+/// and the mix in the title ("First Artist, Second Artist" / "Title (Original
+/// Mix)"). Sources mostly file the same recording under its first artist and
+/// its bare title, so a search that finds nothing as written is asked again
+/// that way. Only wording that names the plain version is dropped; a remix
+/// keeps its name, because it is another recording.
+#[must_use]
+pub fn search_terms(artist: &str, title: &str) -> Vec<(String, String)> {
+    let written = (artist.trim().to_owned(), title.trim().to_owned());
+    let loose = (primary_artist(&written.0), bare_title(&written.1));
+    if loose == written || loose.1.is_empty() {
+        vec![written]
+    } else {
+        vec![written, loose]
+    }
+}
+
+fn primary_artist(artist: &str) -> String {
+    let lower = artist.to_lowercase();
+    let cut = [
+        ",",
+        " & ",
+        " feat. ",
+        " feat ",
+        " ft. ",
+        " featuring ",
+        " x ",
+    ]
+    .iter()
+    .filter_map(|sep| lower.find(sep))
+    .min();
+    // `to_lowercase` can change byte lengths outside ASCII; only cut where the
+    // two strings still line up.
+    match cut {
+        Some(at) if artist.is_char_boundary(at) && lower.len() == artist.len() => {
+            artist[..at].trim().to_owned()
+        }
+        _ => artist.trim().to_owned(),
+    }
+}
+
+fn bare_title(title: &str) -> String {
+    const PLAIN: [&str; 6] = [
+        "original mix",
+        "extended mix",
+        "extended",
+        "original",
+        "radio edit",
+        "extended version",
+    ];
+    let mut out = title.trim().to_owned();
+    loop {
+        let trimmed = out.trim_end();
+        let Some(open) = trimmed.rfind(['(', '[']) else {
+            break;
+        };
+        if !trimmed.ends_with([')', ']']) {
+            break;
+        }
+        let inner = trimmed[open + 1..trimmed.len() - 1].trim().to_lowercase();
+        if !PLAIN.contains(&inner.as_str()) {
+            break;
+        }
+        out = trimmed[..open].trim_end().to_owned();
+    }
+    out
+}
+
+#[cfg(test)]
+mod search_terms_tests {
+    use super::search_terms;
+
+    #[test]
+    fn a_shop_style_name_is_asked_again_by_first_artist_and_bare_title() {
+        assert_eq!(
+            search_terms("Ada Vale, Bram Holt", "Night Signal (Original Mix)"),
+            vec![
+                (
+                    "Ada Vale, Bram Holt".to_owned(),
+                    "Night Signal (Original Mix)".to_owned()
+                ),
+                ("Ada Vale".to_owned(), "Night Signal".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_remix_keeps_its_name_and_a_plain_name_is_asked_once() {
+        assert_eq!(
+            search_terms("Ada Vale", "Night Signal (Bram Holt Remix)"),
+            vec![(
+                "Ada Vale".to_owned(),
+                "Night Signal (Bram Holt Remix)".to_owned()
+            )]
+        );
+        assert_eq!(
+            search_terms(
+                "Ada Vale & Bram Holt",
+                "Night Signal (Bram Holt Remix) [Extended Mix]"
+            ),
+            vec![
+                (
+                    "Ada Vale & Bram Holt".to_owned(),
+                    "Night Signal (Bram Holt Remix) [Extended Mix]".to_owned()
+                ),
+                (
+                    "Ada Vale".to_owned(),
+                    "Night Signal (Bram Holt Remix)".to_owned()
+                ),
+            ]
+        );
+    }
+}

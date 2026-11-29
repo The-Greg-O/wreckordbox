@@ -285,6 +285,8 @@ fn musicbrainz_not_configured_not_found_rate_limited_and_unreachable() {
     // Not found
     let server = FakeServer::start(vec![
         FakeResponse::ok_json(&json!({"recordings": []})),
+        // Asked again by first artist and bare title before answering not found.
+        FakeResponse::ok_json(&json!({"recordings": []})),
         FakeResponse::status(503, "Service Unavailable", "{}").with_header("Retry-After", "2"),
     ]);
     let mut cfg = base_config();
@@ -335,6 +337,8 @@ fn discogs_found_not_configured_not_found_rate_limited_and_unreachable() {
                 "uri": "/release/987654-Kessler-Vane-Harbour-Lantern"
             }]
         })),
+        FakeResponse::ok_json(&json!({"results": []})),
+        // Asked again by first artist and bare title before answering not found.
         FakeResponse::ok_json(&json!({"results": []})),
         FakeResponse::status(429, "Too Many Requests", "{}").with_header("Retry-After", "10"),
         FakeResponse::status(401, "Unauthorized", "{}"),

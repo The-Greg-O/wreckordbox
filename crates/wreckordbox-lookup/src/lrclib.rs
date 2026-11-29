@@ -157,20 +157,26 @@ pub fn fetch_candidates(
         }
     }
 
-    let mut search_url = endpoint_url(SourceId::Lrclib, base_url, "api/search")?;
-    {
-        let mut pairs = search_url.query_pairs_mut();
-        pairs.append_pair("track_name", title);
-        pairs.append_pair("artist_name", artist);
-        if !album.is_empty() {
-            pairs.append_pair("album_name", album);
+    // As written first, then by first artist and bare title: a Library's
+    // "A, B" / "Title (Original Mix)" is mostly filed as "A" / "Title".
+    for (index, (artist, title)) in crate::search_terms(artist, title).iter().enumerate() {
+        let mut search_url = endpoint_url(SourceId::Lrclib, base_url, "api/search")?;
+        {
+            let mut pairs = search_url.query_pairs_mut();
+            pairs.append_pair("track_name", title);
+            pairs.append_pair("artist_name", artist);
+            if index == 0 && !album.is_empty() {
+                pairs.append_pair("album_name", album);
+            }
+        }
+        match http.get_json::<Vec<LrclibEntry>>(SourceId::Lrclib, &search_url, &[], false) {
+            Ok(entries) if entries.is_empty() => {}
+            Ok(entries) => return Ok((resolved_base, entries)),
+            Err(LookupError::NotFound { .. }) => {}
+            Err(err) => return Err(err),
         }
     }
-    match http.get_json::<Vec<LrclibEntry>>(SourceId::Lrclib, &search_url, &[], false) {
-        Ok(entries) => Ok((resolved_base, entries)),
-        Err(LookupError::NotFound { .. }) => Ok((resolved_base, Vec::new())),
-        Err(err) => Err(err),
-    }
+    Ok((resolved_base, Vec::new()))
 }
 
 /// Evaluates candidate LRCLIB entries using caller-supplied predicates so
