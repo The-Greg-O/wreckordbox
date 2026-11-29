@@ -53,7 +53,13 @@ export interface ReviewViewProps {
 type Verb = "accept" | "reject" | "reopen";
 export type ReviewLayout = "cards" | "rows";
 const LAYOUT_KEY = "wbx.review.layout";
+/** The bar with the Cards/Rows switch, the field and confidence filters and
+ *  the filtered accept/reject buttons. Off: the DJ reviews track by track on
+ *  the cards and found the bar and the Rows table added nothing (2026-11-28).
+ *  The code stays until Review is folded into Intake. */
+const SHOW_FILTER_BAR: boolean = false;
 function storedLayout(): ReviewLayout {
+  if (!SHOW_FILTER_BAR) return "cards";
   try { return window.localStorage.getItem(LAYOUT_KEY) === "rows" ? "rows" : "cards"; } catch { return "cards"; }
 }
 export const ROW_UNDO_MS = 8_000;
@@ -423,7 +429,7 @@ export function ReviewView({ onListen, onShowFirstBeat, onDragRow, loadedTrackId
       </header>
 
 
-      {total > 0 || allGroups.length > 0 ? <div className={styles.filters} data-testid="review-filters">
+      {SHOW_FILTER_BAR && (total > 0 || allGroups.length > 0) ? <div className={styles.filters} data-testid="review-filters">
         <span className={styles.layout} role="group" aria-label="How the proposals are shown">
           <button type="button" className={styles.button} aria-pressed={layout === "cards"} data-testid="review-layout-cards" onClick={() => chooseLayout("cards")}>Cards</button>
           <button type="button" className={styles.button} aria-pressed={layout === "rows"} data-testid="review-layout-rows" onClick={() => chooseLayout("rows")}>Rows</button>
