@@ -191,21 +191,19 @@ pub(crate) fn memory_cue_state(
 /// just before the start of the audio reads as a small slide later.
 fn slide_ms(beats: &[rbl_anlz::Beat], nearest_idx: usize, time_ms: u32) -> i64 {
     let nearest = beats[nearest_idx];
-    let mut slide = i64::from(time_ms) - i64::from(nearest.time_ms);
-    let period = if nearest.tempo_x100 > 0 {
-        6_000_000 / i64::from(nearest.tempo_x100)
-    } else {
-        0
-    };
-    if period > 0 {
-        while slide > period / 2 {
+    let mut slide = f64::from(time_ms) - f64::from(nearest.time_ms);
+    if nearest.tempo_x100 > 0 {
+        let period = 6_000_000.0 / f64::from(nearest.tempo_x100);
+        while slide > period / 2.0 {
             slide -= period;
         }
-        while slide < -period / 2 {
+        while slide < -period / 2.0 {
             slide += period;
         }
     }
-    slide
+    #[allow(clippy::cast_possible_truncation, reason = "under one beat, in ms")]
+    let rounded = slide.round() as i64;
+    rounded
 }
 
 /// 1-based bar number of `beats[index]`.
