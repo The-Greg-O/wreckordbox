@@ -439,6 +439,7 @@ fn held(
     let mut rows = report.held;
     rows.extend(crate::review_text::waiting(library, stems, tracks)?);
     rows.extend(crate::review_tags::waiting(library, stems, tracks)?);
+    rows.extend(crate::review_first_beat::waiting(library, stems, tracks)?);
     Ok((rows, report.library_protected, watermark))
 }
 
@@ -560,9 +561,10 @@ fn listed(
         rows.into_iter()
             .filter(|h| {
                 if asked.facts.is_empty() {
-                    // A proposed title or artist is accepted only by name,
-                    // never by a filter, a confidence or `all` (wbx-66).
+                    // A proposed title, artist, or first beat is accepted only
+                    // by name, never by a filter, a confidence or `all`.
                     !crate::review_text::is_text(h.field)
+                        && !crate::review_first_beat::is_first_beat(h.field)
                         && (asked.all || asked.matches(&h.track, h.field, &h.source, h.confidence))
                 } else {
                     asked.facts.contains(&h.fact)
@@ -737,7 +739,7 @@ fn shows(row: &Row, field: Field, value: &Value) -> bool {
         Field::Artist => value.as_str() == Some(row.artist.as_str()),
         // A tag's before is the panel selection, already covered by the
         // row token. It is not a column of this content row.
-        Field::Tag => true,
+        Field::Tag | Field::FirstBeat => true,
     }
 }
 
@@ -806,11 +808,19 @@ fn accept(
         .filter(|held| crate::review_tags::is_tag(held.field))
         .cloned()
         .collect();
+    let first_beats: Vec<Held> = chosen
+        .iter()
+        .filter(|held| crate::review_first_beat::is_first_beat(held.field))
+        .cloned()
+        .collect();
     let chosen: Vec<Held> = chosen
         .into_iter()
-        .filter(|held| !crate::review_tags::is_tag(held.field))
+        .filter(|held| {
+            !crate::review_tags::is_tag(held.field)
+                && !crate::review_first_beat::is_first_beat(held.field)
+        })
         .collect();
-    if chosen.is_empty() && tags.is_empty() {
+    if chosen.is_empty() && tags.is_empty() && first_beats.is_empty() {
         return Ok((
             Decided {
                 undo_entry: None,
@@ -832,6 +842,7 @@ fn accept(
         stems,
         listed,
         &tags,
+        &first_beats,
         native_changed,
         native_applied,
         before,
@@ -941,7 +952,7 @@ fn accept_natives(
                                 Field::PrepColour => row.colour = wrote,
                                 Field::Title => row.title = text(),
                                 Field::Artist => row.artist = text(),
-                                Field::Tag => {}
+                                Field::Tag | Field::FirstBeat => {}
                             }
                         }
                         if done.len() == 1 {
@@ -983,13 +994,18 @@ fn accept_natives(
     }
 }
 
-/// Applies the tag rows after the natives, and assembles the decision.
-/// A tag failure with nothing applied returns that error unchanged.
+/// Applies the tag and first-beat rows after the natives, and assembles the
+/// decision. A failure with nothing applied returns that error unchanged.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "native, tag and first-beat rows settled together in one accept"
+)]
 fn settle_tags(
     library: &OpenLibrary,
     stems: &Stems,
     listed: Vec<Held>,
     tags: &[Held],
+    first_beats: &[Held],
     mut changed: Option<LibraryChanged>,
     mut applied: Vec<i64>,
     before: Option<i64>,
@@ -1025,6 +1041,37 @@ fn settle_tags(
         }
     }
     applied.extend(tags.iter().map(|held| held.fact));
+    match crate::review_first_beat::apply(library, stems, first_beats) {
+        Ok(next) => {
+            if next.is_some() {
+                changed = next;
+            }
+        }
+        Err((applied_fb, next, error)) => {
+            if next.is_some() {
+                changed = next;
+            }
+            applied.extend(applied_fb);
+            if applied.is_empty() {
+                return Err((None, error));
+            }
+            let not: Vec<i64> = listed
+                .iter()
+                .map(|held| held.fact)
+                .filter(|fact| !applied.contains(fact))
+                .collect();
+            return Err((
+                changed,
+                ServiceError::new(
+                    codes::PARTIAL,
+                    format!(
+                        "the accept stopped part-way ({error}); applied: {applied:?}, recorded as the DJ's and undoable; not applied: {not:?}, still waiting"
+                    ),
+                ),
+            ));
+        }
+    }
+    applied.extend(first_beats.iter().map(|held| held.fact));
     let decided: Vec<Held> = listed
         .into_iter()
         .filter(|held| applied.contains(&held.fact))
@@ -1060,15 +1107,17 @@ fn to_accept(
     Ok((chosen, watermark))
 }
 
-/// Refuses an accept by a filter naming a title or an artist: those are
-/// accepted only by naming their Facts or rows (wbx-66 review).
+/// Refuses an accept by a filter naming a title, artist, or first beat: those
+/// are accepted only by naming their Facts or rows.
 fn by_name(asked: &Selection) -> Result<(), ServiceError> {
     if asked.facts.is_empty()
         && asked.rows.is_empty()
-        && asked.field.is_some_and(crate::review_text::is_text)
+        && asked
+            .field
+            .is_some_and(|f| crate::review_text::is_text(f) || crate::review_first_beat::is_first_beat(f))
     {
         return Err(bad_request(
-            "a proposed title or artist is accepted only by naming it: give its Fact (or row), not a filter",
+            "a proposed title, artist, or first beat is accepted only by naming it: give its Fact (or row), not a filter",
         ));
     }
     Ok(())
@@ -1165,6 +1214,9 @@ fn write_one(
         Field::Tag => Err(DbError::WriteRefused(
             "a tag is applied through the tag panel, not as a track column".into(),
         )),
+        Field::FirstBeat => Err(DbError::WriteRefused(
+            "a first beat is applied through the beat grid editor, not as a track column".into(),
+        )),
     };
     wrote.map_err(|e| match e {
         DbError::Conflict(why) => DbError::WriteRefused(format!("{CHANGED_MARK}{why}")),
@@ -1228,6 +1280,8 @@ fn offered(held: &Held) -> Offered {
             crate::review_text::canonical(held.after.as_str().unwrap_or_default())
         } else if crate::review_tags::is_tag(held.field) {
             crate::review_tags::rejection_of(held).1
+        } else if crate::review_first_beat::is_first_beat(held.field) {
+            crate::review_first_beat::rejection_canonical(held)
         } else {
             native_number(&held.after)
         },

@@ -105,8 +105,9 @@ pub enum ReviewCommands {
 }
 
 fn parse_field(text: &str) -> Result<Field, String> {
-    serde_json::from_value(json!(text))
-        .map_err(|_| format!("{text:?} is not a field: energy, prep_colour, title, artist or tag"))
+    serde_json::from_value(json!(text)).map_err(|_| {
+        format!("{text:?} is not a field: energy, prep_colour, title, artist, tag or first_beat")
+    })
 }
 
 fn selection(facts: &[i64], filter: &Filter, all: bool, source: Option<&SourceArg>) -> Selection {
@@ -241,6 +242,7 @@ fn field_name(field: Field) -> &'static str {
         Field::Title => "title",
         Field::Artist => "artist",
         Field::Tag => "tag",
+        Field::FirstBeat => "first_beat",
     }
 }
 
@@ -258,7 +260,12 @@ fn line(out: &mut String, h: &Held) {
         h.confidence,
         match (h.reason.as_str(), h.threshold) {
             ("below_confidence", Some(at)) => format!("below the policy's {at}"),
-            ("waits_for_dj", _) if matches!(h.field, Field::Title | Field::Artist | Field::Tag) => {
+            ("waits_for_dj", _)
+                if matches!(
+                    h.field,
+                    Field::Title | Field::Artist | Field::Tag | Field::FirstBeat
+                ) =>
+            {
                 "proposed; only the DJ decides".to_owned()
             }
             ("waits_for_dj", _) => "the policy waits for the DJ".to_owned(),

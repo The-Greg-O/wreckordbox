@@ -118,20 +118,7 @@ pub(crate) struct Target {
 /// that the grid has not changed between measurement/proposal and accept.
 #[must_use]
 pub fn grid_hash(beats: &[rbl_anlz::Beat]) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for &b in bytes {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    feed(&(beats.len() as u64).to_le_bytes());
-    for beat in beats {
-        feed(&beat.time_ms.to_le_bytes());
-        feed(&beat.beat_number.to_le_bytes());
-        feed(&beat.tempo_x100.to_le_bytes());
-    }
-    format!("bg1:{hash:016x}")
+    rbl_library::grid_edit::grid_hash(beats)
 }
 
 /// Reads the beat grid (with `grid_offset` applied, matching `src-tauri/src/grid.rs`)

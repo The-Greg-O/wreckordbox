@@ -212,6 +212,8 @@ pub enum Field {
     Artist,
     /// A tag of some dimension (Review only; never projected).
     Tag,
+    /// First beat of bar 1 (Review only; never projected).
+    FirstBeat,
 }
 
 impl Field {
@@ -226,6 +228,7 @@ impl Field {
             Self::Title => "title",
             Self::Artist => "artist",
             Self::Tag => "tag",
+            Self::FirstBeat => "first_beat",
         }
     }
 
@@ -237,6 +240,7 @@ impl Field {
             Self::Artist => "ArtistID",
             // Never projected, so never a column of a plan.
             Self::Tag => "tag",
+            Self::FirstBeat => "first_beat",
         }
     }
 }
@@ -305,7 +309,7 @@ impl Policy {
         match field {
             Field::Energy => &self.energy,
             Field::PrepColour => &self.prep_colour,
-            Field::Title | Field::Artist | Field::Tag => &ALWAYS_WAIT,
+            Field::Title | Field::Artist | Field::Tag | Field::FirstBeat => &ALWAYS_WAIT,
         }
     }
 
@@ -1036,7 +1040,7 @@ fn native(index: &rbl_index::Library, row: u32, field: Field, labels: &[PrepColo
                 .map_or(Value::Null, |colour| json!(colour))
         }
         Field::Title | Field::Artist => json!(crate::review_text::native(index, row, field)),
-        Field::Tag => Value::Null,
+        Field::Tag | Field::FirstBeat => Value::Null,
     }
 }
 
@@ -1070,7 +1074,7 @@ fn target(field: Field, value: &Value, labels: &[PrepColour]) -> Result<Value, S
                 .map(|colour| json!(colour))
                 .ok_or_else(|| format!("there is no colour label {id}"))
         }
-        Field::Title | Field::Artist | Field::Tag => {
+        Field::Title | Field::Artist | Field::Tag | Field::FirstBeat => {
             Err(format!("{} is never projected", field.name()))
         }
     }
@@ -1158,7 +1162,7 @@ fn write(
                     Some(i64::from(now.color.get(row as usize).copied().unwrap_or(0)))
                 }
                 // Never projected: never part of a plan to write.
-                Field::Title | Field::Artist | Field::Tag => None,
+                Field::Title | Field::Artist | Field::Tag | Field::FirstBeat => None,
             });
             if stamp.as_ref() != Some(&p.row) || current != Some(native_number(&change.before)) {
                 return Err(refused(format!(
@@ -1180,10 +1184,12 @@ fn write(
                     &change.track,
                     Some(&native_number(&change.after).to_string()),
                 ),
-                Field::Title | Field::Artist | Field::Tag => Err(DbError::WriteRefused(format!(
-                    "{} is never projected",
-                    change.field.name()
-                ))),
+                Field::Title | Field::Artist | Field::Tag | Field::FirstBeat => {
+                    Err(DbError::WriteRefused(format!(
+                        "{} is never projected",
+                        change.field.name()
+                    )))
+                }
             };
             match wrote {
                 Ok((_, edit)) => done.push(edit),

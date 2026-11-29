@@ -71,17 +71,43 @@ pub fn run(client: &mut Client, as_json: bool, args: &ProjectArgs) -> Result<Str
 pub(crate) fn shown(value: &Value) -> String {
     match value {
         Value::Null => "none".to_owned(),
-        Value::Object(colour) => match (colour.get("label"), colour.get("colour")) {
+        Value::Object(obj) => match (obj.get("label"), obj.get("colour")) {
             (Some(label), Some(name)) if label == name => name.as_str().unwrap_or("").to_owned(),
             (Some(label), Some(name)) => format!(
                 "{} ({})",
                 label.as_str().unwrap_or(""),
                 name.as_str().unwrap_or("")
             ),
-            _ => value.to_string(),
+            _ => {
+                if let (Some(ms), Some(beat), Some(bar)) = (
+                    obj.get("time_ms").and_then(Value::as_u64),
+                    obj.get("grid_beat").and_then(Value::as_u64),
+                    obj.get("grid_bar").and_then(Value::as_u64),
+                ) {
+                    format!("beat {beat} of bar {bar} at {}", format_ms(ms))
+                } else if let (Some(ms), Some(shift)) = (
+                    obj.get("time_ms").and_then(Value::as_u64),
+                    obj.get("shift_beats").and_then(Value::as_u64),
+                ) {
+                    format!(
+                        "bar 1 at {} (shift {shift} {})",
+                        format_ms(ms),
+                        if shift == 1 { "beat" } else { "beats" }
+                    )
+                } else {
+                    value.to_string()
+                }
+            }
         },
         other => other.to_string(),
     }
+}
+
+fn format_ms(ms: u64) -> String {
+    let mins = ms / 60_000;
+    #[allow(clippy::cast_precision_loss, reason = "rem_ms is under 60_000")]
+    let secs = (ms % 60_000) as f64 / 1000.0;
+    format!("{mins}:{secs:05.2}")
 }
 
 fn text(report: &Report) -> String {
