@@ -1,7 +1,7 @@
-//! `lyrics show | set | import-embedded | list | search`: the words of a
-//! track, kept in the Sidecar so an agent can match tracks on their
-//! themes. wreckordbox never fetches lyrics; it reads those already in a
-//! file's tags and keeps those handed to it.
+//! `lyrics show | set | import-embedded | fetch | list | search`: the words of
+//! a track, kept in the Sidecar so an agent can match tracks on their themes.
+//! `lyrics fetch` queries LRCLIB in the CLI process (ADR 0009) and never
+//! prints the lyric text.
 
 use std::fmt::Write as _;
 use std::io::Read as _;
@@ -94,6 +94,28 @@ pub enum LyricsCommands {
         #[arg(long, value_name = "ROWS")]
         limit: Option<usize>,
     },
+    /// Fetch lyrics from LRCLIB for one or more tracks in the CLI process
+    /// (ADR 0009), verify artist, title and duration, and record matched
+    /// results through `lyrics set` in a Run. Output never contains lyric
+    /// text. Never overwrites DJ-supplied or embedded lyrics unless
+    /// `--replace` is given.
+    Fetch {
+        /// The tracks to fetch lyrics for, by identifier.
+        #[arg(value_name = "TRACK_ID", required = true, num_args = 1..)]
+        ids: Vec<String>,
+        /// Fetch and evaluate without recording anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Fetch and record even when a track already has DJ-supplied or
+        /// embedded lyrics.
+        #[arg(long)]
+        replace: bool,
+        /// How far apart durations may be, in seconds (default 3).
+        #[arg(long, value_name = "SECONDS")]
+        tolerance: Option<f64>,
+        #[command(flatten)]
+        who: Who,
+    },
 }
 
 /// Who is recording, as for `facts record`.
@@ -102,13 +124,13 @@ pub struct Who {
     /// Who is recording: `dj`, `agent:NAME`, `tool:NAME`. Left out with
     /// `--run`, the Run's source.
     #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
-    source: Option<SourceArg>,
+    pub(crate) source: Option<SourceArg>,
     /// Record in this Run, started with `runs start`.
     #[arg(long, value_name = "RUN_ID", conflicts_with = "description")]
-    run: Option<i64>,
+    pub(crate) run: Option<i64>,
     /// What to call the Run made for this command.
     #[arg(long, value_name = "TEXT")]
-    description: Option<String>,
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -249,6 +271,13 @@ pub fn run(
                 search_text(&found)
             })
         }
+        LyricsCommands::Fetch {
+            ids,
+            dry_run,
+            replace,
+            tolerance,
+            who,
+        } => crate::lyrics_fetch::run(client, as_json, ids, *dry_run, *replace, *tolerance, who),
     }
 }
 

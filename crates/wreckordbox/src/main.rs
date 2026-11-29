@@ -16,7 +16,9 @@ mod intensity;
 mod intensity_reads;
 mod ledger;
 mod lookup;
+mod lookup_fetch;
 mod lyrics;
+mod lyrics_fetch;
 mod mutants;
 mod mytag_edits;
 mod playlist_edits;
@@ -174,8 +176,8 @@ enum Commands {
         #[command(subcommand)]
         command: decisions::DecisionCommands,
     },
-    /// Describe a track for a lookup, and check a candidate a lookup found
-    /// against it. Wreckordbox itself never uses the network.
+    /// Describe a track for a lookup, fetch candidates from named metadata
+    /// sources (CLI only, ADR 0009), and check a candidate against it.
     Lookup {
         #[command(subcommand)]
         command: lookup::LookupCommands,
@@ -213,9 +215,10 @@ enum Commands {
         #[command(subcommand)]
         command: set_plan::SetPlanCommands,
     },
-    /// Lyrics: the words of a track, read from its own tags or handed in
-    /// with their source, kept in the Sidecar for agents to read and
-    /// search. Never fetched, never written to the Library or a Stick.
+    /// Lyrics: the words of a track, read from its own tags, fetched from
+    /// LRCLIB (CLI only, ADR 0009), or handed in with their source, kept in
+    /// the Sidecar for agents to read and search. Never written to the Library
+    /// or a Stick.
     Lyrics {
         #[command(subcommand)]
         command: lyrics::LyricsCommands,
