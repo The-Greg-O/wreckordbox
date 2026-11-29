@@ -204,6 +204,13 @@ pub struct TrackQuery {
     /// The most tracks to return; [`DEFAULT_TRACK_LIMIT`] when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    /// Only tracks missing any of these Intake needs:
+    /// `energy`, `prep-colour`, `tags`, `hot-cues`, `grid`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    /// Only tracks with no Energy (rating 0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unrated: bool,
     /// Return full track records instead of the default six-field rows, so a
     /// client can project any field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

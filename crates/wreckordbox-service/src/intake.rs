@@ -870,20 +870,8 @@ impl Known {
                 terms,
             });
         }
-        let carried = index.my_tag_keys(row as usize);
-        let empty_dimensions: Vec<Dimension> = self
-            .dimensions
-            .iter()
-            .filter(|dimension| !dimension.tags.iter().any(|tag| carried.contains(tag)))
-            .cloned()
-            .collect();
-        let grid = if !track.analysed {
-            GridState::NotAnalysed
-        } else if self.locked.contains(&track.id) {
-            GridState::Confirmed
-        } else {
-            GridState::NotConfirmed
-        };
+        let empty_dimensions = empty_dimensions_of(index, row, &self.dimensions);
+        let grid = grid_state(track.analysed, &self.locked, &track.id);
         let mut needs = Vec::new();
         for field in [needs::TITLE, needs::ARTIST] {
             if suggestions
@@ -893,13 +881,13 @@ impl Known {
                 needs.push(field);
             }
         }
-        if track.energy.is_none() {
+        if has_missing_energy(index, row) {
             needs.push(needs::ENERGY);
         }
         if !empty_dimensions.is_empty() {
             needs.push(needs::TAGS);
         }
-        if index.cues().hot_letters_of(row).is_empty() {
+        if has_missing_hot_cues(index, row) {
             needs.push(needs::HOT_CUES);
         }
         if grid != GridState::Confirmed {
@@ -913,6 +901,167 @@ impl Known {
             suggestions,
         }
     }
+}
+
+/// Valid `--missing` filter names on `tracks.list`.
+pub const VALID_MISSING: &[&str] = &["energy", "prep-colour", "tags", "hot-cues", "grid"];
+
+/// One Intake need a track can be filtered for in `tracks.list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MissingNeed {
+    Energy,
+    PrepColour,
+    Tags,
+    HotCues,
+    Grid,
+}
+
+pub(crate) fn parse_missing(raw: &[String]) -> Result<Vec<MissingNeed>, ServiceError> {
+    let mut parsed = Vec::with_capacity(raw.len());
+    for word in raw {
+        let need = match word.trim().to_ascii_lowercase().as_str() {
+            "energy" => MissingNeed::Energy,
+            "prep-colour" | "prep_colour" | "prep-color" | "prep_color" => MissingNeed::PrepColour,
+            "tags" => MissingNeed::Tags,
+            "hot-cues" | "hot_cues" => MissingNeed::HotCues,
+            "grid" => MissingNeed::Grid,
+            _ => {
+                return Err(ServiceError::new(
+                    service_codes::BAD_REQUEST,
+                    format!(
+                        "unknown missing filter {word:?}; valid values: {}",
+                        VALID_MISSING.join(", ")
+                    ),
+                ));
+            }
+        };
+        if !parsed.contains(&need) {
+            parsed.push(need);
+        }
+    }
+    Ok(parsed)
+}
+
+/// Narrows `rows` using the exact same checks `intake.list` uses for what a
+/// track still needs. `unrated` requires no Energy; `missing` matches a track
+/// missing any of the named needs.
+pub(crate) fn filter_missing(
+    library: &OpenLibrary,
+    stems: &Stems,
+    index: &rbl_index::Library,
+    mut rows: Vec<Row>,
+    missing: &[MissingNeed],
+    unrated: bool,
+) -> Result<Vec<Row>, ServiceError> {
+    if unrated {
+        rows.retain(|&row| has_missing_energy(index, row));
+    }
+    if missing.is_empty() || rows.is_empty() {
+        return Ok(rows);
+    }
+    let need_tags = missing.contains(&MissingNeed::Tags);
+    let need_grid = missing.contains(&MissingNeed::Grid);
+    let (dimensions, locked_ids) = if need_tags || need_grid {
+        library.with_db(|db| {
+            let failed = |e: &dyn std::fmt::Display| {
+                ServiceError::new(
+                    service_codes::SERVICE_FAILED,
+                    format!("the Library could not be read: {e}"),
+                )
+            };
+            let dimensions = if need_tags {
+                let my_tags =
+                    rbl_db::export_info::my_tags(db.connection()).map_err(|e| failed(&e))?;
+                dimensions_reaching_the_deck(&my_tags, stems.sidecar_dir())
+            } else {
+                Vec::new()
+            };
+            let locked_ids = if need_grid {
+                if rows.len() > 200 {
+                    all_locked(db.connection()).map_err(|e| failed(&e))?
+                } else {
+                    let ids: Vec<String> = rows
+                        .iter()
+                        .filter_map(|&row| index.ids.get(row as usize).map(u64::to_string))
+                        .collect();
+                    locked(db.connection(), &ids).map_err(|e| failed(&e))?
+                }
+            } else {
+                HashSet::new()
+            };
+            Ok((dimensions, locked_ids))
+        })?
+    } else {
+        (Vec::new(), HashSet::new())
+    };
+    rows.retain(|&row| {
+        missing.iter().any(|need| match need {
+            MissingNeed::Energy => has_missing_energy(index, row),
+            MissingNeed::PrepColour => has_missing_prep_colour(index, row),
+            MissingNeed::Tags => has_missing_tags(index, row, &dimensions),
+            MissingNeed::HotCues => has_missing_hot_cues(index, row),
+            MissingNeed::Grid => {
+                let analysed = index.analysed.get(row as usize).copied().unwrap_or(0) != 0;
+                let id = index
+                    .ids
+                    .get(row as usize)
+                    .map(u64::to_string)
+                    .unwrap_or_default();
+                grid_state(analysed, &locked_ids, &id) != GridState::Confirmed
+            }
+        })
+    });
+    Ok(rows)
+}
+
+fn has_missing_energy(index: &rbl_index::Library, row: Row) -> bool {
+    index.rating.get(row as usize).copied().unwrap_or(0) == 0
+}
+
+fn has_missing_prep_colour(index: &rbl_index::Library, row: Row) -> bool {
+    index.color.get(row as usize).copied().unwrap_or(NO_COLOUR) == NO_COLOUR
+}
+
+fn empty_dimensions_of(
+    index: &rbl_index::Library,
+    row: Row,
+    dimensions: &[Dimension],
+) -> Vec<Dimension> {
+    let carried = index.my_tag_keys(row as usize);
+    dimensions
+        .iter()
+        .filter(|dimension| !dimension.tags.iter().any(|tag| carried.contains(tag)))
+        .cloned()
+        .collect()
+}
+
+fn has_missing_tags(index: &rbl_index::Library, row: Row, dimensions: &[Dimension]) -> bool {
+    let carried = index.my_tag_keys(row as usize);
+    dimensions
+        .iter()
+        .any(|dimension| !dimension.tags.iter().any(|tag| carried.contains(tag)))
+}
+
+fn has_missing_hot_cues(index: &rbl_index::Library, row: Row) -> bool {
+    index.cues().hot_letters_of(row).is_empty()
+}
+
+fn grid_state(analysed: bool, locked: &HashSet<String>, id: &str) -> GridState {
+    if !analysed {
+        GridState::NotAnalysed
+    } else if locked.contains(id) {
+        GridState::Confirmed
+    } else {
+        GridState::NotConfirmed
+    }
+}
+
+/// Every track ID in the Library whose analysis is locked (bit 7 of `Analysed`).
+fn all_locked(connection: &rusqlite::Connection) -> rusqlite::Result<HashSet<String>> {
+    connection
+        .prepare("SELECT ID FROM djmdContent WHERE (COALESCE(Analysed, 0) & 128) != 0")?
+        .query_map([], |row| row.get(0))?
+        .collect()
 }
 
 /// A page's `title` and `artist` Facts, by track and kind, newest first.

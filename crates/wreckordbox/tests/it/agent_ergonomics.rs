@@ -232,3 +232,120 @@ fn review_waiting_has_compact_text_and_compact_json_while_preserving_default_jso
         );
     }
 }
+
+#[test]
+fn tracks_list_missing_and_unrated_filters_match_intake_needs() {
+    use common::Details;
+    use rbl_db::fixture::{self, Shape};
+
+    let sandbox = Sandbox::with_shape(Shape {
+        tracks: 4,
+        ..Shape::default()
+    });
+    sandbox.dj_prep_colours();
+    // 10000: untouched (missing energy, prep-colour, tags, hot-cues, grid).
+    // 10001: fully prepared except no prep-colour.
+    sandbox.describe_track(1, "Prepared No Colour", "Artist A", "8A", 4);
+    sandbox.detail_track(
+        1,
+        &Details {
+            my_tags: &[fixture::MY_TAG_PEAK],
+            ..Details::default()
+        },
+    );
+    sandbox.edit(|writer| {
+        let ready = fixture::track_id(1);
+        writer.add_cue(&ready, 1, 12_000).unwrap();
+        writer.set_analysis_lock(&ready, true).unwrap();
+    });
+    // 10002: rated + coloured, missing tags/hot-cues/grid.
+    sandbox.describe_track(2, "Rated And Coloured", "Artist B", "9A", 3);
+    sandbox.detail_track(
+        2,
+        &Details {
+            colour_id: Some(5),
+            ..Details::default()
+        },
+    );
+    // 10003: coloured only (unrated).
+    sandbox.detail_track(
+        3,
+        &Details {
+            colour_id: Some(2),
+            ..Details::default()
+        },
+    );
+
+    let ids = |args: &[&str]| -> Vec<String> {
+        let out = ok(&sandbox, args);
+        out["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert_eq!(ids(&["tracks", "list", "--unrated"]), ["10000", "10003"]);
+    assert_eq!(
+        ids(&["tracks", "list", "--missing", "energy"]),
+        ["10000", "10003"]
+    );
+    assert_eq!(
+        ids(&["tracks", "list", "--missing", "prep-colour"]),
+        ["10000", "10001"]
+    );
+    assert_eq!(
+        ids(&["tracks", "list", "--missing", "tags"]),
+        ["10000", "10002", "10003"]
+    );
+    assert_eq!(
+        ids(&["tracks", "list", "--missing", "hot-cues"]),
+        ["10000", "10002", "10003"]
+    );
+    assert_eq!(
+        ids(&["tracks", "list", "--missing", "grid"]),
+        ["10000", "10002", "10003"]
+    );
+    // Multiple values in `--missing` match tracks missing ANY of them.
+    assert_eq!(
+        ids(&["tracks", "list", "--missing", "energy,prep-colour"]),
+        ["10000", "10001", "10003"]
+    );
+    // Combined with `--fields` and `--filter`.
+    let narrowed = ok(
+        &sandbox,
+        &[
+            "tracks",
+            "list",
+            "--missing",
+            "prep-colour",
+            "--filter",
+            "Prepared",
+            "--fields",
+            "id,title,energy,prep_colour",
+        ],
+    );
+    assert_eq!(
+        narrowed,
+        json!({
+            "total": 1,
+            "tracks": [{
+                "id": "10001",
+                "title": "Prepared No Colour",
+                "energy": 4,
+                "prep_colour": null,
+            }]
+        })
+    );
+
+    // Unknown `--missing` name is rejected with the valid list.
+    let bad = sandbox.cli(&["--json", "tracks", "list", "--missing", "mood"]);
+    assert!(!bad.status.success());
+    let err = bad.error_json();
+    assert_eq!(err["error"]["code"], "bad_request");
+    let msg = err["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("mood"), "{msg}");
+    assert!(msg.contains("prep-colour"), "{msg}");
+    assert!(msg.contains("hot-cues"), "{msg}");
+}

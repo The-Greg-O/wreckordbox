@@ -275,6 +275,13 @@ enum TrackCommands {
         /// tracks matched.
         #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_TRACK_LIMIT)]
         limit: usize,
+        /// Only tracks missing any of these Intake needs, separated by commas:
+        /// `energy`, `prep-colour`, `tags`, `hot-cues`, `grid`.
+        #[arg(long, value_delimiter = ',', value_name = "NEEDS")]
+        missing: Vec<String>,
+        /// Only tracks with no Energy (star rating 0).
+        #[arg(long)]
+        unrated: bool,
         /// Only these fields, separated by commas (in both text and `--json`).
         #[arg(long, value_delimiter = ',', value_name = "FIELDS")]
         fields: Vec<String>,
@@ -389,17 +396,22 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                 TrackCommands::List {
                     filter,
                     limit,
+                    missing,
+                    unrated,
                     fields,
                 },
             ..
         } => {
+            let query = TrackQuery {
+                filter: filter.clone(),
+                limit: Some(*limit),
+                missing: missing.clone(),
+                unrated: *unrated,
+                full: !fields.is_empty(),
+            };
             if !fields.is_empty() {
                 track_fields::validate(fields)?;
-                let list = connect(&config)?.tracks_full(&TrackQuery {
-                    filter: filter.clone(),
-                    limit: Some(*limit),
-                    full: true,
-                })?;
+                let list = connect(&config)?.tracks_full(&query)?;
                 if cli.json {
                     let rows: Vec<_> = list
                         .tracks
@@ -415,11 +427,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                     ));
                 }
             } else {
-                let list = connect(&config)?.tracks(&TrackQuery {
-                    filter: filter.clone(),
-                    limit: Some(*limit),
-                    full: false,
-                })?;
+                let list = connect(&config)?.tracks(&query)?;
                 if cli.json {
                     print(&json!(list).to_string());
                 } else {

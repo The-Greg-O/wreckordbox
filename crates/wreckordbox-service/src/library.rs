@@ -173,33 +173,47 @@ impl OpenLibrary {
     }
 
     /// The collection in its own order, narrowed as the window's search box
-    /// narrows it, then cut to the query's limit.
-    pub(crate) fn tracks(&self, query: &TrackQuery) -> Result<TrackList, ServiceError> {
-        let index = self.index()?;
-        let view = index.open_view(&ViewSpec {
-            source: TrackSource::Collection,
-            sort: SortColumn::TrackNo,
-            descending: false,
-            query: query.filter.clone(),
-            filter: TrackFilter::default(),
-        });
+    /// narrows it (plus optional Intake missing/unrated filters), then cut to
+    /// the query's limit.
+    pub(crate) fn tracks_filtered(
+        &self,
+        stems: &crate::stems::Stems,
+        query: &TrackQuery,
+    ) -> Result<TrackList, ServiceError> {
+        let (index, rows) = self.filtered_rows(stems, query)?;
+        let total = rows.len();
         let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
-        let tracks = view
-            .window(0, limit)
-            .iter()
-            .map(|&row| track(&index, row))
+        let tracks = rows
+            .into_iter()
+            .take(limit)
+            .map(|row| track(&index, row))
             .collect();
-        Ok(TrackList {
-            tracks,
-            total: view.len(),
-        })
+        Ok(TrackList { tracks, total })
     }
 
-    /// [`Self::tracks`] returning full [`crate::tracks::TrackRecord`] rows.
+    /// [`Self::tracks_filtered`] returning full [`crate::tracks::TrackRecord`] rows.
     pub(crate) fn tracks_full(
         &self,
+        stems: &crate::stems::Stems,
         query: &TrackQuery,
-    ) -> Result<(Vec<crate::tracks::TrackRecord>, usize), ServiceError> {
+    ) -> Result<crate::protocol::FullTrackList, ServiceError> {
+        let (index, rows) = self.filtered_rows(stems, query)?;
+        let total = rows.len();
+        let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
+        let tracks = rows
+            .into_iter()
+            .take(limit)
+            .map(|row| crate::tracks::record(&index, row))
+            .collect();
+        Ok(crate::protocol::FullTrackList { tracks, total })
+    }
+
+    fn filtered_rows(
+        &self,
+        stems: &crate::stems::Stems,
+        query: &TrackQuery,
+    ) -> Result<(Arc<rbl_index::Library>, Vec<rbl_index::Row>), ServiceError> {
+        let missing = crate::intake::parse_missing(&query.missing)?;
         let index = self.index()?;
         let view = index.open_view(&ViewSpec {
             source: TrackSource::Collection,
@@ -208,13 +222,15 @@ impl OpenLibrary {
             query: query.filter.clone(),
             filter: TrackFilter::default(),
         });
-        let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
-        let tracks = view
-            .window(0, limit)
-            .iter()
-            .map(|&row| crate::tracks::record(&index, row))
-            .collect();
-        Ok((tracks, view.len()))
+        let rows = crate::intake::filter_missing(
+            self,
+            stems,
+            &index,
+            view.rows,
+            &missing,
+            query.unrated,
+        )?;
+        Ok((index, rows))
     }
 
     /// The service's one way to change the Library: every command that
