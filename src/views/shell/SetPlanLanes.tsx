@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PlanTrack, Recipe } from "@/lib/setPlan";
-import { signed } from "@/lib/setPlan";
+import { signed, summaryName } from "@/lib/setPlan";
 import { recipeTarget } from "@/lib/setPlanJourney";
 import {
   bpmRange,
@@ -51,6 +51,8 @@ export interface SetPlanLanesProps {
   subscribePlayhead: (listener: (setSeconds: number | null) => void) => () => void;
   viewport: LanesViewport;
   onViewportChange: (next: LanesViewport) => void;
+  /** The method version of the plan's Intensity values: it names the per-track summary (mean under 2, hardest under 3). */
+  intensityVersion: number;
   scaleMode: IntensityScaleMode;
   onToggleScaleMode: () => void;
   onSelectTrack: (track: PlanTrack, focus?: boolean) => void;
@@ -98,6 +100,7 @@ export function SetPlanLanes({
   subscribePlayhead,
   viewport,
   onViewportChange,
+  intensityVersion,
   scaleMode,
   onToggleScaleMode,
   onSelectTrack,
@@ -253,7 +256,7 @@ export function SetPlanLanes({
     for (const slot of visibleSlots) {
       const x1 = Math.max(PAD_L, toX(slot.slotStart));
       const x2 = Math.min(PAD_L + innerW, toX(slot.slotEnd));
-      const mean = slot.track.measuredMean ?? slot.track.intensity;
+      const mean = slot.track.measuredSummary ?? slot.track.intensity;
       const target = targets[slot.index] ?? slot.track.target_intensity;
       if (mean != null && target != null && Math.abs(mean - target) >= 0.04 && x2 > x1 + 1) {
         const yM = yOf(mean);
@@ -281,7 +284,7 @@ export function SetPlanLanes({
         const lastX = toX(pts[pts.length - 1]![0]).toFixed(1);
         allAreaD += `${seg}L${lastX},${baseY.toFixed(1)}L${firstX},${baseY.toFixed(1)}Z`;
         if (slot.index === selectedIdx) selCurveD = seg;
-      } else if (!slot.track.curve?.length && x2 > x1 + 2) {
+      } else if (!slot.track.curve?.length && !slot.track.otherVersion && x2 > x1 + 2) {
         missingLines.push({ id: slot.track.id, x1: x1 + 2, x2: x2 - 2 });
       }
 
@@ -438,7 +441,7 @@ export function SetPlanLanes({
     const fullVp = { start: 0, end: totalSec };
     let d = "";
     for (const slot of timeline.slots) {
-      const m = slot.track.measuredMean ?? slot.track.intensity;
+      const m = slot.track.measuredSummary ?? slot.track.intensity;
       if (m == null) continue;
       const x1 = timeToX(slot.slotStart, fullVp, PAD_L, innerW);
       const x2 = timeToX(slot.slotEnd, fullVp, PAD_L, innerW);
@@ -676,14 +679,21 @@ export function SetPlanLanes({
   const activeClock = hoverTime !== null ? hoverTime : (activeSlot?.slotStart ?? 0);
   const activeLocal = activeSlot ? deckPositionForSetTime(activeSlot, activeClock) : 0;
   const liveInt = activeSlot
-    ? (hoverTime !== null ? sampleIntensityAt(activeSlot, hoverTime) : null) ?? activeTrack?.measuredMean ?? activeTrack?.intensity ?? null
+    ? (hoverTime !== null ? sampleIntensityAt(activeSlot, hoverTime) : null) ?? activeTrack?.measuredSummary ?? activeTrack?.intensity ?? null
     : null;
   const activeTarget = activeIdx >= 0 ? (targets[activeIdx] ?? activeTrack?.target_intensity ?? null) : null;
   const activeInMeta = activeIdx > 0 ? transitionMeta[activeIdx - 1] : undefined;
   const activeEnergy = activeTrack ? trackEnergy(activeTrack) : null;
   const activeCamelot = activeTrack ? camelotParts(activeTrack.key) : null;
 
-  const missingCurveCount = tracks.reduce((n, t) => n + Number(!t.curve?.length), 0);
+  // A track measured by another method version than the plan's has no curve here, but it is not unmeasured.
+  const missingCurveCount = tracks.reduce((n, t) => n + Number(!t.curve?.length && !t.otherVersion), 0);
+  // The per-track summary by its true name: the mean under version 2, the track at its hardest under version 3.
+  const summaryLabel = (track: PlanTrack | undefined) => track?.measuredSummary != null
+    ? `${summaryName(intensityVersion)} ${track.measuredSummary.toFixed(2)}`
+    : track?.otherVersion && track.intensity != null
+      ? `${summaryName(intensityVersion)} ${track.intensity.toFixed(2)} as built`
+      : "no curve";
   const missingEnergyCount = tracks.reduce((n, t) => n + Number(trackEnergy(t) === null), 0);
   const minBpmSeen = tracks.reduce<number | null>((acc, t) => (t.bpm ? (acc === null ? t.bpm : Math.min(acc, t.bpm)) : acc), null);
   const maxBpmSeen = tracks.reduce<number | null>((acc, t) => (t.bpm ? (acc === null ? t.bpm : Math.max(acc, t.bpm)) : acc), null);
@@ -717,7 +727,7 @@ export function SetPlanLanes({
               <span className={styles.telemKey}>INT</span>
               <span className={styles.telemVal}>{liveInt != null ? liveInt.toFixed(2) : "—"}</span>
               <span className={styles.telemSub}>
-                ({activeTrack.measuredMean != null ? `mean ${activeTrack.measuredMean.toFixed(2)}` : "no curve"}
+                ({summaryLabel(activeTrack)}
                 {activeTarget != null ? ` · tgt ${activeTarget.toFixed(2)}` : ""})
               </span>
             </span>
@@ -969,7 +979,7 @@ export function SetPlanLanes({
           </div>
         </div>
 
-        {/* Lane 3: Intensity (curve + per-track mean + Recipe target) */}
+        {/* Lane 3: Intensity (curve + per-track summary: mean under version 2, hardest under version 3 + Recipe target) */}
         <div className={styles.laneRow} style={{ height: intHeight }}>
           <div className={styles.laneHead}>
             <div className={styles.laneHeadTop}>
@@ -990,12 +1000,12 @@ export function SetPlanLanes({
               {activeTrack?.unchecked ? " …" : ""}
             </span>
             <span className={styles.laneSub}>
-              {activeTrack?.measuredMean != null ? `mean ${activeTrack.measuredMean.toFixed(2)}` : "no curve"}
+              {summaryLabel(activeTrack)}
               {activeTarget != null ? ` · tgt ${activeTarget.toFixed(2)}` : ""}
             </span>
             <div className={styles.laneLegend}>
               <span>━ curve</span>
-              <span>─ mean</span>
+              <span>─ {summaryName(intensityVersion)}</span>
               <span>┄ tgt</span>
             </div>
           </div>

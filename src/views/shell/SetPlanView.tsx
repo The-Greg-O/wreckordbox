@@ -9,7 +9,11 @@ import type { DeckTick, RowDto } from "@/ipc/types";
 import {
   movedCount,
   moveTrack,
+  olderVersionNotice,
+  planIntensityVersion,
+  remeasureNotice,
   signed,
+  summaryMeaning,
   time,
   trackProblems,
   transition,
@@ -24,6 +28,7 @@ import {
   clampOverlap,
   classifyKeyMove,
   computeTimeline,
+  defaultScaleMode,
   fitViewport,
   formatClock,
   formatClockLong,
@@ -86,7 +91,8 @@ export function SetPlanView({
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
   const [selectedTransition, setSelectedTransition] = useState<number | null>(null);
-  const [scaleMode, setScaleMode] = useState<IntensityScaleMode>("stretched");
+  // The DJ's choice of Intensity scale; until one is made, the plan's version decides.
+  const [chosenScale, setScaleMode] = useState<IntensityScaleMode | null>(null);
   const [viewportState, setViewportState] = useState<LanesViewport | null>(null);
   const [playInOrder, setPlayInOrder] = useState(true);
   const [deckPlaying, setDeckPlaying] = useState(false);
@@ -121,6 +127,12 @@ export function SetPlanView({
   }, [id, drafts, attempt]);
 
   const tracks = draft?.tracks ?? NO_TRACKS;
+  // The method version of the plan's Intensity values; a track's current
+  // Measurement is shown only when it is of this version.
+  // A plan with no Intensity values of its own goes by the service's current version.
+  const ownVersion = draft ? planIntensityVersion(draft.data.stored) : null;
+  const intensityVersion = ownVersion ?? draft?.data.methodVersion ?? 2;
+  const scaleMode = chosenScale ?? defaultScaleMode(intensityVersion);
   const storedTransitions = useMemo(() => draft?.data.stored.plan.transitions ?? [], [draft]);
 
   // Tracks whose Intensity the service has not compared with the audio file yet
@@ -138,7 +150,7 @@ export function SetPlanView({
       try {
         const backend = await getBackend();
         for (const track of uncheckedTracks(drafts.get(id)?.tracks ?? [])) {
-          const now = await recheck(backend, track);
+          const now = await recheck(backend, track, intensityVersion);
           if (!live) return;
           if (!now.unchecked) settled.set(track.id, now);
         }
@@ -160,7 +172,7 @@ export function SetPlanView({
     };
     timer = setTimeout(() => { void ask(); }, wait);
     return () => { live = false; clearTimeout(timer); };
-  }, [unchecked, active, id, drafts]);
+  }, [unchecked, active, id, drafts, intensityVersion]);
 
   const timeline = useMemo(
     () => computeTimeline(tracks, storedTransitions, overlapSeconds),
@@ -472,14 +484,17 @@ export function SetPlanView({
         situations: typeof value === "string" ? [value] : value ?? [],
         genres: [row.genre],
       };
-      candidate = await measured(backend, candidate, row);
-      // A replacement uses its current measured mean (or the Recipe's explicit Energy fallback).
-      const held = await backend.setPlanRead("intensity.show", { id: row.id }) as { intensity: { value: { summary: { intensity: number } }; stale: boolean; superseded: boolean } | null };
-      candidate.intensity = held.intensity && !held.intensity.stale && !held.intensity.superseded
-        ? held.intensity.value.summary.intensity
-        : draft.data.recipe.intensity?.missing === "energy" && row.rating > 0
-          ? (row.rating - 1) / 4
-          : null;
+      candidate = await measured(backend, candidate, row, intensityVersion);
+      // A replacement uses its current Measurement's summary when that is of the
+      // plan's method version (or the Recipe's explicit Energy fallback). One of
+      // another version is not used, as if the track had none, and the row says so.
+      const fallback = draft.data.recipe.intensity?.missing === "energy" && row.rating > 0;
+      candidate.intensity = candidate.measuredSummary ?? (fallback ? (row.rating - 1) / 4 : null);
+      if (candidate.otherVersion) {
+        const theirs = candidate.measurementVersion === undefined ? "another Intensity version" : `Intensity version ${candidate.measurementVersion}`;
+        const why = `Measured by ${theirs}; this plan is version ${intensityVersion}, so its Measurement is not used (${fallback ? "Energy fallback instead" : "no Intensity"})`;
+        candidate.problem = candidate.problem ? `${candidate.problem}; ${why}` : why;
+      }
       if (drafts.get(id) !== draft) throw new Error("The order changed while the replacement was being read. Choose the swap again.");
       const next = [...tracks];
       next[selectedAt] = candidate;
@@ -537,6 +552,9 @@ export function SetPlanView({
   const candidates = draft.data.pool.filter(
     r => r.id !== selected?.id && `${r.title} ${r.artist}`.toLowerCase().includes(filter.toLowerCase()),
   );
+
+  const versionNotice = olderVersionNotice(ownVersion, draft.data.methodVersion);
+  const waitingNotice = remeasureNotice(tracks, draft.data.methodVersion);
 
   const handleViewKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
@@ -635,6 +653,8 @@ export function SetPlanView({
         </div>
       </header>
 
+      {versionNotice ? <p className={styles.notice} data-testid="set-plan-version-notice">{versionNotice}</p> : null}
+      {waitingNotice ? <p className={styles.notice} data-testid="set-plan-remeasure-notice">{waitingNotice}</p> : null}
       {opening.length ? <p className={styles.notice}>⚠ Opening track: {opening.join("; ")}</p> : null}
       {error ? <p className={styles.notice} role="alert">{error} <button type="button" onClick={() => setError(null)}>Dismiss</button></p> : null}
 
@@ -706,8 +726,9 @@ export function SetPlanView({
         subscribePlayhead={subscribePlayhead}
         viewport={viewport}
         onViewportChange={setViewport}
+        intensityVersion={intensityVersion}
         scaleMode={scaleMode}
-        onToggleScaleMode={() => setScaleMode(m => (m === "stretched" ? "full" : "stretched"))}
+        onToggleScaleMode={() => setScaleMode(scaleMode === "stretched" ? "full" : "stretched")}
         onSelectTrack={(track, focus) => choose(track, focus, false)}
         onSelectTransition={chooseTransition}
         onPlayTrack={(track, startSeconds) => { void load(track, startSeconds); }}
@@ -783,9 +804,9 @@ export function SetPlanView({
               : original?.criteria.map(c => c.reason).join(" · ") || "Within the Recipe’s transition limits";
           const energy = trackEnergy(track);
           const cam = camelotParts(track.key);
-          const mean = track.measuredMean ?? track.intensity;
+          const summary = track.measuredSummary ?? track.intensity;
           const tgt = targets[i] ?? track.target_intensity;
-          const intDiff = mean != null && tgt != null ? mean - tgt : null;
+          const intDiff = summary != null && tgt != null ? summary - tgt : null;
           const isPlayingTrack = loadedTrackId === track.id;
 
           return (
@@ -853,13 +874,15 @@ export function SetPlanView({
                     track.unchecked
                       ? "Intensity as last measured; not checked against the audio file yet"
                       : track.curve
-                        ? "Measured mean used by the plan"
-                        : "No measured curve; run wreckordbox intensity measure"
+                        ? summaryMeaning(intensityVersion)
+                        : track.otherVersion
+                          ? `The plan’s own Intensity version ${intensityVersion} value; this track’s current Measurement is of another version and is not mixed in`
+                          : "No measured curve; run wreckordbox intensity measure"
                   }
                 >
                   <span>
-                    {mean?.toFixed(2) ?? "—"}
-                    {track.unchecked ? " …" : !track.curve ? " ?" : ""}
+                    {summary?.toFixed(2) ?? "—"}
+                    {track.unchecked ? " …" : !track.curve && !track.otherVersion ? " ?" : ""}
                   </span>
                   {intDiff !== null ? <span className={styles.intDelta}>{signed(intDiff, 2)}</span> : null}
                 </span>

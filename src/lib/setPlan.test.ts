@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyMove, moveTrack, movedCount, transition, trackProblems, journey, type PlanTrack } from "./setPlan";
+import { keyMove, moveTrack, movedCount, transition, trackProblems, journey, olderVersionNotice, planIntensityVersion, remeasureNotice, summaryMeaning, summaryName, type PlanTrack, type SetPlan } from "./setPlan";
 const track = (id: string, key = "8A", bpm = 124, intensity = 0.5): PlanTrack => ({ id, title: id, key, bpm, intensity, target_intensity: 0.5, situations: [], genres: [], position: 1, at: 0 });
 describe("Set plan what-if", () => {
   it("moves without losing tracks and counts changed positions; reset returns to zero", () => {
@@ -41,5 +41,36 @@ describe("Set plan what-if", () => {
     expect(checked.heard).not.toBe("8A");
     expect(checked.broken).toHaveLength(2);
   });
-
+});
+describe("Intensity method versions in a Set plan", () => {
+  const plan = (intensity_version?: number | null, tracks: PlanTrack[] = [track("a")]) => ({ plan: { tracks, transitions: [], ...(intensity_version === undefined ? {} : { intensity_version }) } }) as Pick<SetPlan, "plan">;
+  it("reads a plan that names no version and holds Intensity values as version 2", () => {
+    expect(planIntensityVersion(plan())).toBe(2);
+    expect(planIntensityVersion(plan(null))).toBe(2);
+    expect(planIntensityVersion(plan(3))).toBe(3);
+  });
+  it("gives a plan with no Intensity values no version of its own, and no older-version notice", () => {
+    const none = plan(null, [{ ...track("a"), intensity: null, target_intensity: null }]);
+    expect(planIntensityVersion(none)).toBeNull();
+    expect(olderVersionNotice(planIntensityVersion(none), 3)).toBeNull();
+  });
+  it("calls the per-track summary what it is under the plan's version", () => {
+    expect(summaryName(2)).toBe("mean");
+    expect(summaryName(3)).toBe("hardest");
+    expect(summaryMeaning(2)).toBe("Measured mean used by the plan");
+    expect(summaryMeaning(3)).toContain("the track at its hardest (90th percentile of its curve)");
+    expect(summaryMeaning(3)).not.toContain("mean");
+  });
+  it("says a plan was built under an older version only when the service measures with a newer one", () => {
+    expect(olderVersionNotice(2, 3)).toBe("Built with Intensity version 2. The Library is now measured by version 3, whose scale differs, so this plan shows the values it was built with. Build it again from a Recipe marked version = 3.");
+    expect(olderVersionNotice(3, 3)).toBeNull();
+    expect(olderVersionNotice(2, null)).toBeNull();
+  });
+  it("counts the tracks waiting to be re-measured", () => {
+    const waiting = (id: string): PlanTrack => ({ ...track(id), needsRemeasure: true, measurementVersion: 2 });
+    expect(remeasureNotice([track("a"), track("b")], 3)).toBeNull();
+    expect(remeasureNotice([waiting("a"), track("b"), waiting("c"), waiting("d")], 3)).toBe("3 tracks waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
+    expect(remeasureNotice([waiting("a"), track("b")], 3)).toBe("1 track waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
+    expect(remeasureNotice([{ ...track("a"), needsRemeasure: true }], null)).toBe("1 track waiting to be re-measured: wreckordbox intensity measure");
+  });
 });

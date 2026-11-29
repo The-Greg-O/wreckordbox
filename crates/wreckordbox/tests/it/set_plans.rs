@@ -432,7 +432,7 @@ fn tracks_with_no_intensity_or_key_are_named_and_the_plan_follows_the_shape() {
     let file = recipe(
         &sandbox,
         "rise.toml",
-        "version = 1\nname = \"Rise\"\ntracks = 2\n[intensity]\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+        "version = 1\nname = \"Rise\"\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
     );
     let built = build(&sandbox, &file, &[&loud_id, &unmeasured, &quiet_id]);
     assert!(built.status.success(), "{}", built.stderr);
@@ -511,4 +511,305 @@ fn a_pool_from_a_playlist_and_an_unknown_track_is_refused() {
     assert_eq!(refused.error_json()["error"]["code"], "track_not_found");
     let none = sandbox.cli(&["--json", "set-plan", "build", file.to_str().unwrap()]);
     assert!(!none.status.success(), "a pool must be named");
+}
+
+/// A Recipe as one was written before Recipes said which Intensity method
+/// version their numbers are for: version 2's compressed scale.
+const UNMARKED: &str = "version = 1\nname = \"Old numbers\"\ntracks = 2\n[intensity]\nshape = [{ at = 0, intensity = 0.70 }, { at = 1, intensity = 0.87 }]\nmax_step = 0.2\n";
+
+/// Imports a quiet and a loud track and measures both; their identifiers.
+fn quiet_and_loud(sandbox: &Sandbox) -> (String, String) {
+    let quiet = sandbox.path().join("audio/quiet.wav");
+    let loud = sandbox.path().join("audio/loud.wav");
+    write_wav(&quiet, 6, false);
+    write_wav(&loud, 6, true);
+    let (mut quiet_id, mut loud_id) = (String::new(), String::new());
+    sandbox.edit(|writer| {
+        quiet_id = writer.import_file(&quiet).unwrap();
+        loud_id = writer.import_file(&loud).unwrap();
+    });
+    ok(
+        sandbox,
+        &["--json", "intensity", "measure", &loud_id, &quiet_id],
+    );
+    (quiet_id, loud_id)
+}
+
+#[test]
+fn a_recipe_whose_intensity_numbers_are_not_marked_for_this_version_is_refused_with_how_to_convert_them(
+) {
+    let sandbox = Sandbox::new();
+    let (quiet, loud) = quiet_and_loud(&sandbox);
+    let old = recipe(&sandbox, "old.toml", UNMARKED);
+    let old_path = old.to_str().unwrap();
+
+    // `check` fails and says, in words, what to do.
+    let checked = sandbox.cli(&["set-plan", "check", old_path]);
+    assert!(!checked.status.success(), "{}", checked.stdout);
+    let said = format!("{}{}", checked.stdout, checked.stderr);
+    for needle in [
+        "line 4",
+        "version 2 or earlier",
+        "this build measures version 3",
+        "0.70, 0.75, 0.79, 0.83 and 0.87 are version 3's 0.41, 0.50, 0.61, 0.74 and 0.85",
+        "max_step of 0.2 becomes about 0.5",
+        "`version = 3` under [intensity]",
+    ] {
+        assert!(said.contains(needle), "{needle:?} in {said}");
+    }
+    let checked = sandbox.cli(&["--json", "set-plan", "check", old_path]);
+    assert_eq!(checked.json()["valid"], false);
+
+    // `build` refuses: no plan is built from numbers read on the wrong scale.
+    let refused = build(&sandbox, &old, &[&quiet, &loud]);
+    assert!(!refused.status.success());
+    let error = &refused.error_json()["error"];
+    assert_eq!(error["code"], "recipe_invalid");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("0.41, 0.50, 0.61, 0.74 and 0.85"),
+        "{error}"
+    );
+    // Marked for the older version: refused the same way, on the marker.
+    let marked_old = recipe(
+        &sandbox,
+        "marked-old.toml",
+        &UNMARKED.replace("[intensity]\n", "[intensity]\nversion = 2\n"),
+    );
+    let refused = build(&sandbox, &marked_old, &[&quiet, &loud]);
+    assert!(!refused.status.success());
+    assert!(
+        refused.error_json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("written for method version 2"),
+        "{}",
+        refused.stderr
+    );
+    let listed = ok(&sandbox, &["--json", "set-plan", "list"]);
+    assert_eq!(listed["set_plans"], serde_json::json!([]), "nothing kept");
+
+    // Converted and marked, it builds, and the plan says which version its
+    // Intensity values are of.
+    let converted = recipe(
+        &sandbox,
+        "converted.toml",
+        "version = 1\nname = \"New numbers\"\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.41 }, { at = 1, intensity = 0.85 }]\n",
+    );
+    let built = build(&sandbox, &converted, &[&quiet, &loud]);
+    assert!(built.status.success(), "{}", built.stderr);
+    let kept = built.json();
+    assert_eq!(kept["set_plan"]["plan"]["intensity_version"], 3, "{kept}");
+    let id = kept["set_plan"]["id"].to_string();
+    let shown = sandbox.cli(&["set-plan", "show", &id]);
+    assert!(
+        shown
+            .stdout
+            .contains("Intensity values are of method version 3."),
+        "{}",
+        shown.stdout
+    );
+    // A Recipe with no Intensity shape needs no marker and plans on none.
+    let plain = recipe(&sandbox, "plain.toml", "version = 1\ntracks = 2\n[tempo]\n");
+    let built = build(&sandbox, &plain, &[&quiet, &loud]);
+    assert!(built.status.success(), "{}", built.stderr);
+    assert_eq!(
+        built.json()["set_plan"]["plan"]["intensity_version"],
+        Value::Null
+    );
+}
+
+#[test]
+fn a_pool_track_measured_by_an_older_version_is_named_as_waiting_and_never_used() {
+    use wreckordbox_sidecar::{Fingerprint, Kind, NewFact, Sidecar, Source, SourceKind};
+
+    let sandbox = Sandbox::new();
+    let (quiet, loud) = quiet_and_loud(&sandbox);
+    let waiting_file = sandbox.path().join("audio/waiting.wav");
+    write_wav(&waiting_file, 7, true);
+    let mut waiting = String::new();
+    stop_service(&sandbox);
+    sandbox.edit(|writer| waiting = writer.import_file(&waiting_file).unwrap());
+    let measured = ok(&sandbox, &["--json", "intensity", "measure", &waiting]);
+    let fingerprint = measured["tracks"][0]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    stop_service(&sandbox);
+    // As a Library measured by method version 2 holds it: the track's
+    // Measurement of this audio is version 2's, high on that scale.
+    {
+        let sidecar = Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+        let source = Source::new(SourceKind::Tool, "wreckordbox-intensity");
+        let run = sidecar
+            .begin_run(&source, "Measured by an earlier build")
+            .unwrap();
+        sidecar
+            .record(&NewFact {
+                track_id: &waiting,
+                fingerprint: Some(&Fingerprint::from_stored(fingerprint)),
+                kind: Kind::measurement("intensity"),
+                value: serde_json::json!({
+                    "method": { "name": "wreckordbox-intensity", "version": 2 },
+                    "summary": { "intensity": 0.86, "low": 0.7, "high": 0.9 }
+                }),
+                source: &source,
+                confidence: 1.0,
+                run,
+            })
+            .unwrap();
+        sidecar.finish_run(run, "done").unwrap();
+    }
+
+    let rise = recipe(
+        &sandbox,
+        "rise.toml",
+        "version = 1\nname = \"Rise\"\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+    );
+    let built = build(&sandbox, &rise, &[&loud, &waiting, &quiet]);
+    assert!(built.status.success(), "{}", built.stderr);
+    let answer = built.json();
+    assert_eq!(
+        answer["waiting_remeasure"],
+        serde_json::json!([waiting]),
+        "{answer}"
+    );
+    let plan = &answer["set_plan"]["plan"];
+    // Its 0.86 was never read beside version 3's numbers.
+    let used: Vec<&str> = plan["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(used, [quiet.as_str(), loud.as_str()]);
+    let left = &plan["left_out"][0];
+    assert_eq!(left["id"], waiting.as_str());
+    let why = left["message"].as_str().unwrap();
+    assert!(
+        why.contains("waiting to be measured again")
+            && why.contains("method version 2")
+            && why.contains(&format!("wreckordbox intensity measure {waiting}")),
+        "{why}"
+    );
+    // In words, with the count.
+    let text = sandbox.cli(&[
+        "set-plan",
+        "build",
+        rise.to_str().unwrap(),
+        &loud,
+        &waiting,
+        &quiet,
+    ]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("1 track of the pool is waiting to be measured again")
+            && text
+                .stdout
+                .contains(&format!("wreckordbox intensity measure {waiting}")),
+        "{}",
+        text.stdout
+    );
+
+    // Measured again, it is used and nothing is waiting.
+    let again = ok(&sandbox, &["--json", "intensity", "measure", &waiting]);
+    assert_eq!(again["remeasured"], 1, "{again}");
+    assert_eq!(again["tracks"][0]["replaced_version"], 2);
+    let three = recipe(
+        &sandbox,
+        "three.toml",
+        "version = 1\ntracks = 3\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+    );
+    let built = build(&sandbox, &three, &[&loud, &waiting, &quiet]);
+    assert!(built.status.success(), "{}", built.stderr);
+    let answer = built.json();
+    assert_eq!(answer["waiting_remeasure"], Value::Null, "{answer}");
+    assert_eq!(answer["set_plan"]["plan"]["usable"], 3);
+}
+
+#[test]
+fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_was_built_with() {
+    use wreckordbox_sidecar::set_plans::NewSetPlan;
+    use wreckordbox_sidecar::{Sidecar, Source, SourceKind};
+
+    let sandbox = Sandbox::new();
+    let ids = keyed(&sandbox);
+    // A plan as a build before this one kept it: an unmarked Recipe, and a
+    // plan with version 2's numbers and no word of the version.
+    let plan = serde_json::json!({
+        "recipe": "Old numbers",
+        "tracks": [
+            {"position": 1, "id": ids[0], "title": "Keyed 0", "at": 0.0, "bpm": 124.0, "key": "8A",
+             "intensity": 0.71, "target_intensity": 0.7, "situations": [], "genres": []},
+            {"position": 2, "id": ids[1], "title": "Keyed 1", "at": 1.0, "bpm": 125.0, "key": "9A",
+             "intensity": 0.86, "target_intensity": 0.87, "situations": [], "genres": []},
+        ],
+        "opening": [{"criterion": "intensity", "score": 0.99,
+                     "reason": "Intensity 0.71 where the shape wants 0.70"}],
+        "transitions": [{"from": 1, "to": 2, "from_track": ids[0], "to_track": ids[1], "score": 0.97,
+                         "criteria": [{"criterion": "intensity", "score": 0.97,
+                                       "reason": "Intensity 0.86 where the shape wants 0.87, a step of +0.15"}]}],
+        "score": 1.96,
+        "pool": 2,
+        "usable": 2,
+        "left_out": [],
+        "recency_as_of": null,
+    });
+    {
+        let sidecar = Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+        sidecar
+            .record_set_plan(&NewSetPlan {
+                source: &Source::new(SourceKind::Dj, "dj"),
+                description: "Build a Set plan from the Recipe \"Old numbers\"",
+                name: "Old numbers",
+                recipe: UNMARKED,
+                recipe_file: None,
+                pool: &[ids[0].clone(), ids[1].clone()],
+                plan: &plan.to_string(),
+                outcome: "built a Set plan of 2 tracks, score 1.96",
+            })
+            .unwrap();
+    }
+
+    let listed = ok(&sandbox, &["--json", "set-plan", "list"]);
+    let id = listed["set_plans"][0]["id"].to_string();
+    // The stored values are shown as they were, not converted or dropped.
+    let shown = ok(&sandbox, &["--json", "set-plan", "show", &id]);
+    assert_eq!(shown["plan"]["tracks"][0]["intensity"], 0.71);
+    assert_eq!(shown["plan"]["tracks"][1]["target_intensity"], 0.87);
+    assert!(shown["plan"]["intensity_version"].is_null(), "{shown}");
+    let text = sandbox.cli(&["set-plan", "show", &id]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("Built with Intensity method version 2 or earlier")
+            && text.stdout.contains("not comparable")
+            && text
+                .stdout
+                .contains("Intensity 0.71 where the shape wants 0.70"),
+        "{}",
+        text.stdout
+    );
+
+    // Its Recipe is read as written when asked as a stored one (the window
+    // does, to show the plan), and refused as one to build from.
+    let mut client =
+        wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location()))
+            .unwrap();
+    let stored: Value = client
+        .call(
+            "setplans.check",
+            serde_json::json!({"recipe": UNMARKED, "stored": true}),
+        )
+        .unwrap();
+    assert_eq!(stored["valid"], true, "{stored}");
+    assert!(stored["recipe"]["intensity"]["version"].is_null());
+    assert_eq!(stored["recipe"]["intensity"]["max_step"], 0.2);
+    let fresh: Value = client
+        .call("setplans.check", serde_json::json!({"recipe": UNMARKED}))
+        .unwrap();
+    assert_eq!(fresh["valid"], false, "{fresh}");
 }

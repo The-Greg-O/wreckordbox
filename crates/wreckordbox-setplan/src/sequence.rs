@@ -173,6 +173,12 @@ pub struct Plan {
     pub left_out: Vec<LeftOut>,
     /// The day recency was measured to, when the Recipe weighs recency.
     pub recency_as_of: Option<String>,
+    /// The Intensity method version the plan's Intensity values and targets
+    /// are of, when the Recipe has an Intensity shape. `null` in a plan
+    /// kept before the Recipe said (method version 2 or earlier): its
+    /// numbers are not comparable with a later version's.
+    #[serde(default)]
+    pub intensity_version: Option<u32>,
 }
 
 /// A hard limit (or the pool's size) that can stand in a plan's way.
@@ -1397,6 +1403,7 @@ impl Scorer<'_> {
             usable: pool.len(),
             left_out,
             recency_as_of,
+            intensity_version: r.intensity.as_ref().and_then(|i| i.version),
         }
     }
 }
@@ -1436,7 +1443,7 @@ mod tests {
             candidate("8", "6A", 0.0),
         ];
         let recipe = Recipe::parse(
-            "version = 1\ntracks = 8\n[intensity]\nshape = [{ at = 0, intensity = 1 }]\nweight = 10\n[key]\nmax_moves = 1\n",
+            "version = 1\ntracks = 8\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 1 }]\nweight = 10\n[key]\nmax_moves = 1\n",
         )
         .unwrap();
         let refs: Vec<&Candidate> = pool.iter().collect();

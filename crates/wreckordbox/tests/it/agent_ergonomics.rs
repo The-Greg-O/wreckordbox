@@ -455,8 +455,24 @@ fn intensity_list_and_calibration_read_stored_facts_without_audio_and_never_mix_
     assert_eq!(picked["tracks"][1]["id"], "10000");
     assert_eq!(picked["tracks"][1]["intensity"], 0.3);
 
-    // `intensity calibration` defaults to current method version (2) and excludes v3.
-    let cal = ok(&sandbox, &["intensity", "calibration"]);
+    // The list says which version this build measures with, and how many
+    // rows hold another version's value.
+    assert_eq!(all["method_version"], 3, "{all}");
+    assert_eq!(all["waiting_remeasure"], 5, "{all}");
+
+    // `intensity calibration` defaults to the current method version (3)
+    // and leaves version 2 out.
+    let cal_now = ok(&sandbox, &["intensity", "calibration"]);
+    assert_eq!(cal_now["method_version"], 3, "{cal_now}");
+    assert_eq!(cal_now["total"], 1, "{cal_now}");
+    assert_eq!(cal_now["skipped_other_versions"], 4, "{cal_now}");
+    assert_eq!(cal_now["other_versions"], json!([2]));
+
+    // Asked for version 2, it calibrates over version 2 only.
+    let cal = ok(
+        &sandbox,
+        &["intensity", "calibration", "--method-version", "2"],
+    );
     assert_eq!(cal["method_version"], 2, "{cal}");
     assert_eq!(cal["total"], 4, "{cal}");
     assert_eq!(cal["skipped_other_versions"], 1, "{cal}");
@@ -494,7 +510,14 @@ fn intensity_list_and_calibration_read_stored_facts_without_audio_and_never_mix_
     let list_text = sandbox.cli(&["intensity", "list", "--rated"]);
     assert!(list_text.status.success(), "{}", list_text.stderr);
     assert!(list_text.stdout.contains("INTENSITY") && list_text.stdout.contains("0.300"));
-    let cal_text = sandbox.cli(&["intensity", "calibration"]);
+    assert!(
+        list_text
+            .stdout
+            .contains("4 of 5 are waiting to be measured again"),
+        "{}",
+        list_text.stdout
+    );
+    let cal_text = sandbox.cli(&["intensity", "calibration", "--method-version", "2"]);
     assert!(cal_text.status.success(), "{}", cal_text.stderr);
     assert!(cal_text.stdout.contains("MEDIAN") && cal_text.stdout.contains("0.500"));
     assert!(cal_text.stdout.contains("Skipped 1 rated track"));

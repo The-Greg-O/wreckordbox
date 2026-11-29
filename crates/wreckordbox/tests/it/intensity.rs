@@ -247,46 +247,40 @@ fn measuring_a_track_stores_a_summary_and_a_curve_that_rises_where_the_audio_doe
 
     let value = &stored["value"];
     assert_eq!(value["method"]["name"], "wreckordbox-intensity");
-    assert_eq!(value["method"]["version"], 2);
+    assert_eq!(value["method"]["version"], 3);
     assert_eq!(
         value["method"]["features"],
-        json!([
-            "loudness",
-            "low_end",
-            "high_end",
-            "onset_strength",
-            "onset_density"
-        ])
+        json!(["loudness", "kick", "attack", "bright", "tempo"])
     );
     assert!(value["method"]["weights"]["loudness"].is_number());
     assert_eq!(value["summary"], outcome["summary"]);
 
-    // The curve: one point a second, low for eight, high for eight, and
-    // the step exactly where the audio changes.
+    // The curve: one point a second, each hearing the three seconds around
+    // it: low for eight, high for eight, rising where the audio changes.
     assert_eq!(value["curve"]["step_seconds"], 1.0);
     assert_eq!(value["curve"]["offset_seconds"], 0.0);
     let curve = numbers(&value["curve"]["intensity"]);
     assert_eq!(curve.len(), 16);
-    let highest_quiet = curve[..8].iter().copied().fold(0.0, f64::max);
-    let lowest_loud = curve[8..].iter().copied().fold(1.0, f64::min);
+    let highest_quiet = curve[..6].iter().copied().fold(0.0, f64::max);
+    let lowest_loud = curve[10..].iter().copied().fold(1.0, f64::min);
     assert!(lowest_loud - highest_quiet > 0.3, "{curve:?}");
     let biggest_step = (1..16)
         .max_by(|a, b| (curve[*a] - curve[*a - 1]).total_cmp(&(curve[*b] - curve[*b - 1])))
         .unwrap();
-    assert_eq!(biggest_step, 8, "{curve:?}");
+    assert!((7..=9).contains(&biggest_step), "{curve:?}");
+    // The summary is the track at its hardest: the loud half's level, with
+    // the mean and the calmest tenth beside it.
     let summary = value["summary"]["intensity"].as_f64().unwrap();
+    let mean = value["summary"]["mean"].as_f64().unwrap();
+    let low = value["summary"]["low"].as_f64().unwrap();
+    assert!(summary >= lowest_loud, "{summary} {curve:?}");
     assert!(
-        highest_quiet < summary && summary < lowest_loud,
-        "{summary} {curve:?}"
+        highest_quiet < mean && mean < lowest_loud,
+        "{mean} {curve:?}"
     );
+    assert!(low <= highest_quiet, "{low} {curve:?}");
     // The raw features are kept beside the combined curve.
-    for feature in [
-        "loudness",
-        "low_end",
-        "high_end",
-        "onset_strength",
-        "onset_density",
-    ] {
+    for feature in ["loudness", "kick", "attack", "bright"] {
         let raw = numbers(&value["curve"]["features"][feature]);
         assert_eq!(raw.len(), 16, "{feature}");
         assert!(raw[12] > raw[4], "{feature} rises too: {raw:?}");
@@ -535,18 +529,30 @@ fn a_track_with_a_beat_grid_gets_a_point_per_bar_and_one_without_gets_the_time_c
     assert_eq!(bars["end_seconds"], 13.0);
     let per_bar = numbers(&bars["intensity"]);
     assert_eq!(per_bar.len(), 7);
-    // The audio changes on the fourth bar line.
+    // The audio changes on the fourth bar line. The seventh bar is cut
+    // off by the end of the file a beat in: measured over what there is.
     let highest_quiet = per_bar[..3].iter().copied().fold(0.0, f64::max);
-    let lowest_loud = per_bar[3..].iter().copied().fold(1.0, f64::min);
+    let lowest_loud = per_bar[3..6].iter().copied().fold(1.0, f64::min);
     assert!(lowest_loud - highest_quiet > 0.3, "{per_bar:?}");
-    assert_eq!(numbers(&bars["features"]["onset_density"]).len(), 7);
+    assert!(per_bar[6] > highest_quiet, "{per_bar:?}");
+    assert_eq!(numbers(&bars["features"]["attack"]).len(), 7);
+    assert_eq!(with["summary"]["tempo_bpm"], 120.0);
 
-    // Without a grid: no bars, and the same time curve as with one.
+    // Without a grid: no bars and no tempo term. The audio's features are
+    // the same; the grid's 120 BPM, under the centre, counts a little
+    // against the track that has it.
     let without = show(&sandbox, &plain)["intensity"]["value"].clone();
     assert_eq!(without["bars"], Value::Null);
     assert_eq!(numbers(&without["curve"]["intensity"]).len(), 13);
-    assert_eq!(without["curve"], with["curve"]);
-    assert_eq!(without["summary"], with["summary"]);
+    assert_eq!(without["curve"]["features"], with["curve"]["features"]);
+    assert_eq!(without["summary"]["tempo_bpm"], Value::Null);
+    assert!(
+        with["summary"]["intensity"].as_f64().unwrap()
+            < without["summary"]["intensity"].as_f64().unwrap(),
+        "{} {}",
+        with["summary"],
+        without["summary"]
+    );
 }
 
 #[test]
@@ -845,9 +851,17 @@ fn a_stored_value_of_an_older_method_or_not_a_valid_one_is_measured_again() {
     assert_eq!(again["measured"], 3, "{again}");
     for track in [&older, &broken, &unfinished] {
         let shown = show(&sandbox, track);
-        assert_eq!(shown["intensity"]["value"]["method"]["version"], 2);
+        assert_eq!(shown["intensity"]["value"]["method"]["version"], 3);
         assert!(shown["intensity"]["value"]["summary"]["intensity"].is_number());
+        assert_eq!(shown["needs_remeasure"], false);
     }
+    // The answer says which were waiting because of an older version: not
+    // the one whose value was this version's but broken.
+    assert_eq!(again["remeasured"], 2, "{again}");
+    assert_eq!(again["method_version"], 3);
+    assert_eq!(again["tracks"][0]["replaced_version"], 1);
+    assert_eq!(again["tracks"][1]["replaced_version"], 2);
+    assert_eq!(again["tracks"][2]["replaced_version"], Value::Null);
 }
 
 /// Every analysis file under the fixture's share root, with its bytes.
@@ -943,7 +957,19 @@ fn the_bars_follow_a_beat_grid_added_or_corrected_after_measuring_without_decodi
     assert_eq!(outcome["bars"], 7);
     assert_eq!(outcome["reused_from"], first["tracks"][0]["fact_id"]);
     let value = show(&sandbox, &track)["intensity"]["value"].clone();
-    assert_eq!(value["curve"], curve);
+    // The grid brings the tempo term with it (120 BPM, under the centre):
+    // the same audio features, a curve a little lower, and no decoding.
+    assert_eq!(value["curve"]["features"], curve["features"]);
+    assert_eq!(value["summary"]["tempo_bpm"], 120.0);
+    let (before, after) = (
+        numbers(&curve["intensity"]),
+        numbers(&value["curve"]["intensity"]),
+    );
+    assert!(
+        before.iter().zip(&after).all(|(b, a)| a <= b) && after != before,
+        "{before:?} {after:?}"
+    );
+    let curve = value["curve"].clone();
     assert_eq!(
         numbers(&value["bars"]["starts_seconds"]),
         [0.5, 2.5, 4.5, 6.5, 8.5, 10.5, 12.5]
@@ -1114,4 +1140,146 @@ fn audio_changed_and_changed_back_makes_the_measurement_current_again() {
     assert_eq!(measured["tracks"][0]["fact_id"], fact);
     assert_eq!(measured["tracks"][0]["reused_from"], Value::Null);
     assert_eq!(measured["decoded"], 0);
+}
+
+/// An Intensity as method version 2 stored it, with `summary` as its mean.
+fn version_2_value(summary: f64) -> Value {
+    json!({
+        "method": {
+            "name": "wreckordbox-intensity",
+            "version": 2,
+            "features": ["loudness", "low_end", "high_end", "onset_strength", "onset_density"],
+        },
+        "audio": {"sample_rate": 44100, "seconds": 4.0},
+        "summary": {"intensity": summary, "high": summary + 0.05, "low": summary - 0.1},
+        "curve": {
+            "offset_seconds": 0.0,
+            "step_seconds": 1.0,
+            "intensity": [summary, summary, summary, summary],
+        },
+        "grid": null,
+        "bars": null,
+    })
+}
+
+#[test]
+fn tracks_measured_by_version_2_are_said_to_be_waiting_and_are_measured_again_never_mixed() {
+    let sandbox = Sandbox::new();
+    let hard = import(&sandbox, "Hard.wav", &loud_busy(4.0));
+    let soft = import(&sandbox, "Soft.wav", &quiet_sparse(4.0));
+    let current = import(&sandbox, "Current.wav", &loud_busy_at(4.0, 110.0, 0.5));
+    // Two tracks hold version 2 Measurements of the audio they have now, as
+    // a Library measured before this build does; a third is measured now.
+    // The audio's fingerprints, learnt in another Library so this one has
+    // no Measurement of it by this version.
+    let fingerprint_of = |samples: &[f32]| {
+        let elsewhere = Sandbox::new();
+        let track = import(&elsewhere, "Reference.wav", samples);
+        let fingerprint = measure(&elsewhere, &[&track])["tracks"][0]["fingerprint"].clone();
+        stop_service(&elsewhere);
+        fingerprint
+    };
+    let hard_audio = fingerprint_of(&loud_busy(4.0));
+    let soft_audio = fingerprint_of(&quiet_sparse(4.0));
+    let old_hard = {
+        use wreckordbox_sidecar::{Fingerprint, Kind, NewFact, Sidecar, Source, SourceKind};
+        let sidecar = Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+        let source = Source::new(SourceKind::Tool, "wreckordbox-intensity");
+        let run = sidecar
+            .begin_run(&source, "Measured by an earlier build")
+            .unwrap();
+        let seeded = |track: &str, audio: &Value, summary: f64| {
+            let fingerprint = Fingerprint::from_stored(audio.as_str().unwrap().to_owned());
+            sidecar
+                .record(&NewFact {
+                    track_id: track,
+                    fingerprint: Some(&fingerprint),
+                    kind: Kind::measurement("intensity"),
+                    value: version_2_value(summary),
+                    source: &source,
+                    confidence: 1.0,
+                    run,
+                })
+                .unwrap()
+                .id
+        };
+        let old_hard = seeded(&hard, &hard_audio, 0.85);
+        seeded(&soft, &soft_audio, 0.66);
+        sidecar.finish_run(run, "done").unwrap();
+        old_hard
+    };
+    measure(&sandbox, &[&current]);
+
+    // Reading one says it is waiting, and shows its value as version 2's.
+    let shown = show(&sandbox, &hard);
+    assert_eq!(shown["needs_remeasure"], true, "{shown}");
+    assert_eq!(shown["method_version"], 3);
+    assert_eq!(shown["intensity"]["value"]["method"]["version"], 2);
+    assert_eq!(shown["intensity"]["value"]["summary"]["intensity"], 0.85);
+    assert_eq!(show(&sandbox, &current)["needs_remeasure"], false);
+    let text = sandbox.cli(&["intensity", "show", &hard]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(
+        text.stdout.contains("0.85 on method version 2's scale")
+            && text.stdout.contains("Waiting to be measured again")
+            && text
+                .stdout
+                .contains(&format!("wreckordbox intensity measure {hard}")),
+        "{}",
+        text.stdout
+    );
+
+    // The list says how many are waiting, each row its version.
+    let list = ok(&sandbox, &["--json", "intensity", "list"]);
+    assert_eq!(list["method_version"], 3, "{list}");
+    assert_eq!(list["waiting_remeasure"], 2, "{list}");
+    assert_eq!(list["total"], 3);
+    let text = sandbox.cli(&["intensity", "list"]);
+    assert!(
+        text.stdout
+            .contains("2 of 3 are waiting to be measured again")
+            && text.stdout.contains("v2")
+            && text.stdout.contains("v3"),
+        "{}",
+        text.stdout
+    );
+
+    // Measuring a selection measures the waiting ones again and leaves the
+    // current one as it is.
+    let again = measure(&sandbox, &[&hard, &soft, &current]);
+    assert_eq!(again["measured"], 2, "{again}");
+    assert_eq!(again["reused"], 1, "{again}");
+    assert_eq!(again["remeasured"], 2, "{again}");
+    assert_eq!(again["tracks"][0]["replaced_version"], 2);
+    assert_eq!(again["tracks"][2]["replaced_version"], Value::Null);
+    let shown = show(&sandbox, &hard);
+    assert_eq!(shown["needs_remeasure"], false);
+    assert_eq!(shown["intensity"]["value"]["method"]["version"], 3);
+    // The version 2 Measurement is kept, replaced: nothing is deleted.
+    assert_eq!(shown["previous"][0]["fact_id"], old_hard);
+    assert_eq!(shown["previous"][0]["superseded"], true);
+    assert_eq!(shown["previous"][0]["value"]["summary"]["intensity"], 0.85);
+    let list = ok(&sandbox, &["--json", "intensity", "list"]);
+    assert_eq!(list["waiting_remeasure"], 0, "{list}");
+    stop_service(&sandbox);
+}
+
+#[test]
+fn measuring_several_tracks_says_in_words_how_many_were_of_an_older_version() {
+    let sandbox = Sandbox::new();
+    let first = import(&sandbox, "First.wav", &loud_busy(4.0));
+    let second = import(&sandbox, "Second.wav", &quiet_sparse(4.0));
+    let mut old = version_2_value(0.7);
+    old["method"]["version"] = json!(2);
+    seed(&sandbox, &first, &old);
+    let run = sandbox.cli(&["intensity", "measure", &first, &second]);
+    assert!(run.status.success(), "{}", run.stderr);
+    assert!(
+        run.stdout.contains(
+            "1 track had an Intensity of an older method version and was measured again by version 3"
+        ),
+        "{}",
+        run.stdout
+    );
+    stop_service(&sandbox);
 }

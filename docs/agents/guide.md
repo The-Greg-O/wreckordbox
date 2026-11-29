@@ -368,7 +368,14 @@ Use the bulk Intensity commands rather than calling `intensity show` in a loop
 or listing the whole Library. Intensity numbers from different method versions
 (for example v2 and v3) are on different scales and must never be mixed;
 `intensity calibration` uses one method version at a time and reports any rated
-tracks measured with other versions.
+tracks measured with other versions. If it reports any (`skipped_other_versions`),
+or `intensity list` reports `waiting_remeasure` above 0, run `intensity measure`
+on those tracks first: it measures them again by the current version.
+
+Under method version 3 the medians of a house and techno Library at Energy 2,
+3, 4 and 5 are about 0.36, 0.59, 0.75 and 0.90, with neighbouring levels
+overlapping; read this Library's own with `intensity calibration` before
+proposing an Energy from an Intensity.
 
 ```sh
 # 1. Per-Energy count, Q1, median and Q3 over the DJ's rated tracks (current method version):
@@ -1795,19 +1802,77 @@ again and record a fresh one.
 
 The group for Intensity: a Measurement from the audio, in the Sidecar.
 
+**How it is measured (method version 3).** Intensity says how hard a track
+hits, from 0 to 1, on one fixed scale (nothing is fitted to the Library). Five
+things count, in this proportion:
+
+| What | Counts | In plain words |
+|---|---|---|
+| Loudness | 30% | how loud the master is, as a listener hears it (K-weighted, over three seconds). A decibel of master level moves a mid-scale value about 0.04 |
+| Attack | 30% | how sharply things strike between 150 and 2500 Hz: drums, stabs, voices |
+| Kick | 15% | the same from 20 to 150 Hz |
+| Bright | 15% | the same from 2500 to 11000 Hz: hats, cymbals |
+| Tempo | 10% | the beat grid's BPM against 128 (a grid under 90 counts double; no grid counts nothing) |
+
+The three "strike" terms are taken with the master's level removed, so level
+counts once, through loudness. The value has a curve (a point a second, each
+hearing the three seconds around it; and a point a bar for a track with a beat
+grid) and a summary:
+
+- `summary.intensity` is **the track at its hardest**: the curve's 90th
+  percentile. A long intro or breakdown does not lower it. This is the number
+  `intensity list`, `intensity calibration`, a Recipe and a Set plan use.
+- `summary.mean` is the curve's mean; `summary.low` its 10th percentile (the
+  track at its calmest). A track with `intensity` 0.8 and `mean` 0.5 spends
+  much of its length well below its hardest.
+- `summary.tempo_bpm` is the grid's tempo (`null` with no grid);
+  `summary.features` and `curve.features` hold each term in its own unit.
+
+A house and techno Library spreads from about 0.25 to 0.85 (5th to 95th
+percentile; half of it between 0.46 and 0.73). Method version 2 packed the same
+Library between 0.63 and 0.87 and summarised by the mean: **a version 2 number
+and a version 3 number are never comparable**. Every answer says which version
+a value is of (`method.version`, `method_version`), and nothing reads the two
+as one scale: a Set plan leaves out a track whose value is of an older version,
+and `intensity calibration` counts it apart.
+
 ### `wreckordbox intensity measure`
 
 Changes the Sidecar: measures tracks (`[TRACK_ID]...`, or `--playlist`,
 `--search`, `--genre`, `--location`, `--energy`, `--all`), skipping current
-Measurements unless `--force`. One Run. Reads audio; slow on many tracks.
+Measurements unless `--force`. One Run. Reads audio: about half a second a
+track, a few tracks at once.
+
+A track whose stored Measurement is of an older method version is **waiting to
+be measured again**, and this command measures it again (no `--force` needed).
+The answer counts them (`remeasured`) and marks each (`replaced_version`, the
+version replaced); the older Measurement is kept, replaced, as any earlier one
+is. After an upgrade of the method, run it once over the Library
+(`intensity measure --all`) or over the playlist a Set plan is to be built
+from.
+
+```json
+{"run": 7, "total": 3, "measured": 2, "reused": 1, "failed": 0, "remeasured": 2, "method_version": 3,
+ "cancelled": false, "decoded": 2,
+ "tracks": [{"track": {"id": "10001", "title": "..."}, "status": "measured", "replaced_version": 2,
+   "summary": {"intensity": 0.74, "mean": 0.52, "low": 0.11, "loudness_integrated_lufs": -8.4,
+               "loudness_short_term_max_lufs": -6.9, "tempo_bpm": 128.0,
+               "features": {"loudness": -8.6, "kick": 19.8, "attack": 22.1, "bright": 18.7}}, "...": "..."}]}
+```
 
 ### `wreckordbox intensity show`
 
 Reads a track's Intensity. Argument: `<TRACK_ID>`. Option: `--wait-ms N`.
 
 ```json
-{"track": {"id": "10001", "title": "..."}, "intensity": null, "previous": [], "audio": "checked"}
+{"track": {"id": "10001", "title": "..."}, "intensity": null, "previous": [], "audio": "checked",
+ "method_version": 3, "needs_remeasure": false}
 ```
+
+`method_version` is the version this build measures with. `needs_remeasure` is
+true when `intensity` was made by an older version: its numbers are on that
+version's scale (its own `value.method.version` says which), and
+`intensity measure <TRACK_ID>` measures it again.
 
 Does not read the audio file when it has the size and modification time it
 had when the service last fingerprinted it (`intensity measure` leaves that
@@ -1843,8 +1908,16 @@ Intensity and reports how many matching tracks were `unmeasured`.
 wreckordbox --json intensity list --rated --limit 50
 ```
 ```json
-{"total": 42, "unmeasured": 3, "tracks": [{"id": "10001", "title": "...", "artist": "...", "energy": 4, "intensity": 0.72, "method_version": 2}]}
+{"total": 42, "unmeasured": 3, "method_version": 3, "waiting_remeasure": 1,
+ "tracks": [{"id": "10001", "title": "...", "artist": "...", "energy": 4, "intensity": 0.72, "method_version": 3},
+            {"id": "10002", "title": "...", "artist": "...", "energy": 3, "intensity": 0.79, "method_version": 2}]}
 ```
+
+Each row's `intensity` is on the scale of the `method_version` beside it;
+never compare rows of different versions. `waiting_remeasure` is how many
+matching tracks hold a value of another version than this build's
+(`method_version` at the top): they are waiting to be measured again
+(`intensity measure`).
 
 Fails: `track_not_found` for an unknown `--track` ID.
 
@@ -1862,7 +1935,7 @@ other versions are counted in `skipped_other_versions` and listed in
 wreckordbox --json intensity calibration
 ```
 ```json
-{"method_version": 2, "total": 42, "skipped_other_versions": 0,
+{"method_version": 3, "total": 42, "skipped_other_versions": 0,
  "levels": [{"energy": 1, "count": 0, "q1": null, "median": null, "q3": null},
             {"energy": 2, "count": 5, "q1": 0.31, "median": 0.38, "q3": 0.44}]}
 ```
@@ -2076,7 +2149,8 @@ version = 1
 name = "Warm-up to peak"
 tracks = 8
 [intensity]
-shape = [{ at = 0, intensity = 0.3 }, { at = 0.7, intensity = 0.9 }, { at = 1, intensity = 0.5 }]
+version = 3             # the Intensity method version the numbers below are written for
+shape = [{ at = 0, intensity = 0.3 }, { at = 0.7, intensity = 0.85 }, { at = 1, intensity = 0.5 }]
 [tempo]
 max_change = 4          # percent; a hard limit
 [key]
@@ -2091,6 +2165,22 @@ Reads a Recipe file (`<RECIPE>`) and names each mistake and its line. Exits 1
 when the Recipe cannot be used. A Situation must be a term of the Tag schema's
 `situation` dimension when there is one.
 
+**The Intensity version marker.** An `[intensity]` section must say which
+Intensity method version its `shape` and `max_step` are written for:
+`version = 3`. A Recipe with Intensity numbers and no marker, or an older one,
+is a mistake here and is refused by `build` (`recipe_invalid`): its numbers
+were written for version 2's scale and would pick other tracks on version 3's.
+Convert them, then add the marker. At the same Library rank:
+
+| Version 2 | 0.70 | 0.75 | 0.79 | 0.83 | 0.87 |
+|---|---|---|---|---|---|
+| Version 3 | 0.41 | 0.50 | 0.61 | 0.74 | 0.85 |
+
+The spread is about 2.5 times wider, so a `max_step` of 0.2 becomes about 0.5.
+The ranks moved too (the two versions agree on which track is harder only
+partly), so read the pool's version 3 values (`intensity list`) and check the
+shape against them instead of trusting the table alone.
+
 ```json
 {"valid": false, "problems": [{"line": 8, "message": "unknown field `max_chnge`, expected `max_change` or `weight`"}], "recipe": null}
 ```
@@ -2102,7 +2192,11 @@ pool (`[TRACK_ID]...`, `--playlist`, `--search`, `--genre`, `--energy`,
 `--all`) and keeps it with the Recipe's text, in a Run of its own (`--source`,
 default `dj`; an agent passes `agent:NAME`). The same Recipe, pool and Facts
 always give the same plan. Tracks with no Intensity (or no tempo or key under a
-limit) are listed in `left_out` with why. When no plan keeps the limits, it
+limit) are listed in `left_out` with why. A pool track whose Intensity is of an
+older method version is never used beside current ones: it is left out as
+"waiting to be measured again" and named in `waiting_remeasure`; run
+`intensity measure` on those identifiers and build again. The plan records the
+version its Intensity values are of (`plan.intensity_version`). When no plan keeps the limits, it
 exits 1 with `built: false` and the criterion in the way (`tempo_change`,
 `key_moves`, `intensity_step`, `situations`, `tracks`), and keeps nothing.
 Refused (`sidecar_on_stick`) for a Library hosted on a Stick.
@@ -2110,7 +2204,8 @@ Refused (`sidecar_on_stick`) for a Library hosted on a Stick.
 ```json
 {"built": true, "unsatisfiable": null,
  "set_plan": {"id": 1, "run": 4, "name": "Warm-up to peak", "pool": ["10001", "..."],
-  "plan": {"tracks": [{"position": 1, "id": "10004", "bpm": 128.03, "key": "8A", "intensity": 0.31, ...}],
+  "plan": {"intensity_version": 3,
+           "tracks": [{"position": 1, "id": "10004", "bpm": 128.03, "key": "8A", "intensity": 0.31, ...}],
            "transitions": [{"from": 1, "to": 2, "score": 2.41,
              "criteria": [{"criterion": "key", "score": 0.75, "reason": "8A to 9A, 1 move"}, ...]}],
            "left_out": [], "score": 11.2}}}
@@ -2119,7 +2214,12 @@ Refused (`sidecar_on_stick`) for a Library hosted on a Stick.
 ### `wreckordbox set-plan show`
 
 Reads one kept Set plan (`<SET_PLAN_ID>`): its tracks in order, each
-transition's score and reasons, and what was left out. Fails with
+transition's score and reasons, and what was left out. A plan keeps the
+Intensity values and targets it was built with. One built before plans
+recorded the version (`plan.intensity_version` is `null` and its tracks have
+Intensity values) was built with method version 2 or earlier: it says so, its
+numbers are on that scale, and it is not comparable with a current plan. Build
+it again from a converted Recipe to plan on the current measure. Fails with
 `set_plan_not_found`.
 
 ### `wreckordbox set-plan list`

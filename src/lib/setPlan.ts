@@ -2,7 +2,8 @@ import type { RowDto } from "@/ipc/types";
 import { toCamelot, transposeKey } from "./camelot";
 
 export interface Recipe {
-  intensity?: { max_step?: number; shape?: { at: number; intensity: number }[]; missing?: string };
+  /** `version` is the Intensity method version the Recipe is marked with, as written (absent on an unmarked, version 2 Recipe). */
+  intensity?: { max_step?: number; shape?: { at: number; intensity: number }[]; missing?: string; version?: number | null };
   tempo?: { max_change?: number; fold?: boolean; min_bpm?: number; max_bpm?: number };
   key?: { max_moves?: number; key_lock?: boolean; max_detune?: number };
   situations?: { place: { situation: string; from: number; to: number; require: boolean }[] };
@@ -10,7 +11,19 @@ export interface Recipe {
 export interface PlanTrack {
   id: string; title: string; position: number; at: number; bpm: number | null; key: string;
   intensity: number | null; target_intensity: number | null; situations: string[]; genres: string[];
-  measuredMean?: number;
+  /**
+   * The summary of the track's current Measurement, taken only when that
+   * Measurement's method version is the plan's (`planIntensityVersion`):
+   * the curve's mean under version 2, the track at its hardest (the curve's
+   * 90th percentile) under version 3. Numbers of two versions are never mixed.
+   */
+  measuredSummary?: number;
+  /** The track holds a current Measurement of another method version than the plan's: the plan's own value is shown, with no curve. */
+  otherVersion?: boolean;
+  /** The method version of the track's current Measurement, where the service names one. */
+  measurementVersion?: number;
+  /** The service is waiting to measure this track again by its current method version. */
+  needsRemeasure?: boolean;
   /** The Intensity shown has not been compared with the audio file yet (slow or silent disk). */
   unchecked?: boolean;
   row?: RowDto; duration?: number; curve?: number[]; curveOffset?: number; curveStep?: number; problem?: string;
@@ -21,11 +34,49 @@ export interface PlanTransition {
 }
 export interface SetPlan {
   id: number; name: string; recipe: string; recipe_file: string | null; pool: string[];
-  plan: { tracks: PlanTrack[]; transitions: PlanTransition[] };
+  /** `intensity_version`: the method version of the plan's Intensity values; absent or null on a plan built under version 2. */
+  plan: { tracks: PlanTrack[]; transitions: PlanTransition[]; intensity_version?: number | null };
 }
 export interface SetPlanListing { id: number; name: string; tracks: number }
-export interface SetPlanData { stored: SetPlan; recipe: Recipe; tracks: PlanTrack[]; pool: RowDto[] }
-export interface TrackMeasurement { curve?: { intensity: number[]; offset_seconds: number; step_seconds: number }; summary?: { intensity: number } }
+export interface SetPlanData {
+  stored: SetPlan; recipe: Recipe; tracks: PlanTrack[]; pool: RowDto[];
+  /** The method version the service measures Intensity with now; null when no answer named one. */
+  methodVersion: number | null;
+}
+/** `summary.intensity` is the curve's mean under method version 2 and its 90th percentile under version 3 (which adds `mean`). */
+export interface TrackMeasurement {
+  method?: { version?: number };
+  curve?: { intensity: number[]; offset_seconds: number; step_seconds: number };
+  summary?: { intensity: number; mean?: number; low?: number; high?: number };
+}
+
+/**
+ * The Intensity method version a plan's values were built with. A plan that
+ * names none and holds Intensity values is version 2. One that holds none (its
+ * Recipe had no Intensity shape) has no version (null): there is nothing of
+ * its own to mix, so it takes Measurements of the service's current version.
+ */
+export const planIntensityVersion = (plan: Pick<SetPlan, "plan">): number | null =>
+  plan.plan.intensity_version ?? (plan.plan.tracks.some(track => track.intensity != null) ? 2 : null);
+/** What a track's Intensity summary is under a method version, as a short label. */
+export const summaryName = (version: number) => version >= 3 ? "hardest" : "mean";
+/** The same, as a sentence for a tooltip. */
+export const summaryMeaning = (version: number) => version >= 3
+  ? "Measured Intensity used by the plan: the track at its hardest (90th percentile of its curve)"
+  : "Measured mean used by the plan";
+/** Said of a plan built under an older Intensity version than the service measures with; null when there is nothing to say. */
+export function olderVersionNotice(planVersion: number | null, methodVersion: number | null): string | null {
+  if (planVersion === null || methodVersion === null || planVersion >= methodVersion) return null;
+  return `Built with Intensity version ${planVersion}. The Library is now measured by version ${methodVersion}, whose scale differs, so this plan shows the values it was built with. Build it again from a Recipe marked version = ${methodVersion}.`;
+}
+/** The plan's tracks the service is waiting to measure again, counted and said plainly; null when there are none. */
+export function remeasureNotice(tracks: readonly PlanTrack[], methodVersion: number | null): string | null {
+  const waiting = tracks.filter(track => track.needsRemeasure);
+  if (!waiting.length) return null;
+  const from = [...new Set(waiting.flatMap(t => t.measurementVersion === undefined ? [] : [t.measurementVersion]))].sort((a, b) => a - b).join(", ");
+  const versions = from && methodVersion !== null ? `${from} → ${methodVersion}` : from || (methodVersion ?? "");
+  return `${waiting.length} ${waiting.length === 1 ? "track" : "tracks"} waiting to be re-measured${versions === "" ? "" : ` (Intensity version ${versions})`}: wreckordbox intensity measure`;
+}
 
 export function moveTrack<T>(tracks: readonly T[], from: number, to: number): T[] {
   const next = [...tracks];

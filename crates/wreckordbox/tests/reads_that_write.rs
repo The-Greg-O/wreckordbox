@@ -475,7 +475,7 @@ fn intensity_failed_alignment_retains_the_stored_value() {
     let mut value = original["value"].clone();
     // A finite, valid stored measurement whose cell sum overflows when
     // aggregated into long bars: retain its already computed time curve.
-    for v in value["cells"]["low_end"].as_array_mut().unwrap() {
+    for v in value["cells"]["kick"].as_array_mut().unwrap() {
         *v = json!(1e308);
     }
     stop(&s);

@@ -50,6 +50,7 @@ version = 1
 name = "Build and land"
 tracks = 8
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 0.2 }, { at = 0.7, intensity = 0.9 }, { at = 1, intensity = 0.5 }]
 [tempo]
 max_change = 3
@@ -227,7 +228,7 @@ fn tracks_with_no_intensity_or_key_are_named_never_dropped_silently() {
 
     // With `missing = "allow"` and no key limit, both are usable and their
     // reasons say what was not known.
-    let open = "version = 1\ntracks = 30\n[intensity]\nshape = [{ at = 0, intensity = 0.5 }]\nmissing = \"allow\"\n[key]\n";
+    let open = "version = 1\ntracks = 30\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.5 }]\nmissing = \"allow\"\n[key]\n";
     let p = built(open, &tracks);
     assert!(p.left_out.is_empty());
     let unknown: Vec<&str> = p
@@ -286,7 +287,7 @@ place = [
 
 #[test]
 fn a_step_limit_on_intensity_holds() {
-    let text = "version = 1\ntracks = 6\n[intensity]\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.95 }]\nmax_step = 0.15\n";
+    let text = "version = 1\ntracks = 6\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.95 }]\nmax_step = 0.15\n";
     let p = built(text, &pool(40));
     for pair in p.tracks.windows(2) {
         let step = (pair[1].intensity.unwrap() - pair[0].intensity.unwrap()).abs();
@@ -329,6 +330,7 @@ fn a_required_situation_late_in_the_set_keeps_its_track_for_it() {
     let text = r#"version = 1
 tracks = 7
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 1 }, { at = 0.1, intensity = 0 }]
 weight = 10
 [situations]
@@ -354,6 +356,7 @@ fn a_plan_only_one_order_allows_is_found_and_never_called_unsatisfiable() {
     let text = r#"version = 1
 tracks = 12
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 1 }, { at = 1, intensity = 1 }]
 weight = 10
 [tempo]
@@ -367,4 +370,26 @@ max_change = 2.01
         ids.reverse();
     }
     assert_eq!(ids, sorted, "the chain in tempo order, either way round");
+}
+
+#[test]
+fn a_plan_says_which_intensity_version_its_numbers_are_of() {
+    let with = built(JOURNEY, &pool(40));
+    assert_eq!(
+        with.intensity_version,
+        Some(wreckordbox_setplan::recipe::INTENSITY_VERSION)
+    );
+    assert_eq!(with.intensity_version, Some(3));
+    // A Recipe with no Intensity shape plans on no Intensity.
+    let without = built(
+        "version = 1\ntracks = 4\n[tempo]\nmax_change = 6\n",
+        &pool(40),
+    );
+    assert_eq!(without.intensity_version, None);
+    // A plan kept before plans said (method version 2 or earlier) reads
+    // back as saying nothing, never as this version's.
+    let mut kept = serde_json::to_value(&with).unwrap();
+    kept.as_object_mut().unwrap().remove("intensity_version");
+    let old: Plan = serde_json::from_value(kept).unwrap();
+    assert_eq!(old.intensity_version, None);
 }

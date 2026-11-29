@@ -472,6 +472,15 @@ export function downsampleTrackCurve(
   return out;
 }
 
+/**
+ * The Intensity lane's scale as a plan opens: the whole 0 to 1 for version 3
+ * values, which spread over it; stretched to the plan's band for version 2
+ * values, which were compressed. The DJ can switch either way.
+ */
+export function defaultScaleMode(intensityVersion: number): IntensityScaleMode {
+  return intensityVersion >= 3 ? "full" : "stretched";
+}
+
 export function intensityRange(
   tracks: readonly PlanTrack[],
   targets: readonly (number | null)[],
@@ -482,7 +491,7 @@ export function intensityRange(
   }
   const values: number[] = [];
   for (const t of tracks) {
-    const m = t.measuredMean ?? t.intensity;
+    const m = t.measuredSummary ?? t.intensity;
     if (m != null && Number.isFinite(m)) values.push(m);
   }
   for (const target of targets) {
@@ -493,8 +502,10 @@ export function intensityRange(
   }
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
-  // Pad slightly below means/targets so breakdown dips remain legible while
-  // keeping narrow-band real libraries (e.g. 0.65–0.87) spread across the lane.
+  // Pad slightly below the summaries and targets so breakdown dips remain
+  // legible while a narrow band is spread across the lane. Version 2 values
+  // were that narrow (a house Library sat at about 0.65–0.87), which is why a
+  // version 2 plan opens stretched; version 3 values use the whole scale.
   let low = Math.max(0, Math.floor((minVal - 0.1) * 20) / 20);
   let high = Math.min(1, Math.ceil((maxVal + 0.06) * 20) / 20);
   if (high - low < 0.2) {

@@ -103,6 +103,17 @@ fn list_text(found: &IntensityList) -> String {
         ]
     }));
     let mut text = table(&rows);
+    if found.waiting_remeasure > 0 {
+        let _ = write!(
+            text,
+            "\n{} of {} {} waiting to be measured again: {} Intensity is of an older method version than version {}, on another scale (see VERSION). `wreckordbox intensity measure` on a selection measures them again.",
+            found.waiting_remeasure,
+            found.total,
+            if found.waiting_remeasure == 1 { "is" } else { "are" },
+            if found.waiting_remeasure == 1 { "its" } else { "their" },
+            found.method_version
+        );
+    }
     if found.tracks.len() < found.total {
         let _ = write!(
             text,
@@ -147,7 +158,7 @@ fn calibration_text(found: &Calibration) -> String {
             .collect();
         let _ = write!(
             out,
-            "\nSkipped {} rated {} measured with other method versions ({}); pass --method-version to inspect them.",
+            "\nSkipped {} rated {} measured with other method versions ({}), never mixed with this one; `wreckordbox intensity measure` measures them again, or pass --method-version to inspect them.",
             found.skipped_other_versions,
             if found.skipped_other_versions == 1 {
                 "track"

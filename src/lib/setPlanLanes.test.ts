@@ -12,6 +12,7 @@ import {
   fitViewport,
   formatClock,
   formatClockLong,
+  defaultScaleMode,
   intensityRange,
   nearestTransitionAtX,
   nextPlanTrack,
@@ -63,7 +64,7 @@ const track = (
     bpm: 124,
     key: "8A",
     intensity: 0.75,
-    measuredMean: 0.75,
+    measuredSummary: 0.75,
     target_intensity: 0.75,
     situations: [],
     genres: ["House"],
@@ -220,7 +221,7 @@ describe("crosshair hit-testing, sampling and downsampling", () => {
 
 describe("scales, key moves, energy and formatting", () => {
   it("stretches Intensity scale around the plan's actual band and supports full 0–1", () => {
-    const tracks = [track("a", { measuredMean: 0.68 }), track("b", { measuredMean: 0.86 })];
+    const tracks = [track("a", { measuredSummary: 0.68 }), track("b", { measuredSummary: 0.86 })];
     const stretched = intensityRange(tracks, [0.7, 0.85], "stretched");
     expect(stretched.low).toBeGreaterThanOrEqual(0.5);
     expect(stretched.low).toBeLessThanOrEqual(0.65);
@@ -230,6 +231,26 @@ describe("scales, key moves, energy and formatting", () => {
 
     const full = intensityRange(tracks, [0.7, 0.85], "full");
     expect(full).toMatchObject({ low: 0, high: 1, clippedBelow: false });
+  });
+
+  it("opens a version 3 plan on the full scale and a version 2 plan stretched, with both modes there for either", () => {
+    expect(defaultScaleMode(3)).toBe("full");
+    expect(defaultScaleMode(2)).toBe("stretched");
+    // Version 3 values spread over the scale: the default shows all of it.
+    const v3 = [track("a", { measuredSummary: 0.26 }), track("b", { measuredSummary: 0.85 })];
+    expect(intensityRange(v3, [0.3, 0.8], defaultScaleMode(3))).toMatchObject({ low: 0, high: 1, clippedBelow: false });
+    expect(intensityRange(v3, [0.3, 0.8], "stretched")).toMatchObject({ low: 0.15, high: 0.95 });
+    // Version 2 values sat in a narrow band: the default spreads it over the lane.
+    const v2 = [track("a", { measuredSummary: 0.65 }), track("b", { measuredSummary: 0.87 })];
+    expect(intensityRange(v2, [], defaultScaleMode(2)).low).toBeGreaterThan(0.4);
+    expect(intensityRange(v2, [], "full")).toMatchObject({ low: 0, high: 1 });
+  });
+
+  it("scales a track measured by another version by the value the plan was built with", () => {
+    const tracks = [track("a", { intensity: 0.7, measuredSummary: undefined, otherVersion: true }), track("b", { intensity: 0.8, measuredSummary: 0.8 })];
+    const range = intensityRange(tracks, [], "stretched");
+    expect(range.low).toBeLessThanOrEqual(0.6);
+    expect(range.high).toBeGreaterThanOrEqual(0.85);
   });
 
   it("classifies Camelot moves via keyMove and flags broken vs rough transitions", () => {

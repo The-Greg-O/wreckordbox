@@ -19,14 +19,17 @@ pub enum IntensityCommands {
     /// Measure the Intensity of one track, of several, or of every track
     /// a selection matches, and keep each as a Measurement in the Sidecar.
     ///
-    /// Intensity is a summary from 0 to 1 and a curve along the track, one
-    /// point a second and, for a track with a beat grid, one point a bar.
-    /// It is computed from loudness, the weight of the low and high end,
-    /// and how much happens rhythmically.
+    /// Intensity is a summary from 0 to 1 (the track at its hardest) and a
+    /// curve along the track, one point a second and, for a track with a
+    /// beat grid, one point a bar. It is computed from how loud the track
+    /// is, how hard its kick, its attacks and its bright end strike, and
+    /// its tempo (method version 3).
     ///
-    /// A track already measured from the audio it has now is not measured
-    /// again. If its audio file has changed, the old Measurement is marked
-    /// stale and it is measured afresh. Everything one command measures is
+    /// A track already measured from the audio it has now, by this method
+    /// version, is not measured again. One measured by an older method
+    /// version is measured again, and the answer says how many were. If its
+    /// audio file has changed, the old Measurement is marked stale and it
+    /// is measured afresh. Everything one command measures is
     /// one Run. The Library is not changed.
     ///
     /// Progress is printed to standard error. The work is done by the
@@ -48,7 +51,9 @@ pub enum IntensityCommands {
         wait_ms: Option<u64>,
     },
     /// List stored Intensity summary values, method versions and Energy
-    /// across tracks in one call, without reading any audio.
+    /// across tracks in one call, without reading any audio. Says how many
+    /// tracks hold a value of an older method version and are waiting to
+    /// be measured again; values of different versions are not comparable.
     List(crate::intensity_reads::ListArgs),
     /// Per-Energy summary statistics (count, Q1, median, Q3) of Intensity
     /// across rated tracks, for one method version only.
@@ -227,6 +232,15 @@ fn measured_text(measured: &Measured) -> String {
         }
         text
     };
+    if measured.remeasured > 0 {
+        let _ = write!(
+            text,
+            "\n{} had an Intensity of an older method version and {} measured again by version {}; the older Measurements are kept, replaced.",
+            tracks(measured.remeasured),
+            if measured.remeasured == 1 { "was" } else { "were" },
+            measured.method_version
+        );
+    }
     if measured.cancelled {
         text.push_str("\nThe measuring was cancelled before every track was done.");
     }
@@ -302,8 +316,8 @@ fn one_text(outcome: &TrackOutcome) -> String {
     if let Some(summary) = &outcome.summary {
         let _ = write!(
             text,
-            "\nIntensity    {:.2} (lowest quarter {:.2}, highest quarter {:.2})",
-            summary.intensity, summary.low, summary.high
+            "\nIntensity    {:.2} at its hardest (mean {:.2}, calmest {:.2})",
+            summary.intensity, summary.mean, summary.low
         );
         let _ = write!(
             text,
@@ -340,6 +354,13 @@ fn shown_text(shown: &TrackIntensity) -> String {
             track.id, track.title
         ),
     };
+    if shown.needs_remeasure {
+        let _ = write!(
+            text,
+            "\nWaiting to be measured again: this Intensity is of an older method version, on another scale than version {}'s. `wreckordbox intensity measure {}` measures it again.",
+            shown.method_version, track.id
+        );
+    }
     if let Some(note) = &shown.audio_note {
         let _ = write!(text, "\nNot checked against the audio yet: {note}.");
     }
@@ -369,8 +390,8 @@ fn measurement_text(measurement: &Measurement) -> String {
             let summary = &intensity.summary;
             let _ = write!(
                 text,
-                "Intensity    {:.2} (lowest quarter {:.2}, highest quarter {:.2})",
-                summary.intensity, summary.low, summary.high
+                "Intensity    {:.2} at its hardest (mean {:.2}, calmest {:.2})",
+                summary.intensity, summary.mean, summary.low
             );
             let _ = write!(
                 text,
@@ -379,9 +400,15 @@ fn measurement_text(measurement: &Measurement) -> String {
             );
             let _ = write!(
                 text,
-                "\nLow end      {:.1} dB\nHigh end     {:.1} dB\nOnsets       {:.1} a second",
-                summary.features.low_end, summary.features.high_end, summary.features.onset_density
+                "\nFlux         kick {:.1}, attack {:.1}, bright {:.1} a second",
+                summary.features.kick, summary.features.attack, summary.features.bright
             );
+            match summary.tempo_bpm {
+                Some(bpm) => {
+                    let _ = write!(text, "\nTempo        {bpm:.2} BPM from the beat grid");
+                }
+                None => text.push_str("\nTempo        no beat grid, so tempo does not count"),
+            }
             let _ = write!(
                 text,
                 "\nCurve        {} points, one every {} s",
@@ -400,7 +427,33 @@ fn measurement_text(measurement: &Measurement) -> String {
                 intensity.method.name, intensity.method.version
             );
         }
-        Err(_) => text.push_str("Its value is of a shape this version does not read."),
+        Err(_) => match measurement
+            .value
+            .pointer("/method/version")
+            .and_then(serde_json::Value::as_u64)
+        {
+            Some(version) => {
+                let _ = write!(text, "Intensity    ");
+                match measurement
+                    .value
+                    .pointer("/summary/intensity")
+                    .and_then(serde_json::Value::as_f64)
+                {
+                    Some(value) => {
+                        let _ = write!(text, "{value:.2} on method version {version}'s scale");
+                    }
+                    None => {
+                        let _ = write!(text, "measured by method version {version}");
+                    }
+                }
+                let _ = write!(
+                    text,
+                    "\nMethod       {} version {version}",
+                    wreckordbox_service::intensity::METHOD_NAME
+                );
+            }
+            None => text.push_str("Its value is of a shape this version does not read."),
+        },
     }
     let _ = write!(
         text,

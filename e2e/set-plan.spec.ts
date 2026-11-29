@@ -65,13 +65,18 @@ test("overlap, Intensity scale switch, zoom/pan and overview strip work and pers
   await open(page, "", "graphite", "Saturday · late room");
   await expect(rows(page)).toHaveCount(18);
 
-  // Stretched Intensity scale is the default and toggles cleanly to 0.00–1.00.
+  // A version 3 plan opens on the full 0.00–1.00 scale and toggles cleanly to the stretched one.
   const scaleBtn = view(page).getByTestId("intensity-scale-toggle");
-  await expect(scaleBtn).not.toHaveText("0.00–1.00");
-  await scaleBtn.click();
   await expect(scaleBtn).toHaveText("0.00–1.00");
   await scaleBtn.click();
   await expect(scaleBtn).not.toHaveText("0.00–1.00");
+  await scaleBtn.click();
+  await expect(scaleBtn).toHaveText("0.00–1.00");
+  // Its per-track summary is the track at its hardest, and is called that.
+  await expect(view(page).getByTestId("set-plan-lanes")).toContainText("─ hardest");
+  await expect(view(page).getByTestId("lanes-telemetry")).toContainText(/hardest 0\.\d\d/);
+  await expect(view(page).getByTestId("set-plan-version-notice")).toHaveCount(0);
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toHaveCount(0);
 
   // Overlap defaults to 30s, updates running time live, and is remembered across reloads.
   await expect(view(page).getByTestId("overlap-value")).toHaveText("30s");
@@ -228,4 +233,29 @@ test("an Intensity not yet checked against the audio is shown as it is, quietly,
   await expect(header).not.toContainText("not checked against the audio", { timeout: 15_000 });
   await expect(rows(page).nth(1)).not.toContainText("…");
   if (process.env.SET_PLAN_SHOTS) await page.screenshot({ path: path.join(process.env.SET_PLAN_SHOTS, "checked.png") });
+});
+
+test("a plan built under Intensity version 2 says so, keeps its values, and counts the tracks waiting to be re-measured", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await open(page, "setPlanOldVersion=1", "graphite", "Saturday · late room");
+  await expect(rows(page)).toHaveCount(18);
+  await expect(view(page).getByTestId("set-plan-version-notice")).toHaveText("Built with Intensity version 2. The Library is now measured by version 3, whose scale differs, so this plan shows the values it was built with. Build it again from a Recipe marked version = 3.");
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toHaveText("12 tracks waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
+  // Its values are version 2's: the scale opens stretched and the summary is the mean.
+  await expect(view(page).getByTestId("intensity-scale-toggle")).not.toHaveText("0.00–1.00");
+  await expect(view(page).getByTestId("set-plan-lanes")).toContainText("─ mean");
+  // A track already re-measured at version 3 keeps the value the plan was built with: no curve, and not "unmeasured".
+  await expect(view(page).getByTestId("lanes-telemetry")).toContainText(/mean 0\.\d\d as built/);
+  await expect(rows(page).nth(0)).not.toContainText("?");
+  await expect(view(page)).not.toContainText("no measured Intensity");
+  // One still at version 2 shows its curve's mean.
+  await rows(page).nth(1).click();
+  await expect(view(page).getByTestId("lanes-telemetry")).toContainText(/mean 0\.\d\d(?! as built)/);
+
+  // A version 3 plan shows what it was built with for the tracks still waiting, and counts them.
+  await page.getByRole("treeitem", { name: "Friday · slow burn", exact: true }).click();
+  await expect(rows(page)).toHaveCount(12);
+  await expect(view(page).getByTestId("set-plan-version-notice")).toHaveCount(0);
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toHaveText("2 tracks waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
+  await expect(view(page).getByTestId("intensity-scale-toggle")).toHaveText("0.00–1.00");
 });

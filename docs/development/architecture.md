@@ -63,7 +63,7 @@ map, safety contracts, and focused checks.
 | `wreckordbox` | The headless `wreckordbox` CLI client and background service entry point (`serve`). |
 | `wreckordbox-mcp` | Stdio Model Context Protocol server wrapping safe `wreckordbox-service` operations for AI assistants (omitting DJ-only destructive/unlock decisions). |
 | `wreckordbox-sidecar` | The Sidecar store beside `master.db`: Facts, Judgements vs Measurements, audio fingerprints, Tag schema, Decisions, Runs, durable Ledger, Unwind, Stems, and Mutants. |
-| `wreckordbox-intensity` | Measured continuous Intensity over a track's length, calibrated against Energy. |
+| `wreckordbox-intensity` | Measured continuous Intensity over a track's length, on one fixed scale, checked against Energy. |
 | `wreckordbox-render` | Offline rendering of Stem/Mutant audio with key shift and tempo stretch via `rbl-deck`'s stretcher. |
 | `wreckordbox-native-stems` | Writes separated Stems to a Spare stick in the published AZ-MODS Ogg Vorbis layout (implemented from specification only; no GPL-3.0 code). |
 | `wreckordbox-setplan` | Builds ordered Set plans and transition notes from plain-text Recipes. |

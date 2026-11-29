@@ -2,7 +2,38 @@ import type { Backend, RowDto } from "./types";
 import { recipeTarget } from "@/lib/setPlanJourney";
 import type { Recipe, SetPlan } from "@/lib/setPlan";
 
-/** Fictional, deterministic demonstration; the plans use actual mock Library rows. */
+/** The `q` quantile (0 to 1) of a curve, as the service's summaries take it. */
+function quantile(curve: readonly number[], q: number): number {
+  const sorted = [...curve].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))] ?? 0;
+}
+const mean = (curve: readonly number[]) => curve.reduce((sum, value) => sum + value, 0) / Math.max(1, curve.length);
+/** A Measurement as `intensity.show` holds it: the summary is the mean under version 2, the 90th percentile under version 3. */
+function measurement(curve: number[], version: number) {
+  const summary = version >= 3
+    ? { intensity: quantile(curve, 0.9), mean: mean(curve), low: quantile(curve, 0.1) }
+    : { intensity: mean(curve), high: quantile(curve, 0.9), low: quantile(curve, 0.1) };
+  return { method: { name: "intensity", version }, summary, curve: { offset_seconds: 0, step_seconds: 1, intensity: curve } };
+}
+/** True when the Recipe text's `[intensity]` section carries the line `version = 3` (or it has no such section). */
+function markedVersion3(recipe: string): boolean {
+  const lines = recipe.split("\n").map(line => line.trim());
+  const from = lines.indexOf("[intensity]");
+  if (from < 0) return true;
+  for (const line of lines.slice(from + 1)) {
+    if (/^\[[a-z_]+\]$/.test(line)) break;
+    if (/^version\s*=\s*3$/.test(line)) return true;
+  }
+  return false;
+}
+
+/**
+ * Fictional, deterministic demonstration; the plans use actual mock Library rows.
+ * Both are Intensity version 3 plans. `?setPlanOldVersion` makes the second one
+ * a plan built under version 2 (no `intensity_version`, an unmarked Recipe,
+ * compressed values) whose tracks are partly re-measured, and leaves a few of
+ * the first plan's tracks waiting to be re-measured.
+ */
 export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | "setPlanRows" | "onSetPlanBuilt"> {
   const names = [
     "Low Sun", "Fernlight", "Open Field", "Saltwater Choir", "Ember Row", "Arc Lamp",
@@ -16,6 +47,7 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
   const levels = [0.25, 0.31, 0.38, 0.43, 0.50, 0.60, 0.70, 0.76, 0.84, 0.88, 0.65, 0.40, 0.58, 0.48];
   const fixture = typeof location !== "undefined" && new URLSearchParams(location.search).has("setPlanFixture");
   const crowded = !fixture || new URLSearchParams(location.search).has("setPlanCrowded");
+  const oldVersion = typeof location !== "undefined" && new URLSearchParams(location.search).has("setPlanOldVersion");
   const count = crowded ? 29 : 12;
   const rows = fixture ? all.slice(0, count + 2) : all.length >= 100 ? all.slice(-(count + 2)) : [];
   // Only the explicit visual fixture changes Library metadata. The normal
@@ -32,12 +64,15 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
     }));
   }
 
-  const level = (i: number) => (crowded ? 0.76 + ((i * 7) % 12) / 100 : levels[i % levels.length]!);
+  // Version 3 values spread over the scale: the crowded plan rises from about 0.3 to 0.85 and comes back.
+  const level = (i: number) => (crowded
+    ? 0.3 + 0.52 * Math.sin(Math.PI * Math.min(1, i / (count - 1))) + ((i * 7) % 5) / 100
+    : levels[i % levels.length]!);
   const shape = crowded
-    ? [{ at: 0, intensity: 0.76 }, { at: 0.5, intensity: 0.86 }, { at: 1, intensity: 0.76 }]
+    ? [{ at: 0, intensity: 0.3 }, { at: 0.5, intensity: 0.85 }, { at: 1, intensity: 0.3 }]
     : [{ at: 0, intensity: 0.25 }, { at: 0.8, intensity: 0.88 }, { at: 1, intensity: 0.4 }];
   const recipe1: Recipe = {
-    intensity: { max_step: 0.3, missing: "energy", shape },
+    intensity: { version: 3, max_step: 0.3, missing: "energy", shape },
     tempo: { max_change: 4 },
     key: { max_moves: 2, key_lock: true },
   };
@@ -63,7 +98,7 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
     });
 
   const curves1 = rows.map((row, at) => makeCurve(row.durationSec, level(at), at, crowded));
-  const means1 = curves1.map(curve => curve.reduce((sum, value) => sum + value, 0) / Math.max(1, curve.length));
+  const held1 = curves1.map(curve => measurement(curve, 3));
 
   const stored1: SetPlan = {
     id: 1,
@@ -72,6 +107,7 @@ export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | 
 name = "Friday · slow burn"
 tracks = ${count}
 [intensity]
+version = 3
 missing = "energy"
 max_step = 0.3
 shape = [${shape.map(p => `{at=${p.at}, intensity=${p.intensity}}`).join(", ")}]
@@ -89,12 +125,13 @@ max_moves = 2`,
         at: i / Math.max(1, count - 1),
         key: r.key,
         bpm: r.bpmX100 / 100,
-        intensity: !crowded && i === 3 ? 0.5 : means1[i]!,
+        intensity: !crowded && i === 3 ? 0.5 : held1[i]!.summary.intensity,
         target_intensity: recipeTarget(shape, i / Math.max(1, count - 1)),
         situations: [i < 3 ? "Opener" : i < 7 ? "Tension builder" : i < 10 ? "Peak time" : "Closer"],
         genres: [r.genre],
       })),
       transitions: [],
+      intensity_version: 3,
     },
   };
   stored1.plan.transitions = stored1.plan.tracks.slice(1).map((b, i) => ({
@@ -112,9 +149,10 @@ max_moves = 2`,
     ...(fixture && !crowded && i % 3 !== 0 ? { mix_out_seconds: rows[i]!.durationSec - 32, mix_in_seconds: 16 } : {}),
   }));
 
-  // Second Set plan ("Saturday · late room"): realistic narrow-band Intensity
-  // (0.67–0.87), unrated Energy tracks, a key clash, a tempo jump, explicit
-  // mix points and an unchecked track — all with invented names.
+  // Second Set plan ("Saturday · late room"): unrated Energy tracks, a key
+  // clash, a tempo jump, explicit mix points and an unchecked track — all with
+  // invented names. Its Intensity is version 3 (about 0.3–0.88); under
+  // `?setPlanOldVersion` it is the narrow band version 2 gave (0.67–0.87).
   const lateNames = [
     "Amber Drift", "Cinder Hall", "Glass Meridian", "Night Ferry", "Stone Echo", "Soft Voltage",
     "Harbour Mist", "Copper Wire", "Rain Canopy", "Velvet Static", "Outer Quay", "Subway Bloom",
@@ -131,10 +169,13 @@ max_moves = 2`,
     130, 129, 129, 128, 127, 129, 123, 122, 122, 121,
   ];
   const lateRatings = [3, 3, 4, 4, 0, 4, 5, 5, 4, 0, 4, 5, 3, 3, 0, 4, 2, 2, 3, 2];
+  const lateVersion = oldVersion ? 2 : 3;
+  // The version 2 band, and the same arc spread over the version 3 scale.
+  const spread = (v: number) => (oldVersion ? v : Number((0.3 + (v - 0.67) * 2.9).toFixed(2)));
   const lateLevels = [
     0.72, 0.75, 0.78, 0.80, 0.82, 0.84, 0.86, 0.87, 0.85, 0.83,
     0.84, 0.82, 0.77, 0.76, 0.74, 0.73, 0.69, 0.67, 0.70, 0.68,
-  ];
+  ].map(spread);
   const lateCount = 18;
   const lateBaseRows = all.length >= 60 ? all.slice(30, 30 + lateCount + 2) : [];
   const lateRows: RowDto[] = lateBaseRows.map((base, i) => ({
@@ -146,27 +187,28 @@ max_moves = 2`,
     rating: lateRatings[i % lateRatings.length]!,
   }));
   const lateShape = [
-    { at: 0, intensity: 0.72 },
-    { at: 0.4, intensity: 0.86 },
-    { at: 0.75, intensity: 0.78 },
-    { at: 1, intensity: 0.68 },
+    { at: 0, intensity: spread(0.72) },
+    { at: 0.4, intensity: spread(0.86) },
+    { at: 0.75, intensity: spread(0.78) },
+    { at: 1, intensity: spread(0.68) },
   ];
+  const lateMaxStep = oldVersion ? 0.2 : 0.3;
   const recipe2: Recipe = {
-    intensity: { max_step: 0.2, missing: "energy", shape: lateShape },
+    intensity: { version: oldVersion ? null : 3, max_step: lateMaxStep, missing: "energy", shape: lateShape },
     tempo: { max_change: 4, min_bpm: 118, max_bpm: 134 },
     key: { max_moves: 2, key_lock: true },
   };
   const curves2 = lateRows.map((row, at) => makeCurve(row.durationSec, lateLevels[at % lateLevels.length]!, at + 3, true));
-  const means2 = curves2.map(curve => curve.reduce((sum, value) => sum + value, 0) / Math.max(1, curve.length));
+  const held2 = curves2.map(curve => measurement(curve, lateVersion));
   const stored2: SetPlan = {
     id: 2,
     name: "Saturday · late room",
     recipe: `version = 1
 name = "Saturday · late room"
 tracks = ${lateCount}
-[intensity]
+[intensity]${oldVersion ? "" : "\nversion = 3"}
 missing = "energy"
-max_step = 0.2
+max_step = ${lateMaxStep}
 shape = [${lateShape.map(p => `{at=${p.at}, intensity=${p.intensity}}`).join(", ")}]
 [tempo]
 min_bpm = 118
@@ -184,12 +226,13 @@ max_moves = 2`,
         at: i / Math.max(1, lateCount - 1),
         key: r.key,
         bpm: r.bpmX100 / 100,
-        intensity: means2[i]!,
+        intensity: held2[i]!.summary.intensity,
         target_intensity: recipeTarget(lateShape, i / Math.max(1, lateCount - 1)),
         situations: [i < 3 ? "Opener" : i < 10 ? "Peak time" : i < 14 ? "Reset" : "Closer"],
         genres: [r.genre],
       })),
       transitions: [],
+      ...(oldVersion ? {} : { intensity_version: 3 }),
     },
   };
   stored2.plan.transitions = stored2.plan.tracks.slice(1).map((b, i) => ({
@@ -238,7 +281,12 @@ max_moves = 2`,
       }
       if (command === "setplans.check") {
         const text = typeof args.recipe === "string" ? args.recipe : "";
-        return { valid: true, recipe: text.includes("late room") ? recipe2 : recipe1, problems: [] };
+        const recipe = text.includes("late room") ? recipe2 : recipe1;
+        // A Recipe to build from must be marked; the Recipe of a plan already built (`stored`) is read as written.
+        if (args.stored !== true && !markedVersion3(text)) {
+          return { valid: false, recipe, problems: [{ message: "[intensity] is not marked version = 3: its numbers were written for Intensity version 2, whose scale differs. Rewrite them for version 3 and add the line version = 3." }] };
+        }
+        return { valid: true, recipe, problems: [] };
       }
       if (command === "setplans.show") {
         if (args.id === 1) return stored1;
@@ -252,36 +300,31 @@ max_moves = 2`,
         const times = (asked2.get(at2) ?? 0) + 1;
         asked2.set(at2, times);
         const audio = at2 === 3 && times <= 1 ? "unchecked" : "checked";
+        // Under `?setPlanOldVersion` every third track is already re-measured at
+        // version 3; the others still hold their version 2 Measurement and wait.
+        const again = oldVersion && at2 % 3 === 0;
         return {
-          intensity: {
-            stale: false,
-            superseded: false,
-            value: {
-              summary: { intensity: means2[at2] },
-              curve: { offset_seconds: 0, step_seconds: 1, intensity: curves2[at2] },
-            },
-          },
+          intensity: { stale: false, superseded: false, value: again ? measurement(curves2[at2]!, 3) : held2[at2] },
           previous: [],
           audio,
+          method_version: 3,
+          needs_remeasure: oldVersion && !again,
         };
       }
       const at = rows.findIndex(r => r.id === id);
       const row = rows[at];
-      if (!row || (!crowded && at === 3)) return { intensity: null, previous: [] };
+      if (!row || (!crowded && at === 3)) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
       const times = (asked1.get(at) ?? 0) + 1;
       asked1.set(at, times);
       const audio = flags.has("setPlanUnchecked") && at % 3 === 1 && times <= 2 ? "unchecked" : "checked";
+      // Under `?setPlanOldVersion` a few tracks of this version 3 plan still hold a version 2 Measurement.
+      const waiting = oldVersion && at % 5 === 2;
       return {
-        intensity: {
-          stale: false,
-          superseded: false,
-          value: {
-            summary: { intensity: means1[at] },
-            curve: { offset_seconds: 0, step_seconds: 1, intensity: curves1[at] },
-          },
-        },
+        intensity: { stale: false, superseded: false, value: waiting ? measurement(curves1[at]!, 2) : held1[at] },
         previous: [],
         audio,
+        method_version: 3,
+        needs_remeasure: waiting,
       };
     },
   };

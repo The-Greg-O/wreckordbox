@@ -45,7 +45,9 @@ pub struct IntensityEntry {
     pub artist: String,
     /// The DJ's 1 to 5 Energy rating; `null` when unrated.
     pub energy: Option<u8>,
-    /// Stored Intensity summary value (0 to 1); `null` when unmeasured.
+    /// Stored Intensity summary value (0 to 1), on the scale of the method
+    /// version beside it; `null` when unmeasured. Values of different
+    /// versions are not comparable.
     pub intensity: Option<f64>,
     /// The method version that produced `intensity`; `null` when unmeasured.
     pub method_version: Option<u32>,
@@ -60,6 +62,14 @@ pub struct IntensityList {
     /// Matching tracks with no stored Intensity (not included in `tracks`
     /// unless named explicitly with `tracks`).
     pub unmeasured: usize,
+    /// The version of the method this service measures with.
+    #[serde(default)]
+    pub method_version: u32,
+    /// Matching tracks whose stored Intensity is of another method version
+    /// (see each row's `method_version`): their numbers are on another
+    /// scale, and they are waiting to be measured again.
+    #[serde(default)]
+    pub waiting_remeasure: usize,
 }
 
 /// Arguments of `intensity.calibration`.
@@ -159,8 +169,7 @@ fn stored_summary(value: &Value) -> Option<(f64, u32)> {
     if !intensity.is_finite() {
         return None;
     }
-    let version = u32::try_from(value.get("method")?.get("version")?.as_u64()?).ok()?;
-    Some((intensity, version))
+    Some((intensity, crate::intensity::version_of(value)?))
 }
 
 fn list(
@@ -231,6 +240,14 @@ fn list(
     }
 
     let total = entries.len();
+    let waiting_remeasure = entries
+        .iter()
+        .filter(|entry| {
+            entry
+                .method_version
+                .is_some_and(|version| version != METHOD_VERSION)
+        })
+        .count();
     if let Some(limit) = args.limit {
         entries.truncate(limit);
     }
@@ -238,6 +255,8 @@ fn list(
         tracks: entries,
         total,
         unmeasured,
+        method_version: METHOD_VERSION,
+        waiting_remeasure,
     })
 }
 
