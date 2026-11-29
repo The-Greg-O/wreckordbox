@@ -21,6 +21,7 @@ mod project;
 mod project_mytags;
 mod set_plan;
 mod set_plan_guide;
+mod sources;
 mod spills;
 mod unwind;
 use playlist_edits as edits;
@@ -241,6 +242,12 @@ enum Commands {
         #[command(subcommand)]
         command: backup::BackupCommands,
     },
+    /// Inspect configured outside lookup sources, or print their environment
+    /// variables when enabled in Preferences › Sources. Needs no Library.
+    Sources {
+        #[command(subcommand)]
+        command: sources::SourcesCommands,
+    },
     /// Stop the Library service running by itself, if one is. The window's
     /// service stops only when the window closes.
     Stop,
@@ -340,6 +347,15 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     } = &cli.command
     {
         print(&set_plan_guide::render(cli.json));
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Lookup sources live in the per-user configuration file: no service and
+    // no Library needed.
+    if let Commands::Sources { command } = &cli.command {
+        let output = sources::run(command, cli.json)?;
+        if !output.is_empty() {
+            print(&output);
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let config = Config::from_env()?;
@@ -540,6 +556,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             }
             service.wait();
         }
+        Commands::Sources { .. } => {}
     }
     Ok(ExitCode::SUCCESS)
 }

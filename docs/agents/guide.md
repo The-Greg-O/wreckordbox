@@ -277,6 +277,43 @@ Only an accepted candidate's fields become Facts, from `web:<address>`;
 they wait for the DJ like any Fact that is not the DJ's. Never accept a held
 candidate yourself.
 
+#### Lookup sources and keys
+
+The DJ can configure accounts and keys for three outside metadata sources in
+**Preferences › Sources** (wreckordbox itself never calls them):
+
+- **MusicBrainz** (and the Cover Art Archive, `musicbrainz.org/ws/2/`): no API
+  key; needs a descriptive `User-Agent` header naming the tool and the DJ's
+  contact string (`WRECKORDBOX_MUSICBRAINZ_CONTACT`). Keep to about **1 request
+  per second**, and always use the API rather than fetching web pages.
+- **AcoustID** (`acoustid.org/webservice`, with local Chromaprint `fpcalc`
+  1.6.1 or later fingerprinting the first 120 seconds when a file has no ISRC):
+  free for non-commercial use, up to **3 requests per second**. Uses an
+  application key (`WRECKORDBOX_ACOUSTID_KEY`); from **1 January 2027** a user
+  key (`WRECKORDBOX_ACOUSTID_USER_KEY`) is also required for lookups.
+- **Discogs** (`discogs.com/developers`): for label, catalogue number, earliest
+  release year and dance sub-genre styles. Rate limit is **60 requests per
+  minute** with a personal access token (`WRECKORDBOX_DISCOGS_TOKEN`), or 25 per
+  minute without. Some fields (including images, and reportedly genres and
+  styles) are Restricted Data: keep them as personal working data, credit "Data
+  provided by Discogs" with a link, do not transfer them to third parties or
+  keep them longer than necessary, and prefer the Cover Art Archive for cover
+  art.
+
+How you receive the keys:
+- When launched from **Preferences › Assistant** with *"Give the assistant my
+  Sources keys"* turned on, those environment variables are already set on your
+  process.
+- When started some other way, run `wreckordbox --json sources list` to see
+  which fields are configured, and `eval "$(wreckordbox sources env)"` to load
+  them (refused unless the DJ turned on *"Let command-line tools read these
+  keys"* in **Preferences › Sources**).
+
+Record looked-up values as Facts with a `web:<address>` source and an explicit
+confidence (or through `lookup check`). **Never echo any key, token or contact
+string into a Fact, a Run description, a Decision, the Ledger or your chat with
+the DJ.**
+
 ### Match tracks on the themes of their lyrics
 
 wreckordbox never fetches lyrics. It keeps the words already in a file's own
@@ -1753,6 +1790,37 @@ refused with `restore_refused` and nothing done. Also refused while the window
 or a service has the Library (`wreckordbox stop` first) or rekordbox runs.
 Only when the DJ asks. Not an MCP tool.
 
+### `wreckordbox sources`
+
+The group for the DJ's configured outside lookup sources (`Preferences ›
+Sources`). Answered directly from the per-user configuration file: needs no
+Library and starts no service. Not an MCP tool.
+
+### `wreckordbox sources list`
+
+Reads which lookup sources and fields are configured, and whether command-line
+access (`sources env`) is turned on. Never prints secret values.
+
+```sh
+wreckordbox --json sources list
+```
+```json
+{"allow_cli_read": false, "sources": [{"id": "musicbrainz", "name": "MusicBrainz",
+  "fields": [{"id": "contact", "label": "Contact string (User-Agent)",
+              "env": "WRECKORDBOX_MUSICBRAINZ_CONTACT", "optional": false, "set": true}]}]}
+```
+
+Fails: `sources_corrupt` (file left untouched), `sources_unavailable`.
+
+### `wreckordbox sources env`
+
+Prints POSIX-quoted `export NAME='value'` lines (or with `--json`, `{"env": {...}}`)
+for each stored lookup key. Refused with `sources_cli_disabled` unless the DJ
+turned on *"Let command-line tools read these keys"* in **Preferences ›
+Sources**. Never echo these values into a Fact, Run description or chat.
+
+Fails: `sources_cli_disabled`, `sources_corrupt`, `sources_unavailable`.
+
 ### `wreckordbox stop`
 
 Stops a Library service running by itself (not the window's: `stop_refused`).
@@ -1943,7 +2011,7 @@ enough to need a person watching: `backup restore`, `tracks remove`, `playlists 
 `decisions decide`, `mutants clear`, `project --mytags`, `intensity cancel`,
 `stick lock` and `stick status` (Stick Protection state is kept beside the
 window, not in the service), `runs spills list` and `runs spills show`,
-`backup list`, `stop`, `serve`.
+`backup list`, `sources list` and `sources env`, `stop`, `serve`.
 
 ### MCP Unwind tools
 
