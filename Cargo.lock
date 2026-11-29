@@ -7281,6 +7281,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wreckordbox-sources"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "rbl-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "wreckordbox-stick-outline"
 version = "0.1.0"
 dependencies = [
