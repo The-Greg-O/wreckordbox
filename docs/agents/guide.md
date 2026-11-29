@@ -1737,7 +1737,7 @@ Per track, `status` is one of:
   flags: either a bar-line fix (`shift_beats` 1..=3), or a **cue-only**
   proposal (`shift_beats: 0`) when the grid is already right but no memory cue
   sits on the entry point. Record it the same way in both cases;
-  `proposal` holds `{time_ms, shift_beats, grid_bar, grid_beat, flags, grid_hash, candidate, agreement, agreeing_landmarks?, phrase_beats?}`
+  `proposal` holds `{time_ms, shift_beats, grid_bar, grid_beat, flags, grid_hash, candidate, agreement, agreeing_landmarks?, phrase_beats?, slide_ms?}`
   ready for `facts record <ID> first_beat '<json>'`. Accepting in Review sets
   bar 1 there and makes that beat the first memory cue (on Pioneer/AlphaTheta
   players, setting Auto Cue to **Memory** is what makes the first memory cue
@@ -1757,6 +1757,35 @@ touched), in the same Undo step, so the entry point becomes the first memory
 cue; a track whose only fault is an earlier memory cue is `propose` too. Tell
 the DJ which cues would go: the Review row lists them in
 `after.removes_memory_cues_ms`.
+
+**A beat the grid has no line for.** When a track starts right on a kick,
+the grid's beat for it can fall a few milliseconds before the start of the
+audio, so the stored grid begins one beat late and the first kick has no grid
+line. `grid first-beat` looks for this: the text output adds a `head beat:`
+line, the entry point is `0:00.00`, and `proposal` carries `slide_ms` (how far
+later the grid must sit). Accepting slides the whole grid so a beat lands on
+`time_ms`, makes it bar 1, beat 1, and puts the memory cue there.
+
+**Aligning the grid to a time the DJ names.** `time_ms` in a `first_beat`
+proposal does not have to be one of the grid's beats. Accepting moves the whole
+grid, without changing its tempo, so that its nearest beat sits exactly on
+`time_ms`, and makes that beat bar 1, beat 1 with the memory cue on it. So when
+the DJ says where the first beat is ("it starts at 0.0 s", "the kick at
+0:14.33"), record a proposal for that time, with the `grid_hash` that
+`grid first-beat` reports for the track:
+
+```sh
+wreckordbox --json facts record 10001 first_beat \
+  '{"time_ms":0,"shift_beats":0,"flags":[],"grid_hash":"bg1:..."}' \
+  --source agent:claude --confidence 0.8 --run 12 \
+  --reason "DJ hears the first beat at 0.0 s"
+```
+
+The Review row then shows `after.slide_ms`, the distance the grid would move
+(less whole beats; positive is later), and **Show proposed** draws the moved
+grid on the Wave before the DJ decides. This is a slide only: it cannot change
+the tempo, so a grid that drifts off the kicks later in the track
+(`grid_off_beats`, `tempo_drift`) still needs the DJ's hand in the Wave editor.
 
 A `first_beat` proposal is tied to the grid it was measured on (`grid_hash`).
 If the grid changes afterwards the proposal can no longer be accepted: measure

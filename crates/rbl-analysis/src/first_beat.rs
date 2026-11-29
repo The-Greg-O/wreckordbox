@@ -458,6 +458,93 @@ pub fn measure(
     )
 }
 
+/// How far before the start of the audio the grid's next earlier beat may
+/// fall and still be taken for a beat on the very first sample.
+pub const HEAD_BEAT_TOLERANCE_MS: f64 = 40.0;
+
+/// A beat the grid cannot hold: the track starts right on a kick, and the
+/// grid's next earlier beat would fall just before the start of the audio.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeadBeat {
+    /// How far later the grid must sit for that beat to land on the start of
+    /// the audio (0:00.00), in ms. Always 1 or more.
+    pub slide_ms: u32,
+    /// The measurement taken with that beat counted as the grid's first.
+    /// Its `time_ms` is 0, `beat_index` values count from the added beat, and
+    /// `grid_bar` / `grid_beat` / `shift_beats` are that beat's numbering.
+    pub measurement: FirstBeat,
+}
+
+/// Looks for an entry point the grid has no beat for: a full-level kick on
+/// the first sample of the audio, one beat before the grid's first beat.
+///
+/// Answers `None` unless the grid's next earlier beat would fall within
+/// [`HEAD_BEAT_TOLERANCE_MS`] before the start of the audio, a full-level
+/// kick is there, and the measurement with that beat counted chooses it as
+/// the entry point. The caller then uses [`measure`] as usual.
+#[must_use]
+pub fn head_beat(
+    samples: &[f32],
+    sample_rate: u32,
+    beats: &[Beat],
+    phrase_start_beats: &[usize],
+) -> Option<HeadBeat> {
+    if samples.is_empty() || sample_rate == 0 || beats.len() < 4 {
+        return None;
+    }
+    let first = beats[0];
+    let period = if first.tempo_x100 > 0 {
+        6_000_000.0 / f64::from(first.tempo_x100)
+    } else {
+        f64::from(beats[1].time_ms.saturating_sub(first.time_ms))
+    };
+    if period <= 0.0 {
+        return None;
+    }
+    let before_start = period - f64::from(first.time_ms);
+    if before_start <= 0.0 || before_start > HEAD_BEAT_TOLERANCE_MS {
+        return None;
+    }
+    // Put one beat of silence before the audio, so the beat before the grid
+    // has somewhere to sit and its kick has a floor to rise from.
+    let pad_ms = period.ceil() as u32 + 100;
+    let pad_samples = (f64::from(pad_ms) * f64::from(sample_rate) / 1000.0).round() as usize;
+    let max_samples = (MAX_SCAN_SECS * f64::from(sample_rate)) as usize;
+    let kept = &samples[..samples.len().min(max_samples.saturating_sub(pad_samples))];
+    let mut padded = vec![0.0_f32; pad_samples];
+    padded.extend_from_slice(kept);
+    let mut grid = Vec::with_capacity(beats.len() + 1);
+    grid.push(Beat {
+        time_ms: (f64::from(pad_ms) - before_start).round() as u32,
+        beat_number: (first.beat_number + 2) % 4 + 1,
+        tempo_x100: first.tempo_x100,
+    });
+    grid.extend(beats.iter().map(|b| Beat {
+        time_ms: b.time_ms.saturating_add(pad_ms),
+        ..*b
+    }));
+    let phrases: Vec<usize> = phrase_start_beats.iter().map(|i| i + 1).collect();
+    let mut measurement = measure(&padded, sample_rate, &grid, &phrases);
+    let kick_at_head = measurement
+        .first_kick
+        .as_ref()
+        .is_some_and(|kick| kick.beat_index == 0);
+    if measurement.beat_index != Some(0) || !kick_at_head {
+        return None;
+    }
+    measurement.time_ms = Some(0);
+    if let Some(kick) = measurement.first_kick.as_mut() {
+        kick.time_ms = kick.time_ms.saturating_sub(pad_ms);
+    }
+    if let Some(phrase) = measurement.phrase_anchored.as_mut() {
+        phrase.time_ms = phrase.time_ms.saturating_sub(pad_ms);
+    }
+    Some(HeadBeat {
+        slide_ms: (before_start.ceil() as u32).max(1),
+        measurement,
+    })
+}
+
 fn no_kick_result(
     slice: &[f32],
     sample_rate: u32,

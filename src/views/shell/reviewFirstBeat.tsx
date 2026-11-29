@@ -84,6 +84,15 @@ export function firstBeatEvidenceText(after: unknown): string {
   return "bar 1 starts here";
 }
 
+/** What accepting does to the grid when the proposed time is not on one of its beats. */
+export function firstBeatSlideText(after: unknown): string | null {
+  const slide = asNum(asObj(after).slide_ms);
+  const timeMs = asNum(asObj(after).time_ms);
+  if (slide === null || slide === 0) return null;
+  const where = timeMs === null ? "" : ` so a beat sits at ${formatFirstBeatTime(timeMs)}`;
+  return `slides the grid ${Math.abs(slide)} ms ${slide < 0 ? "earlier" : "later"}${where}`;
+}
+
 /** Whether accepting will add a memory cue at the entry point. */
 export function firstBeatCueActionText(after: unknown): string {
   return asObj(after).adds_memory_cue === false ? "memory cue already here" : "adds a memory cue here";
@@ -107,6 +116,8 @@ export function firstBeatAfterText(after: unknown): string {
   const flags = firstBeatFlags(after);
   const earlier = firstBeatEarlierCueNotice(after);
   const parts = [base];
+  const slide = firstBeatSlideText(after);
+  if (slide) parts.push(`· ${slide}`);
   if (flags.length > 0) parts.push(`(${flags.join(", ")})`);
   if (earlier) parts.push(`— ${earlier}`);
   return parts.join(" ");
@@ -143,6 +154,7 @@ export function firstBeatLineNodes(
   const flags = firstBeatFlags(fact.after);
   const evidence = firstBeatEvidenceText(fact.after);
   const cueAction = firstBeatCueActionText(fact.after);
+  const slide = firstBeatSlideText(fact.after);
   const earlierNotice = firstBeatEarlierCueNotice(fact.after, fact.before);
   const before = firstBeatBeforeText(fact.before);
   const after = (
@@ -151,6 +163,11 @@ export function firstBeatLineNodes(
       <span className={options.styles.flags} data-testid="review-first-beat-cue-note">
         {cueAction}
       </span>
+      {slide ? (
+        <span className={options.styles.flags} data-testid="review-first-beat-slide">
+          {slide}
+        </span>
+      ) : null}
       {flags.length > 0 ? (
         <span className={options.styles.flags} data-testid="review-first-beat-flags">
           {flags.join(" · ")}

@@ -11,7 +11,7 @@
     clippy::panic
 )]
 
-use rbl_analysis::first_beat::{measure, CandidateAgreement, ChosenCandidate, UncertaintyFlag};
+use rbl_analysis::first_beat::{head_beat, measure, CandidateAgreement, ChosenCandidate, UncertaintyFlag};
 use rbl_analysis::Beat;
 
 const SR: u32 = 44_100;
@@ -1118,4 +1118,73 @@ fn phrase_corpus_summary_table_prints_expected_vs_measured() {
             assert!(m.confidence < 0.60, "{}: conf {}", c.name, m.confidence);
         }
     }
+}
+
+/// A 134 BPM grid whose first stored beat is beat 2, a hair under one beat
+/// in: the beat before it would fall 3 ms before the start of the audio.
+fn grid_missing_its_head_beat(secs: f64) -> Vec<Beat> {
+    let period = 60_000.0 / 134.0;
+    let first = period - 3.0;
+    let mut beats = Vec::new();
+    let mut k = 0_u32;
+    loop {
+        let time = first + f64::from(k) * period;
+        if time > secs * 1000.0 {
+            break;
+        }
+        beats.push(Beat {
+            beat_number: ((k + 1) % 4 + 1) as u16,
+            tempo_x100: 13_400,
+            time_ms: time.round() as u32,
+        });
+        k += 1;
+    }
+    beats
+}
+
+#[test]
+fn a_kick_on_the_first_sample_before_the_grids_first_beat_is_the_entry_point() {
+    let secs = 60.0;
+    let period = 60.0 / 134.0;
+    let mut buf = vec![0.0_f32; (secs * f64::from(SR)) as usize];
+    let mut k = 0;
+    while f64::from(k) * period < secs {
+        add_kick(&mut buf, (f64::from(k) * period * f64::from(SR)) as usize, 0.8);
+        k += 1;
+    }
+    let beats = grid_missing_its_head_beat(secs);
+    assert_eq!(beats[0].beat_number, 2);
+
+    // The grid alone cannot see it: its first beat is the second kick.
+    let plain = measure(&buf, SR, &beats, &[]);
+    assert_eq!(plain.grid_beat, Some(2));
+
+    let head = head_beat(&buf, SR, &beats, &[]).expect("the head beat is found");
+    assert_eq!(head.slide_ms, 3);
+    assert_eq!(head.measurement.time_ms, Some(0));
+    assert_eq!(head.measurement.grid_beat, Some(1));
+    assert_eq!(head.measurement.shift_beats, Some(0));
+}
+
+#[test]
+fn no_head_beat_when_the_audio_starts_silent_or_the_grid_already_reaches_the_start() {
+    let secs = 60.0;
+    let period = 60.0 / 134.0;
+    let beats = grid_missing_its_head_beat(secs);
+
+    // Silence where the head beat would be: the first kick is the grid's own.
+    let mut late = vec![0.0_f32; (secs * f64::from(SR)) as usize];
+    let mut k = 1;
+    while f64::from(k) * period < secs {
+        add_kick(&mut late, (f64::from(k) * period * f64::from(SR)) as usize, 0.8);
+        k += 1;
+    }
+    assert!(head_beat(&late, SR, &beats, &[]).is_none());
+
+    // A grid whose first beat is well inside the first beat: nothing is missing.
+    let reaching: Vec<Beat> = beats
+        .iter()
+        .map(|b| Beat { time_ms: b.time_ms - 200, ..*b })
+        .collect();
+    assert!(head_beat(&late, SR, &reaching, &[]).is_none());
 }

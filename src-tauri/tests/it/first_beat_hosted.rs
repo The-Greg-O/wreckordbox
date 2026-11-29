@@ -558,3 +558,55 @@ fn hosted_accept_removes_earlier_memory_cues_and_one_undo_puts_them_back() {
     assert_eq!(h.live_cues(), vec![(0, i64::from(first.time_ms))]);
     let _keep = &h.dir;
 }
+
+#[test]
+fn hosted_accept_of_a_time_off_the_grid_slides_the_grid_onto_it_with_the_cue() {
+    let h = Hosted::new();
+    let state = h.state();
+    let measured = h.call("grid.first_beat", json!({ "ids": [&h.track_id] }));
+    let grid_hash = measured["tracks"][0]["grid_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let beat = h.beat_at(2270);
+    let wanted = beat.time_ms + 9;
+    let fact = h.call(
+        "facts.record",
+        json!({
+            "source": { "kind": "agent", "name": "first-beat" },
+            "facts": [{
+                "track": &h.track_id,
+                "kind": "first_beat",
+                "value": {
+                    "time_ms": wanted,
+                    "shift_beats": 0,
+                    "flags": [],
+                    "grid_hash": grid_hash,
+                },
+                "confidence": 0.85,
+            }],
+        }),
+    )["facts"][0]["id"]
+        .as_i64()
+        .unwrap();
+
+    // The row says how far the grid would move.
+    let shown = review_view::waiting(&state).unwrap().listing;
+    let row = shown["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["fact"] == fact)
+        .unwrap();
+    assert_eq!(row["after"]["slide_ms"], 9, "{shown}");
+
+    let accepted = review_view::accept(&state, &[row_token(&shown, fact)]).unwrap();
+    assert_eq!(accepted["ok"], true, "{accepted}");
+
+    // A beat now sits exactly there, as beat 1, with the entry cue on it.
+    let moved = h.beat_at(wanted);
+    assert_eq!(moved.time_ms, wanted);
+    assert_eq!(moved.beat_number, 1);
+    assert_eq!(h.index_memory_cues(), vec![wanted]);
+    let _keep = &h.dir;
+}

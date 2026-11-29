@@ -114,6 +114,12 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
         let names: Vec<&str> = m.flags.iter().map(|f| f.as_str()).collect();
         let _ = writeln!(out, "  flags: {}", names.join(", "));
     }
+    if let Some(slide) = track.proposal.as_ref().and_then(|p| p.slide_ms) {
+        let _ = writeln!(
+            out,
+            "  head beat: a kick on the first sample, one beat before the grid's first beat; the grid has no beat there (it would sit {slide} ms before the start)"
+        );
+    }
     if let Some(cue) = &track.entry_cue {
         let mut line = if cue.present {
             "  entry cue: a memory cue is on the entry point".to_owned()
@@ -146,7 +152,15 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
                     }
                     _ => "first kick".to_owned(),
                 };
-                if p.shift_beats == 0 {
+                if let Some(slide) = p.slide_ms {
+                    let _ = writeln!(
+                        out,
+                        "  would propose: slide the grid {} ms {} so a beat sits at {}, with bar 1 and a memory cue there ({why})",
+                        slide.unsigned_abs(),
+                        if slide < 0 { "earlier" } else { "later" },
+                        format_time(p.time_ms),
+                    );
+                } else if p.shift_beats == 0 {
                     let _ = writeln!(
                         out,
                         "  would propose: entry cue at {} (grid already right, shift 0; {why})",

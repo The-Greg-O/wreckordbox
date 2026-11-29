@@ -90,6 +90,11 @@ pub struct ProposalValue {
     /// Phrase length in beats used to anchor the entry point (32 or 16), when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrase_beats: Option<u16>,
+    /// Present when `time_ms` is not on a beat of the grid: how far the grid
+    /// moves (ms, positive is later) so that a beat lands there. Accepting
+    /// slides the whole grid by that much and makes that beat bar 1, beat 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_ms: Option<i32>,
 }
 
 /// Where a track's memory cues stand against its measured entry point.
@@ -350,11 +355,28 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
         })
         .collect();
 
-    let measurement = rbl_analysis::first_beat::measure(
+    // A kick on the very first sample, one beat before the grid's first
+    // beat, is an entry point the grid has no beat for: the proposal is then
+    // to slide the grid onto it.
+    let head = rbl_analysis::first_beat::head_beat(
         &decoded.samples,
         decoded.sample_rate,
         &analysis_beats,
         &phrases,
+    );
+    let slide_ms = head
+        .as_ref()
+        .and_then(|found| i32::try_from(found.slide_ms).ok());
+    let measurement = head.map_or_else(
+        || {
+            rbl_analysis::first_beat::measure(
+                &decoded.samples,
+                decoded.sample_rate,
+                &analysis_beats,
+                &phrases,
+            )
+        },
+        |found| found.measurement,
     );
 
     let needs_entry_cue_after_bar1 = measurement.chosen == ChosenCandidate::PhraseAnchored
@@ -382,7 +404,10 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
         measurement.grid_beat,
     ) {
         (Some(time_ms), Some(shift_beats), Some(grid_bar), Some(grid_beat))
-            if shift_beats > 0 || needs_entry_cue_after_bar1 || needs_entry_cue =>
+            if shift_beats > 0
+                || needs_entry_cue_after_bar1
+                || needs_entry_cue
+                || slide_ms.is_some() =>
         {
             Some(ProposalValue {
                 time_ms,
@@ -398,6 +423,7 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
                     .as_ref()
                     .map(|p| p.agreeing_landmarks),
                 phrase_beats: measurement.phrase_anchored.as_ref().map(|p| p.phrase_beats),
+                slide_ms,
             })
         }
         _ => None,

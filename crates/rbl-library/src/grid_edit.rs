@@ -371,8 +371,10 @@ impl LibraryCore {
                 "That edit would leave the track without a beat.".into(),
             ));
         }
-        let cue_time_ms = rbl_anlz::grid::nearest_index(&beats, time_ms)
-            .map_or(time_ms, |idx| beats[idx].time_ms);
+        // The entry cue goes on the beat as it sits after the edit: a time
+        // that is not on a beat slides the grid so its nearest beat lands there.
+        let cue_time_ms = rbl_anlz::grid::nearest_index(&next, time_ms)
+            .map_or(time_ms, |idx| next[idx].time_ms);
         let (has_cue_at, earlier_memory_cue_ms) =
             inspect_memory_cues(&location, track, cue_time_ms)?;
         let grid_changed = next != beats;

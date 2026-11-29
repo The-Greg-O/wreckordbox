@@ -186,6 +186,28 @@ pub(crate) fn memory_cue_state(
     (has_at, earliest_earlier)
 }
 
+/// How far the grid moves (ms, positive is later) when `time_ms` becomes a
+/// beat: the distance from the nearest beat, less whole beats, so a beat
+/// just before the start of the audio reads as a small slide later.
+fn slide_ms(beats: &[rbl_anlz::Beat], nearest_idx: usize, time_ms: u32) -> i64 {
+    let nearest = beats[nearest_idx];
+    let mut slide = i64::from(time_ms) - i64::from(nearest.time_ms);
+    let period = if nearest.tempo_x100 > 0 {
+        6_000_000 / i64::from(nearest.tempo_x100)
+    } else {
+        0
+    };
+    if period > 0 {
+        while slide > period / 2 {
+            slide -= period;
+        }
+        while slide < -period / 2 {
+            slide += period;
+        }
+    }
+    slide
+}
+
 /// 1-based bar number of `beats[index]`.
 fn bar_of(beats: &[rbl_anlz::Beat], index: usize) -> u32 {
     let mut bar = 1_u32;
@@ -275,6 +297,7 @@ pub(crate) fn waiting(
                 if grid_aligned && has_memory_cue_at && removes.is_empty() {
                     return None;
                 }
+                let slide_ms = slide_ms(&beats, nearest_idx, parsed.time_ms);
                 let grid_bar = bar_of(&beats, nearest_idx);
                 let expected_hash = parsed.grid_hash.unwrap_or_else(|| current_hash.clone());
                 let mut before_obj = serde_json::Map::new();
@@ -293,6 +316,9 @@ pub(crate) fn waiting(
                 after_obj.insert("flags".into(), json!(parsed.flags));
                 after_obj.insert("grid_hash".into(), json!(expected_hash));
                 after_obj.insert("adds_memory_cue".into(), json!(!has_memory_cue_at));
+                if slide_ms != 0 {
+                    after_obj.insert("slide_ms".into(), json!(slide_ms));
+                }
                 if let Some(candidate) = parsed.candidate {
                     after_obj.insert("candidate".into(), json!(candidate));
                 }

@@ -41,7 +41,11 @@ export function useProposedGrid(): ProposedGrid | null {
   return useSyncExternalStore(subscribe, () => shown, () => null);
 }
 
-/** `grid` with its bars renumbered so the beat nearest `timeMs` is beat 1. */
+/**
+ * `grid` as accepting would leave it: slid so the beat nearest `timeMs` sits
+ * on `timeMs` (no move when it is already there), and its bars renumbered so
+ * that beat is beat 1. Beats slid before the start of the track are dropped.
+ */
 export function gridWithBarAt(grid: BeatGrid, timeMs: number): BeatGrid {
   const count = grid.times.length;
   if (count === 0) return grid;
@@ -49,9 +53,17 @@ export function gridWithBarAt(grid: BeatGrid, timeMs: number): BeatGrid {
   for (let i = 1; i < count; i++) {
     if (Math.abs((grid.times[i] ?? 0) - timeMs) < Math.abs((grid.times[nearest] ?? 0) - timeMs)) nearest = i;
   }
+  const slide = timeMs - (grid.times[nearest] ?? 0);
   const numbers = new Uint8Array(count);
   for (let i = 0; i < count; i++) numbers[i] = ((((i - nearest) % 4) + 4) % 4) + 1;
-  return { times: grid.times, numbers, tempos: grid.tempos };
+  if (slide === 0) return { times: grid.times, numbers, tempos: grid.tempos };
+  let first = 0;
+  while (first < count && (grid.times[first] ?? 0) + slide < 0) first++;
+  return {
+    times: grid.times.slice(first).map((time) => time + slide),
+    numbers: numbers.slice(first),
+    tempos: grid.tempos.slice(first),
+  };
 }
 
 export const PROPOSED_CUE_ID = "proposed-entry-cue";
