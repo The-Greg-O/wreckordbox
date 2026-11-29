@@ -324,7 +324,6 @@ fn numbers_in_the_text() {
     let shift = semitones((127.1 / 120.0 - 1.0) * 100.0);
     let quarter = semitones((129.0 / 125.0 - 1.0) * 100.0);
     let beat = |f: f64| f * (2f64.powf(quarter / 12.0) - 1.0);
-    let onsets = |bpm: f64| 4.0 * bpm / 60.0;
     let said = [
         format!("2^(1/12) (about {:.6})", 2f64.powf(1.0 / 12.0)),
         format!("1200 x log2(1.5) = {:.2} cents", cents(1.5)),
@@ -370,11 +369,12 @@ fn numbers_in_the_text() {
             (1.04f64.powi(15) - 1.0) * 100.0
         ),
         format!("+{:.1}% for 1%", (1.01f64.powi(15) - 1.0) * 100.0),
+        // Intensity method version 3: a decibel of master level through
+        // the loudness term (0.30 / 2.5) and the squash's slope (0.55) at
+        // an Intensity of 0.75.
         format!(
-            "({:.2} at 120, {:.2} at 128, {:.2} at 140)",
-            onsets(120.0),
-            onsets(128.0),
-            onsets(140.0)
+            "moves a mid-scale Intensity about {:.2}",
+            0.30 / 2.5 / 0.55 * 0.75 * 0.25
         ),
         format!(
             "120 to 125 and 125 to 120 are both {:.2}%",

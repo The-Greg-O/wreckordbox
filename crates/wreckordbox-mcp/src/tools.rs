@@ -753,7 +753,9 @@ pub fn catalogue() -> Vec<Tool> {
         "read_intensity",
         "intensity.show",
         "The Intensity the Sidecar holds for one track (`wreckordbox intensity show`). `audio` says \
-         whether it was compared with the audio file: `unchecked` means as last recorded, not confirmed.",
+         whether it was compared with the audio file: `unchecked` means as last recorded, not confirmed. \
+         `summary.intensity` is the track at its hardest (0 to 1). `needs_remeasure` means the value is of \
+         an older method version, on another scale: never compare it with a current one.",
         vec![("id", text(TRACK_ID)), ("wait_ms", integer(WAIT_MS))],
         vec!["id"],
     );
@@ -833,7 +835,9 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_set_plan_check",
         "setplans.check",
-        "Checks a Recipe's text: every mistake with its line, or the Recipe as read (`wreckordbox set-plan check`).",
+        "Checks a Recipe's text: every mistake with its line, or the Recipe as read (`wreckordbox set-plan check`). \
+         An `[intensity]` section must carry `version = 3`, the Intensity method version its numbers are \
+         written for; without it the Recipe is refused with how to convert the numbers.",
         vec![("recipe", text("The Recipe's text (TOML, `version = 1`).")),],
         vec!["recipe"],
     );

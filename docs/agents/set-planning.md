@@ -271,26 +271,50 @@ distance, and `tempo.min_bpm` / `tempo.max_bpm` bound the whole set.
   Energy Level runs 1 to 10 and is a different, measured scale
   (**convention**).
 - **Intensity** is this app's measurement (0 to 1) of how hard a track hits
-  and how that changes over its length (`wreckordbox intensity measure`):
-  a weighted sum of loudness (0.40), onset density (0.20), low end (0.15),
-  onset strength (0.15) and high end (0.10), each scaled between a floor and
-  a ceiling. The Recipe works on the track's summary Intensity, the mean of
-  its curve. It is not yet calibrated against Energy.
+  and how that changes over its length (`wreckordbox intensity measure`).
+  Method version 3 weighs how loud the master is (0.30), how sharply things
+  strike in the mids (0.30), in the kick (0.15) and in the bright end
+  (0.15), and the tempo (0.10), on one fixed scale. The Recipe works on the
+  track's summary Intensity: **the track at its hardest**, the 90th
+  percentile of its curve, so a long breakdown does not lower it.
+
+What the version 3 scale looks like in a house and techno Library:
+
+| Library rank | 5% | 25% | 50% | 75% | 95% |
+|---|---|---|---|---|---|
+| Intensity | 0.26 | 0.46 | 0.59 | 0.73 | 0.85 |
+
+Against the DJ's Energy the medians are about 0.36 (2 stars), 0.59 (3),
+0.75 (4) and 0.90 (5), close to the stand-in (Energy - 1) / 4, with
+neighbouring levels overlapping. So a shape value means roughly: 0.3 to 0.45
+a warm-up track, 0.5 to 0.65 the middle of the Library, 0.7 to 0.8 a
+peak-time track, above 0.85 the hardest twentieth.
+
+**The version marker.** These numbers are version 3's. Method version 2
+packed the same Library between 0.63 and 0.87, so a Recipe says which
+version its Intensity numbers are written for: `version = 3` under
+`[intensity]`. A Recipe with no marker, or an older one, is refused by
+`set-plan check` and `set-plan build`. To convert a version 2 shape, at the
+same Library rank 0.70, 0.75, 0.79, 0.83 and 0.87 become 0.41, 0.50, 0.61,
+0.74 and 0.85, and a `max_step` grows about 2.5 times (0.2 becomes about
+0.5); then check the result against the pool's values, because the two
+versions also rank tracks differently. A pool track still measured by
+version 2 is left out as "waiting to be measured again" until
+`intensity measure` has measured it again.
 
 Why summary Intensity can disagree with the DJ's Energy:
 
-- Loudness follows mastering: a modern brickwalled master reads louder
-  than a dynamic older one, though the DJ gains them to the same level.
-- Onset density's ceiling is 8 a second; steady sixteenth notes give
-  4 x BPM / 60 onsets a second (8.00 at 120, 8.53 at 128, 9.33 at 140), so
-  if every sixteenth is detected it is at or over the ceiling at club tempos.
-- A whole-track mean counts a long breakdown: a peak track with a
-  two-minute breakdown can read lower than a flat warm-up loop.
+- Loudness follows mastering: a decibel of master level moves a mid-scale
+  Intensity about 0.04, so a modern brickwalled master reads harder than a
+  dynamic older one, though the DJ gains them to the same level.
+- A slow or half-time track reads lower: 10% of the measure is tempo
+  against 128 BPM (a grid under 90 BPM counts double).
+- Melodic tracks with soft attacks read lower than the floor may feel them.
 - Groove, vocals, familiarity and genre are not measured.
 
-So treat Intensity as relative within one Library; read a pool's spread
-(`intensity show`) before choosing shape values, and pull the shape into
-the range the pool covers.
+The scale is absolute, but pools differ; read a pool's spread
+(`intensity list --track ...`) before choosing shape values, and pull the
+shape into the range the pool covers.
 
 ### Set shapes as Intensity curves
 
@@ -303,14 +327,17 @@ of a Dance Floor*):
 
 | Shape | Use | Points (at, intensity) |
 |---|---|---|
-| Warm-up | opening 60 to 90 minutes | (0, 0.28), (0.45, 0.42), (0.8, 0.56), (1, 0.62) |
-| Build to peak | a 60 to 90 minute showcase | (0, 0.45), (0.35, 0.65), (0.5, 0.58), (0.82, 0.92), (1, 0.85) |
-| Peak-time hour | main slot | (0, 0.72), (0.3, 0.88), (0.5, 0.7), (0.8, 0.92), (1, 0.82) |
-| Closing | after the peak | (0, 0.78), (0.25, 0.82), (0.65, 0.58), (0.9, 0.42), (1, 0.35) |
-| Waves | a long resident set | (0, 0.35), (0.22, 0.7), (0.32, 0.5), (0.6, 0.85), (0.7, 0.62), (0.9, 0.92), (1, 0.55) |
+| Warm-up | opening 60 to 90 minutes | (0, 0.32), (0.45, 0.44), (0.8, 0.55), (1, 0.6) |
+| Build to peak | a 60 to 90 minute showcase | (0, 0.45), (0.35, 0.62), (0.5, 0.56), (0.82, 0.86), (1, 0.78) |
+| Peak-time hour | main slot | (0, 0.7), (0.3, 0.84), (0.5, 0.68), (0.8, 0.88), (1, 0.78) |
+| Closing | after the peak | (0, 0.74), (0.25, 0.78), (0.65, 0.58), (0.9, 0.42), (1, 0.34) |
+| Waves | a long resident set | (0, 0.4), (0.22, 0.68), (0.32, 0.52), (0.6, 0.8), (0.7, 0.62), (0.9, 0.87), (1, 0.55) |
 
-A warm-up stays below the next DJ; a peak hour breathes once before its
-climax; waves give dancers rests so each peak feels higher.
+The points are written for Intensity method version 3 (a Recipe using them
+carries `version = 3`). On that scale a warm-up runs from the Library's
+calmer quarter to its middle and stays below the next DJ; a peak hour sits
+in the top quarter and breathes once, down to the middle, before its climax;
+waves give dancers rests so each peak feels higher.
 
 ### Step size between neighbours (derived)
 
@@ -319,10 +346,12 @@ On a segment from (at1, i1) to (at2, i2), neighbouring targets differ by
 steepest segment's step, the shape cannot be followed and the plan lags
 behind it; leave slack for a pool that does not have the exact values
 (the research review suggests 0.05 to 0.10, **convention**). Steps between
-neighbours that DJs describe (**convention**): up to about 0.06 to 0.12
+neighbours that DJs describe (**convention**, on a scale where a Library's
+middle half spans about 0.27, as version 3's does): up to about 0.06 to 0.12
 feels seamless; +0.10 to +0.18 is a deliberate lift; -0.12 to -0.22 a
 breather after a climax; beyond 0.25 to 0.30 a change of regime for a cut
-or a breakdown.
+or a breakdown. Two tracks at the same Library rank are rarely closer than
+a few hundredths, so a `max_step` under about 0.1 leaves few plans.
 
 ### Key moves and perceived energy (convention)
 
@@ -349,6 +378,7 @@ line.
 | `version` | 1 | |
 | `name` | for the DJ | |
 | `tracks` | how many tracks the plan holds, 2 to 200 | yes |
+| `intensity.version` | the Intensity method version the section's numbers are written for: `3`. Required with the section; a Recipe without it, or with an older one, is refused with how to convert (section 3) | |
 | `intensity.shape` | the curve of section 3 | |
 | `intensity.max_step` | most Intensity change between neighbours, above 0, at most 1 | yes |
 | `intensity.missing` | a track with no Intensity: `"leave_out"` (default), `"allow"` (unscored; cannot go with `max_step`) or `"energy"` (its Energy stands in, (Energy - 1) / 4; a track with neither is left out) | |
@@ -475,10 +505,10 @@ tracks = 12
 [intensity]
 version = 3
 shape = [
-  { at = 0.0, intensity = 0.28 },
-  { at = 0.45, intensity = 0.42 },
-  { at = 0.8, intensity = 0.56 },
-  { at = 1.0, intensity = 0.62 },
+  { at = 0.0, intensity = 0.32 },
+  { at = 0.45, intensity = 0.44 },
+  { at = 0.8, intensity = 0.55 },
+  { at = 1.0, intensity = 0.6 },
 ]
 max_step = 0.12
 step_weight = 0.6
@@ -519,11 +549,11 @@ tracks = 15
 [intensity]
 version = 3
 shape = [
-  { at = 0.0, intensity = 0.72 },
-  { at = 0.3, intensity = 0.88 },
-  { at = 0.5, intensity = 0.7 },
-  { at = 0.8, intensity = 0.92 },
-  { at = 1.0, intensity = 0.82 },
+  { at = 0.0, intensity = 0.7 },
+  { at = 0.3, intensity = 0.84 },
+  { at = 0.5, intensity = 0.68 },
+  { at = 0.8, intensity = 0.88 },
+  { at = 1.0, intensity = 0.78 },
 ]
 max_step = 0.22
 weight = 1.5
@@ -563,11 +593,11 @@ tracks = 13
 [intensity]
 version = 3
 shape = [
-  { at = 0.0, intensity = 0.78 },
-  { at = 0.25, intensity = 0.82 },
+  { at = 0.0, intensity = 0.74 },
+  { at = 0.25, intensity = 0.78 },
   { at = 0.65, intensity = 0.58 },
   { at = 0.9, intensity = 0.42 },
-  { at = 1.0, intensity = 0.35 },
+  { at = 1.0, intensity = 0.34 },
 ]
 max_step = 0.18
 missing = "energy"
@@ -604,9 +634,9 @@ Intensity per unit of `at`; step = slope / (tracks - 1)):
 <!-- table: steepest-step -->
 | Recipe | Tracks | Steepest slope | Step per track | max_step |
 |---|---|---|---|---|
-| Warm-up hour | 12 | 0.4 | 0.0364 | 0.12 |
-| Peak-time hour | 15 | 0.9 | 0.0643 | 0.22 |
-| Closing set | 13 | 0.7 | 0.0583 | 0.18 |
+| Warm-up hour | 12 | 0.3143 | 0.0286 | 0.12 |
+| Peak-time hour | 15 | 0.8 | 0.0571 | 0.22 |
+| Closing set | 13 | 0.8 | 0.0667 | 0.18 |
 
 The warm-up's steepest segment is 0.45 to 0.8, the peak hour's the
 breather from 0.3 to 0.5, the closing set's the last, from 0.9 to 1.
@@ -660,9 +690,10 @@ Still not handled (work round them in the Recipe):
    "at most m% from where the set began" yet. Workaround: set
    `tempo.min_bpm` and `tempo.max_bpm` around the tempo the set should
    start at.
-2. **Intensity is the whole-track mean,** uncalibrated against Energy;
-   mix-in and mix-out points are not in the plan. Workaround: choose shape
-   values inside the pool's measured range; measure the pool first.
+2. **Intensity is one number a track,** the track at its hardest; where in
+   the track that is, and the mix-in and mix-out points, are not in the
+   plan. Workaround: choose shape values inside the pool's measured range;
+   measure the pool first.
 3. **Situations swing over 2w.** A track with no Situation recorded scores
    0, more than one known to belong elsewhere (-w), while the other
    criteria run over w. Workaround: record Situations for the pool, or
@@ -698,7 +729,9 @@ Still not handled (work round them in the Recipe):
   0.70 x 0.70 = 49% of the time. A fifth error turns a planned +1 into a
   real +2; a parallel error makes a same-key pair a parallel move (cost
   2) to this app. The DJ's ear and the DJ's corrections win.
-- **Intensity** is not yet calibrated against Energy.
+- **Intensity** (method version 3) agrees with the DJ's Energy in rank about
+  as far as 0.6 on a scale where 1 is always (Spearman, one Library);
+  Energy 3 and Energy 4 tracks still overlap.
 - These are defaults. The DJ overrides any of them.
 
 ## 7. References

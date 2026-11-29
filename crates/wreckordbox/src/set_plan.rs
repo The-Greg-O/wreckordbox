@@ -94,11 +94,13 @@ pub fn run(
         SetPlanCommands::Guide => Ok((crate::set_plan_guide::render(as_json), true)),
         SetPlanCommands::Check { file } => {
             let (recipe, _) = read(file)?;
-            let checked: Checked =
-                client.call(commands::SETPLANS_CHECK, json!(Check {
+            let checked: Checked = client.call(
+                commands::SETPLANS_CHECK,
+                json!(Check {
                     recipe,
                     stored: false
-                }))?;
+                }),
+            )?;
             let text = if as_json {
                 json!(checked).to_string()
             } else if checked.valid {

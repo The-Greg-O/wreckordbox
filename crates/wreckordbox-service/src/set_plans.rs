@@ -560,11 +560,7 @@ impl From<String> for NoIntensity {
 }
 
 /// The track's current Intensity summary, or why it has none.
-fn current_intensity(
-    stems: &Stems,
-    track: &PoolTrack,
-    facts: &[Fact],
-) -> Result<f64, NoIntensity> {
+fn current_intensity(stems: &Stems, track: &PoolTrack, facts: &[Fact]) -> Result<f64, NoIntensity> {
     let ours: Vec<&Fact> = facts
         .iter()
         .filter(|fact| crate::intensity::is_ours(fact) && fact.is_live())

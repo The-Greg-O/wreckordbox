@@ -1188,7 +1188,7 @@ fn tracks_measured_by_version_2_are_said_to_be_waiting_and_are_measured_again_ne
         let run = sidecar
             .begin_run(&source, "Measured by an earlier build")
             .unwrap();
-        let mut seeded = |track: &str, audio: &Value, summary: f64| {
+        let seeded = |track: &str, audio: &Value, summary: f64| {
             let fingerprint = Fingerprint::from_stored(audio.as_str().unwrap().to_owned());
             sidecar
                 .record(&NewFact {
@@ -1222,7 +1222,9 @@ fn tracks_measured_by_version_2_are_said_to_be_waiting_and_are_measured_again_ne
     assert!(
         text.stdout.contains("0.85 on method version 2's scale")
             && text.stdout.contains("Waiting to be measured again")
-            && text.stdout.contains(&format!("wreckordbox intensity measure {hard}")),
+            && text
+                .stdout
+                .contains(&format!("wreckordbox intensity measure {hard}")),
         "{}",
         text.stdout
     );
@@ -1256,10 +1258,7 @@ fn tracks_measured_by_version_2_are_said_to_be_waiting_and_are_measured_again_ne
     // The version 2 Measurement is kept, replaced: nothing is deleted.
     assert_eq!(shown["previous"][0]["fact_id"], old_hard);
     assert_eq!(shown["previous"][0]["superseded"], true);
-    assert_eq!(
-        shown["previous"][0]["value"]["summary"]["intensity"],
-        0.85
-    );
+    assert_eq!(shown["previous"][0]["value"]["summary"]["intensity"], 0.85);
     let list = ok(&sandbox, &["--json", "intensity", "list"]);
     assert_eq!(list["waiting_remeasure"], 0, "{list}");
     stop_service(&sandbox);

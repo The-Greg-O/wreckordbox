@@ -51,7 +51,7 @@ The DJ's written vocabulary for describing tracks: a genre tree in which a child
 _Avoid_: Taxonomy, tag config, MyTag layout
 
 **Intensity**:
-A measured, continuous Fact about how hard a track hits, including how it rises and falls over the track's length. Calibrated against Energy, which remains the DJ's own judgement.
+A measured, continuous Fact about how hard a track hits, from 0 to 1, including how it rises and falls over the track's length. A track's Intensity as one number is the track at its hardest (the 90th percentile of its curve), so an intro or a breakdown does not pull it down. It is measured on one fixed scale by a method that has a version; numbers of different method versions are never compared or mixed. Energy remains the DJ's own judgement: Intensity is checked against it, not fitted to it.
 _Avoid_: Energy level, energy curve, loudness
 
 **MyTag category**:
