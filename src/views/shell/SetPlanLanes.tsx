@@ -108,7 +108,7 @@ export function SetPlanLanes({
   const uid = useId().replace(/:/g, "");
   const { preferences, update } = usePreferencesContext();
   const journeyHeight = preferences.view.setPlanJourneyHeight;
-  const intHeight = Math.max(88, Math.min(240, Math.round(journeyHeight * 0.48)));
+  const intHeight = Math.max(82, Math.min(220, Math.round(journeyHeight * 0.42)));
 
   const deckRef = useRef<HTMLDivElement>(null);
   const rulerPlotRef = useRef<HTMLDivElement>(null);
@@ -319,7 +319,7 @@ export function SetPlanLanes({
   }, [intHeight, intScale, visibleSlots, toX, innerW, targets, viewport, selectedIdx, tracks, timeline.slots, timeline.totalSec]);
 
   // Stepped BPM geometry + collision-avoiding step/plateau labels.
-  const bpmHeight = 66;
+  const bpmHeight = 56;
   const bpmGeometry = useMemo(() => {
     const padT = 11;
     const padB = 10;
@@ -398,9 +398,9 @@ export function SetPlanLanes({
       }
       const boxL = anchor === "end" ? lx - estW : anchor === "start" ? lx : lx - estW / 2;
       const boxR = boxL + estW;
-      const collides = placed.some(p => !(boxR + 3 < p.l || boxL - 3 > p.r) && Math.abs(ly - p.y) < 12);
-      if (!collides || absPct >= 2) {
-        placed.push({ l: boxL - 2, r: boxR + 2, y: ly });
+      const collides = placed.some(p => !(boxR + 4 < p.l || boxL - 4 > p.r) && Math.abs(ly - p.y) < 15);
+      if (!collides || absPct >= 3) {
+        placed.push({ l: boxL - 3, r: boxR + 3, y: ly });
         stepLabels.push({ id: m.tr.index, x: tx, y1, y2, lx, ly, anchor, text, color: col, pill: absPct >= 2, estW });
       }
     }
@@ -688,10 +688,10 @@ export function SetPlanLanes({
   const minBpmSeen = tracks.reduce<number | null>((acc, t) => (t.bpm ? (acc === null ? t.bpm : Math.min(acc, t.bpm)) : acc), null);
   const maxBpmSeen = tracks.reduce<number | null>((acc, t) => (t.bpm ? (acc === null ? t.bpm : Math.max(acc, t.bpm)) : acc), null);
 
-  const rulerHeight = 30;
-  const tracksHeight = 32;
-  const keyHeight = 50;
-  const energyHeight = 30;
+  const rulerHeight = 26;
+  const tracksHeight = 28;
+  const keyHeight = 44;
+  const energyHeight = 28;
   const keyRibbonH = Math.round(keyHeight * 0.56);
   const keyMoveH = keyHeight - keyRibbonH;
 
@@ -1306,18 +1306,22 @@ export function SetPlanLanes({
         </div>
       </div>
 
-      {/* Footer note (missing Intensity hint + scale reminder) */}
-      <div className={styles.foot}>
-        <span>
-          {missingCurveCount
-            ? `${missingCurveCount} ${missingCurveCount === 1 ? "track has" : "tracks have"} no measured Intensity · dashed placeholder · run wreckordbox intensity measure`
-            : "All tracks have measured Intensity"}
-        </span>
-        <span>
-          {zoomedIn ? `${formatClock(viewport.start)}–${formatClock(viewport.end)} of ` : ""}
-          {formatClock(timeline.totalSec)} ({formatClock(timeline.rawSec)} raw)
-        </span>
-      </div>
+      {/* Show missing-Intensity notice bar only when tracks are missing curves or zoomed in */}
+      {missingCurveCount > 0 || zoomedIn ? (
+        <div className={styles.foot}>
+          <span>
+            {missingCurveCount
+              ? `${missingCurveCount} ${missingCurveCount === 1 ? "track has" : "tracks have"} no measured Intensity · dashed placeholder · run wreckordbox intensity measure`
+              : `${formatClock(viewport.start)}–${formatClock(viewport.end)} of ${formatClock(timeline.totalSec)}`}
+          </span>
+          {missingCurveCount > 0 ? (
+            <span>
+              {zoomedIn ? `${formatClock(viewport.start)}–${formatClock(viewport.end)} of ` : ""}
+              {formatClock(timeline.totalSec)} ({formatClock(timeline.rawSec)} raw)
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       <ResizeHandle
         className={styles.resize}

@@ -514,13 +514,21 @@ export function bpmRange(tracks: readonly PlanTrack[]): { low: number; high: num
   const minB = Math.min(...bpms);
   const maxB = Math.max(...bpms);
   const span = Math.max(4, maxB - minB);
-  const step = span <= 8 ? 2 : span <= 20 ? 4 : span <= 40 ? 10 : 20;
+  let step = span <= 8 ? 2 : span <= 20 ? 4 : span <= 40 ? 10 : 20;
   const pad = Math.max(2, step * 0.6);
   const low = Math.max(40, Math.floor(minB - pad));
   const high = Math.ceil(maxB + pad);
-  const firstTick = Math.ceil(low / step) * step;
-  const ticks: number[] = [];
-  for (let b = firstTick; b <= high - 0.5; b += step) ticks.push(b);
+  const buildTicks = (s: number) => {
+    const first = Math.ceil(low / s) * s;
+    const out: number[] = [];
+    for (let b = first; b <= high - 0.5; b += s) out.push(b);
+    return out;
+  };
+  let ticks = buildTicks(step);
+  while (ticks.length > 4) {
+    step *= 2;
+    ticks = buildTicks(step);
+  }
   return { low, high, ticks };
 }
 

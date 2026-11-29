@@ -919,7 +919,7 @@ export function SetPlanView({
                       </span>
                     ) : null}
                   </span>
-                  <span className={styles.reason}>
+                  <span className={styles.reason} title={reason}>
                     {reason}
                     {check.unknown.length ? ` · ${check.unknown.join("; ")}` : ""}
                   </span>

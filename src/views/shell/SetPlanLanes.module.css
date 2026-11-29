@@ -4,7 +4,7 @@
    every skin (including light Vinyl) stays legible with no new colour literals. */
 
 .root {
-  --lane-rail-w: 132px;
+  --lane-rail-w: 148px;
   --lane-intensity: var(--c-energy-4);
   --lane-intensity-mean: color-mix(in srgb, var(--c-energy-4) 55%, var(--role-text-bright));
   --lane-bpm: var(--c-energy-2);
@@ -236,7 +236,7 @@
 }
 
 .scaleBtn {
-  font-size: 9.5px;
+  font-size: 9px;
   padding: 1px 4px;
   border-radius: var(--s-shell-radius);
   border: 1px solid var(--role-border);
@@ -245,6 +245,7 @@
   line-height: 1.1;
   flex-shrink: 0;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .scaleBtn:hover {
@@ -272,11 +273,11 @@
 }
 
 /* Lane heights — kept in exact 1:1 ratio with each lane's SVG viewBox so vector text never stretches. */
-.laneRuler { height: 30px; }
-.laneTracks { height: 32px; }
-.laneBpm { height: 66px; }
-.laneKey { height: 50px; }
-.laneEnergy { height: 30px; }
+.laneRuler { height: 26px; }
+.laneTracks { height: 28px; }
+.laneBpm { height: 56px; }
+.laneKey { height: 44px; }
+.laneEnergy { height: 28px; }
 
 /* Overlay layer spanning all 6 lane plots */
 .overlayLayer {

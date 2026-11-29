@@ -54,8 +54,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px 12px;
-  padding: 7px 12px;
+  gap: 4px 10px;
+  padding: 5px 10px;
   background: var(--role-ground);
   border-bottom: 1px solid var(--role-hairline);
   flex-wrap: wrap;
@@ -172,8 +172,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
-  padding: 5px 12px;
+  gap: 4px 10px;
+  padding: 4px 10px;
   background: var(--role-panel);
   border-bottom: 1px solid var(--role-hairline);
   flex-wrap: wrap;
@@ -211,8 +211,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
-  padding: 5px 12px;
+  gap: 4px 8px;
+  padding: 4px 10px;
   flex-wrap: wrap;
   background: var(--role-panel);
   border-bottom: 1px solid var(--role-hairline);
@@ -398,16 +398,16 @@
 
 /* Full-width inline transition rows */
 .transition {
-  padding: 3px 12px 3px 88px;
+  padding: 2px 12px 2px 86px;
   color: var(--role-text-dim);
   background: var(--role-panel);
   border-block: 1px solid color-mix(in srgb, var(--role-hairline) 70%, transparent);
   font-size: 10.5px;
   display: flex;
   align-items: center;
-  gap: 8px 14px;
-  flex-wrap: wrap;
-  min-height: 21px;
+  gap: 6px 12px;
+  flex-wrap: nowrap;
+  min-height: 20px;
   cursor: pointer;
 }
 
@@ -459,8 +459,11 @@
 }
 
 .reason {
-  flex: 1 1 180px;
+  flex: 1 1 140px;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.35;
 }
 
@@ -554,7 +557,7 @@
 @container shell (max-width: 800px) {
   .header,
   .controlBar,
-  .toolbar { padding: 6px 8px; }
+  .toolbar { padding: 5px 8px; }
   .presetBtn { display: none; }
   .columns,
   .row {
@@ -570,7 +573,8 @@
   .row > :nth-child(8) { display: none; }
   .transition,
   .transition[data-rough],
-  .transition[data-broken] { padding: 4px 8px 4px 28px; gap: 4px 8px; }
+  .transition[data-broken] { padding: 4px 8px 4px 28px; gap: 4px 8px; flex-wrap: wrap; }
+  .reason { white-space: normal; }
   .toolbar .dim { display: none; }
   .footer { padding-inline: 8px; }
 }
