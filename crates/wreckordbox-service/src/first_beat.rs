@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use rbl_analysis::first_beat::{FirstBeat, UncertaintyFlag};
+pub use rbl_analysis::first_beat::{
+    CandidateAgreement, ChosenCandidate, FirstBeat, UncertaintyFlag,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -74,6 +76,18 @@ pub struct ProposalValue {
     #[serde(default)]
     pub flags: Vec<UncertaintyFlag>,
     pub grid_hash: String,
+    /// Which candidate was proposed (`both`, `phrase_anchored`, or `first_kick`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate: Option<ChosenCandidate>,
+    /// Agreement between the first-kick and phrase-anchored candidates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreement: Option<CandidateAgreement>,
+    /// Number of structural landmarks agreeing with the phrase phase, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreeing_landmarks: Option<usize>,
+    /// Phrase length in beats used to anchor the entry point (32 or 16), when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrase_beats: Option<u16>,
 }
 
 /// Measurement outcome for one track.
@@ -316,13 +330,18 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
         &phrases,
     );
 
+    let needs_entry_cue_after_bar1 = measurement.chosen == ChosenCandidate::PhraseAnchored
+        && measurement.grid_bar.is_some_and(|bar| bar > 1);
+
     let proposal = match (
         measurement.time_ms,
         measurement.shift_beats,
         measurement.grid_bar,
         measurement.grid_beat,
     ) {
-        (Some(time_ms), Some(shift_beats), Some(grid_bar), Some(grid_beat)) if shift_beats > 0 => {
+        (Some(time_ms), Some(shift_beats), Some(grid_bar), Some(grid_beat))
+            if shift_beats > 0 || needs_entry_cue_after_bar1 =>
+        {
             Some(ProposalValue {
                 time_ms,
                 shift_beats,
@@ -330,17 +349,26 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
                 grid_beat,
                 flags: measurement.flags.clone(),
                 grid_hash: hash.clone(),
+                candidate: Some(measurement.chosen),
+                agreement: Some(measurement.agreement),
+                agreeing_landmarks: measurement
+                    .phrase_anchored
+                    .as_ref()
+                    .map(|p| p.agreeing_landmarks),
+                phrase_beats: measurement.phrase_anchored.as_ref().map(|p| p.phrase_beats),
             })
         }
         _ => None,
     };
 
-    let status = if !measurement.flags.is_empty() {
+    let status = if measurement.has_blocking_flags() {
         Status::Uncertain
-    } else if measurement.shift_beats == Some(0) {
+    } else if proposal.is_none() && measurement.shift_beats == Some(0) {
         Status::Aligned
-    } else {
+    } else if proposal.is_some() {
         Status::Propose
+    } else {
+        Status::Uncertain
     };
 
     TrackFirstBeat {

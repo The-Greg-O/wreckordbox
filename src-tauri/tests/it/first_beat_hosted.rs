@@ -84,6 +84,7 @@ struct Hosted {
     track_id: String,
     relative_dat: String,
     grid_events: Arc<Mutex<Vec<String>>>,
+    cue_events: Arc<Mutex<Vec<String>>>,
 }
 
 impl Hosted {
@@ -165,6 +166,13 @@ impl Hosted {
                 seen.lock().unwrap().push(track);
             }
         });
+        let cue_events: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen_cues = Arc::clone(&cue_events);
+        app.listen("cues:changed", move |event| {
+            if let Ok(track) = serde_json::from_str::<String>(event.payload()) {
+                seen_cues.lock().unwrap().push(track);
+            }
+        });
 
         let config = Config {
             runtime_dir: dir.path().join("run"),
@@ -186,6 +194,7 @@ impl Hosted {
             track_id,
             relative_dat,
             grid_events,
+            cue_events,
         }
     }
 
@@ -222,6 +231,43 @@ impl Hosted {
             "expected at least {expected} grid:changed events, saw {:?}",
             self.grid_events.lock().unwrap()
         );
+    }
+
+    fn wait_cue_events(&self, expected: usize) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self.cue_events.lock().unwrap().len() < expected && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            self.cue_events.lock().unwrap().len() >= expected,
+            "expected at least {expected} cues:changed events, saw {:?}",
+            self.cue_events.lock().unwrap()
+        );
+    }
+
+    fn live_cues(&self) -> Vec<(i64, i64)> {
+        let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+        let mut stmt = db
+            .connection()
+            .prepare(
+                "SELECT Kind, InMsec FROM djmdCue WHERE ContentID = ?1 AND COALESCE(rb_local_deleted, 0) = 0 ORDER BY InMsec, Kind",
+            )
+            .unwrap();
+        stmt.query_map([self.track_id.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    fn index_memory_cues(&self) -> Vec<u32> {
+        let index = self.state().library().unwrap();
+        let row = index.row_of(&self.track_id).unwrap();
+        index
+            .cues_of(row)
+            .into_iter()
+            .filter(|c| c.is_memory())
+            .map(|c| c.position_ms)
+            .collect()
     }
 }
 
@@ -281,6 +327,10 @@ fn hosted_accept_applies_downbeat_notifies_window_and_undo_restores_grid_and_pro
         "{refused}"
     );
     assert_eq!(h.beat_at(1790).beat_number, 4);
+    assert!(
+        h.live_cues().is_empty(),
+        "locked grid refusal must leave neither grid edit nor memory cue"
+    );
 
     // Unlock and accept.
     let unlocked = tauri::async_runtime::block_on(grid::grid_lock(
@@ -301,15 +351,19 @@ fn hosted_accept_applies_downbeat_notifies_window_and_undo_restores_grid_and_pro
         .expect("single-row accept returns undo_entry");
 
     assert_eq!(h.beat_at(1790).beat_number, 1);
+    assert_eq!(h.live_cues(), vec![(0, 1790)]);
+    assert_eq!(h.index_memory_cues(), vec![1790]);
     h.wait_grid_events(1);
+    h.wait_cue_events(1);
     assert_eq!(h.grid_events.lock().unwrap()[0], h.track_id);
+    assert_eq!(h.cue_events.lock().unwrap()[0], h.track_id);
     let after_accept = review_view::waiting(&state).unwrap().listing;
     assert!(
         after_accept["waiting"].as_array().unwrap().is_empty(),
         "{after_accept}"
     );
 
-    // Undo via the window's bound Review Undo -> restores .DAT and brings proposal back.
+    // ONE Undo via the window's bound Review Undo -> restores BOTH .DAT and removes the memory cue!
     tauri::async_runtime::block_on(commands::undo_edit_bound(
         h.app.handle().clone(),
         h.app.state(),
@@ -317,12 +371,103 @@ fn hosted_accept_applies_downbeat_notifies_window_and_undo_restores_grid_and_pro
     ))
     .unwrap();
     assert_eq!(h.beat_at(1790).beat_number, 4);
+    assert!(
+        h.live_cues().is_empty(),
+        "one Undo step must remove the entry-point memory cue too"
+    );
+    assert!(h.index_memory_cues().is_empty());
     h.wait_grid_events(2);
+    h.wait_cue_events(2);
 
     let after_undo = review_view::waiting(&state).unwrap().listing;
     let waiting = after_undo["waiting"].as_array().unwrap();
     assert_eq!(waiting.len(), 1, "{after_undo}");
     assert_eq!(waiting[0]["fact"], fact);
     assert_eq!(waiting[0]["field"], "first_beat");
+
+    // ONE Redo brings back BOTH the downbeat shift AND the memory cue!
+    tauri::async_runtime::block_on(commands::redo_edit(
+        h.app.handle().clone(),
+        h.app.state(),
+    ))
+    .unwrap();
+    assert_eq!(h.beat_at(1790).beat_number, 1);
+    assert_eq!(h.live_cues(), vec![(0, 1790)]);
+    assert_eq!(h.index_memory_cues(), vec![1790]);
+    h.wait_grid_events(3);
+    h.wait_cue_events(3);
+    let _keep = &h.dir;
+}
+
+#[test]
+fn hosted_accept_aligned_entry_point_adds_only_memory_cue_and_undo_removes_it() {
+    let h = Hosted::new();
+    let state = h.state();
+
+    // Beat 4 (index 4 = 2270 ms) is already beat 1 of bar 2 (shift_beats = 0).
+    let beat4 = h.beat_at(2270);
+    assert_eq!(beat4.beat_number, 1);
+    let measured = h.call("grid.first_beat", json!({ "ids": [&h.track_id] }));
+    let grid_hash = measured["tracks"][0]["grid_hash"].as_str().unwrap().to_owned();
+
+    let fact = h.call(
+        "facts.record",
+        json!({
+            "source": { "kind": "agent", "name": "first-beat" },
+            "facts": [{
+                "track": &h.track_id,
+                "kind": "first_beat",
+                "value": {
+                    "time_ms": beat4.time_ms,
+                    "shift_beats": 0,
+                    "grid_bar": 2,
+                    "grid_beat": 1,
+                    "flags": ["phrase_overrides_first_kick"],
+                    "grid_hash": grid_hash,
+                    "candidate": "phrase_anchored",
+                    "agreement": "disagree",
+                    "agreeing_landmarks": 3,
+                    "phrase_beats": 32,
+                },
+                "confidence": 0.85,
+            }],
+        }),
+    )["facts"][0]["id"]
+        .as_i64()
+        .unwrap();
+
+    let shown = review_view::waiting(&state).unwrap().listing;
+    assert_eq!(shown["waiting"].as_array().unwrap().len(), 1, "{shown}");
+    let accepted = review_view::accept(&state, &[row_token(&shown, fact)]).unwrap();
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    let undo_entry = accepted["undo_entry"].as_i64().unwrap();
+
+    assert_eq!(h.live_cues(), vec![(0, i64::from(beat4.time_ms))]);
+    assert_eq!(h.index_memory_cues(), vec![beat4.time_ms]);
+    h.wait_cue_events(1);
+    assert!(
+        review_view::waiting(&state).unwrap().listing["waiting"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Undo removes the entry-point memory cue and brings the proposal back to Review.
+    tauri::async_runtime::block_on(commands::undo_edit_bound(
+        h.app.handle().clone(),
+        h.app.state(),
+        undo_entry,
+    ))
+    .unwrap();
+    assert!(h.live_cues().is_empty());
+    assert!(h.index_memory_cues().is_empty());
+    h.wait_cue_events(2);
+    assert_eq!(
+        review_view::waiting(&state).unwrap().listing["waiting"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     let _keep = &h.dir;
 }

@@ -3742,8 +3742,11 @@ async fn run_history<R: tauri::Runtime>(
                 Stepped::Library | Stepped::LibraryWarning(_) => tauri::Emitter::emit(&app, "library:changed", dto.generation),
                 // A grid step (wbx-64): every deck showing the track re-reads
                 // its grid, and a changed tempo is a changed BPM column.
-                Stepped::Grid { track, bpm_changed } => {
+                Stepped::Grid { track, bpm_changed, cues_changed } => {
                     let told = tauri::Emitter::emit(&app, "grid:changed", track);
+                    if *cues_changed {
+                        let _ = tauri::Emitter::emit(&app, "cues:changed", track);
+                    }
                     if *bpm_changed {
                         let _ = reload(app.clone(), Arc::clone(&state)).await;
                     }
@@ -3770,8 +3773,9 @@ pub(crate) enum Stepped {
     TagList,
     /// One track's cues (#504).
     Cues(String),
-    /// One track's beat grid, and whether its tempo changed (wbx-64).
-    Grid { track: String, bpm_changed: bool },
+    /// One track's beat grid, whether its tempo changed (wbx-64), and whether
+    /// companion cues changed alongside it.
+    Grid { track: String, bpm_changed: bool, cues_changed: bool },
 }
 
 /// Runs the next Undo (`undo`) or Redo entry of the library history.
@@ -3813,7 +3817,10 @@ fn step_history_with(state: &AppState, editor: Option<&crate::grid::GridEditor>,
         let outcome = crate::grid::guarded(state, editor, &*state.library()?, &state.location()?, &track, action,
             &crate::grid::GridOptions::default())?;
         let generation = state.core().generation();
-        return Ok((history_dto(generation, &state.edit_history().lock()), Stepped::Grid { track, bpm_changed: outcome.bpm_changed }));
+        return Ok((
+            history_dto(generation, &state.edit_history().lock()),
+            Stepped::Grid { track, bpm_changed: outcome.bpm_changed, cues_changed: outcome.cues_changed },
+        ));
     }
     // The core stages audio without holding the Library gate. Grid steps
     // above keep their existing serialization.

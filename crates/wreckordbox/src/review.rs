@@ -332,5 +332,8 @@ fn decided_text(what: &str, done: &Decided) -> String {
     for h in &done.decided {
         line(&mut out, h);
     }
+    for notice in &done.notices {
+        let _ = writeln!(out, "  note: {notice}");
+    }
     out
 }

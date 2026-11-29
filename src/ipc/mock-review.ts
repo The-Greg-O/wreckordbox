@@ -95,7 +95,7 @@ export interface MockReviewSource {
     unchanged: boolean;
   } | null;
   /** Applies a proposed first-beat downbeat edit through the mock's grid editor. */
-  applyFirstBeat?: (track: string, timeMs: number) => Promise<{ ok: true } | { ok: false; message: string }>;
+  applyFirstBeat?: (track: string, timeMs: number) => Promise<{ ok: true; earlierMemoryCueMs?: number } | { ok: false; message: string }>;
 }
 
 interface Held {
@@ -326,10 +326,20 @@ export function createMockReview(source: MockReviewSource) {
     add(
       {
         track: first.id, field: "first_beat",
-        after: { time_ms: 1840, shift_beats: 3, flags: [] as string[], grid_hash: "bg1:mock" },
-        source: runs[2]!.source, confidence: 0.91, reason: "waits_for_dj", run: 41,
+        after: {
+          time_ms: 1840,
+          shift_beats: 3,
+          flags: [] as string[],
+          grid_hash: "bg1:mock",
+          candidate: "both",
+          agreement: "agree",
+          agreeing_landmarks: 3,
+          phrase_beats: 32,
+          adds_memory_cue: true,
+        },
+        source: runs[2]!.source, confidence: 0.93, reason: "waits_for_dj", run: 41,
       },
-      { time_ms: 1840, grid_bar: 1, grid_beat: 4, grid_hash: "bg1:mock" },
+      { time_ms: 1840, grid_bar: 1, grid_beat: 4, grid_hash: "bg1:mock", has_memory_cue_at: false },
     );
   }
 
@@ -377,6 +387,14 @@ export function createMockReview(source: MockReviewSource) {
     refuseNext = null;
     if (refusal && refusal !== "review_partial") return outcomeOf(refuse(refusal, `refused: ${refusal}`));
     const apply = refusal === "review_partial" ? chosen.slice(0, 1) : chosen;
+    const notices: string[] = [];
+    const fmtMs = (ms: number) => {
+      const h = Math.round(Math.max(0, ms) / 10);
+      const mins = Math.floor(h / 6000);
+      const secs = Math.floor((h % 6000) / 100);
+      const rem = h % 100;
+      return `${mins}:${String(secs).padStart(2, "0")}.${String(rem).padStart(2, "0")}`;
+    };
     for (const h of apply as Held[]) {
       if (h.field === "energy") await source.rate(h.track, Number(h.after));
       else if (h.field === "title" || h.field === "artist") await source.setText?.(h.track, h.field, String(h.after));
@@ -389,6 +407,9 @@ export function createMockReview(source: MockReviewSource) {
         const after = h.after as { time_ms?: number };
         const result = await source.applyFirstBeat?.(h.track, Number(after.time_ms ?? 0));
         if (result && !result.ok) return outcomeOf(refuse("library_write_failed", result.message));
+        if (result?.ok && typeof result.earlierMemoryCueMs === "number") {
+          notices.push(`an earlier memory cue at ${fmtMs(result.earlierMemoryCueMs)} will still be the first: the player would load there`);
+        }
       } else await source.colour(h.track, Number((h.after as { id: number }).id));
     }
     const applied = new Set((apply as Held[]).map((h) => h.fact));
@@ -407,7 +428,14 @@ export function createMockReview(source: MockReviewSource) {
     }
     const undoEntry = apply.length === 1 ? nextEntry++ : undefined;
     if (undoEntry !== undefined) undos.set(undoEntry, { held: apply[0]!, undo: source.captureUndo() });
-    return outcomeOf({ ok: true, undo_entry: undoEntry, ...(skipChanged ? { skipped: stale.map(r => r.fact) } : {}), count: apply.length, decided: (apply as Held[]).map((h) => ({ fact: h.fact })) });
+    return outcomeOf({
+      ok: true,
+      undo_entry: undoEntry,
+      ...(skipChanged ? { skipped: stale.map(r => r.fact) } : {}),
+      ...(notices.length > 0 ? { notices } : {}),
+      count: apply.length,
+      decided: (apply as Held[]).map((h) => ({ fact: h.fact })),
+    });
   };
 
   const reject = async (facts: number[], by = "dj"): Promise<DecisionOutcome> => {
@@ -471,14 +499,40 @@ export function createMockReview(source: MockReviewSource) {
       shiftBeats = 3,
       flags: string[] = [],
       confidence = 0.91,
+      extra: {
+        candidate?: string;
+        agreement?: string;
+        agreeing_landmarks?: number;
+        phrase_beats?: number;
+        adds_memory_cue?: boolean;
+        earlier_memory_cue_ms?: number;
+      } = {},
     ) => {
       add(
         {
           track, field: "first_beat",
-          after: { time_ms: timeMs, shift_beats: shiftBeats, flags, grid_hash: "bg1:mock" },
+          after: {
+            time_ms: timeMs,
+            shift_beats: shiftBeats,
+            flags,
+            grid_hash: "bg1:mock",
+            adds_memory_cue: extra.adds_memory_cue ?? true,
+            ...(extra.candidate ? { candidate: extra.candidate } : {}),
+            ...(extra.agreement ? { agreement: extra.agreement } : {}),
+            ...(extra.agreeing_landmarks !== undefined ? { agreeing_landmarks: extra.agreeing_landmarks } : {}),
+            ...(extra.phrase_beats !== undefined ? { phrase_beats: extra.phrase_beats } : {}),
+            ...(extra.earlier_memory_cue_ms !== undefined ? { earlier_memory_cue_ms: extra.earlier_memory_cue_ms } : {}),
+          },
           source: runs[2]!.source, confidence, reason: "waits_for_dj", run: 41,
         },
-        { time_ms: timeMs, grid_bar: gridBar, grid_beat: gridBeat, grid_hash: "bg1:mock" },
+        {
+          time_ms: timeMs,
+          grid_bar: gridBar,
+          grid_beat: gridBeat,
+          grid_hash: "bg1:mock",
+          has_memory_cue_at: extra.adds_memory_cue === false,
+          ...(extra.earlier_memory_cue_ms !== undefined ? { earlier_memory_cue_ms: extra.earlier_memory_cue_ms } : {}),
+        },
       );
       changed();
       return nextFact - 1;

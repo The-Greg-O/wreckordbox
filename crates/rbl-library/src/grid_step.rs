@@ -29,7 +29,7 @@ pub struct GridBeat {
 
 /// The grid of one track either side of an edit, or of a run of edits
 /// joined into one step (a tap run, a held nudge).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GridStep {
     pub track: String,
     /// What Undo writes back, and what Redo expects to find.
@@ -39,6 +39,10 @@ pub struct GridStep {
     /// The run the edit belongs to: the edits of one run, made one after
     /// another on one track, are one step.
     pub transaction: Option<String>,
+    /// Optional companion cue revision made with this grid edit (for example
+    /// adding the entry-point memory cue on a `first_beat` accept). Undone and
+    /// redone together with the grid as one step.
+    pub cues: Option<rbl_db::write::CueRevision>,
 }
 
 impl GridStep {
@@ -47,6 +51,10 @@ impl GridStep {
 
     pub fn is_empty(&self) -> bool {
         self.before == self.after
+            && self
+                .cues
+                .as_ref()
+                .is_none_or(rbl_db::write::CueRevision::is_empty)
     }
 
     /// Whether `next`, made just after this step, joins it.
@@ -54,5 +62,7 @@ impl GridStep {
         self.track == next.track
             && self.transaction.is_some()
             && self.transaction == next.transaction
+            && self.cues.is_none()
+            && next.cues.is_none()
     }
 }

@@ -136,6 +136,8 @@ pub struct GridOutcome {
     pub state: GridStateDto,
     /// Whether `djmdContent.BPM` changed, so the library has to be re-read.
     pub bpm_changed: bool,
+    /// Whether companion cues (e.g. an entry-point memory cue) changed with this step.
+    pub cues_changed: bool,
     /// Whether the files were rewritten: false when the edit changed nothing.
     pub written: bool,
     /// The grid as it now stands, for the deck's metronome: milliseconds and
@@ -495,7 +497,12 @@ fn shared_next(state: &AppState, track: &str, undo: bool) -> Option<(GridStep, &
 /// past another edit), and the grid on disk the one it expects. One that
 /// finds a grid changed since leaves the history alone of all entries, as
 /// the core's refused steps do (#506).
-fn shared_target(state: &AppState, track: &str, action: GridAction, beats: &[Beat]) -> AppResult<Vec<Beat>> {
+fn shared_target(
+    state: &AppState,
+    track: &str,
+    action: GridAction,
+    beats: &[Beat],
+) -> AppResult<(Vec<Beat>, Option<rbl_db::write::CueRevision>, &'static str)> {
     let undo = action == GridAction::Undo;
     let Some((step, label)) = shared_next(state, track, undo) else {
         let what = if undo { "undo" } else { "redo" };
@@ -507,7 +514,7 @@ fn shared_target(state: &AppState, track: &str, action: GridAction, beats: &[Bea
         rbl_library::Host::history_changed(state);
         return Err(conflict(action, label));
     }
-    Ok(file_beats(target))
+    Ok((file_beats(target), step.cues, label))
 }
 
 /// Records the window's grid action in the shared history: an edit as an
@@ -525,6 +532,7 @@ fn record_shared(state: &AppState, track: &str, action: GridAction, before: &[Be
                     before: shared_beats(before),
                     after: shared_beats(after),
                     transaction,
+                    cues: None,
                 }, edit.label());
             }
             GridAction::Undo => { history.stepped_elsewhere(true); }
@@ -556,7 +564,28 @@ fn conflict(action: GridAction, label: &str) -> AppError {
         format!("Can't {what} {label}: the track's beat grid has changed since. The newer change was kept."))
 }
 
-#[allow(clippy::too_many_arguments, reason = "grid inputs and the optional owning file operation")]
+/// Applies the cue half of a grid+cue history step (Undo or Redo) inside a
+/// `write_history_row` closure, checking for cue conflicts before writing.
+fn step_cue_in_writer(
+    writer: &mut rbl_db::write::Writer,
+    library: &Library,
+    track: &str,
+    cue_rev: &rbl_db::write::CueRevision,
+    undo: bool,
+) -> Result<(), rbl_db::DbError> {
+    if let Some(reason) = writer.cue_revision_conflict(cue_rev, undo)? {
+        return Err(rbl_db::DbError::Conflict(reason));
+    }
+    if undo {
+        writer.undo_cue_revision(cue_rev)?;
+    } else {
+        writer.redo_cue_revision(cue_rev)?;
+    }
+    rbl_index::reload_cues_of(writer.library(), library, track)?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, reason = "grid inputs and the optional owning file operation")]
 fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::LibraryLocation,
     track: &str, action: GridAction, options: &GridOptions,
     set_bpm: &mut dyn FnMut(u32) -> AppResult<()>,
@@ -576,6 +605,7 @@ fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::Libr
     let files = files_of(library, &location.share_root, track, options.registered.as_deref())?;
     let (parsed, beats) = read_dat(&files.dat)?;
 
+    let mut cue_step: Option<(rbl_db::write::CueRevision, &'static str)> = None;
     let next: Vec<Beat> = match action {
         GridAction::Edit { edit, from_ms } => {
             if editor.is_locked(track) || database_locked(location, track)? {
@@ -601,6 +631,7 @@ fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::Libr
                 return Ok(GridOutcome {
                     state: match recording.as_ref() { Some((_, state)) => with_shared_history(state, track, found), None => found },
                     bpm_changed: false,
+                    cues_changed: false,
                     written: false,
                     beats: wire_beats(&beats),
                 });
@@ -609,7 +640,11 @@ fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::Libr
         }
         GridAction::Undo | GridAction::Redo if recording.is_some() => {
             match recording.as_ref() {
-                Some((_, state)) => shared_target(state, track, action, &beats)?,
+                Some((_, state)) => {
+                    let (target, cues, label) = shared_target(state, track, action, &beats)?;
+                    cue_step = cues.map(|c| (c, label));
+                    target
+                }
                 None => return Err(AppError::internal("no window to step the shared history in")),
             }
         }
@@ -640,6 +675,49 @@ fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::Libr
         Some((guard, _)) => Some(ledger::begin(guard, track, action, &files.relative, &beats, &next)?),
         None => None,
     };
+    let undo_dir = action == GridAction::Undo;
+    let has_cues = cue_step.is_some();
+
+    if next == beats && has_cues {
+        // Cue-only entry-point step (bar lines were already aligned): step the
+        // companion memory cue without rewriting `.DAT`/`.EXT`.
+        if let (Some(record), Some(host), Some((ref cue_rev, label))) = (record, row_host, &cue_step) {
+            let cue_res = record.write_history_row(host, |writer| {
+                step_cue_in_writer(writer, library, track, cue_rev, undo_dir)
+            });
+            match cue_res {
+                Ok(()) => {
+                    record.written_in_history();
+                    record_shared(host, track, action, &beats, &next, options);
+                }
+                Err(rbl_db::DbError::Conflict(reason)) => {
+                    host.edit_history().lock().drop_next(undo_dir);
+                    rbl_library::Host::history_changed(host);
+                    record.cancelled();
+                    let what = if undo_dir { "undo" } else { "redo" };
+                    return Err(AppError::new(
+                        ErrorKind::Conflict,
+                        format!("Can't {what} {label}: {reason}. The newer change was kept."),
+                    ));
+                }
+                Err(err) => {
+                    record.cancelled();
+                    return Err(write_error(err));
+                }
+            }
+        }
+        return Ok(GridOutcome {
+            state: {
+                let found = GridStateDto { locked: editor.is_locked(track) || database_locked(location, track)?, ..editor.state_for(track, &next) };
+                match row_host { Some(state) => with_shared_history(state, track, found), None => found }
+            },
+            bpm_changed: false,
+            cues_changed: true,
+            written: true,
+            beats: wire_beats(&next),
+        });
+    }
+
     editor.back_up(&files.dat, &files.relative, "DAT")?;
     editor.back_up(&files.ext, &files.relative, "EXT")?;
     let mut changed_files = vec![(files.dat.clone(), parsed.with_beat_grid(&next))];
@@ -660,13 +738,65 @@ fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::Libr
         if let Some(record) = record { record.cancelled(); }
         return Err(e);
     }
-    let saved = if let (Some(record), Some(host)) = (&record, row_host) {
-        // The history's own write: a step of the shared history (wbx-64),
-        // which must not end the Redo branch it is about to step onto.
-        record.write_history_row(host, |writer| writer.save_grid_revision(track, new_bpm)).map_err(write_error)
-    } else { set_bpm(new_bpm) };
-    if let Err(refused) = saved {
+    let saved: Result<(), (bool, AppError)> =
+        if let (Some(record), Some(host)) = (&record, row_host) {
+            // The history's own write: a step of the shared history (wbx-64),
+            // which must not end the Redo branch it is about to step onto.
+            let res = record.write_history_row(host, |writer| {
+                if let Some((ref cue_rev, _)) = cue_step {
+                    if let Some(reason) = writer.cue_revision_conflict(cue_rev, undo_dir)? {
+                        return Err(rbl_db::DbError::Conflict(reason));
+                    }
+                    if undo_dir {
+                        writer.undo_cue_revision(cue_rev)?;
+                    } else {
+                        writer.redo_cue_revision(cue_rev)?;
+                    }
+                }
+                if let Err(err) = writer.save_grid_revision(track, new_bpm) {
+                    if let Some((ref cue_rev, _)) = cue_step {
+                        let back = if undo_dir {
+                            writer.redo_cue_revision(cue_rev)
+                        } else {
+                            writer.undo_cue_revision(cue_rev)
+                        };
+                        if let Err(back_err) = back {
+                            tracing::error!(error = %back_err, "could not restore companion cue after grid step failed");
+                        }
+                    }
+                    return Err(err);
+                }
+                if cue_step.is_some() {
+                    rbl_index::reload_cues_of(writer.library(), library, track)?;
+                }
+                Ok(())
+            });
+            match res {
+                Ok(()) => Ok(()),
+                Err(rbl_db::DbError::Conflict(reason)) => {
+                    let label = cue_step.as_ref().map_or("Set Downbeat", |(_, l)| *l);
+                    let what = if undo_dir { "undo" } else { "redo" };
+                    Err((
+                        true,
+                        AppError::new(
+                            ErrorKind::Conflict,
+                            format!("Can't {what} {label}: {reason}. The newer change was kept."),
+                        ),
+                    ))
+                }
+                Err(err) => Err((false, write_error(err))),
+            }
+        } else {
+            set_bpm(new_bpm).map_err(|e| (false, e))
+        };
+    if let Err((cue_conflict, refused)) = saved {
         journal.reconcile(location)?;
+        if cue_conflict {
+            if let Some(host) = row_host {
+                host.edit_history().lock().drop_next(undo_dir);
+                rbl_library::Host::history_changed(host);
+            }
+        }
         return Err(refused);
     }
     journal.commit()?;
@@ -685,6 +815,7 @@ fn apply_options(editor: &GridEditor, library: &Library, location: &rbl_db::Libr
             match row_host { Some(state) => with_shared_history(state, track, found), None => found }
         },
         bpm_changed,
+        cues_changed: has_cues,
         written: true,
         beats: wire_beats(&next),
     })
@@ -795,6 +926,9 @@ async fn run<R: tauri::Runtime>(
     // refetches its grid. A changed tempo is a changed column, so the
     // library is re-read as it is after any other track edit.
     let _ = tauri::Emitter::emit(&app, "grid:changed", &track);
+    if outcome.cues_changed {
+        let _ = tauri::Emitter::emit(&app, "cues:changed", &track);
+    }
     if outcome.bpm_changed {
         reload(app, state).await?;
     }

@@ -33,6 +33,24 @@ pub(crate) const REASON: &str = "waits_for_dj";
 /// `grid:changed` so any open Wave refreshes its bar lines.
 pub const GRID_CHANGED_EVENT: &str = "grid_changed";
 
+/// Service event name published when a first-beat accept adds an entry-point
+/// memory cue: `{"track_id": "<id>"}`. The hosting window forwards this as
+/// `cues:changed` so any open deck refreshes its memory cue markers and list.
+pub const CUES_CHANGED_EVENT: &str = "cues_changed";
+
+/// Parsed `first_beat` Fact proposal (reads both legacy values without
+/// phrase-evidence fields and current values with candidate/agreement/landmarks).
+pub(crate) struct ParsedProposal {
+    pub time_ms: u32,
+    pub shift_beats: u8,
+    pub flags: Vec<String>,
+    pub grid_hash: Option<String>,
+    pub candidate: Option<String>,
+    pub agreement: Option<String>,
+    pub agreeing_landmarks: Option<u64>,
+    pub phrase_beats: Option<u64>,
+}
+
 /// Whether `field` is `Field::FirstBeat`.
 pub(crate) fn is_first_beat(field: Field) -> bool {
     field == Field::FirstBeat
@@ -43,12 +61,13 @@ pub(crate) fn canonical(time_ms: u32, shift_beats: u8) -> i64 {
     i64::from(time_ms) * 4 + i64::from(shift_beats & 3)
 }
 
-/// Extracts `(time_ms, shift_beats)` from a `first_beat` Fact or row `after` value.
-pub(crate) fn parsed_proposal(value: &Value) -> Option<(u32, u8, Vec<String>, Option<String>)> {
+/// Extracts fields from a `first_beat` Fact or row `after` value, staying
+/// backwards-compatible with values recorded before phrase-anchored fields existed.
+pub(crate) fn parsed_proposal(value: &Value) -> Option<ParsedProposal> {
     let obj = value.as_object()?;
     let time_ms = u32::try_from(obj.get("time_ms")?.as_u64()?).ok()?;
     let shift_beats = u8::try_from(obj.get("shift_beats")?.as_u64()?).ok()?;
-    if shift_beats == 0 || shift_beats > 3 {
+    if shift_beats > 3 {
         return None;
     }
     let flags: Vec<String> = obj
@@ -67,14 +86,71 @@ pub(crate) fn parsed_proposal(value: &Value) -> Option<(u32, u8, Vec<String>, Op
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    Some((time_ms, shift_beats, flags, grid_hash))
+    let candidate = obj
+        .get("candidate")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let agreement = obj
+        .get("agreement")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let agreeing_landmarks = obj.get("agreeing_landmarks").and_then(Value::as_u64);
+    let phrase_beats = obj.get("phrase_beats").and_then(Value::as_u64);
+    Some(ParsedProposal {
+        time_ms,
+        shift_beats,
+        flags,
+        grid_hash,
+        candidate,
+        agreement,
+        agreeing_landmarks,
+        phrase_beats,
+    })
 }
 
 /// Canonical rejection key for a `Held` row of field `first_beat`.
 pub(crate) fn rejection_canonical(held: &Held) -> i64 {
-    parsed_proposal(&held.after).map_or(0, |(time_ms, shift_beats, _, _)| {
-        canonical(time_ms, shift_beats)
-    })
+    parsed_proposal(&held.after).map_or(0, |p| canonical(p.time_ms, p.shift_beats))
+}
+
+fn format_cue_time(ms: u32) -> String {
+    let total_hundredths = (u64::from(ms) + 5) / 10;
+    let mins = total_hundredths / 6000;
+    let rem = total_hundredths % 6000;
+    let secs = rem / 100;
+    let hundredths = rem % 100;
+    format!("{mins}:{secs:02}.{hundredths:02}")
+}
+
+/// Plain-English warning when a memory cue sits earlier than the accepted entry point.
+pub(crate) fn earlier_cue_notice(earlier_ms: u32) -> String {
+    format!(
+        "an earlier memory cue at {} will still be the first: the player would load there",
+        format_cue_time(earlier_ms)
+    )
+}
+
+/// Inspects a track's memory cues from the loaded index around `time_ms`:
+/// returns `(has_memory_cue_at, earliest_earlier_ms)`.
+fn index_memory_cue_state(cues: &[rbl_index::Cue], time_ms: u32) -> (bool, Option<u32>) {
+    let tol = rbl_library::grid_edit::MEMORY_CUE_TOLERANCE_MS;
+    let earlier_cutoff = time_ms.saturating_sub(tol);
+    let mut has_at = false;
+    let mut earliest_earlier: Option<u32> = None;
+    for cue in cues {
+        if !cue.is_memory() {
+            continue;
+        }
+        if cue.position_ms.abs_diff(time_ms) <= tol {
+            has_at = true;
+        } else if cue.position_ms < earlier_cutoff {
+            earliest_earlier =
+                Some(earliest_earlier.map_or(cue.position_ms, |cur| cur.min(cue.position_ms)));
+        }
+    }
+    (has_at, earliest_earlier)
 }
 
 /// 1-based bar number of `beats[index]`.
@@ -132,41 +208,72 @@ pub(crate) fn waiting(
         };
         let current_hash = rbl_library::grid_edit::grid_hash(&beats);
         let title = index.title.get(at).to_owned();
+        let track_cues = index.cues_of(row);
 
         let mut track_rows: Vec<Held> = track_facts
             .into_iter()
             .filter_map(|fact| {
-                let (time_ms, shift_beats, flags, proposed_hash) = parsed_proposal(&fact.value)?;
-                let suggestion =
-                    Suggestion::new(&track, KIND, canonical(time_ms, shift_beats), &fact.source);
+                let parsed = parsed_proposal(&fact.value)?;
+                let suggestion = Suggestion::new(
+                    &track,
+                    KIND,
+                    canonical(parsed.time_ms, parsed.shift_beats),
+                    &fact.source,
+                );
                 if rejected.contains(&suggestion) {
                     return None;
                 }
-                let nearest_idx = rbl_anlz::grid::nearest_index(&beats, time_ms)?;
+                let nearest_idx = rbl_anlz::grid::nearest_index(&beats, parsed.time_ms)?;
                 let nearest = beats[nearest_idx];
-                // Already beat 1 at the proposed beat: proposal has already
-                // taken effect (by accept or by hand in the Wave).
-                if nearest.beat_number == 1 && nearest.time_ms.abs_diff(time_ms) <= 15 {
+                let grid_aligned =
+                    nearest.beat_number == 1 && nearest.time_ms.abs_diff(parsed.time_ms) <= 15;
+                let (has_memory_cue_at, earlier_memory_cue_ms) =
+                    index_memory_cue_state(&track_cues, nearest.time_ms);
+                // Already beat 1 AND already has a memory cue at the entry point:
+                // proposal has already taken effect (by accept or by hand).
+                if grid_aligned && has_memory_cue_at {
                     return None;
                 }
                 let grid_bar = bar_of(&beats, nearest_idx);
-                let expected_hash = proposed_hash.unwrap_or_else(|| current_hash.clone());
+                let expected_hash = parsed.grid_hash.unwrap_or_else(|| current_hash.clone());
+                let mut before_obj = serde_json::Map::new();
+                before_obj.insert("time_ms".into(), json!(nearest.time_ms));
+                before_obj.insert("grid_bar".into(), json!(grid_bar));
+                before_obj.insert("grid_beat".into(), json!(nearest.beat_number));
+                before_obj.insert("grid_hash".into(), json!(current_hash));
+                before_obj.insert("has_memory_cue_at".into(), json!(has_memory_cue_at));
+                if let Some(earlier) = earlier_memory_cue_ms {
+                    before_obj.insert("earlier_memory_cue_ms".into(), json!(earlier));
+                }
+
+                let mut after_obj = serde_json::Map::new();
+                after_obj.insert("time_ms".into(), json!(parsed.time_ms));
+                after_obj.insert("shift_beats".into(), json!(parsed.shift_beats));
+                after_obj.insert("flags".into(), json!(parsed.flags));
+                after_obj.insert("grid_hash".into(), json!(expected_hash));
+                after_obj.insert("adds_memory_cue".into(), json!(!has_memory_cue_at));
+                if let Some(candidate) = parsed.candidate {
+                    after_obj.insert("candidate".into(), json!(candidate));
+                }
+                if let Some(agreement) = parsed.agreement {
+                    after_obj.insert("agreement".into(), json!(agreement));
+                }
+                if let Some(landmarks) = parsed.agreeing_landmarks {
+                    after_obj.insert("agreeing_landmarks".into(), json!(landmarks));
+                }
+                if let Some(phrase_beats) = parsed.phrase_beats {
+                    after_obj.insert("phrase_beats".into(), json!(phrase_beats));
+                }
+                if let Some(earlier) = earlier_memory_cue_ms {
+                    after_obj.insert("earlier_memory_cue_ms".into(), json!(earlier));
+                }
+
                 Some(Held {
                     track: track.clone(),
                     title: title.clone(),
                     field: Field::FirstBeat,
-                    before: json!({
-                        "time_ms": nearest.time_ms,
-                        "grid_bar": grid_bar,
-                        "grid_beat": nearest.beat_number,
-                        "grid_hash": current_hash,
-                    }),
-                    after: json!({
-                        "time_ms": time_ms,
-                        "shift_beats": shift_beats,
-                        "flags": flags,
-                        "grid_hash": expected_hash,
-                    }),
+                    before: Value::Object(before_obj),
+                    after: Value::Object(after_obj),
                     fact: fact.id,
                     source: fact.source,
                     confidence: fact.confidence,
@@ -182,18 +289,23 @@ pub(crate) fn waiting(
     Ok(rows)
 }
 
+pub(crate) type ApplyResult =
+    Result<(Option<LibraryChanged>, Vec<String>), (Vec<i64>, Option<LibraryChanged>, ServiceError)>;
+
 /// Applies each chosen `first_beat` proposal through
-/// [`OpenLibrary::apply_grid_downbeat`], publishing `grid_changed` for every
-/// track whose grid changed.
+/// [`OpenLibrary::apply_grid_downbeat`], publishing `grid_changed` and
+/// `cues_changed` as needed and returning any notices (such as an earlier
+/// memory cue that the player will still load at).
 pub(crate) fn apply(
     library: &OpenLibrary,
     stems: &Stems,
     items: &[Held],
-) -> Result<Option<LibraryChanged>, (Vec<i64>, Option<LibraryChanged>, ServiceError)> {
+) -> ApplyResult {
     let mut applied = Vec::new();
     let mut changed = None;
+    let mut notices = Vec::new();
     for held in items {
-        let Some((time_ms, _, _, expected_hash)) = parsed_proposal(&held.after) else {
+        let Some(parsed) = parsed_proposal(&held.after) else {
             return Err((
                 applied,
                 changed,
@@ -211,19 +323,27 @@ pub(crate) fn apply(
             .get("grid_hash")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let expected = expected_hash.or(fallback_hash);
-        match library.apply_grid_downbeat(&held.track, time_ms, expected.as_deref()) {
+        let expected = parsed.grid_hash.or(fallback_hash);
+        match library.apply_grid_downbeat(&held.track, parsed.time_ms, expected.as_deref()) {
             Ok((outcome, next)) => {
                 applied.push(held.fact);
                 if outcome.written {
                     changed = Some(next);
+                }
+                if outcome.grid_written {
                     stems.publish(GRID_CHANGED_EVENT, json!({ "track_id": held.track }));
+                }
+                if outcome.memory_cue_added() {
+                    stems.publish(CUES_CHANGED_EVENT, json!({ "track_id": held.track }));
+                }
+                if let Some(earlier_ms) = outcome.earlier_memory_cue_ms {
+                    notices.push(earlier_cue_notice(earlier_ms));
                 }
             }
             Err(error) => return Err((applied, changed, error)),
         }
     }
-    Ok(changed)
+    Ok((changed, notices))
 }
 
 type FirstBeatFacts = (Vec<Fact>, HashSet<Suggestion>);
