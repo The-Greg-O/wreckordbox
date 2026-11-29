@@ -99,8 +99,13 @@ pub(crate) fn shown(value: &Value) -> String {
                     object.get("time_ms").and_then(Value::as_u64),
                     object.get("shift_beats").and_then(Value::as_u64),
                 ) {
+                    let cue = if object.get("adds_memory_cue").and_then(Value::as_bool) == Some(false) {
+                        ""
+                    } else {
+                        " + memory cue"
+                    };
                     format!(
-                        "bar 1 at {} (shift {shift} {})",
+                        "bar 1{cue} at {} (shift {shift} {})",
                         format_ms(ms),
                         if shift == 1 { "beat" } else { "beats" }
                     )

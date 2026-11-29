@@ -605,6 +605,9 @@ function Outcome({ said, onDismiss }: { said: Said; onDismiss: () => void }) {
       <div className={styles.done} role="status" data-testid="review-outcome" data-outcome="done">
         <span>{PAST[verb][0]!.toUpperCase() + PAST[verb].slice(1)} {factWord(outcome.count)}.</span>
         {outcome.skipped?.length ? <span>Skipped {outcome.skipped.length}: {outcome.skipped.map(id => `Fact ${id}`).join(", ")} changed since listed.</span> : null}
+        {outcome.notices?.map((notice, index) => (
+          <span key={index} className={styles.dim} data-testid="review-outcome-notice">{notice}</span>
+        ))}
         <button type="button" className={styles.button} onClick={onDismiss}>Dismiss</button>
       </div>
     );

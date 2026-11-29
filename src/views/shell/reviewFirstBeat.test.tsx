@@ -5,11 +5,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RowDto } from "@/ipc/types";
-import { bulkAcceptable, emptyBoard, type ShownRow, type WaitingFact } from "@/lib/reviewQueue";
+import { bulkAcceptable, emptyBoard, outcomeOf, type ShownRow, type WaitingFact } from "@/lib/reviewQueue";
 import { ReviewCards } from "./ReviewCards";
 import {
   firstBeatAfterText,
   firstBeatBeforeText,
+  firstBeatCueActionText,
+  firstBeatEarlierCueNotice,
+  firstBeatEvidenceText,
   firstBeatFlags,
   formatFirstBeatTime,
 } from "./reviewFirstBeat";
@@ -69,15 +72,69 @@ describe("reviewFirstBeat helpers", () => {
     expect(formatFirstBeatTime(65432)).toBe("1:05.43");
   });
 
-  it("formats Now bar position and Proposed text with flags", () => {
+  it("formats Now bar position and Proposed text with phrase evidence, cue action, flags and earlier cue", () => {
     expect(firstBeatBeforeText({ time_ms: 1840, grid_bar: 1, grid_beat: 4 })).toBe("beat 4 of bar 1 at 0:01.84");
-    expect(firstBeatAfterText({ time_ms: 1840, shift_beats: 3, flags: [] })).toBe("bar 1 starts here");
-    expect(firstBeatFlags({ flags: ["possible_count_in", "tempo_drift"] })).toEqual([
+    // Legacy Fact without candidate/agreement still renders cleanly
+    expect(firstBeatEvidenceText({ time_ms: 1840, shift_beats: 3, flags: [] })).toBe("bar 1 starts here");
+    expect(firstBeatAfterText({ time_ms: 1840, shift_beats: 3, flags: [] })).toBe(
+      "bar 1 starts here · adds a memory cue here",
+    );
+    // Phrase-anchored with 3 agreeing landmarks
+    expect(
+      firstBeatEvidenceText({
+        time_ms: 1840,
+        shift_beats: 3,
+        candidate: "both",
+        agreement: "agree",
+        agreeing_landmarks: 3,
+      }),
+    ).toBe("first phrase starts here: 3 landmarks agree");
+    // First kick with no phrase evidence
+    expect(
+      firstBeatEvidenceText({
+        time_ms: 1840,
+        shift_beats: 3,
+        candidate: "first_kick",
+        agreement: "no_phrase_evidence",
+      }),
+    ).toBe("first kick; no phrase evidence");
+    expect(firstBeatCueActionText({ adds_memory_cue: true })).toBe("adds a memory cue here");
+    expect(firstBeatCueActionText({ adds_memory_cue: false })).toBe("memory cue already here");
+    expect(firstBeatEarlierCueNotice({ earlier_memory_cue_ms: 460 })).toBe(
+      "an earlier memory cue at 0:00.46 will still be the first: the player would load there",
+    );
+    expect(firstBeatFlags({ flags: ["possible_count_in", "phrase_overrides_first_kick"] })).toEqual([
       "possible count-in",
-      "tempo drift",
+      "first phrase starts after first kick",
     ]);
-    expect(firstBeatAfterText({ time_ms: 1840, shift_beats: 3, flags: ["possible_count_in"] }))
-      .toBe("bar 1 starts here (possible count-in)");
+    expect(
+      firstBeatAfterText({
+        time_ms: 1840,
+        shift_beats: 3,
+        candidate: "phrase_anchored",
+        agreeing_landmarks: 3,
+        adds_memory_cue: true,
+        flags: ["phrase_overrides_first_kick"],
+        earlier_memory_cue_ms: 460,
+      }),
+    ).toBe(
+      "first phrase starts here: 3 landmarks agree · adds a memory cue here (first phrase starts after first kick) — an earlier memory cue at 0:00.46 will still be the first: the player would load there",
+    );
+  });
+
+  it("carries accept notices through outcomeOf", () => {
+    const out = outcomeOf({
+      ok: true,
+      count: 1,
+      decided: [{ fact: 201 }],
+      notices: ["an earlier memory cue at 0:00.46 will still be the first: the player would load there"],
+    });
+    expect(out.kind).toBe("done");
+    if (out.kind === "done") {
+      expect(out.notices).toEqual([
+        "an earlier memory cue at 0:00.46 will still be the first: the player would load there",
+      ]);
+    }
   });
 
   it("excludes first_beat from bulkAcceptable", () => {
@@ -111,9 +168,20 @@ describe("ReviewCards first_beat line", () => {
     host.remove();
   });
 
-  it("renders Now bar position, Proposed text with quiet flags, and Show control", async () => {
+  it("renders phrase evidence, memory cue action, earlier-cue notice, quiet flags, and Show control", async () => {
     const fact = makeFact({
-      after: { time_ms: 1840, shift_beats: 3, flags: ["possible_count_in"], grid_hash: "bg1:abc" },
+      after: {
+        time_ms: 1840,
+        shift_beats: 3,
+        candidate: "phrase_anchored",
+        agreement: "disagree",
+        agreeing_landmarks: 3,
+        phrase_beats: 32,
+        adds_memory_cue: true,
+        earlier_memory_cue_ms: 460,
+        flags: ["phrase_overrides_first_kick"],
+        grid_hash: "bg1:abc",
+      },
     });
     const rows: ShownRow[] = [{ fact, ghost: null }];
     const onShowFirstBeat = vi.fn();
@@ -144,9 +212,13 @@ describe("ReviewCards first_beat line", () => {
     expect(nowCard?.textContent).toContain("First beat");
     expect(nowCard?.textContent).toContain("beat 4 of bar 1 at 0:01.84");
     expect(proposedCard?.textContent).toContain("First beat");
-    expect(proposedCard?.textContent).toContain("bar 1 starts here");
+    expect(proposedCard?.textContent).toContain("first phrase starts here: 3 landmarks agree");
+    expect(proposedCard?.querySelector('[data-testid="review-first-beat-cue-note"]')?.textContent)
+      .toContain("adds a memory cue here");
     expect(proposedCard?.querySelector('[data-testid="review-first-beat-flags"]')?.textContent)
-      .toContain("possible count-in");
+      .toContain("first phrase starts after first kick");
+    expect(proposedCard?.querySelector('[data-testid="review-first-beat-earlier-cue"]')?.textContent)
+      .toContain("an earlier memory cue at 0:00.46 will still be the first: the player would load there");
 
     const showBtn = proposedCard?.querySelector<HTMLButtonElement>('[data-testid="review-first-beat-show"]');
     expect(showBtn).not.toBeNull();
@@ -166,8 +238,19 @@ describe("ReviewCards first_beat line", () => {
     expect(onDecide).toHaveBeenCalledWith("accept", [fact.fact]);
   });
 
-  it("omits quiet flags element when there are no uncertainty flags", async () => {
-    const rows: ShownRow[] = [{ fact: makeFact(), ghost: null }];
+  it("omits quiet flags and earlier-cue notice when absent, and renders first kick with no phrase evidence", async () => {
+    const fact = makeFact({
+      after: {
+        time_ms: 1840,
+        shift_beats: 3,
+        candidate: "first_kick",
+        agreement: "no_phrase_evidence",
+        adds_memory_cue: false,
+        flags: [],
+        grid_hash: "bg1:abc",
+      },
+    });
+    const rows: ShownRow[] = [{ fact, ghost: null }];
     await act(async () => {
       root.render(
         <ReviewCards
@@ -189,6 +272,10 @@ describe("ReviewCards first_beat line", () => {
     });
 
     const proposedCard = host.querySelector('[data-testid="review-card-proposed"]');
+    expect(proposedCard?.textContent).toContain("first kick; no phrase evidence");
+    expect(proposedCard?.querySelector('[data-testid="review-first-beat-cue-note"]')?.textContent)
+      .toContain("memory cue already here");
     expect(proposedCard?.querySelector('[data-testid="review-first-beat-flags"]')).toBeNull();
+    expect(proposedCard?.querySelector('[data-testid="review-first-beat-earlier-cue"]')).toBeNull();
   });
 });

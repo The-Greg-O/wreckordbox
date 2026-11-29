@@ -80,6 +80,8 @@ pub trait FrontEnd: Send + Sync + 'static {
     fn stick_load_progress(&self, _progress: serde_json::Value) {}
     /// A track's beat grid changed through the hosted service (e.g. Review first-beat accept).
     fn grid_changed(&self, _track: &str) {}
+    /// A track's cues changed through the hosted service (e.g. entry-point memory cue on accept).
+    fn cues_changed(&self, _track: &str) {}
 }
 
 /// The service the window is hosting, and for which Library.
@@ -197,6 +199,12 @@ impl AppState {
                     {
                         if let Some(track) = event.data.get("track_id").and_then(serde_json::Value::as_str) {
                             front.grid_changed(track);
+                        }
+                    } else if event.event
+                        == wreckordbox_service::review_first_beat::CUES_CHANGED_EVENT
+                    {
+                        if let Some(track) = event.data.get("track_id").and_then(serde_json::Value::as_str) {
+                            front.cues_changed(track);
                         }
                     }
                 }
@@ -334,6 +342,10 @@ impl<R: tauri::Runtime> FrontEnd for Interface<R> {
 
     fn grid_changed(&self, track: &str) {
         let _ = tauri::Emitter::emit(&self.0, "grid:changed", track);
+    }
+
+    fn cues_changed(&self, track: &str) {
+        let _ = tauri::Emitter::emit(&self.0, "cues:changed", track);
     }
 }
 

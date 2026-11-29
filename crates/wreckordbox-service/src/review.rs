@@ -214,6 +214,10 @@ pub struct Decided {
     /// For a rejection: its Ledger entry and Run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rejection: Option<Decision>,
+    /// Plain-English notices from accepted edits (for example, an earlier
+    /// memory cue before an accepted entry point that the player will still load at).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 
 /// The answer of `review.rejected`.
@@ -834,6 +838,7 @@ fn accept(
                 decided: chosen,
                 count: 0,
                 rejection: None,
+                notices: Vec::new(),
             },
             None,
         ));
@@ -1048,11 +1053,12 @@ fn settle_tags(
         }
     }
     applied.extend(tags.iter().map(|held| held.fact));
-    match crate::review_first_beat::apply(library, stems, first_beats) {
-        Ok(next) => {
+    let fb_notices = match crate::review_first_beat::apply(library, stems, first_beats) {
+        Ok((next, notices)) => {
             if next.is_some() {
                 changed = next;
             }
+            notices
         }
         Err((applied_fb, next, error)) => {
             if next.is_some() {
@@ -1077,7 +1083,7 @@ fn settle_tags(
                 ),
             ));
         }
-    }
+    };
     applied.extend(first_beats.iter().map(|held| held.fact));
     let decided: Vec<Held> = listed
         .into_iter()
@@ -1096,6 +1102,7 @@ fn settle_tags(
             count: decided.len(),
             decided,
             rejection: None,
+            notices: fb_notices,
         },
         changed,
     ))
@@ -1331,6 +1338,7 @@ fn reject(
             decided: chosen,
             count: 0,
             rejection: None,
+            notices: Vec::new(),
         }));
     }
     let rows: Vec<Offered> = chosen.iter().map(offered).collect();
@@ -1349,6 +1357,7 @@ fn reject(
                 count: chosen.len(),
                 decided: chosen,
                 rejection: Some(rejection),
+                notices: Vec::new(),
             }))
         }
         Err(NotRecorded::NotTheDj | NotRecorded::Nothing) => {

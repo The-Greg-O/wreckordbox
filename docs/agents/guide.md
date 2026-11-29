@@ -249,9 +249,10 @@ the window.
 
 ### Sweep Intake for first-beat fixes
 
-Measure tracks in Intake, record `first_beat` Facts only when the measurement
-is confident (`status == "propose"`), and list the doubtful ones for the DJ to
-check by hand:
+Measure tracks in Intake to locate the first beat of the first full phrase
+(stepping back in 32- or 16-beat phrases from later drops and breakdowns, and
+comparing with the first full-level kick). Record `first_beat` Facts only when
+`status == "propose"`, and report uncertain tracks to the DJ to check by hand:
 
 ```sh
 # 1. Start a Run for the sweep
@@ -262,19 +263,24 @@ wreckordbox --json runs start --source agent:first-beat --description "Intake fi
 wreckordbox --json intake list --limit 50
 wreckordbox --json grid first-beat 10001 10002 10003
 
-# 3. For each track where status is "propose" (flags empty, shift_beats 1..3),
+# 3. For each track where status is "propose" (no blocking flags; proposal carries
+#    candidate, agreement, agreeing_landmarks and phrase_beats when available),
 #    record its proposal as a first_beat Fact in the Run. Never record uncertain
 #    tracks as proposals: report their flags to the DJ instead.
 wreckordbox --json facts record 10001 first_beat \
-  '{"time_ms":1790,"shift_beats":3,"flags":[],"grid_hash":"bg1:..."}' \
-  --source agent:first-beat --confidence 0.91 --run 12
+  '{"time_ms":1790,"shift_beats":3,"grid_bar":1,"grid_beat":4,"flags":[],"grid_hash":"bg1:...","candidate":"both","agreement":"agree","agreeing_landmarks":3,"phrase_beats":32}' \
+  --source agent:first-beat --confidence 0.93 --run 12
 
 wreckordbox --json runs finish 12
 ```
 
 Recorded `first_beat` Facts never project automatically; they wait in Review
 (`review waiting --field first_beat`) so the DJ can inspect each beat in the
-Wave and accept or reject it by hand.
+Wave and accept or reject it by hand. Accepting aligns bar 1 to that beat and
+adds a memory cue there (without moving or deleting existing cues, and warning
+if an earlier memory cue sits before it); on Pioneer/AlphaTheta players with
+Auto Cue set to **Memory**, that first memory cue is what makes the player load
+directly onto the entry point.
 
 ### Record a Fact
 
@@ -1582,22 +1588,44 @@ The group for beat-grid inspection commands.
 
 ### `wreckordbox grid first-beat`
 
-Read-only. Measures where a track's first bar starts by locating the first grid
-beat that carries a full-level low-frequency kick onset. Arguments:
-`<TRACK_ID>...` (with `--json` for machine-readable output). Uses the offline
-copy when one exists, otherwise probes the original audio file without writing
-to the Library or Sidecar.
+Read-only. Measures a track's entry point — the first beat of the first bar of
+the first full phrase — by computing **both** candidates and comparing them:
+
+1. **First full-level kick**: the earliest grid beat with a full-level
+   low-frequency onset.
+2. **Phrase-anchored**: locates strong structural landmarks later in the track
+   (drops, breakdowns, builds, corroborated by `PSSI` phrases when audio
+   confirms them) and steps back in whole phrases (32 beats / 8 bars by
+   default, or 16 beats / 4 bars when 16-beat phrasing explains strictly more
+   landmarks and strength) to the earliest phrase start at or after the first
+   sound of the track.
+
+Arguments: `<TRACK_ID>...` (with `--json` for machine-readable output). Uses
+the offline copy when one exists, otherwise probes the original audio file
+without writing to the Library or Sidecar. Text output prints both candidates,
+their agreement (`agree`, `disagree`, `no phrase evidence`), and which one it
+would propose and why.
+
+When both candidates agree, confidence is high. When they disagree (for example
+a one-bar count-in, pickup, or non-phrase-length intro), the phrase-anchored
+entry point is preferred only when several agreeing landmarks (at least 2 and a
+strict majority) support it, with the advisory flag
+`phrase_overrides_first_kick`; otherwise `weak_phrase_evidence` holds the track
+back for the DJ.
 
 Per track, `status` is one of:
 
-- `propose`: a shifted first bar was found with high confidence and no
-  uncertainty flags; `proposal` holds `{time_ms, shift_beats, flags, grid_hash}`
-  ready for `facts record <ID> first_beat '<json>'`.
-- `aligned`: the first full-level kick already sits on beat 1 (`shift_beats: 0`).
-- `uncertain`: the measurement flagged ambiguity (`grid_off_beats`,
-  `no_clear_kick`, `half_or_double_tempo`, `possible_count_in`, `tempo_drift`)
-  or low confidence; hold the track back for the DJ instead of guessing.
-- `unavailable`: missing beat grid or unreadable audio (`reason` says why).
+- `propose`: a confident entry-point fix with no blocking uncertainty flags;
+  `proposal` holds `{time_ms, shift_beats, grid_bar, grid_beat, flags, grid_hash, candidate, agreement, agreeing_landmarks?, phrase_beats?}`
+  ready for `facts record <ID> first_beat '<json>'`. Accepting in Review sets
+  bar 1 there and ensures a memory cue sits on that beat (on Pioneer/AlphaTheta
+  players, setting Auto Cue to **Memory** is what makes the first memory cue
+  the track's load point).
+- `aligned`: the entry point already sits on beat 1 of bar 1 (`shift_beats: 0`).
+- `uncertain`: a blocking flag was raised (`grid_off_beats`, `no_clear_kick`,
+  `half_or_double_tempo`, `possible_count_in`, `tempo_drift`,
+  `weak_phrase_evidence`); hold the track back for the DJ instead of guessing.
+- `error`: missing beat grid or unreadable audio (`error` says why).
 
 ### `wreckordbox intensity`
 
@@ -1990,11 +2018,15 @@ selection. Library Protection and Stick-hosted refusals still apply.
 `--all`. Refused with `review_not_the_djs` for any other source. A proposed
 title, artist, native Genre (`genre_field`) or first beat is accepted only by
 naming its Fact: `--all` and a filter or confidence never take one, and
-`--field title|artist|genre_field|first_beat` is refused. Accepting a
-`first_beat` Fact applies the Downbeat grid edit through the shared edit path
-(same Undo history, grid lock, Library Protection and analysis journal as the
-window's Wave editor) and refuses if the grid is locked or changed since the
-proposal was made. A proposed tag is field `tag`;
+`--field title|artist|genre_field|first_beat` is refused. Accepting a `first_beat` Fact applies the Downbeat grid edit and adds a plain
+memory cue on the accepted beat (when none already sits within 20 ms) as one
+edit through the shared edit path — one Undo step taking back both, same grid
+lock, Library Protection and analysis journal as the window's Wave editor — and
+refuses (writing neither) if the grid is locked or changed since the proposal
+was made. Existing memory cues and all hot cues are never moved or deleted; if
+an earlier memory cue sits before the entry point, both `review waiting` and
+`review accept` (`notices`) warn the DJ because Pioneer/AlphaTheta players with
+Auto Cue set to **Memory** load at the earliest memory cue. A proposed tag is field `tag`;
 `before` and `after` carry `dimension`, `terms`, `label` and `dimension_label`.
 Plain list proposals **add** their terms to the tags the track already has in a
 multi-tag dimension (and replace the tag in a single-tag one); proposals

@@ -2671,8 +2671,44 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     tagAccept: (track, dimension, terms, remove) => tagAccept.fn?.(track, dimension, terms, remove) ?? null,
     applyFirstBeat: async (track, timeMs) => {
       try {
+        const list = cuesOf(track);
+        const hasAt = list.some((c) => c.memory && Math.abs(c.positionMs - timeMs) <= 20);
+        const earlier = list
+          .filter((c) => c.memory && c.positionMs < timeMs - 20)
+          .map((c) => c.positionMs);
+        const earlierMemoryCueMs = earlier.length > 0 ? Math.min(...earlier) : undefined;
         await edits.gridEdit(track, { kind: "downbeat", timeMs });
-        return { ok: true };
+        if (!hasAt) {
+          const addedCue = {
+            id: `cue-${nextCueId++}`,
+            positionMs: timeMs,
+            outMs: 0,
+            letter: "",
+            memory: true,
+            colour: NO_COLOUR,
+          };
+          list.push(addedCue);
+          await cuesChanged(track, addedCue.id);
+          const top = editUndo.at(-1);
+          if (top) {
+            const origUndo = top.undo;
+            const origRedo = top.redo;
+            top.undo = () => {
+              const cur = cuesOf(track);
+              const idx = cur.findIndex((c) => c.id === addedCue.id);
+              if (idx >= 0) cur.splice(idx, 1);
+              void cuesChanged(track, undefined);
+              origUndo();
+            };
+            top.redo = () => {
+              const cur = cuesOf(track);
+              if (!cur.some((c) => c.id === addedCue.id)) cur.push(addedCue);
+              void cuesChanged(track, addedCue.id);
+              origRedo();
+            };
+          }
+        }
+        return { ok: true, ...(earlierMemoryCueMs !== undefined ? { earlierMemoryCueMs } : {}) };
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
