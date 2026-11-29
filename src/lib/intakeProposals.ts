@@ -330,7 +330,7 @@ export function indexTrackProposals(
 
 /** Extracts the proposed scalar value from a WaitingFact. */
 export function proposedTextValue(bound: BoundProposal): string {
-  return typeof bound.fact.after === "string" ? bound.fact.after : String(bound.fact.after ?? "");
+  return typeof bound.fact.after === "string" ? bound.fact.after : "";
 }
 
 export function proposedEnergyValue(bound: BoundProposal): number {
@@ -415,7 +415,7 @@ export function buildFieldPlan(
   if (key === "title" || key === "artist" || key === "genre_field") {
     const proposedVal = proposedTextValue(bound);
     const savedVal = key === "title" ? saved.title : key === "artist" ? saved.artist : saved.genre;
-    const effective = draft ? String(draft.value ?? "") : proposedVal;
+    const effective = draft ? (typeof draft.value === "string" ? draft.value : "") : proposedVal;
     if (effective === proposedVal) {
       plan.accepts.push({ fact: bound.fact.fact, token: bound.token });
     } else if (effective === savedVal) {

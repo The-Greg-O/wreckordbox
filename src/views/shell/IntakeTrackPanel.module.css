@@ -22,7 +22,8 @@
 .hint { margin: 0; color: var(--role-text-dim); }
 .source { color: var(--role-text-dim); }
 
-.fields { display: grid; gap: var(--s-shell-space-4); }
+.fields { display: grid; gap: var(--s-shell-space-3); }
+.fieldPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-shell-space-3) var(--s-shell-space-5); }
 .field {
   display: grid;
   grid-template-columns: 7em minmax(0, 1fr);
@@ -40,6 +41,9 @@
 }
 .input:focus { outline: none; border-color: var(--role-accent); }
 .input[data-pending] { color: var(--role-text-dim); }
+.input[data-proposed="true"] { border-style: dashed; border-color: var(--role-accent); }
+.input[data-edited="true"] { border-color: var(--role-accent); }
+.fieldMeta { margin-left: calc(7em + var(--s-shell-space-5)); }
 
 /* A proposed title or artist (wbx-66): beside its field, dashed in the
    accent so it is never mistaken for the value the DJ set. */
@@ -100,6 +104,8 @@
 .level[data-level="3"][aria-checked="true"] { background: var(--c-energy-3); border-color: var(--c-energy-3); }
 .level[data-level="4"][aria-checked="true"] { background: var(--c-energy-4); border-color: var(--c-energy-4); }
 .level[data-level="5"][aria-checked="true"] { background: var(--c-energy-5); border-color: var(--c-energy-5); }
+.level[data-proposed="true"] { border-style: dashed; outline: var(--s-shell-border) dashed var(--role-accent); outline-offset: 1px; }
+.level[data-saved="true"] { box-shadow: inset 0 -2px 0 var(--role-text-dim); }
 
 .chip {
   display: inline-flex;
@@ -108,6 +114,9 @@
   padding: var(--s-shell-space-3) var(--s-shell-space-5);
 }
 .chip[aria-checked="true"] { border-color: var(--role-text-bright); color: var(--role-text-bright); }
+.chip[data-proposed="true"] { border-style: dashed; border-color: var(--role-accent); }
+.chip[data-saved="true"] { box-shadow: inset 0 -2px 0 var(--role-text-dim); }
+.protectedNote { margin: 0 0 var(--s-shell-space-3) 0; color: var(--role-tab-to-ink, var(--role-tab-to)); font-size: var(--f-size-shell-label); line-height: 1.4; }
 .swatch { width: 0.7em; height: 0.7em; flex: none; }
 .swatch[data-prep="Pink"] { background: var(--c-comment-pink); }
 .swatch[data-prep="Red"] { background: var(--c-comment-red); }
@@ -173,7 +182,9 @@
     padding-bottom: var(--s-shell-space-5);
     background: var(--role-working);
   }
+  .fieldPair { grid-template-columns: minmax(0, 1fr); }
   .field { grid-template-columns: 5em minmax(0, 1fr); gap: var(--s-shell-space-3); }
+  .fieldMeta { margin-left: 0; }
   .proposals { margin-left: 0; }
   .secondary { margin-left: 0; }
   /* What the track needs is said once, in the counter above (wbx-69). */

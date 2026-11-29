@@ -1,0 +1,207 @@
+/* Compact proposal controls inside the Intake view: queue switcher, inline
+   proposal metadata + per-field decide buttons, live-arrival banner, and the
+   First-beat proposal section. Uses only existing theme role & meaning tokens. */
+
+/* Segmented switcher at the top of Intake's queue column. */
+.switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-shell-space-2);
+  padding: var(--s-shell-space-3) var(--s-shell-space-4);
+  border-bottom: var(--s-shell-border) solid var(--role-hairline);
+  background: var(--role-panel);
+}
+.switchBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-shell-space-3);
+  padding: var(--s-shell-space-2) var(--s-shell-space-3);
+  border: var(--s-shell-border) solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-control);
+  color: var(--role-text-dim);
+  font: inherit;
+  font-size: var(--f-size-shell-label);
+  cursor: pointer;
+  white-space: nowrap;
+  min-width: 0;
+}
+.switchBtn:hover { border-color: var(--role-accent); color: var(--role-text); }
+.switchBtn[aria-pressed="true"] {
+  border-color: var(--role-accent);
+  background: var(--role-selection);
+  color: var(--role-text-bright);
+  font-weight: 600;
+}
+.switchBtn:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }
+.switchCount {
+  color: var(--role-tab-to-ink, var(--role-tab-to));
+  font-variant-numeric: tabular-nums;
+}
+
+/* Proposal metadata row under a pre-filled control. */
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-shell-space-2) var(--s-shell-space-3);
+  padding: var(--s-shell-space-1) var(--s-shell-space-3);
+  border: var(--s-shell-border) dashed var(--role-accent);
+  border-radius: var(--s-shell-radius);
+  font-size: var(--f-size-shell-label);
+  line-height: 1.35;
+  color: var(--role-text-dim);
+}
+.meta:focus-visible,
+.meta:focus-within {
+  outline: var(--s-shell-border) solid var(--role-accent);
+  outline-offset: 1px;
+}
+.meta[data-status="edited"] {
+  border-style: solid;
+  border-color: var(--role-accent);
+}
+.meta[data-status="dismissed"] {
+  border-style: dashed;
+  border-color: var(--role-border);
+  opacity: 0.85;
+}
+.meta[data-low="true"] {
+  border-color: var(--role-tab-to-ink, var(--role-tab-to));
+}
+.metaCompact {
+  padding: var(--s-shell-space-1) var(--s-shell-space-2);
+  gap: var(--s-shell-space-1) var(--s-shell-space-2);
+}
+
+.badge {
+  color: var(--role-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.meta[data-status="dismissed"] .badge { color: var(--role-text-dim); }
+.lowTag {
+  padding: 0 var(--s-shell-space-2);
+  border: var(--s-shell-border) solid var(--role-tab-to-ink, var(--role-tab-to));
+  border-radius: var(--s-shell-radius);
+  color: var(--role-tab-to-ink, var(--role-tab-to));
+  text-transform: uppercase;
+  font-size: 0.9em;
+}
+.source { color: var(--role-text-dim); white-space: nowrap; }
+.saved { color: var(--role-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
+.reason {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--role-text-dim);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-shell-space-2);
+  margin-left: auto;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-shell-space-1);
+  padding: 1px var(--s-shell-space-3);
+  border: var(--s-shell-border) solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-control);
+  color: var(--role-text);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) { border-color: var(--role-accent); color: var(--role-text-bright); }
+.btn:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btnAccept { border-color: color-mix(in srgb, var(--c-comment-green) 60%, var(--role-border)); }
+.btnReject { border-color: color-mix(in srgb, var(--c-comment-red) 55%, var(--role-border)); }
+
+/* Live arrival banner when an agent updates a field the DJ is editing. */
+.newer {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-shell-space-2) var(--s-shell-space-3);
+  padding-top: var(--s-shell-space-1);
+  border-top: var(--s-shell-border) solid var(--role-hairline);
+  color: var(--role-tab-to-ink, var(--role-tab-to));
+}
+
+/* First beat proposal section inside the Intake track panel. */
+.firstBeatBox {
+  display: grid;
+  gap: var(--s-shell-space-2);
+  padding: var(--s-shell-space-3) var(--s-shell-space-4);
+  border: var(--s-shell-border) dashed var(--role-accent);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-panel);
+}
+.firstBeatBox[data-status="dismissed"] {
+  border-color: var(--role-border);
+  opacity: 0.8;
+}
+.firstBeatHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-shell-space-3);
+}
+.firstBeatTitle {
+  font-size: var(--f-size-shell-label);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--role-text-dim);
+}
+.firstBeatNow {
+  font-size: var(--f-size-shell-label);
+  color: var(--role-text-dim);
+}
+.firstBeatLine {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-shell-space-2) var(--s-shell-space-3);
+  color: var(--role-text-bright);
+  min-width: 0;
+}
+.firstBeatLine > button { order: -1; flex: none; }
+.firstBeatFlags {
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-label);
+}
+.waveBtn {
+  padding: var(--s-shell-space-1) var(--s-shell-space-3);
+  border: var(--s-shell-border) solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-control);
+  color: var(--role-text);
+  font: inherit;
+  font-size: var(--f-size-shell-label);
+  cursor: pointer;
+}
+.waveBtn:hover:not(:disabled) { border-color: var(--role-accent); color: var(--role-text-bright); }
+.waveBtn[aria-pressed="true"] {
+  border-color: var(--role-accent);
+  background: var(--role-selection);
+  color: var(--role-text-bright);
+}
+.waveBtn:disabled { opacity: 0.45; cursor: default; }
+
+/* Proposal protection / summary notices in the panel. */
+.protectedNote {
+  margin: 0;
+  color: var(--role-tab-to-ink, var(--role-tab-to));
+  font-size: var(--f-size-shell-label);
+  line-height: 1.4;
+}

@@ -4282,7 +4282,7 @@ function AppBody() {
           intake={(queue) => (
             <IntakeOnDemand.View
               queue={queue} onQueue={shellTree.showQueue} counts={intakeCounts}
-              loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onDragRow={setIntakeDragged} onProblem={reportIntakeProblem}
+              loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onShowFirstBeat={showFirstBeatFromReview} onDragRow={setIntakeDragged} onProblem={reportIntakeProblem}
               onEdit={writeEdit} protectLibrary={advancedPrefs.protectLibrary} platform={platform} keyOverrides={keyOverrides}
               libraryLoading={libraryState === "loading"}
             />

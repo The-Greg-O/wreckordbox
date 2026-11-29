@@ -44,6 +44,7 @@ import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import { counterStep } from "@/lib/intakeCounter";
 import { energyOf, intakeActionForKey, intakeChord, nextQueuedIndex, type IntakeAction, type PrepColour } from "@/lib/intakeEdits";
+import type { SuggestionsQueueEntry } from "@/lib/intakeProposals";
 import { needsLine, queuePosition, type IntakeCounts, type IntakeQueueName, type IntakeQueuePage, type IntakeSuggestion, type QueuedTrack } from "@/lib/intakeQueue";
 import { refusal } from "@/lib/menu";
 import type { TagsSet } from "@/lib/tagPanel";
@@ -58,10 +59,12 @@ import { IntakeTagPanel, TagFailures, TagPicker } from "./IntakeTagPanel";
 import { DeckWriteFailures } from "./DeckWriteFailures";
 import { deckWrites } from "@/lib/trackWrites";
 import { IntakeColourSettings } from "./IntakeColourSettings";
+import { IntakeQueueSwitcher, type IntakeQueueMode } from "./IntakeProposalControls";
 import { IntakeTrackPanel } from "./IntakeTrackPanel";
 import styles from "./IntakeView.module.css";
 import { useIntakeColours } from "./useIntakeColours";
 import { useIntakeQueue } from "./useIntakeQueue";
+import { useTrackProposals } from "./useTrackProposals";
 
 type Backend = Awaited<ReturnType<typeof getBackend>>;
 
@@ -97,6 +100,8 @@ export interface IntakeViewProps {
   loadedTrackId: string | null;
   /** Loads a queued track into the deck, replacing what is there; `false` when it did not load. */
   onLoad: (row: RowDto) => Promise<boolean>;
+  /** Loads a track if needed, seeks to `timeMs` and opens the Wave (for a first-beat proposal). */
+  onShowFirstBeat?: ((row: RowDto, timeMs: number) => void) | undefined;
   /** A queue row is being dragged (to the Player band, as from the List), or the drag is over. */
   onDragRow?: ((row: RowDto | null) => void) | undefined;
   /** A refresh failed (the message, for the status line), or recovered (`null`). */
@@ -123,16 +128,30 @@ function clock(at: Date | null): string {
   return at ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
 }
 
+/** Adapts a Suggestions queue `RowDto` into a `QueuedTrack` when it is not on the current Intake page. */
+function queuedFromRow(row: RowDto): QueuedTrack {
+  return {
+    id: row.id,
+    title: row.title,
+    artist: row.artist,
+    bpm: row.bpmX100 > 0 ? row.bpmX100 / 100 : null,
+    key: row.key,
+    needs: [],
+    emptyDimensions: [],
+    grid: row.analysed === 0 ? "not_analysed" : "confirmed",
+    suggestions: [],
+  };
+}
+
 export function IntakeView(props: IntakeViewProps) {
-  const { queue, onQueue, counts, loadedTrackId, onLoad, onDragRow, onProblem, onEdit, protectLibrary, platform, keyOverrides, libraryLoading = false } = props;
+  const { queue, onQueue, counts, loadedTrackId, onLoad, onShowFirstBeat, onDragRow, onProblem, onEdit, protectLibrary, platform, keyOverrides, libraryLoading = false } = props;
   const t = useTranslation();
+  // Switch between the tree-chosen queue (Intake / Problems) and Suggestions (tracks with waiting proposals).
+  const [queueMode, setQueueMode] = useState<IntakeQueueMode>("queue");
   // Only the page shown is read (bounded refreshes); paging moves the offset.
   const [offset, setOffset] = useState(0);
-  useEffect(() => { setOffset(0); }, [queue]);
+  useEffect(() => { setOffset(0); setQueueMode("queue"); }, [queue]);
   const { page, failed, readAt, retry } = useIntakeQueue(queue, offset, INTAKE_PAGE);
-  // Which rows' audio is gone, the same answer the Library list draws: the
-  // row's own, or the follow-up check's for a row the disk was slow on.
-  const listedMissing = useSettledMissing(page?.rows ?? NO_ROWS);
   // A track asked for and not loaded yet; the newest request wins.
   const [pending, setPending] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState<{ wanted: string; kept: string | null } | null>(null);
@@ -145,48 +164,130 @@ export function IntakeView(props: IntakeViewProps) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
 
+  // The tag panel's state and writes (wbx-65), kept here so they outlive
+  // the panel of any one track. Created ahead of `useTrackProposals` so
+  // tag proposals read dimensions and saved tags from the same store.
+  const myTagComments = usePreferences().advanced.myTagComments;
+  const tagEdit = useRef({ onEdit, protectLibrary, myTagComments, t });
+  tagEdit.current = { onEdit, protectLibrary, myTagComments, t };
+  const [picking, setPicking] = useState(false);
+  const [tagStore] = useState(() => new TagStore({
+    read: async (track) => (await getBackend()).intakeTagPanel(track),
+    write: async (write) => {
+      const { onEdit: writeEdit, protectLibrary: locked, myTagComments: comments } = tagEdit.current;
+      let answer: TagsSet | null = null;
+      let reason: unknown = null;
+      const written = await writeEdit(() => tagSaveMessage(answer), async (backend) => {
+        try {
+          answer = await backend.intakeSetTags(write.track, write.dimension, write.terms, write.version, write.dropUnmapped, comments);
+          return answer;
+        } catch (error) {
+          reason = error;
+          throw error;
+        }
+      });
+      if (!written || answer === null) {
+        throw reason instanceof Error ? reason : Object.assign(new Error(reason === null ? refusal(locked) : tagError(reason).message), { detail: reason === null ? "library_protected" : tagError(reason).code });
+      }
+      return answer;
+    },
+  }));
+
   // Tell the status line about a failed refresh, and that it recovered.
   const problem = failed !== null && page !== null ? `${t(TITLES[queue])} could not be refreshed: ${failed}` : null;
   useEffect(() => { onProblem?.(problem); }, [problem, onProblem]);
   useEffect(() => () => onProblem?.(null), [onProblem]);
 
   const shownId = pending ?? loadedTrackId;
-  const index = page && shownId !== null ? page.tracks.findIndex((track) => track.id === shownId) : -1;
-  const virtual = useMediaRows(page?.tracks.length ?? 0, listRef, index, 58);
+  // Every track of the Intake/Problems queue has the queue's colour: none, or Problem.
+  const queueColour = queue === "problems" ? (colours?.problem ?? null) : null;
+  const inSuggestions = queueMode === "suggestions";
 
-  /** Asks the deck to load a queued track; resolves whether it loaded. */
-  const loadQueued = useCallback(async (track: QueuedTrack, row: RowDto): Promise<boolean> => {
+  // Live Review listing & track proposal state (event-driven via reviewQueueStore, no polling).
+  const [suggestionsSelectionRow, setSuggestionsSelectionRow] = useState<RowDto | undefined>(undefined);
+  const pageIndex = page && shownId !== null ? page.tracks.findIndex((track) => track.id === shownId) : -1;
+  const pageRow = pageIndex >= 0 ? page?.rows[pageIndex] : undefined;
+  const activeRowForProposals = inSuggestions ? (suggestionsSelectionRow ?? pageRow) : pageRow;
+
+  const proposals = useTrackProposals({
+    selectedId: shownId,
+    selectedRow: activeRowForProposals,
+    knownPrepColourId: inSuggestions ? undefined : (queueColour?.id ?? null),
+    tagStore,
+    myTagComments,
+    onEdit,
+    onFailure: setEditFailure,
+    onNote: setNote,
+    onAfterMutate: retry,
+  });
+
+  const suggestionIndex = shownId !== null
+    ? proposals.suggestionsEntries.findIndex((entry) => entry.trackId === shownId)
+    : -1;
+  const currentSuggestionRow = suggestionIndex >= 0 ? proposals.suggestionsEntries[suggestionIndex]?.row : undefined;
+  useEffect(() => {
+    setSuggestionsSelectionRow(currentSuggestionRow);
+  }, [currentSuggestionRow]);
+
+  const index = inSuggestions ? suggestionIndex : pageIndex;
+  const activeRows = useMemo(
+    () => (inSuggestions ? proposals.suggestionsEntries.map((entry) => entry.row) : (page?.rows ?? NO_ROWS)),
+    [inSuggestions, proposals.suggestionsEntries, page?.rows],
+  );
+  // Which rows' audio is gone, the same answer the Library list draws: the
+  // row's own, or the follow-up check's for a row the disk was slow on.
+  const listedMissing = useSettledMissing(activeRows);
+  const activeLength = inSuggestions ? proposals.suggestionsEntries.length : (page?.tracks.length ?? 0);
+  const virtual = useMediaRows(activeLength, listRef, index, 58);
+
+  /** Asks the deck to load a track row; resolves whether it loaded. */
+  const loadRow = useCallback(async (trackId: string, trackTitle: string, row: RowDto): Promise<boolean> => {
     const ask = ++request.current;
-    setPending(track.id);
+    setPending(trackId);
     setLoadFailed(null);
-    const kept = page?.tracks.find((queued) => queued.id === loadedTrackId)?.title ?? null;
+    const kept =
+      page?.tracks.find((queued) => queued.id === loadedTrackId)?.title
+      ?? proposals.suggestionsEntries.find((entry) => entry.trackId === loadedTrackId)?.row.title
+      ?? null;
     const loaded = await onLoad(row);
     // A later choice supersedes this one, whatever became of it.
     if (ask !== request.current) return loaded;
     setPending(null);
-    if (!loaded) setLoadFailed({ wanted: track.title, kept });
+    if (!loaded) setLoadFailed({ wanted: trackTitle, kept });
     return loaded;
-  }, [page, onLoad, loadedTrackId]);
+  }, [page, proposals.suggestionsEntries, onLoad, loadedTrackId]);
+
+  /** Asks the deck to load a queued track; resolves whether it loaded. */
+  const loadQueued = useCallback(
+    (track: QueuedTrack, row: RowDto): Promise<boolean> => loadRow(track.id, track.title, row),
+    [loadRow],
+  );
 
   const choose = useCallback(async (at: number) => {
+    setEditFailure(null);
+    setNote(null);
+    if (inSuggestions) {
+      const entry = proposals.suggestionsEntries[at];
+      if (!entry) return;
+      await loadRow(entry.trackId, entry.row.title, entry.row);
+      return;
+    }
     const track = page?.tracks[at];
     const row = page?.rows[at];
     if (!track || !row) return;
-    setEditFailure(null);
-    setNote(null);
     await loadQueued(track, row);
-  }, [page, loadQueued]);
+  }, [inSuggestions, proposals.suggestionsEntries, page, loadRow, loadQueued]);
 
   // Keep the chosen row in view as the keys move it.
   useEffect(() => {
     if (shownId === null) return;
     const option = listRef.current?.querySelector<HTMLElement>(`[data-track="${CSS.escape(shownId)}"]`);
     option?.scrollIntoView?.({ block: "nearest" });
-  }, [shownId]);
+  }, [shownId, queueMode]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!page || page.tracks.length === 0) return;
-    const last = page.tracks.length - 1;
+    if (activeLength === 0) return;
+    const last = activeLength - 1;
     let to: number;
     switch (event.key) {
       case "ArrowDown": to = index < 0 ? 0 : Math.min(last, index + 1); break;
@@ -202,11 +303,16 @@ export function IntakeView(props: IntakeViewProps) {
     if (to !== index || event.key === "Enter") void choose(to);
   };
 
-  const title = t(TITLES[queue]);
-  const selected = index >= 0 ? page?.tracks[index] : undefined;
-  const selectedRow = index >= 0 ? page?.rows[index] : undefined;
-  // Every track of a queue has the queue's colour: none, or Problem.
-  const queueColour = queue === "problems" ? (colours?.problem ?? null) : null;
+  const title = inSuggestions ? t("Suggestions") : t(TITLES[queue]);
+  const selectedRow = inSuggestions
+    ? (suggestionIndex >= 0 ? proposals.suggestionsEntries[suggestionIndex]?.row : undefined)
+    : pageRow;
+  const selected: QueuedTrack | undefined = inSuggestions
+    ? (selectedRow ? (page?.tracks.find((tr) => tr.id === selectedRow.id) ?? queuedFromRow(selectedRow)) : undefined)
+    : (pageIndex >= 0 ? page?.tracks[pageIndex] : undefined);
+  const selectedPrepColour: PrepColour | null = inSuggestions
+    ? (colours?.labels.find((c) => c.id === proposals.savedPrepColourId) ?? null)
+    : queueColour;
 
   /**
    * One edit of the chosen track through the window's edit path. A refusal
@@ -291,6 +397,12 @@ export function IntakeView(props: IntakeViewProps) {
    * track while that read was on its way keeps their choice.
    */
   const step = useEventCallback(async (delta: -1 | 1) => {
+    if (inSuggestions) {
+      const nextAt = index < 0 ? 0 : index + delta;
+      if (nextAt < 0 || nextAt >= proposals.suggestionsEntries.length) return;
+      await choose(nextAt);
+      return;
+    }
     if (!page) return;
     const to = counterStep({ length: page.tracks.length, offset: page.offset, nextOffset: page.nextOffset, index }, delta, INTAKE_PAGE);
     if (to === null) return;
@@ -310,59 +422,99 @@ export function IntakeView(props: IntakeViewProps) {
   });
 
   /**
-   * Accepts a proposed title, artist (wbx-66) or tag (wbx-45.26) with Review's own decision
-   * (`review.accept` naming exactly this row and its token), through the
-   * window's edit path (Library Protection, the status line). A refusal
-   * (changed or decided since it was shown, a Stick-hosted Library) is
-   * said in the panel and the queue is read again, so what is shown is
-   * the proposal as it is now, never the stale one.
+   * Accepts a legacy tag/field suggestion from TagPicker fallback.
    */
-  const [accepting, setAccepting] = useState<number | null>(null);
   const acceptSuggestion = useEventCallback((suggestion: IntakeSuggestion) => exclusive(async () => {
     setNote(null);
-    setAccepting(suggestion.fact);
-    try {
-      const written = await edit(t("Proposal accepted."), async (backend) => {
-        const outcome = await backend.reviewAccept([{ fact: suggestion.fact, token: suggestion.token }]);
-        if (outcome.kind !== "done") throw new Error(outcome.message || outcome.kind);
-        return outcome;
-      });
-      if (!written) retry();
-    } finally {
-      setAccepting(null);
-    }
+    const written = await edit(t("Proposal accepted."), async (backend) => {
+      const outcome = await backend.reviewAccept([{ fact: suggestion.fact, token: suggestion.token }]);
+      if (outcome.kind !== "done") throw new Error(outcome.message || outcome.kind);
+      return outcome;
+    });
+    if (!written) retry();
   }));
 
-  // The tag panel's state and writes (wbx-65), kept here so they outlive
-  // the panel of any one track: a mark waits for its track's tag writes,
-  // and a failure stays listed after the DJ has moved on. Every click goes
-  // through `onEdit` (Library Protection, the status line) to the
-  // service's `intake.set_tags`: one step of the shared Undo.
-  const myTagComments = usePreferences().advanced.myTagComments;
-  const tagEdit = useRef({ onEdit, protectLibrary, myTagComments, t });
-  tagEdit.current = { onEdit, protectLibrary, myTagComments, t };
-  const [picking, setPicking] = useState(false);
-  const [tagStore] = useState(() => new TagStore({
-    read: async (track) => (await getBackend()).intakeTagPanel(track),
-    write: async (write) => {
-      const { onEdit: writeEdit, protectLibrary: locked, myTagComments: comments } = tagEdit.current;
-      let answer: TagsSet | null = null;
-      let reason: unknown = null;
-      const written = await writeEdit(() => tagSaveMessage(answer), async (backend) => {
-        try {
-          answer = await backend.intakeSetTags(write.track, write.dimension, write.terms, write.version, write.dropUnmapped, comments);
-          return answer;
-        } catch (error) {
-          reason = error;
-          throw error;
+  /** Loads the next track that still has proposals waiting (used after Save or deciding the last proposal in Suggestions). */
+  const advanceToNextWaiting = useEventCallback(async (finishedTrackId: string, snapshot: readonly SuggestionsQueueEntry[], fromIndex: number) => {
+    const next = snapshot.slice(Math.max(0, fromIndex + 1)).find((entry) => entry.trackId !== finishedTrackId)
+      ?? snapshot.find((entry) => entry.trackId !== finishedTrackId);
+    if (next) {
+      await loadRow(next.trackId, next.row.title, next.row);
+    } else {
+      setNote(t("That was the last track with proposals waiting."));
+    }
+  });
+
+  // When in Suggestions and the DJ decides the last waiting proposal on the
+  // current track individually (via ✓ / ✕ or Y / N), bring up the next track
+  // with something waiting automatically.
+  const waitingCountOnSelected = proposals.indexed.all.length;
+  const lastTrackWithProposals = useRef<{ id: string; entries: SuggestionsQueueEntry[]; index: number } | null>(null);
+  useEffect(() => {
+    if (!inSuggestions || !selected) { lastTrackWithProposals.current = null; return; }
+    if (waitingCountOnSelected > 0) {
+      lastTrackWithProposals.current = { id: selected.id, entries: proposals.suggestionsEntries, index: suggestionIndex };
+      return;
+    }
+    const prev = lastTrackWithProposals.current;
+    if (prev && prev.id === selected.id && !busyRef.current) {
+      lastTrackWithProposals.current = null;
+      void advanceToNextWaiting(prev.id, prev.entries, prev.index);
+    }
+  }, [inSuggestions, selected, waitingCountOnSelected, proposals.suggestionsEntries, suggestionIndex, advanceToNextWaiting]);
+
+  const saveProposalsAndNext = useEventCallback(() => {
+    if (!selected) return;
+    const trackId = selected.id;
+    const gen = request.current;
+    const snapshot = proposals.suggestionsEntries;
+    const fromIndex = inSuggestions ? suggestionIndex : snapshot.findIndex((e) => e.trackId === trackId);
+    void exclusive(async () => {
+      const ok = await proposals.saveAllProposals();
+      if (!ok || request.current !== gen || shownRef.current !== trackId) return;
+      if (inSuggestions) {
+        lastTrackWithProposals.current = null;
+        await advanceToNextWaiting(trackId, snapshot, fromIndex);
+      } else {
+        // In Intake/Problems: move to the next track with proposals waiting if one is queued.
+        const nextWaiting = snapshot.slice(Math.max(0, fromIndex + 1)).find((e) => e.trackId !== trackId)
+          ?? snapshot.find((e) => e.trackId !== trackId);
+        if (nextWaiting && page) {
+          const inPage = page.tracks.findIndex((tr) => tr.id === nextWaiting.trackId);
+          if (inPage >= 0) await choose(inPage);
+          else setNote(t("Proposals saved."));
+        } else {
+          setNote(t("Proposals saved."));
         }
-      });
-      if (!written || answer === null) {
-        throw reason instanceof Error ? reason : Object.assign(new Error(reason === null ? refusal(locked) : tagError(reason).message), { detail: reason === null ? "library_protected" : tagError(reason).code });
       }
-      return answer;
-    },
-  }));
+    });
+  });
+
+  const rejectAllAndNext = useEventCallback(() => {
+    if (!selected) return;
+    const trackId = selected.id;
+    const gen = request.current;
+    const snapshot = proposals.suggestionsEntries;
+    const fromIndex = suggestionIndex;
+    void exclusive(async () => {
+      const ok = await proposals.rejectAllProposals();
+      if (!ok || request.current !== gen || shownRef.current !== trackId) return;
+      if (inSuggestions) {
+        lastTrackWithProposals.current = null;
+        await advanceToNextWaiting(trackId, snapshot, fromIndex);
+      }
+    });
+  });
+
+  const decideProposalField = useEventCallback((key: Parameters<typeof proposals.decideField>[0], action: Parameters<typeof proposals.decideField>[1]) => {
+    if (action === "reset") { void proposals.decideField(key, action); return; }
+    void exclusive(async () => { await proposals.decideField(key, action); });
+  });
+
+  const decideProposalByKey = useEventCallback((verb: "accept" | "reject", bound: Parameters<typeof proposals.decideBoundByKey>[1]) => {
+    void exclusive(async () => { await proposals.decideBoundByKey(verb, bound); });
+  });
+
   /**
    * Waits for `id`'s tag writes, then its cue and grid writes (wbx-64);
    * says why any failed and answers whether the mark may go on.
@@ -379,7 +531,7 @@ export function IntakeView(props: IntakeViewProps) {
     return false;
   });
 
-  // Saves of the title and artist on their way: a mark waits for them, and
+  // Saves of the title, artist and genre on their way: a mark waits for them, and
   // is not made if one was refused.
   const savesOnTheirWay = useRef(new Set<Promise<boolean>>());
   const savesWritten = async () => (await Promise.all([...savesOnTheirWay.current])).every(Boolean);
@@ -407,17 +559,51 @@ export function IntakeView(props: IntakeViewProps) {
   }, [edit, queueColour, advance, t, tagsWritten]);
 
   const setPrepColour = useEventCallback((colour: PrepColour | null) => {
+    if (inSuggestions) {
+      if (!selected) return;
+      const id = selected.id;
+      const what = colour === null ? t("Prep colour cleared.") : `${t("Prep colour")}: ${colour.label}.`;
+      void exclusive(async () => { await edit(what, (backend) => backend.intakeSetPrepColour(id, colour?.id ?? null)); });
+      return;
+    }
     const op = begin();
     if (op) void exclusive(() => colourThenNext(op, colour));
   });
   const markClean = useEventCallback(() => {
+    if (inSuggestions) {
+      saveProposalsAndNext();
+      return;
+    }
     const op = begin();
     if (!op) return;
-    if (colours?.clean) { const clean = colours.clean; void exclusive(() => colourThenNext(op, clean)); }
-    else if (colours) document.querySelector<HTMLSelectElement>('[data-testid="intake-colour-settings"] select[data-colour-meaning="done"]')?.focus();
+    if (colours?.clean) {
+      const clean = colours.clean;
+      const hasAnyProposals = proposals.indexed.all.length > 0;
+      const hasPrepProposal = proposals.indexed.prep_colour !== null && proposals.drafts.get("prep_colour")?.status !== "dismissed";
+      void exclusive(async () => {
+        if (hasAnyProposals) {
+          const ok = await proposals.saveAllProposals();
+          if (!ok || !owns(op)) return;
+          if (hasPrepProposal) {
+            await advance(op, true);
+            return;
+          }
+        }
+        await colourThenNext(op, clean);
+      });
+    } else if (colours) {
+      document.querySelector<HTMLSelectElement>('[data-testid="intake-colour-settings"] select[data-colour-meaning="done"]')?.focus();
+    }
   });
   /** Ctrl+Enter in a field: its save, and only if it was written and the DJ is still on the track, the mark. */
   const saveThenMark = useEventCallback((save: () => Promise<boolean>) => {
+    if (inSuggestions) {
+      void exclusive(async () => {
+        const saved = await save();
+        if (saved && proposals.indexed.all.length > 0) saveProposalsAndNext();
+      });
+      return;
+    }
     const op = begin();
     if (!op) return;
     const clean = colours?.clean ?? null;
@@ -429,6 +615,7 @@ export function IntakeView(props: IntakeViewProps) {
     });
   });
   const markProblem = useEventCallback(() => {
+    if (inSuggestions) return;
     const op = begin();
     if (!op) return;
     const problem = colours?.problem ?? null;
@@ -442,10 +629,16 @@ export function IntakeView(props: IntakeViewProps) {
     }
   });
   const skip = useEventCallback(() => {
-    const op = begin();
-    if (!op) return;
     setEditFailure(null);
     setNote(null);
+    if (inSuggestions) {
+      const next = nextQueuedIndex(proposals.suggestionsEntries.length, suggestionIndex);
+      if (next !== null) void choose(next);
+      else setNote(t("That was the last track with proposals waiting."));
+      return;
+    }
+    const op = begin();
+    if (!op) return;
     void exclusive(async () => { if (await tagsWritten(op)) await advance(op, false); });
   });
 
@@ -492,10 +685,11 @@ export function IntakeView(props: IntakeViewProps) {
     const id = selected.id;
     return edit(level === 0 ? t("Energy cleared.") : `${t("Energy")} ${level}.`, (backend) => backend.edits.setTrackRating([id], level));
   }, [selected, edit, t]);
-  const setField = useCallback((field: "title" | "artist", value: string) => {
+  const setField = useCallback((field: "title" | "artist" | "genre", value: string) => {
     if (!selected) return Promise.resolve(false);
     const id = selected.id;
-    const saving = edit(field === "title" ? t("Title saved.") : t("Artist saved."), (backend) => backend.edits.setTrackField([id], field, value));
+    const label = field === "title" ? t("Title saved.") : field === "artist" ? t("Artist saved.") : t("Genre saved.");
+    const saving = edit(label, (backend) => backend.edits.setTrackField([id], field, value));
     savesOnTheirWay.current.add(saving);
     void saving.finally(() => savesOnTheirWay.current.delete(saving));
     return saving;
@@ -505,7 +699,11 @@ export function IntakeView(props: IntakeViewProps) {
   const run = (action: IntakeAction): boolean => {
     if (!selected) return false;
     const level = energyOf(action);
-    if (level !== null) { void setEnergy(level); return true; }
+    if (level !== null) {
+      if (proposals.indexed.energy) proposals.setEnergyDraft(level);
+      else void setEnergy(level);
+      return true;
+    }
     if (action === "intakeTag") setPicking(true);
     else if (action === "intakeMarkClean") markClean();
     else if (action === "intakeMarkProblem") markProblem();
@@ -539,8 +737,22 @@ export function IntakeView(props: IntakeViewProps) {
     return () => window.removeEventListener("keydown", onWindowKey, true);
   }, [onWindowKey]);
 
-  const picker = picking && selected ? <TagPicker key={selected.id} store={tagStore} trackId={selected.id} suggestions={selected.suggestions} onAccept={(suggestion) => { void acceptSuggestion(suggestion); }} onClose={() => setPicking(false)} /> : null;
-  const titleOf = (id: string) => page?.tracks.find((track) => track.id === id)?.title ?? id;
+  const picker = picking && selected ? (
+    <TagPicker
+      key={selected.id}
+      store={tagStore}
+      trackId={selected.id}
+      suggestions={selected.suggestions}
+      onAccept={(suggestion) => { void acceptSuggestion(suggestion); }}
+      tagProposals={proposals.indexed.tags}
+      onToggleProposedTag={proposals.toggleTagDraft}
+      onClose={() => setPicking(false)}
+    />
+  ) : null;
+  const titleOf = (id: string) =>
+    page?.tracks.find((track) => track.id === id)?.title
+    ?? proposals.suggestionsEntries.find((entry) => entry.trackId === id)?.row.title
+    ?? id;
   const tagFailures = (
     <>
       <TagFailures store={tagStore} titleOf={titleOf} shownTrack={shownId} />
@@ -548,9 +760,19 @@ export function IntakeView(props: IntakeViewProps) {
     </>
   );
 
-  // Nothing read yet: still reading, or the first read failed (the Library
-  // still loading, no service). `library:ready` and Retry read again.
-  if (!page) {
+  const queueCountForSwitcher = queue === "problems" ? (counts?.problems ?? page?.total ?? null) : (counts?.intake ?? page?.total ?? null);
+  const switcher = (
+    <IntakeQueueSwitcher
+      mode={queueMode}
+      onMode={(nextMode) => { setQueueMode(nextMode); setEditFailure(null); setNote(null); }}
+      queueLabel={t(TITLES[queue])}
+      queueCount={queueCountForSwitcher}
+      suggestionsCount={proposals.suggestionsCount}
+    />
+  );
+
+  // Nothing read yet in Intake/Problems mode: still reading, or the first read failed.
+  if (!inSuggestions && !page) {
     return (
       <div className={styles.emptyState} data-testid="intake-loading" data-own-activation="">
         <h2>{title}</h2>
@@ -559,13 +781,13 @@ export function IntakeView(props: IntakeViewProps) {
       </div>
     );
   }
-  const stale = failed !== null ? (
+  const stale = !inSuggestions && failed !== null ? (
     <div className={styles.stale} data-testid="intake-stale" role="status">
       <span>{t("Could not be refreshed")}: {failed}. {t("Showing what was read at")} {clock(readAt)}.</span>
       <button type="button" className={styles.retry} onClick={retry}>{t("Retry")}</button>
     </div>
   ) : null;
-  if (page.unavailable != null) {
+  if (!inSuggestions && page && page.unavailable != null) {
     return (
       <div className={styles.emptyState} data-testid="intake-empty" data-own-activation="">
         <h2>{title}</h2>
@@ -575,8 +797,9 @@ export function IntakeView(props: IntakeViewProps) {
       </div>
     );
   }
-  if (page.total === 0) {
+  if (!inSuggestions && page && page.total === 0) {
     const problems = counts?.problems ?? null;
+    const suggestionsN = proposals.suggestionsCount;
     return (
       // The offers own Space and Enter: pressing one never plays or pauses the deck.
       <div className={styles.emptyState} data-testid="intake-empty" data-own-activation="">
@@ -597,40 +820,64 @@ export function IntakeView(props: IntakeViewProps) {
             <button type="button" className={styles.offer} onClick={() => onQueue("intake")}>{t("Show Intake")}</button>
           </>
         )}
+        {suggestionsN !== null && suggestionsN > 0 ? (
+          <button type="button" className={styles.offer} data-testid="intake-empty-suggestions" onClick={() => setQueueMode("suggestions")}>
+            {t("Show Suggestions")}<span className={styles.offerCount}>{suggestionsN}</span>
+          </button>
+        ) : null}
       </div>
     );
   }
 
-  const first = page.offset + 1;
-  const end = page.offset + page.tracks.length;
+  const totalCount = inSuggestions ? proposals.suggestionsEntries.length : (page?.total ?? 0);
+  const pageOffset = inSuggestions ? 0 : (page?.offset ?? 0);
+  const first = pageOffset + 1;
+  const end = pageOffset + activeLength;
+  const canStepPrev = inSuggestions
+    ? index > 0
+    : page !== null && counterStep({ length: page.tracks.length, offset: page.offset, nextOffset: page.nextOffset, index }, -1, INTAKE_PAGE) !== null;
+  const canStepNext = inSuggestions
+    ? proposals.suggestionsEntries.length > 0 && (index < 0 ? true : index + 1 < proposals.suggestionsEntries.length)
+    : page !== null && counterStep({ length: page.tracks.length, offset: page.offset, nextOffset: page.nextOffset, index }, 1, INTAKE_PAGE) !== null;
+  const counterSummary = inSuggestions
+    ? (suggestionIndex >= 0 ? proposals.suggestionsEntries[suggestionIndex]?.fieldsSummary ?? "" : "")
+    : (selected ? t(needsLine(selected)) : "");
+  const showFirstBeat = onShowFirstBeat
+    ? (trackId: string, timeMs: number) => {
+        const row = selectedRow?.id === trackId ? selectedRow : proposals.reviewRead.listing?.decks[trackId];
+        if (row) onShowFirstBeat(row, timeMs);
+      }
+    : undefined;
+
   return (
     <div
       className={styles.view}
       data-testid="intake-view"
-      data-queue={queue}
-      data-stale={failed !== null ? "" : undefined}
+      data-queue={inSuggestions ? "suggestions" : queue}
+      data-stale={!inSuggestions && failed !== null ? "" : undefined}
       // Every control here owns Space and Enter (the page buttons, Retry):
       // none of them ever reaches the deck's Play/Pause or Load.
       data-own-activation=""
     >
-      <section className={styles.queue} aria-label={t(`${TITLES[queue]} queue`)}>
+      <section className={styles.queue} aria-label={inSuggestions ? t("Suggestions queue") : t(`${TITLES[queue]} queue`)}>
+        {switcher}
         {/* At half width (wbx-69) this heading is the queue: the position,
             what the chosen track needs, previous and next; the list and
             its pages give way (`IntakeView.module.css`). */}
-        <header className={styles.heading} role="group" aria-label={t(`${TITLES[queue]} counter`)} data-track={selected?.id}>
+        <header className={styles.heading} role="group" aria-label={inSuggestions ? t("Suggestions counter") : t(`${TITLES[queue]} counter`)} data-track={selected?.id}>
           <h2>{title}</h2>
           <span className={styles.position} data-testid="intake-position">
-            {queuePosition(index < 0 ? -1 : page.offset + index, page.total)}
+            {queuePosition(index < 0 ? -1 : pageOffset + index, totalCount)}
           </span>
-          <span className={`${styles.counterOnly} ${styles.counterNeeds}`} data-testid="intake-counter-needs" title={selected ? needsLine(selected, true) : undefined}>
-            {selected ? t(needsLine(selected)) : ""}
+          <span className={`${styles.counterOnly} ${styles.counterNeeds}`} data-testid="intake-counter-needs" title={inSuggestions ? counterSummary : (selected ? needsLine(selected, true) : undefined)}>
+            {counterSummary}
           </span>
           <span className={`${styles.counterOnly} ${styles.counterSteps}`}>
             <button type="button" className={styles.step} aria-label={t("Previous track")} title={t("Previous track")}
-              disabled={counterStep({ length: page.tracks.length, offset: page.offset, nextOffset: page.nextOffset, index }, -1, INTAKE_PAGE) === null}
+              disabled={!canStepPrev}
               onClick={() => { void step(-1); }}>◀</button>
             <button type="button" className={styles.step} aria-label={t("Next track")} title={t("Next track")}
-              disabled={counterStep({ length: page.tracks.length, offset: page.offset, nextOffset: page.nextOffset, index }, 1, INTAKE_PAGE) === null}
+              disabled={!canStepNext}
               onClick={() => { void step(1); }}>▶</button>
           </span>
         </header>
@@ -643,26 +890,51 @@ export function IntakeView(props: IntakeViewProps) {
             {t("Could not load")} “{loadFailed.wanted}”{loadFailed.kept !== null ? <>; {t("the player still has")} “{loadFailed.kept}”</> : null}.
           </p>
         ) : null}
-        <div
-          ref={listRef}
-          className={styles.rows}
-          role="listbox"
-          aria-label={t(`${TITLES[queue]} queue`)}
-          aria-activedescendant={selected ? optionId(selected.id) : undefined}
-          tabIndex={0}
-          onKeyDown={onKeyDown}
-        >
-          <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
-          {virtual.getVirtualItems().map((item) => {
-            const at = item.index;
-            const track = page.tracks[at]!;
-            return <div key={track.id} data-index={at} ref={virtual.measureElement} style={{ position: "absolute", top: 0, width: "100%", transform: `translateY(${item.start}px)` }}>
-              <QueueRow onDragRow={onDragRow} track={track} row={page.rows[at]!} listedMissing={listedMissing(page.rows[at]!)} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
-            </div>;
-          })}
+        {inSuggestions && proposals.suggestionsEntries.length === 0 ? (
+          <div className={styles.emptyState} data-testid="intake-suggestions-empty">
+            <p>{proposals.reviewRead.error ? `${t("Could not read proposals")}: ${proposals.reviewRead.error}` : t("No tracks have proposals waiting.")}</p>
+            <button type="button" className={styles.offer} onClick={() => setQueueMode("queue")}>{t("Show Intake")}</button>
           </div>
-        </div>
-        {page.offset > 0 || page.nextOffset !== null ? (
+        ) : (
+          <div
+            ref={listRef}
+            className={styles.rows}
+            role="listbox"
+            aria-label={inSuggestions ? t("Suggestions queue") : t(`${TITLES[queue]} queue`)}
+            aria-activedescendant={selected ? optionId(selected.id) : undefined}
+            tabIndex={0}
+            onKeyDown={onKeyDown}
+          >
+            <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
+              {virtual.getVirtualItems().map((item) => {
+                const at = item.index;
+                if (inSuggestions) {
+                  const entry = proposals.suggestionsEntries[at]!;
+                  return (
+                    <div key={entry.trackId} data-index={at} ref={virtual.measureElement} style={{ position: "absolute", top: 0, width: "100%", transform: `translateY(${item.start}px)` }}>
+                      <SuggestionQueueRow
+                        entry={entry}
+                        listedMissing={listedMissing(entry.row)}
+                        media={media.choice}
+                        deferMedia={virtual.isScrolling}
+                        selected={at === index}
+                        onChoose={() => { void choose(at); }}
+                        onDragRow={onDragRow}
+                      />
+                    </div>
+                  );
+                }
+                const track = page!.tracks[at]!;
+                return (
+                  <div key={track.id} data-index={at} ref={virtual.measureElement} style={{ position: "absolute", top: 0, width: "100%", transform: `translateY(${item.start}px)` }}>
+                    <QueueRow onDragRow={onDragRow} track={track} row={page!.rows[at]!} listedMissing={listedMissing(page!.rows[at]!)} media={media.choice} deferMedia={virtual.isScrolling} selected={at === index} onChoose={() => { void choose(at); }} />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {!inSuggestions && page && (page.offset > 0 || page.nextOffset !== null) ? (
           // Outside the listbox, so its keys are the buttons' own.
           <nav className={styles.pages} aria-label={t("Queue pages")}>
             <button type="button" className={styles.more} disabled={page.offset === 0}
@@ -680,13 +952,15 @@ export function IntakeView(props: IntakeViewProps) {
       {selected ? (
         <IntakeTrackPanel
           track={selected}
+          genre={selectedRow?.genre ?? ""}
           energy={selectedRow?.rating ?? 0}
-          prepColour={queueColour}
+          prepColour={selectedPrepColour}
           colours={colours}
           coloursFailed={coloursFailed}
           onRetryColours={retryColours}
           onTitle={(value) => setField("title", value)}
           onArtist={(value) => setField("artist", value)}
+          onGenre={(value) => setField("genre", value)}
           onEnergy={setEnergy}
           onPrepColour={setPrepColour}
           onSaveThenMark={saveThenMark}
@@ -702,17 +976,45 @@ export function IntakeView(props: IntakeViewProps) {
             skip: intakeChord("intakeSkip", keyOverrides),
           }}
           platform={platform}
-          suggestionsUnavailable={page.suggestionsUnavailable}
-          tags={<IntakeTagPanel onPick={() => setPicking(true)} store={tagStore} trackId={selected.id} suggestions={selected.suggestions} onAccept={(suggestion) => { void acceptSuggestion(suggestion); }} />}
-          onAcceptSuggestion={(suggestion) => { void acceptSuggestion(suggestion); }}
-          accepting={accepting}
+          suggestionsUnavailable={page?.suggestionsUnavailable ?? null}
+          tags={(
+            <IntakeTagPanel
+              onPick={() => setPicking(true)}
+              store={tagStore}
+              trackId={selected.id}
+              suggestions={selected.suggestions}
+              onAccept={(suggestion) => { void acceptSuggestion(suggestion); }}
+              tagProposals={proposals.indexed.tags}
+              proposalDrafts={proposals.drafts}
+              onToggleProposedTag={proposals.toggleTagDraft}
+              onDecideTagProposal={decideProposalField}
+              onResolveNewerTag={proposals.resolveNewer}
+              busy={busy}
+              protectLibrary={protectLibrary}
+            />
+          )}
           protectLibrary={protectLibrary}
+          proposals={proposals.indexed}
+          proposalDrafts={proposals.drafts}
+          editedCount={proposals.editedCount}
+          dismissedCount={proposals.dismissedCount}
+          onTextDraft={proposals.setTextDraft}
+          onEnergyDraft={proposals.setEnergyDraft}
+          onPrepColourDraft={proposals.setPrepColourDraft}
+          onDecideProposal={decideProposalField}
+          onDecideProposalKey={decideProposalByKey}
+          onResolveNewer={proposals.resolveNewer}
+          onSaveProposals={saveProposalsAndNext}
+          onRejectAllProposals={rejectAllAndNext}
+          inSuggestionsQueue={inSuggestions}
+          canShowFirstBeat={showFirstBeat !== undefined && selectedRow !== undefined}
+          onShowFirstBeat={showFirstBeat}
         />
       ) : (
         <section className={styles.panel} aria-label={t("Track")} data-testid="intake-panel">
           <p className={styles.hint}>{t("Choose a track in the queue to load it into the player.")}</p>
           {note !== null ? <p className={styles.hint} data-testid="intake-note" role="status">{note}</p> : null}
-          {page.suggestionsUnavailable !== null ? (
+          {page?.suggestionsUnavailable != null ? (
             <p className={styles.hint} data-testid="intake-suggestions-unavailable">{t("Proposed titles, artists and tags could not be read")}: {page.suggestionsUnavailable}</p>
           ) : null}
         </section>
@@ -725,6 +1027,60 @@ const NO_ROWS: readonly RowDto[] = [];
 
 function optionId(trackId: string): string {
   return `intake-track-${trackId}`;
+}
+
+function SuggestionQueueRow({
+  entry,
+  listedMissing,
+  media,
+  deferMedia,
+  selected,
+  onChoose,
+  onDragRow,
+}: {
+  entry: SuggestionsQueueEntry;
+  listedMissing: boolean;
+  media: MediaChoice;
+  deferMedia: boolean;
+  selected: boolean;
+  onChoose: () => void;
+  onDragRow?: ((row: RowDto | null) => void) | undefined;
+}) {
+  const { row } = entry;
+  const missing = useMissingAudio(entry.trackId, listedMissing);
+  const t = useTranslation();
+  const { keyDisplay } = usePreferences().view;
+  const facts = useMemo(
+    () => [row.artist, row.bpmX100 > 0 ? String(Math.round(row.bpmX100 / 100)) : "", formatKey(row.key, keyDisplay)].filter((part) => part !== "").join(" · "),
+    [row, keyDisplay],
+  );
+  return (
+    <div
+      id={optionId(entry.trackId)}
+      className={styles.row}
+      style={{ gridTemplateColumns: `${media.artwork ? "24px " : ""}minmax(0, 1fr) ${media.preview ? "76px" : ""}` }}
+      role="option"
+      aria-selected={selected}
+      data-track={entry.trackId}
+      data-low={entry.hasLowConfidence || undefined}
+      onPointerDown={(event) => { if (event.button === 0) onChoose(); }}
+      draggable={onDragRow !== undefined}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData("text/plain", row.id);
+        onDragRow?.(row);
+      }}
+      onDragEnd={() => onDragRow?.(null)}
+    >
+      {media.artwork ? <span className={styles.rowArt} data-col="artwork"><TrackArtwork row={row} /></span> : null}
+      <div className={styles.rowText}>
+        <span className={styles.rowTitle}>{missing ? <span role="img" aria-label="File is Missing" title="Audio file missing">! </span> : null}{row.title || t("Untitled")}</span>
+        <span className={styles.rowFacts}>{facts}</span>
+        <span className={styles.rowNeeds} data-testid="intake-needs">{entry.fieldsSummary}</span>
+      </div>
+      {media.preview ? <span data-col="preview">{row.analysed ? <WaveformPreview defer={deferMedia} trackId={row.id} width={76} height={18} hotCues={row.hotCues} memoryCues={row.memoryCues} memoryCueColours={row.memoryCueColours} durationSec={row.durationSec} /> : null}</span> : null}
+    </div>
+  );
 }
 
 function QueueRow({ track, row, listedMissing, media, deferMedia, selected, onChoose, onDragRow }: { track: QueuedTrack; row: RowDto; listedMissing: boolean; media: MediaChoice; deferMedia: boolean; selected: boolean; onChoose: () => void; onDragRow?: ((row: RowDto | null) => void) | undefined }) {
