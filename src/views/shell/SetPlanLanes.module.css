@@ -1,0 +1,430 @@
+/* Stacked Set plan lanes on one shared clock.
+   Uses only design tokens from tokens.css and tokens-shell.css; Camelot wheel
+   hues are derived via color-mix from the fixed Energy and Phrase tokens so
+   every skin (including light Vinyl) stays legible with no new colour literals. */
+
+.root {
+  --lane-rail-w: 148px;
+  --lane-intensity: var(--c-energy-4);
+  --lane-intensity-mean: color-mix(in srgb, var(--c-energy-4) 55%, var(--role-text-bright));
+  --lane-bpm: var(--c-energy-2);
+  --lane-ok: var(--c-energy-3);
+  --lane-warn: var(--c-energy-4);
+  --lane-alarm: var(--c-energy-5);
+  --lane-key-match: var(--c-energy-3);
+  --lane-key-lift: color-mix(in srgb, var(--c-energy-4) 70%, var(--c-energy-3));
+  --lane-key-wind: var(--c-energy-2);
+  --lane-key-clash: var(--c-energy-5);
+
+  /* Camelot wheel 1..12 derived strictly from existing music-meaning tokens. */
+  --cam-1: var(--c-energy-5);
+  --cam-2: color-mix(in srgb, var(--c-energy-5) 55%, var(--c-energy-4));
+  --cam-3: var(--c-energy-4);
+  --cam-4: color-mix(in srgb, var(--c-energy-4) 50%, var(--c-energy-3));
+  --cam-5: color-mix(in srgb, var(--c-energy-3) 75%, var(--c-energy-4));
+  --cam-6: var(--c-energy-3);
+  --cam-7: color-mix(in srgb, var(--c-energy-3) 50%, var(--c-energy-2));
+  --cam-8: var(--c-energy-2);
+  --cam-9: color-mix(in srgb, var(--c-energy-2) 50%, var(--c-energy-1));
+  --cam-10: var(--c-energy-1);
+  --cam-11: color-mix(in srgb, var(--c-energy-1) 50%, var(--c-phrase-up));
+  --cam-12: color-mix(in srgb, var(--c-phrase-up) 50%, var(--c-energy-5));
+
+  flex: 0 0 auto;
+  min-width: 0;
+  background: var(--role-ground);
+  border-bottom: 1px solid var(--role-border);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+:global(:root[data-theme-mode="light"]) .root {
+  --lane-intensity: color-mix(in srgb, var(--c-energy-4) 78%, var(--role-text-bright));
+  --lane-intensity-mean: color-mix(in srgb, var(--c-energy-4) 60%, var(--role-text-bright));
+  --lane-bpm: color-mix(in srgb, var(--c-energy-2) 72%, var(--role-text-bright));
+  --lane-ok: color-mix(in srgb, var(--c-energy-3) 72%, var(--role-text-bright));
+  --lane-warn: color-mix(in srgb, var(--c-energy-4) 75%, var(--role-text-bright));
+  --lane-alarm: color-mix(in srgb, var(--c-energy-5) 82%, var(--role-text-bright));
+  --lane-key-match: color-mix(in srgb, var(--c-energy-3) 70%, var(--role-text-bright));
+  --lane-key-lift: color-mix(in srgb, var(--c-energy-4) 75%, var(--role-text-bright));
+  --lane-key-wind: color-mix(in srgb, var(--c-energy-2) 70%, var(--role-text-bright));
+  --lane-key-clash: color-mix(in srgb, var(--c-energy-5) 82%, var(--role-text-bright));
+}
+
+/* Telemetry strip (live cursor or selection readout) */
+.telemetry {
+  height: 24px;
+  background: var(--role-panel);
+  border-bottom: 1px solid var(--role-hairline);
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 10px;
+  font-size: var(--f-size-shell-status);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.telemMode {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: var(--s-shell-radius);
+  background: var(--role-hairline);
+  color: var(--role-text-dim);
+  flex-shrink: 0;
+  min-width: 62px;
+  text-align: center;
+}
+
+.telemMode[data-live="true"] {
+  background: color-mix(in srgb, var(--role-accent) 20%, var(--role-panel));
+  color: var(--role-accent);
+  border: 1px solid color-mix(in srgb, var(--role-accent) 45%, transparent);
+}
+
+.telemItem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.telemKey {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--role-text-dim);
+}
+
+.telemVal {
+  color: var(--role-text-bright);
+  font-weight: 600;
+}
+
+.telemSub {
+  color: var(--role-text-dim);
+  font-weight: 400;
+}
+
+.telemTrack {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--role-text-bright);
+}
+
+.telemArtist {
+  color: var(--role-text-dim);
+}
+
+/* Overview strip shown when zoomed in */
+.overviewRow {
+  display: grid;
+  grid-template-columns: var(--lane-rail-w) 1fr;
+  height: 22px;
+  background: var(--role-panel);
+  border-bottom: 1px solid var(--role-hairline);
+}
+
+.overviewHead {
+  border-right: 1px solid var(--role-hairline);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9.5px;
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+  color: var(--role-text-dim);
+}
+
+.overviewPlot {
+  position: relative;
+  background: var(--role-ground);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.overviewPlot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Deck containing the 6 stacked lanes + shared crosshair & playhead overlays */
+.deck {
+  position: relative;
+  background: var(--role-ground);
+}
+
+.deck:focus-visible {
+  outline: 1px solid var(--role-accent);
+  outline-offset: -1px;
+}
+
+.laneRow {
+  display: grid;
+  grid-template-columns: var(--lane-rail-w) 1fr;
+  border-bottom: 1px solid var(--role-hairline);
+}
+
+.laneRow:last-of-type {
+  border-bottom: none;
+}
+
+.laneHead {
+  background: var(--role-panel);
+  border-right: 1px solid var(--role-hairline);
+  padding: 2px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.laneHeadTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.laneName {
+  font-size: var(--f-size-shell-label);
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+  color: var(--role-text-dim);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.laneReadout {
+  font-size: var(--f-size-shell-status);
+  font-weight: 700;
+  color: var(--role-text-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.laneSub {
+  font-size: 9.5px;
+  color: var(--role-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.laneLegend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--role-text-dim);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.scaleBtn {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: var(--s-shell-radius);
+  border: 1px solid var(--role-border);
+  color: var(--role-text);
+  background: var(--role-ground);
+  line-height: 1.1;
+  flex-shrink: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.scaleBtn:hover {
+  border-color: var(--role-accent);
+  color: var(--role-text-bright);
+  background: var(--role-selection);
+}
+
+.lanePlot {
+  position: relative;
+  background: var(--role-ground);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.lanePlot[data-panning="true"] {
+  cursor: grabbing;
+}
+
+.lanePlot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Lane heights — kept in exact 1:1 ratio with each lane's SVG viewBox so vector text never stretches. */
+.laneRuler { height: 26px; }
+.laneTracks { height: 28px; }
+.laneBpm { height: 56px; }
+.laneKey { height: 44px; }
+.laneEnergy { height: 28px; }
+
+/* Overlay layer spanning all 6 lane plots */
+.overlayLayer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--lane-rail-w);
+  right: 0;
+  pointer-events: none;
+  z-index: 10;
+  overflow: hidden;
+}
+
+.crosshairLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--role-text-bright) 78%, transparent);
+  display: none;
+}
+
+.crosshairClock {
+  position: absolute;
+  top: 2px;
+  transform: translateX(-50%);
+  background: var(--role-accent);
+  color: var(--role-on-accent);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 5px;
+  line-height: 14px;
+  border-radius: var(--s-shell-radius);
+  display: none;
+  white-space: nowrap;
+}
+
+.playheadLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--role-accent);
+  display: none;
+}
+
+.playheadCap {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid var(--role-accent);
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 10px;
+  background: var(--role-panel);
+  border-top: 1px solid var(--role-hairline);
+  font-size: 10px;
+  color: var(--role-text-dim);
+  flex-wrap: wrap;
+}
+
+.resize {
+  flex: none;
+}
+
+/* SVG styling using design tokens */
+.gutterBg { fill: var(--role-panel); }
+.gutterBorder { stroke: var(--role-hairline); stroke-width: 1; }
+.axisLabel { fill: var(--role-text-dim); font-size: 8.5px; font-family: var(--f-shell-mono); }
+.axisLabelAlarm { fill: var(--lane-alarm); font-size: 8.5px; font-weight: 700; font-family: var(--f-shell-mono); }
+.gridLine { stroke: color-mix(in srgb, var(--role-border) 34%, transparent); stroke-width: 1; }
+.seamLine { stroke: color-mix(in srgb, var(--role-hairline) 85%, transparent); stroke-width: 1; }
+.selBand { fill: color-mix(in srgb, var(--role-accent) 11%, transparent); }
+.playingBand { fill: color-mix(in srgb, var(--lane-ok) 9%, transparent); }
+.brokenLine { stroke: color-mix(in srgb, var(--lane-alarm) 58%, transparent); stroke-width: 1.4; }
+.roughLine { stroke: color-mix(in srgb, var(--lane-warn) 38%, transparent); stroke-width: 1; stroke-dasharray: 2 2; }
+.selTransLine { stroke: var(--role-accent); stroke-width: 1.6; }
+
+.tickMajor { stroke: var(--role-text-dim); stroke-width: 1; }
+.tickMinor { stroke: var(--role-hairline); stroke-width: 1; }
+.tickLabel { fill: var(--role-text); font-size: 9.5px; font-family: var(--f-shell-mono); }
+.endClockLine { stroke: var(--role-accent); stroke-width: 1.2; }
+.endClockLabel { fill: var(--role-text-bright); font-size: 9.5px; font-weight: 700; font-family: var(--f-shell-mono); }
+
+.trackBlockEven { fill: var(--role-working); stroke: var(--role-hairline); stroke-width: 1; }
+.trackBlockOdd { fill: var(--role-panel); stroke: var(--role-hairline); stroke-width: 1; }
+.trackBlockSel { fill: var(--role-selection); stroke: var(--role-accent); stroke-width: 1.4; }
+.trackBlockPlay { stroke: var(--lane-ok); stroke-width: 1.4; }
+.trackNum { fill: var(--role-text-dim); font-size: 8.5px; font-weight: 700; font-family: var(--f-shell-mono); }
+.trackNumSel { fill: var(--role-accent); font-size: 8.5px; font-weight: 700; font-family: var(--f-shell-mono); }
+.trackTitle { fill: var(--role-text); font-size: 9px; font-family: var(--f-shell); }
+.trackTitleSel { fill: var(--role-text-bright); font-size: 9px; font-weight: 600; font-family: var(--f-shell); }
+.trackPlayDot { fill: var(--lane-ok); }
+
+.intArea { fill: var(--lane-intensity); fill-opacity: 0.16; }
+.intCurve { fill: none; stroke: var(--lane-intensity); stroke-width: 1; stroke-linejoin: round; opacity: 0.78; }
+.intCurveSel { fill: none; stroke: var(--lane-intensity-mean); stroke-width: 1.6; stroke-linejoin: round; }
+.intMeanHalo { stroke: var(--role-ground); stroke-width: 3.4; opacity: 0.7; }
+.intMean { stroke: var(--lane-intensity-mean); stroke-width: 1.8; }
+.intMeanSel { stroke: var(--role-text-bright); stroke-width: 2.3; }
+.intMissing { stroke: var(--role-text-dim); stroke-width: 1.1; stroke-dasharray: 3 3; }
+.intTargetHalo { fill: none; stroke: var(--role-ground); stroke-width: 3.8; opacity: 0.72; }
+.intTarget { fill: none; stroke: var(--role-text-bright); stroke-width: 1.6; stroke-dasharray: 5 3; }
+.intDevHot { fill: color-mix(in srgb, var(--lane-warn) 18%, transparent); }
+.intDevCold { fill: color-mix(in srgb, var(--lane-alarm) 20%, transparent); }
+
+.bpmArea { fill: var(--lane-bpm); fill-opacity: 0.09; }
+.bpmLine { fill: none; stroke: var(--lane-bpm); stroke-width: 1.7; }
+.bpmSel { stroke: var(--role-text-bright); stroke-width: 2.4; }
+.bpmLabel { fill: var(--lane-bpm); font-size: 9px; font-weight: 600; font-family: var(--f-shell-mono); }
+.bpmDeltaPill { fill: var(--role-ground); fill-opacity: 0.88; stroke-width: 0.8; }
+
+.keyMoveBg { fill: var(--role-ground); }
+.keyMoveAxis { stroke: var(--role-hairline); stroke-width: 1; }
+.keyLabel { fill: var(--role-text-bright); font-weight: 700; font-family: var(--f-shell-mono); }
+
+.energyWell { fill: var(--role-panel); stroke: var(--role-hairline); stroke-width: 1; }
+.energyWellSel { fill: var(--role-panel); stroke: var(--role-accent); stroke-width: 1.2; }
+.energyMissing { stroke: var(--role-hairline); stroke-width: 1; stroke-dasharray: 2 2; }
+.energyMissingSel { stroke: var(--role-accent); stroke-width: 1.2; stroke-dasharray: 2 2; }
+.energyDash { fill: var(--role-text-dim); font-size: 9.5px; font-family: var(--f-shell-mono); }
+/* Fixed dark ink on fixed music-meaning Energy bars (docs/design/tokens.md: --c-key-text). */
+.energyNum { fill: var(--c-key-text, #0e0e14); font-size: 9px; font-weight: 700; font-family: var(--f-shell-mono); }
+
+.ovCurve { fill: var(--lane-intensity); fill-opacity: 0.28; stroke: var(--lane-intensity); stroke-width: 1; }
+.ovShade { fill: color-mix(in srgb, var(--role-ground) 64%, transparent); }
+.ovLens { fill: color-mix(in srgb, var(--role-accent) 16%, transparent); stroke: var(--role-accent); stroke-width: 1.4; cursor: grab; }
+.ovLens:active { cursor: grabbing; }
+
+@container shell (max-width: 900px) {
+  .root { --lane-rail-w: 96px; }
+  .telemSub, .laneLegend { display: none; }
+}
+
+@container shell (max-width: 600px) {
+  .root { --lane-rail-w: 68px; }
+  .telemetry { gap: 6px; padding: 0 6px; }
+  .telemHideNarrow { display: none; }
+  .laneSub { display: none; }
+}

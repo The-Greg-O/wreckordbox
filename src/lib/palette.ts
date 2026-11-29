@@ -170,8 +170,12 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     ["setPlanMoveDown", "Set plan: move selected track down"],
     ["setPlanSwap", "Set plan: swap selected track"],
     ["setPlanReset", "Set plan: reset what-if order"],
+    ["setPlanPrevTrack", "Set plan: previous track"],
+    ["setPlanNextTrack", "Set plan: next track"],
+    ["setPlanAudition", "Set plan: audition transition"],
+    ["setPlanToggleOrder", "Set plan: toggle play in order"],
   ] as const).map(([action, label]): PaletteEntry => ({
-    id: action, label, group: "Library", keywords: ["journey", "set plan", "not saved"], run: { kind: "command", action },
+    id: action, label, group: "Library", keywords: ["journey", "lanes", "set plan", "not saved", "audition"], run: { kind: "command", action },
   })),
   // The Library view's second list (wbx-59): registered by the shell while
   // the Library view shows, so greyed elsewhere.

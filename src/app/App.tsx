@@ -3954,9 +3954,12 @@ function AppBody() {
     if (id !== null) { setSelectedTracks([]); setSelectedRow(null); setSelectedCount(0); setInfoSelection([]); }
     selectPlan(id === null ? null : Number(id.replace("set-plan:", "")) || 0);
   }, [selectPlan]);
-  const playPlanTrack = useCallback(async (row: RowDto) => {
-    if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
-    await whenLoaded("a", row.id);
+  const playPlanTrack = useCallback(async (row: RowDto, startSeconds?: number) => {
+    if (deckControls("a")?.track() !== row.id) {
+      if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
+      await whenLoaded("a", row.id);
+    }
+    if (startSeconds !== undefined) deckControls("a")?.seek?.(startSeconds);
     setPlaying("a", true);
   }, [openInDeckA]);
   const shellTree = useShellTree({
@@ -4301,7 +4304,7 @@ function AppBody() {
                 onOpenPlaylist={(id) => { const node = tree.find(n => n.id === id); if (node) setSelectedNode(node); }}
               /></Suspense>
             </aside> : null}
-          </div> : <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} onLoad={playPlanTrack} />}
+          </div> : <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} loadedTrackId={playerTrack?.id ?? null} onLoad={playPlanTrack} />}
           libraryTarget={setPlans.selected === null ? targetList.pane : null}
           libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
           libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}
