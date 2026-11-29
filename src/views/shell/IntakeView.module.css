@@ -188,7 +188,9 @@
     grid-template-rows: auto minmax(0, 1fr);
   }
   .queue { border-right: 0; border-bottom: var(--s-shell-border) solid var(--role-ground); }
-  .heading { flex-wrap: wrap; align-items: center; row-gap: var(--s-shell-space-2); border-bottom: 0; }
+  .heading { flex-wrap: nowrap; align-items: center; gap: var(--s-shell-space-2); padding: var(--s-shell-space-1) var(--s-shell-space-3); border-bottom: 0; }
+  .heading h2 { display: none; }
+  .step { padding: 1px var(--s-shell-space-3); }
   /* Scoped by .queue: `.pages` is declared further down. */
   .queue .rows, .queue .pages { display: none; }
   .counterOnly { display: inline-flex; }

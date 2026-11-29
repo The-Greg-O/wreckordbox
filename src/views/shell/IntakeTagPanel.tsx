@@ -32,12 +32,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 
 import { useTranslation } from "@/i18n";
 import { getBackend } from "@/ipc/client";
+import type { ProposalDraftMap, ProposalKey, TagProposalInfo } from "@/lib/intakeProposals";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
 import { tagState, type PanelDimension } from "@/lib/tagPanel";
 import { tagHue } from "@/lib/tagHue";
 import { acceptEffect, proposalFor } from "@/lib/tagSuggestions";
 import type { TagStore } from "@/lib/tagStore";
 import { INTAKE_RULE } from "@/lib/intakeQueue";
+import { ProposalMeta, type FieldDecisionAction } from "./IntakeProposalControls";
 import styles from "./IntakeTagPanel.module.css";
 
 /** How often the panel reads again while visible: a schema edited on disk shows this soon. */
@@ -79,9 +81,30 @@ export interface IntakeTagPanelProps {
   /** Accepts one proposal with Review's own decision. */
   onAccept?: (suggestion: IntakeSuggestion) => void;
   onPick?: () => void;
+  /** Pre-filled tag proposals per dimension, editable before saving. */
+  tagProposals?: ReadonlyMap<string, TagProposalInfo>;
+  proposalDrafts?: ProposalDraftMap;
+  onToggleProposedTag?: (dimension: PanelDimension, tagId: string) => void;
+  onDecideTagProposal?: (key: ProposalKey, action: FieldDecisionAction) => void;
+  onResolveNewerTag?: (key: ProposalKey, useNewer: boolean) => void;
+  busy?: boolean;
+  protectLibrary?: boolean;
 }
 
-export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept, onPick }: IntakeTagPanelProps) {
+export function IntakeTagPanel({
+  store,
+  trackId,
+  suggestions = [],
+  onAccept,
+  onPick,
+  tagProposals,
+  proposalDrafts,
+  onToggleProposedTag,
+  onDecideTagProposal,
+  onResolveNewerTag,
+  busy = false,
+  protectLibrary = false,
+}: IntakeTagPanelProps) {
   const t = useTranslation();
   useStore(store);
   useTagReads(store, trackId);
@@ -148,17 +171,62 @@ export function IntakeTagPanel({ store, trackId, suggestions = [], onAccept, onP
       {panel && panel.dimensions.length === 0 ? <p className={styles.hint}>{t("There are no tags to set: the Library has no MyTags and there is no Tag schema.")}</p> : null}
       <div className={styles.dimensions} style={{ gridTemplateColumns: `repeat(${Math.min(columns, count) || 1}, minmax(0, 1fr))` }}>
         {panel?.dimensions.map((dimension, at) => (
-          <DimensionRows key={dimension.id} store={store} trackId={trackId} dimension={dimension} splitRows={splitRows} hidden={at < first || at >= first + columns} disabled={dimension.edit === "fact" && factsUnavailable !== null} suggestions={suggestions} onAccept={onAccept} />
+          <DimensionRows
+            key={dimension.id}
+            store={store}
+            trackId={trackId}
+            dimension={dimension}
+            splitRows={splitRows}
+            hidden={at < first || at >= first + columns}
+            disabled={dimension.edit === "fact" && factsUnavailable !== null}
+            suggestions={suggestions}
+            onAccept={onAccept}
+            tagProposal={tagProposals?.get(dimension.id)}
+            proposalDrafts={proposalDrafts}
+            onToggleProposedTag={onToggleProposedTag}
+            onDecideTagProposal={onDecideTagProposal}
+            onResolveNewerTag={onResolveNewerTag}
+            busy={busy}
+            protectLibrary={protectLibrary}
+          />
         ))}
       </div>
     </section>
   );
 }
 
-function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled, suggestions, onAccept }: {
-  store: TagStore; trackId: string; dimension: PanelDimension; hidden: boolean; splitRows: boolean; disabled: boolean;
+function DimensionRows({
+  store,
+  trackId,
+  dimension,
+  hidden,
+  splitRows,
+  disabled,
+  suggestions,
+  onAccept,
+  tagProposal,
+  proposalDrafts,
+  onToggleProposedTag,
+  onDecideTagProposal,
+  onResolveNewerTag,
+  busy,
+  protectLibrary,
+}: {
+  store: TagStore;
+  trackId: string;
+  dimension: PanelDimension;
+  hidden: boolean;
+  splitRows: boolean;
+  disabled: boolean;
   suggestions: readonly IntakeSuggestion[];
   onAccept: ((suggestion: IntakeSuggestion) => void) | undefined;
+  tagProposal?: TagProposalInfo | undefined;
+  proposalDrafts?: ProposalDraftMap | undefined;
+  onToggleProposedTag?: ((dimension: PanelDimension, tagId: string) => void) | undefined;
+  onDecideTagProposal?: ((key: ProposalKey, action: FieldDecisionAction) => void) | undefined;
+  onResolveNewerTag?: ((key: ProposalKey, useNewer: boolean) => void) | undefined;
+  busy: boolean;
+  protectLibrary: boolean;
 }) {
   const t = useTranslation();
   const set = store.shown(trackId, dimension);
@@ -176,8 +244,19 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
     if (event.detail !== 1 || !onAccept) return;
     onAccept(suggestion);
   };
+  const proposalKey: ProposalKey = `tag:${dimension.id}`;
+  const draft = tagProposal ? proposalDrafts?.get(proposalKey) : undefined;
+  const staged = tagProposal
+    ? draft === undefined
+      ? tagProposal.proposedResult
+      : draft.status === "dismissed"
+        ? set
+        : (Array.isArray(draft.value) ? (draft.value as string[]) : [])
+    : null;
+  const savedNames = set.map((id) => dimension.tags.find((tag) => tag.id === id)?.name ?? id);
+  const savedLabel = savedNames.length > 0 ? savedNames.join(", ") : t("none");
   return (
-    <div hidden={hidden} style={{ "--tag-hue": tagHue(dimension.label) } as CSSProperties} className={styles.dimension} role="group" aria-label={dimension.label} data-deck={dimension.deck ? "true" : "false"} data-single={dimension.single ? "true" : undefined}>
+    <div hidden={hidden} style={{ "--tag-hue": tagHue(dimension.label) } as CSSProperties} className={styles.dimension} role="group" aria-label={dimension.label} data-deck={dimension.deck ? "true" : "false"} data-single={dimension.single ? "true" : undefined} data-has-proposal={tagProposal ? "true" : undefined}>
       <span className={styles.label} aria-hidden="true">
         {dimension.label}
         {dimension.deck ? <span className={styles.diamond} title={t("Reaches the deck as a MyTag category")}> ◆</span> : null}
@@ -186,14 +265,73 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
       <div className={styles.rows} data-split={splitRows && dimension.tags.length + unmapped.length > 10 || undefined}
         style={splitRows && dimension.tags.length + unmapped.length > 10 ? { gridTemplateRows: `repeat(${Math.ceil((dimension.tags.length + unmapped.length) / 2)}, auto)` } : undefined}>
         {dimension.tags.map((tag) => {
+          const notOnDeck = dimension.edit === "my_tag" && tag.myTag === null;
+          if (tagProposal && staged !== null && onToggleProposedTag) {
+            const savedState = tagState(dimension, set, tag.id);
+            const stagedState = tagState(dimension, staged, tag.id);
+            const isAdd = tagProposal.proposedAdds.includes(tag.id);
+            const isRemove = tagProposal.proposedRemoves.includes(tag.id);
+            const visualState = isAdd && stagedState === "set"
+              ? "proposed"
+              : isAdd && stagedState === "off"
+                ? "proposed-dropped"
+                : isRemove && stagedState === "off"
+                  ? "proposed-remove"
+                  : stagedState;
+            const editedByDj = !isAdd && !isRemove && stagedState !== savedState;
+            const keptDespiteRemove = isRemove && stagedState === "set";
+            const toggleHere = () => onToggleProposedTag(dimension, tag.id);
+            const titleHint = notOnDeck
+              ? t("Not on the deck yet: the Library has no MyTag for this tag until the Tag schema is projected.")
+              : visualState === "proposed"
+                ? `${t("Proposed addition")} — ${t("click to take off, Y accepts, N rejects")}`
+                : visualState === "proposed-dropped"
+                  ? t("Proposed addition taken off — click to include again")
+                  : visualState === "proposed-remove"
+                    ? `${t("Proposed removal")} — ${t("click to keep, Y accepts, N rejects")}`
+                    : keptDespiteRemove
+                      ? t("Proposed for removal, kept by you — click to remove")
+                      : undefined;
+            return (
+              <button
+                key={tag.id}
+                type="button"
+                className={styles.tagRow}
+                data-tag={tag.id}
+                data-my-tag={tag.myTag ?? undefined}
+                data-state={visualState}
+                data-edited={editedByDj ? "true" : undefined}
+                data-depth={tag.depth}
+                data-unused={tag.unused && stagedState === "off" && !isRemove ? "true" : undefined}
+                data-suggestion={isAdd || isRemove ? tagProposal.fact.fact : undefined}
+                data-proposal-token={isAdd || isRemove ? tagProposal.token : undefined}
+                data-own-activation=""
+                aria-pressed={stagedState === "set"}
+                disabled={notOnDeck || disabled}
+                title={titleHint}
+                onClick={toggleHere}
+                onKeyDown={own(toggleHere)}
+              >
+                {visualState === "proposed" ? (
+                  <span className={styles.proposedMark} aria-hidden="true">
+                    {set.length > 0 && tagProposal.accept === "add" ? `+ ${t("proposed")}` : t("proposed")}
+                  </span>
+                ) : visualState === "proposed-remove" ? (
+                  <span className={styles.removeMark} aria-hidden="true">− {t("removing")}</span>
+                ) : (
+                  <span className={styles.stateMark} aria-hidden="true" />
+                )}
+                <span>{tag.name}</span>
+                {keptDespiteRemove ? <span className={styles.keptMark} aria-hidden="true">{t("kept")}</span> : null}
+              </button>
+            );
+          }
+
           const state = tagState(dimension, set, tag.id);
-          // A tag already set is shown as set, and a tree parent of a set tag
-          // as implied (its click still narrows to it): the proposal's rows
-          // are the ones it would add.
+          // Legacy fallback when `tagProposals` is not supplied.
           const proposal = onAccept && state === "off" ? proposalFor(suggestions, dimension.id, tag.id) : null;
           if (proposal) {
             const confidence = proposal.confidence.toFixed(2);
-            // An accept adds to the tags set, or replaces a single tag (wbx-hpd): say which.
             const effect = acceptEffect(dimension, set, proposal, tag.name);
             return (
               <button
@@ -219,7 +357,6 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
               </button>
             );
           }
-          const notOnDeck = dimension.edit === "my_tag" && tag.myTag === null;
           return (
             <button
               key={tag.id}
@@ -258,6 +395,20 @@ function DimensionRows({ store, trackId, dimension, hidden, splitRows, disabled,
           </button>
         ))}
       </div>
+      {tagProposal && onDecideTagProposal ? (
+        <ProposalMeta
+          compact
+          proposalKey={proposalKey}
+          fieldLabel={dimension.label}
+          bound={tagProposal}
+          draft={draft}
+          savedText={savedLabel}
+          busy={busy}
+          protectLibrary={protectLibrary}
+          onAction={onDecideTagProposal}
+          onResolveNewer={onResolveNewerTag}
+        />
+      ) : null}
     </div>
   );
 }
@@ -287,7 +438,7 @@ export function TagFailures({ store, titleOf, shownTrack }: { store: TagStore; t
  * toggles the chosen tag and closes, Escape closes. Focus goes back to
  * where it was when the picker opened.
  */
-export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept }: IntakeTagPanelProps & { onClose: () => void }) {
+export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept, tagProposals, onToggleProposedTag }: IntakeTagPanelProps & { onClose: () => void }) {
   const t = useTranslation();
   useStore(store);
   useTagReads(store, trackId);
@@ -316,6 +467,7 @@ export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept 
     const state = tagState(option.dimension, store.shown(trackId, option.dimension), option.tag.id);
     const proposal = state === "off" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
     if (proposal && onAccept) onAccept(proposal);
+    else if (tagProposals?.has(option.dimension.id) && onToggleProposedTag) onToggleProposedTag(option.dimension, option.tag.id);
     else store.toggle(trackId, option.dimension, option.tag.id);
     close();
   };

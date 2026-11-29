@@ -1,34 +1,50 @@
 /**
- * The Intake view's track panel (wbx-63): the chosen track's title and
- * artist edited in place, Energy 1 to 5, the Prep colour as any of the
- * DJ's labels, and the row of actions: "Mark Clean and next", mark Problem,
- * skip, beside the line saying what is still empty. Nothing here blocks:
- * the DJ works in any order and decides what "done" means.
+ * The Intake view's track panel (wbx-63): the chosen track's title, artist
+ * and genre edited in place, Energy 1 to 5, the Prep colour as any of the
+ * DJ's labels, tags by dimension, and the row of actions.
  *
- * The panel holds no Library state of its own. Every value it shows is the
- * queue's latest read (re-read after every change, so an edit made by the
- * CLI or an agent shows at once), except while the DJ is typing in a field
- * (the draft is theirs until committed) and between a commit and the read
- * that carries it (shown as pending; a refused write drops it again).
- *
- * The edits themselves are `IntakeView`'s (`onTitle` and so on): they go
- * through the window's single edit path and Library Protection.
+ * When an agent has proposals waiting for the chosen track, each proposed
+ * value appears pre-filled in its own control (marked as proposed with
+ * provenance, confidence, agent reason, and the currently saved value),
+ * editable before saving. Nothing is saved just by showing a proposal.
+ * Saving resolves untouched proposals via `review.accept`, changed proposals
+ * via `review.reject` + the DJ's own edit, and dismissed proposals via
+ * `review.reject` alone. Each field can also be decided on its own (or via
+ * Y / N when focused).
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useTranslation } from "@/i18n";
 import type { IntakeColours, PrepColour } from "@/lib/intakeEdits";
-import { INTAKE_RULE, needsLine, type IntakeSuggestion, type QueuedTrack } from "@/lib/intakeQueue";
+import {
+  proposedEnergyValue,
+  proposedPrepColourId,
+  proposedTextValue,
+  type BoundProposal,
+  type IndexedTrackProposals,
+  type ProposalDraft,
+  type ProposalDraftMap,
+  type ProposalKey,
+} from "@/lib/intakeProposals";
+import { INTAKE_RULE, needsLine, type QueuedTrack } from "@/lib/intakeQueue";
 import { describeChord, type KeyChord, type Platform } from "@/lib/shortcuts";
-import { FieldSuggestions, useSuggestionKeys } from "./IntakeSuggestions";
 import { IntakeColourSettings } from "./IntakeColourSettings";
+import {
+  FirstBeatProposalSection,
+  NewerHandArrival,
+  ProposalMeta,
+  useProposalKeys,
+  type FieldDecisionAction,
+} from "./IntakeProposalControls";
 import styles from "./IntakeTrackPanel.module.css";
 
 export interface IntakeTrackPanelProps {
   track: QueuedTrack;
+  /** The track's Genre field as the Library holds it. */
+  genre: string;
   /** The track's Energy as the Library holds it (0: not set). */
   energy: number;
-  /** The track's Prep colour as its queue says: none in Intake, Problem in Problems. */
+  /** The track's Prep colour as the Library holds it (`null`: none). */
   prepColour: PrepColour | null;
   colours: IntakeColours | null;
   coloursFailed: string | null;
@@ -36,6 +52,7 @@ export interface IntakeTrackPanelProps {
   /** Each resolves whether the edit was written. */
   onTitle: (value: string) => Promise<boolean>;
   onArtist: (value: string) => Promise<boolean>;
+  onGenre: (value: string) => Promise<boolean>;
   onEnergy: (level: number) => Promise<boolean>;
   onPrepColour: (colour: PrepColour | null) => void;
   onMarkClean: () => void;
@@ -56,87 +73,116 @@ export interface IntakeTrackPanelProps {
   suggestionsUnavailable: string | null;
   /** The tag panel (wbx-65), between the pickers and the actions. */
   tags?: ReactNode;
-  /** Accepts a proposed title or artist: Review's own decision (wbx-66). */
-  onAcceptSuggestion?: (suggestion: IntakeSuggestion) => void;
-  /** The proposal being accepted now, if any. */
-  accepting?: number | null;
-  /** Library Protection is on: nothing can be accepted. */
+  /** Library Protection is on: saving/accepting proposals is disabled. */
   protectLibrary?: boolean;
-}
-
-/** A title or artist proposal the DJ accepted in this panel, until the queue's read carries it. */
-interface AcceptedHere {
-  fact: number;
-  value: string;
-  /** The queue's read the panel held when the DJ accepted. */
-  readAtAccept: QueuedTrack;
+  /** Waiting proposals for this track, pre-filled in the form. */
+  proposals: IndexedTrackProposals;
+  proposalDrafts: ProposalDraftMap;
+  editedCount: number;
+  dismissedCount: number;
+  onTextDraft: (field: "title" | "artist" | "genre_field", value: string) => void;
+  onEnergyDraft: (level: number) => void;
+  onPrepColourDraft: (colourId: number | null) => void;
+  onDecideProposal: (key: ProposalKey, action: FieldDecisionAction) => void;
+  onDecideProposalKey: (verb: "accept" | "reject", bound: BoundProposal) => void;
+  onResolveNewer: (key: ProposalKey, useNewer: boolean) => void;
+  onSaveProposals: () => void;
+  onRejectAllProposals: () => void;
+  inSuggestionsQueue?: boolean;
+  canShowFirstBeat?: boolean;
+  onShowFirstBeat?: ((track: string, timeMs: number) => void) | undefined;
 }
 
 export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
-  const { track, energy, prepColour, colours, coloursFailed, onRetryColours, busy, failure, note, keys, platform } = props;
+  const {
+    track,
+    genre,
+    energy,
+    prepColour,
+    colours,
+    coloursFailed,
+    onRetryColours,
+    busy,
+    failure,
+    note,
+    keys,
+    platform,
+    proposals,
+    proposalDrafts,
+    editedCount,
+    dismissedCount,
+    inSuggestionsQueue = false,
+  } = props;
   const t = useTranslation();
-  const [pendingEnergy, setPendingEnergy] = useState<number | null>(null);
-  // The Library's value arriving (or another track) ends the pending one.
-  useEffect(() => { setPendingEnergy(null); }, [energy, track.id]);
-  const shownEnergy = pendingEnergy ?? energy;
-  const clean = colours?.clean ?? null;
+  const protectLibrary = props.protectLibrary ?? false;
+  const hasProposals = proposals.all.length > 0;
 
-  const setEnergy = (level: number) => {
+  // Hand-set pending Energy (when there is NO Energy proposal).
+  const [pendingEnergy, setPendingEnergy] = useState<number | null>(null);
+  useEffect(() => { setPendingEnergy(null); }, [energy, track.id]);
+
+  const energyProposal = proposals.energy;
+  const energyDraft = proposalDrafts.get("energy");
+  const proposedEnergy = energyProposal ? proposedEnergyValue(energyProposal) : null;
+  const shownEnergy = energyProposal
+    ? energyDraft?.status === "dismissed"
+      ? energy
+      : energyDraft
+        ? Number(energyDraft.value)
+        : proposedEnergy!
+    : (pendingEnergy ?? energy);
+  const energyIsProposed = energyProposal !== null && energyDraft === undefined;
+
+  const pickEnergy = (level: number) => {
     const to = level === shownEnergy ? 0 : level;
+    if (energyProposal) {
+      props.onEnergyDraft(to);
+      return;
+    }
     setPendingEnergy(to);
     void props.onEnergy(to).then((written) => { if (!written) setPendingEnergy(null); });
   };
 
-  const accepting = props.accepting ?? null;
-  const proposed = (field: string) => track.suggestions.filter((s) => s.field === field);
-  // What this track's title and artist proposals have been while it is
-  // shown (round 3 of the user tests: an accepted proposal's row vanished
-  // and the next "accept" moved up under the pointer, and the field showed
-  // the old value until the queue was read again). Each field keeps the
-  // rows it has shown, and shows a proposal being accepted at once.
-  const shown = useRef<{ id: string; rows: Record<string, number>; picks: Map<string, AcceptedHere>; accepted: Set<string> }>(
-    { id: track.id, rows: {}, picks: new Map(), accepted: new Set() });
-  if (shown.current.id !== track.id) shown.current = { id: track.id, rows: {}, picks: new Map(), accepted: new Set() };
-  const reserve = (field: string) => {
-    const rows = Math.max(shown.current.rows[field] ?? 0, proposed(field).length);
-    shown.current.rows[field] = rows;
-    return rows;
-  };
-  const accept = (suggestion: IntakeSuggestion) => {
-    // Only an accept that will be made (nothing else under way) is shown ahead of its answer.
-    if ((suggestion.field === "title" || suggestion.field === "artist") && !busy && accepting === null) {
-      shown.current.picks.set(suggestion.field, { fact: suggestion.fact, value: suggestion.value, readAtAccept: track });
+  // Prep colour (pre-filled when proposed, else immediate write).
+  const prepProposal = proposals.prep_colour;
+  const prepDraft = proposalDrafts.get("prep_colour");
+  const proposedColourId = prepProposal ? proposedPrepColourId(prepProposal) : null;
+  const shownPrepColourId = prepProposal
+    ? prepDraft?.status === "dismissed"
+      ? (prepColour?.id ?? null)
+      : prepDraft
+        ? (prepDraft.value === null ? null : Number(prepDraft.value))
+        : proposedColourId
+    : (prepColour?.id ?? null);
+  const prepIsProposed = prepProposal !== null && prepDraft === undefined;
+
+  const pickPrepColour = (colour: PrepColour) => {
+    const on = shownPrepColourId === colour.id;
+    if (prepProposal) {
+      props.onPrepColourDraft(on ? null : colour.id);
+      return;
     }
-    props.onAcceptSuggestion?.(suggestion);
+    props.onPrepColour(on ? null : colour);
   };
-  /** The value of a proposal accepted here and not yet in the queue's read; `null` once it is, or it was refused. */
-  const acceptedValue = (field: "title" | "artist"): string | null => {
-    const pick = shown.current.picks.get(field);
-    if (!pick) return null;
-    if (!track.suggestions.some((s) => s.fact === pick.fact)) {
-      // Decided: the queue's own read carries the value now.
-      shown.current.picks.delete(field);
-      shown.current.accepted.add(field);
-      return null;
-    }
-    // On its way, or answered and the queue not read again yet: the value
-    // stays. A newer read that still lists the proposal means it was refused.
-    // A refusal already said (`failure`) ends it at once.
-    if (accepting === pick.fact || (pick.readAtAccept === track && failure === null)) return pick.value;
-    shown.current.picks.delete(field);
-    return null;
-  };
-  const titleValue = acceptedValue("title") ?? track.title;
-  const artistValue = acceptedValue("artist") ?? track.artist;
-  const settled = (field: string) => (shown.current.accepted.has(field) ? "Accepted" : "No longer waiting");
-  const proposalKeys = useSuggestionKeys({
-    shown: track.suggestions,
-    busy: busy || accepting !== null,
-    protectedLibrary: props.protectLibrary ?? false,
-    accept,
+
+  const clean = colours?.clean ?? null;
+
+  // Guarded Y (accept) and N (reject) on any focused proposal in the panel.
+  const proposalKeys = useProposalKeys({
+    proposals: proposals.all,
+    busy,
+    protectedLibrary: protectLibrary,
+    onDecide: props.onDecideProposalKey,
   });
 
   const key = (chord: KeyChord) => (chord.key === "" ? null : <kbd className={styles.key}>{describeChord(chord, platform)}</kbd>);
+
+  const proposalSummaryParts: string[] = [];
+  if (hasProposals) {
+    proposalSummaryParts.push(`${proposals.all.length} ${proposals.all.length === 1 ? t("proposal") : t("proposals")}`);
+    if (editedCount > 0) proposalSummaryParts.push(`${editedCount} ${t("edited")}`);
+    if (dismissedCount > 0) proposalSummaryParts.push(`${dismissedCount} ${t("dismissed")}`);
+  }
 
   return (
     <section
@@ -147,159 +193,331 @@ export function IntakeTrackPanel(props: IntakeTrackPanelProps) {
       onKeyDown={proposalKeys.onKeyDown}
     >
       <div className={styles.scroll} data-testid="intake-editor">
-      <div className={styles.fields}>
-        <div className={styles.fieldWithProposals}>
-          <InPlaceField key={`title:${track.id}`} label={t("Title")} value={titleValue} onCommit={props.onTitle} onSaveThenMark={props.onSaveThenMark} />
-          <FieldSuggestions field={t("Title")} suggestions={proposed("title")} accepting={accepting} busy={busy || accepting !== null} onAccept={accept}
-            reserve={reserve("title")} settled={settled("title")} />
-        </div>
-        <div className={styles.fieldWithProposals}>
-          <InPlaceField key={`artist:${track.id}`} label={t("Artist")} value={artistValue} onCommit={props.onArtist} onSaveThenMark={props.onSaveThenMark} />
-          <FieldSuggestions field={t("Artist")} suggestions={proposed("artist")} accepting={accepting} busy={busy || accepting !== null} onAccept={accept}
-            reserve={reserve("artist")} settled={settled("artist")} />
-        </div>
-      </div>
-      {proposalKeys.refused !== null ? <p className={styles.note} data-testid="intake-suggestion-key-refused" role="status">{t(proposalKeys.refused)}</p> : null}
-
-      <div className={styles.pickers}>
-        <div className={styles.picker}>
-          <span className={styles.label} id="intake-energy-label">{t("Energy")}</span>
-          <div className={styles.energy} role="radiogroup" aria-labelledby="intake-energy-label">
-            {[1, 2, 3, 4, 5].map((level) => (
-              <button
-                key={level}
-                type="button"
-                role="radio"
-                aria-checked={shownEnergy === level}
-                aria-label={`${t("Energy")} ${level}`}
-                title={`${t("Energy")} ${level} (Shift+${level})`}
-                data-level={level}
-                className={styles.level}
-                onClick={() => setEnergy(level)}
-              >
-                {level}
-              </button>
-            ))}
+        <div className={styles.fields}>
+          <ProposalTextField
+            key={`title:${track.id}`}
+            proposalKey="title"
+            label={t("Title")}
+            savedValue={track.title}
+            bound={proposals.title}
+            draft={proposalDrafts.get("title")}
+            busy={busy}
+            protectLibrary={protectLibrary}
+            onCommit={props.onTitle}
+            onSaveThenMark={props.onSaveThenMark}
+            onDraft={(value) => props.onTextDraft("title", value)}
+            onAction={props.onDecideProposal}
+            onResolveNewer={props.onResolveNewer}
+            onCtrlEnterProposed={inSuggestionsQueue ? props.onSaveProposals : props.onMarkClean}
+          />
+          <div className={styles.fieldPair}>
+            <ProposalTextField
+              key={`artist:${track.id}`}
+              proposalKey="artist"
+              label={t("Artist")}
+              savedValue={track.artist}
+              bound={proposals.artist}
+              draft={proposalDrafts.get("artist")}
+              busy={busy}
+              protectLibrary={protectLibrary}
+              onCommit={props.onArtist}
+              onSaveThenMark={props.onSaveThenMark}
+              onDraft={(value) => props.onTextDraft("artist", value)}
+              onAction={props.onDecideProposal}
+              onResolveNewer={props.onResolveNewer}
+              onCtrlEnterProposed={inSuggestionsQueue ? props.onSaveProposals : props.onMarkClean}
+            />
+            <ProposalTextField
+              key={`genre:${track.id}`}
+              proposalKey="genre_field"
+              label={t("Genre")}
+              savedValue={genre}
+              bound={proposals.genre_field}
+              draft={proposalDrafts.get("genre_field")}
+              busy={busy}
+              protectLibrary={protectLibrary}
+              onCommit={props.onGenre}
+              onSaveThenMark={props.onSaveThenMark}
+              onDraft={(value) => props.onTextDraft("genre_field", value)}
+              onAction={props.onDecideProposal}
+              onResolveNewer={props.onResolveNewer}
+              onCtrlEnterProposed={inSuggestionsQueue ? props.onSaveProposals : props.onMarkClean}
+            />
           </div>
         </div>
-        <div className={styles.picker}>
-          <span className={styles.label} id="intake-prep-label">{t("Prep colour")}</span>
-          {colours ? (
-            <div className={styles.prep} role="radiogroup" aria-labelledby="intake-prep-label">
-              {colours.labels.map((colour) => {
-                const on = prepColour?.id === colour.id;
+        {proposalKeys.refused !== null ? (
+          <p className={styles.note} data-testid="intake-suggestion-key-refused" role="status">{t(proposalKeys.refused)}</p>
+        ) : null}
+
+        <div className={styles.pickers}>
+          <div className={styles.picker}>
+            <span className={styles.label} id="intake-energy-label">{t("Energy")}</span>
+            <div className={styles.energy} role="radiogroup" aria-labelledby="intake-energy-label">
+              {[1, 2, 3, 4, 5].map((level) => {
+                const checked = shownEnergy === level;
+                const isProposedHere = checked && energyIsProposed;
+                const isSavedHere = energyProposal !== null && energy === level && !checked;
                 return (
                   <button
-                    key={colour.id}
+                    key={level}
                     type="button"
                     role="radio"
-                    aria-checked={on}
-                    aria-label={colour.label}
-                    title={colour.label === colour.colour ? colour.colour : `${colour.label} (${colour.colour})`}
-                    className={styles.chip}
-                    disabled={busy}
-                    onClick={() => props.onPrepColour(on ? null : colour)}
+                    aria-checked={checked}
+                    aria-label={`${t("Energy")} ${level}`}
+                    title={`${t("Energy")} ${level} (Shift+${level})${isProposedHere ? ` — ${t("proposed")}` : isSavedHere ? ` — ${t("currently saved")}` : ""}`}
+                    data-level={level}
+                    data-proposed={isProposedHere ? "true" : undefined}
+                    data-saved={isSavedHere ? "true" : undefined}
+                    data-suggestion={isProposedHere && energyProposal ? energyProposal.fact.fact : undefined}
+                    data-proposal-token={isProposedHere && energyProposal ? energyProposal.token : undefined}
+                    className={styles.level}
+                    onClick={() => pickEnergy(level)}
                   >
-                    <span className={styles.swatch} data-prep={colour.colour} aria-hidden="true" />
-                    {colour.label}
+                    {level}
                   </button>
                 );
               })}
             </div>
+            {energyProposal ? (
+              <ProposalMeta
+                compact
+                proposalKey="energy"
+                fieldLabel={t("Energy")}
+                bound={energyProposal}
+                draft={energyDraft}
+                savedText={energy > 0 ? `${t("Energy")} ${energy}` : t("not set")}
+                busy={busy}
+                protectLibrary={protectLibrary}
+                onAction={props.onDecideProposal}
+                onResolveNewer={props.onResolveNewer}
+              />
+            ) : null}
+          </div>
+
+          <div className={styles.picker}>
+            <span className={styles.label} id="intake-prep-label">{t("Prep colour")}</span>
+            {colours ? (
+              <div className={styles.prep} role="radiogroup" aria-labelledby="intake-prep-label">
+                {colours.labels.map((colour) => {
+                  const on = shownPrepColourId === colour.id;
+                  const isProposedHere = on && prepIsProposed;
+                  const isSavedHere = prepProposal !== null && prepColour?.id === colour.id && !on;
+                  return (
+                    <button
+                      key={colour.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      aria-label={colour.label}
+                      title={`${colour.label === colour.colour ? colour.colour : `${colour.label} (${colour.colour})`}${isProposedHere ? ` — ${t("proposed")}` : isSavedHere ? ` — ${t("currently saved")}` : ""}`}
+                      data-proposed={isProposedHere ? "true" : undefined}
+                      data-saved={isSavedHere ? "true" : undefined}
+                      data-suggestion={isProposedHere && prepProposal ? prepProposal.fact.fact : undefined}
+                      data-proposal-token={isProposedHere && prepProposal ? prepProposal.token : undefined}
+                      className={styles.chip}
+                      disabled={busy}
+                      onClick={() => pickPrepColour(colour)}
+                    >
+                      <span className={styles.swatch} data-prep={colour.colour} aria-hidden="true" />
+                      {colour.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className={styles.hint} data-testid="intake-colours-unavailable">
+                {coloursFailed !== null ? (
+                  <>
+                    {t("The Prep colours could not be read")}: {coloursFailed}{" "}
+                    <button type="button" className={styles.small} onClick={onRetryColours}>{t("Retry")}</button>
+                  </>
+                ) : t("Reading the Prep colours…")}
+              </p>
+            )}
+            {prepProposal ? (
+              <ProposalMeta
+                compact
+                proposalKey="prep_colour"
+                fieldLabel={t("Prep colour")}
+                bound={prepProposal}
+                draft={prepDraft}
+                savedText={prepColour?.label ?? t("none")}
+                busy={busy}
+                protectLibrary={protectLibrary}
+                onAction={props.onDecideProposal}
+                onResolveNewer={props.onResolveNewer}
+              />
+            ) : null}
+          </div>
+        </div>
+
+        {proposals.first_beat ? (
+          <FirstBeatProposalSection
+            bound={proposals.first_beat}
+            draft={proposalDrafts.get("first_beat")}
+            canShow={props.canShowFirstBeat ?? false}
+            onShow={props.onShowFirstBeat}
+            busy={busy}
+            protectLibrary={protectLibrary}
+            onAction={props.onDecideProposal}
+            onResolveNewer={props.onResolveNewer}
+          />
+        ) : null}
+
+        {props.tags}
+
+        {props.suggestionsUnavailable !== null ? (
+          <p className={styles.hint} data-testid="intake-suggestions-unavailable">{t("Proposed titles, artists and tags could not be read")}: {props.suggestionsUnavailable}</p>
+        ) : null}
+        {failure !== null ? <p className={styles.failed} data-testid="intake-edit-failed" role="alert">{failure}</p> : null}
+        {note !== null ? <p className={styles.note} data-testid="intake-note" role="status">{note}</p> : null}
+      </div>
+
+      <footer className={styles.footer}>
+        {(!inSuggestionsQueue && (!colours?.clean || !colours?.problem)) ? <IntakeColourSettings /> : null}
+        {hasProposals && protectLibrary ? (
+          <p className={styles.protectedNote} data-testid="intake-protected-note">
+            {t("Library Protection is on: saving and accepting are disabled until you turn it off. Rejecting writes only the Sidecar.")}
+          </p>
+        ) : null}
+        <div className={styles.actions} data-testid="intake-actions">
+          {inSuggestionsQueue ? (
+            <>
+              <button
+                type="button"
+                className={styles.markClean}
+                data-testid="intake-save-proposals"
+                disabled={busy || protectLibrary || !hasProposals}
+                title={protectLibrary ? t("Library Protection is on — saving is disabled") : t("Save proposals and edits for this track, then open the next track")}
+                onClick={props.onSaveProposals}
+              >
+                {t("Save and next")}
+              </button>
+              {key(keys.markClean)}
+              <span className={styles.open} data-testid="intake-proposal-summary">
+                {proposalSummaryParts.join(" · ")}
+              </span>
+              <span className={styles.secondary}>
+                <button
+                  type="button"
+                  className={styles.small}
+                  data-testid="intake-reject-all"
+                  disabled={busy || !hasProposals}
+                  onClick={props.onRejectAllProposals}
+                >
+                  {t("Reject all")}
+                </button>
+                {key(keys.skip)}
+                <button type="button" className={styles.small} disabled={busy} onClick={props.onSkip}>{t("Skip")}</button>
+              </span>
+            </>
           ) : (
-            <p className={styles.hint} data-testid="intake-colours-unavailable">
-              {coloursFailed !== null ? (
-                <>
-                  {t("The Prep colours could not be read")}: {coloursFailed}{" "}
-                  <button type="button" className={styles.small} onClick={onRetryColours}>{t("Retry")}</button>
-                </>
-              ) : t("Reading the Prep colours…")}
-            </p>
+            <>
+              <button
+                type="button"
+                className={styles.markClean}
+                data-choose={clean === null || undefined}
+                disabled={busy || !colours || (hasProposals && protectLibrary)}
+                title={
+                  hasProposals && protectLibrary
+                    ? t("Library Protection is on — saving is disabled")
+                    : clean === null
+                      ? t("Choose a Done colour below to mark this track done.")
+                      : `${clean.label} (${clean.colour})`
+                }
+                onClick={props.onMarkClean}
+              >
+                {t("Mark done and next")}
+              </button>
+              {key(keys.markClean)}
+              {hasProposals ? (
+                <button
+                  type="button"
+                  className={styles.small}
+                  data-testid="intake-save-proposals"
+                  disabled={busy || protectLibrary}
+                  title={protectLibrary ? t("Library Protection is on — saving is disabled") : t("Save proposals and edits without changing Prep colour")}
+                  onClick={props.onSaveProposals}
+                >
+                  {t("Save")}
+                </button>
+              ) : null}
+              <span className={styles.open} data-testid="intake-panel-needs" title={`${needsLine(track, true)}. ${t(INTAKE_RULE)}`}>
+                {needsLine(track, true)}
+              </span>
+
+              <span className={styles.secondary}>
+                {key(keys.markProblem)}
+                <button type="button" className={styles.small} disabled={busy || !colours} onClick={props.onMarkProblem}>
+                  {t("Mark Problem")}
+                </button>
+                {key(keys.skip)}
+                <button type="button" className={styles.small} disabled={busy} onClick={props.onSkip}>{t("Skip")}</button>
+              </span>
+            </>
           )}
         </div>
-      </div>
-
-      {props.tags}
-
-      {props.suggestionsUnavailable !== null ? (
-        <p className={styles.hint} data-testid="intake-suggestions-unavailable">{t("Proposed titles, artists and tags could not be read")}: {props.suggestionsUnavailable}</p>
-      ) : null}
-      {failure !== null ? <p className={styles.failed} data-testid="intake-edit-failed" role="alert">{failure}</p> : null}
-      {note !== null ? <p className={styles.note} data-testid="intake-note" role="status">{note}</p> : null}
-
-      </div>
-      <footer className={styles.footer}>
-      {(!colours?.clean || !colours?.problem) ? <IntakeColourSettings /> : null}
-      <div className={styles.actions} data-testid="intake-actions">
-        <button
-          type="button"
-          className={styles.markClean}
-          data-choose={clean === null || undefined}
-          disabled={busy || !colours}
-          title={clean === null ? t("Choose a Done colour below to mark this track done.") : `${clean.label} (${clean.colour})`}
-          onClick={props.onMarkClean}
-        >
-          {t("Mark done and next")}
-        </button>
-        {key(keys.markClean)}
-        <span className={styles.open} data-testid="intake-panel-needs" title={`${needsLine(track, true)}. ${t(INTAKE_RULE)}`}>{needsLine(track, true)}</span>
-
-        <span className={styles.secondary}>
-          {key(keys.markProblem)}
-          <button type="button" className={styles.small} disabled={busy || !colours} onClick={props.onMarkProblem}>
-            {t("Mark Problem")}
-          </button>
-          {key(keys.skip)}
-          <button type="button" className={styles.small} disabled={busy} onClick={props.onSkip}>{t("Skip")}</button>
-        </span>
-      </div>
       </footer>
     </section>
   );
 }
 
 /**
- * A field edited in place. What the DJ types is a draft; Enter or leaving
- * the field saves it, Escape drops it and shows the latest saved value.
- * The baseline a draft is compared with is the latest saved value: the
- * Library's (a value arriving from an agent or the CLI moves it) or the
- * DJ's own last save, so consecutive saves without leaving the field each
- * write. A draft the DJ has typed is never overwritten by a value from
- * elsewhere; with nothing typed, the field shows the new value.
- *
- * One save at a time: a second asks after the first. Ctrl+Enter saves and
- * then marks the track Clean (`onSaveThenMark`, which guards the whole
- * operation); a held key's repeats do nothing. A draft still unsaved when
- * the track changes (another row chosen) is saved for the track it was
- * typed for.
+ * A text field (Title, Artist, Genre) supporting BOTH:
+ * - normal in-place editing (saves on Enter/blur/unmount) when no proposal waits;
+ * - pre-filled proposal editing (staged until field Save/Accept or track Save)
+ *   when a proposal waits, with `ProposalMeta` beside it;
+ * - live-arrival protection: if a proposal arrives while the DJ has typed a
+ *   hand draft, never overwrite their text — show `NewerHandArrival` instead.
  */
-function InPlaceField({ label, value, onCommit, onSaveThenMark }: {
+function ProposalTextField({
+  proposalKey,
+  label,
+  savedValue,
+  bound,
+  draft,
+  busy,
+  protectLibrary,
+  onCommit,
+  onSaveThenMark,
+  onDraft,
+  onAction,
+  onResolveNewer,
+  onCtrlEnterProposed,
+}: {
+  proposalKey: "title" | "artist" | "genre_field";
   label: string;
-  value: string;
+  savedValue: string;
+  bound: BoundProposal | null;
+  draft: ProposalDraft | undefined;
+  busy: boolean;
+  protectLibrary: boolean;
   onCommit: (value: string) => Promise<boolean>;
   onSaveThenMark: (save: () => Promise<boolean>) => void;
+  onDraft: (value: string) => void;
+  onAction: (key: ProposalKey, action: FieldDecisionAction) => void;
+  onResolveNewer: (key: ProposalKey, useNewer: boolean) => void;
+  onCtrlEnterProposed: () => void;
 }) {
-  // The DJ's own text; `null` when they have typed nothing of their own.
-  const [draft, setDraft] = useState<string | null>(null);
-  // The latest saved value: what a draft is compared with, and what Escape shows.
-  const [saved, setSaved] = useState(value);
+  const t = useTranslation();
+  // Hand-typed draft when there was no proposal (kept safe if a proposal arrives mid-edit).
+  const [handDraft, setHandDraft] = useState<string | null>(null);
+  const [saved, setSaved] = useState(savedValue);
   const [saving, setSaving] = useState(false);
-  const latest = useRef({ draft, saved, commit: onCommit });
-  latest.current = { ...latest.current, draft, commit: onCommit };
+  const latest = useRef({ handDraft, saved, commit: onCommit, hasBound: bound !== null });
+  latest.current = { ...latest.current, handDraft, commit: onCommit, hasBound: bound !== null };
   const inFlight = useRef<Promise<boolean> | null>(null);
 
-  // A new value from the Library moves the baseline.
   useEffect(() => {
-    latest.current.saved = value;
-    setSaved(value);
-  }, [value]);
+    latest.current.saved = savedValue;
+    setSaved(savedValue);
+  }, [savedValue]);
 
-  const save = async (): Promise<boolean> => {
-    // After any save already on its way.
+  const saveHand = async (): Promise<boolean> => {
     if (inFlight.current) await inFlight.current;
-    const typed = latest.current.draft;
+    const typed = latest.current.handDraft;
     if (typed === null || typed === latest.current.saved) {
-      if (typed !== null) { latest.current.draft = null; setDraft(null); }
+      if (typed !== null) { latest.current.handDraft = null; setHandDraft(null); }
       return true;
     }
     const writing = (async () => {
@@ -309,11 +527,9 @@ function InPlaceField({ label, value, onCommit, onSaveThenMark }: {
         latest.current.saved = typed;
         setSaved(typed);
       }
-      // Unless the DJ has typed on since, the draft is done with (saved, or
-      // refused and back to the saved value).
-      if (latest.current.draft === typed) {
-        latest.current.draft = null;
-        setDraft(null);
+      if (latest.current.handDraft === typed) {
+        latest.current.handDraft = null;
+        setHandDraft(null);
       }
       setSaving(false);
       return written;
@@ -326,45 +542,142 @@ function InPlaceField({ label, value, onCommit, onSaveThenMark }: {
     }
   };
 
-  // Unmounted with a change typed (another track chosen): save it for this one.
+  // Unmounted with an unsaved hand change (no proposal mode): save for this track.
   useEffect(() => () => {
     const left = latest.current;
-    if (left.draft !== null && left.draft !== left.saved) void left.commit(left.draft);
+    if (!left.hasBound && left.handDraft !== null && left.handDraft !== left.saved) {
+      void left.commit(left.handDraft);
+    }
   }, []);
 
+  const id = `intake-field-${label}`;
+
+  // Case 1: A proposal arrived while the DJ was typing a hand draft — never overwrite their text!
+  if (bound !== null && handDraft !== null) {
+    const takeProposal = () => {
+      latest.current.handDraft = null;
+      setHandDraft(null);
+    };
+    const keepTyping = () => {
+      const text = handDraft;
+      latest.current.handDraft = null;
+      setHandDraft(null);
+      onDraft(text);
+    };
+    return (
+      <div className={styles.fieldWithProposals}>
+        <label className={styles.field} htmlFor={id}>
+          <span className={styles.label}>{label}</span>
+          <input
+            id={id}
+            className={styles.input}
+            type="text"
+            spellCheck={false}
+            value={handDraft}
+            data-edited="true"
+            onChange={(event) => {
+              latest.current.handDraft = event.target.value;
+              setHandDraft(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Escape") { event.preventDefault(); takeProposal(); }
+            }}
+          />
+        </label>
+        <div className={styles.fieldMeta}>
+          <NewerHandArrival proposalKey={proposalKey} bound={bound} onUseProposal={takeProposal} onKeepTyping={keepTyping} />
+        </div>
+      </div>
+    );
+  }
+
+  // Case 2: Pre-filled proposal mode.
+  if (bound !== null) {
+    const proposed = proposedTextValue(bound);
+    const status = draft?.status ?? "proposed";
+    const shownText = status === "dismissed" ? saved : draft ? (typeof draft.value === "string" ? draft.value : "") : proposed;
+    const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (event.ctrlKey || event.metaKey) {
+          if (!protectLibrary && !busy) onCtrlEnterProposed();
+        } else if (status === "edited" && !protectLibrary && !busy) {
+          onAction(proposalKey, "save");
+        }
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        onAction(proposalKey, "reset");
+      }
+    };
+    return (
+      <div className={styles.fieldWithProposals}>
+        <label className={styles.field} htmlFor={id}>
+          <span className={styles.label}>{label}</span>
+          <input
+            id={id}
+            className={styles.input}
+            type="text"
+            spellCheck={false}
+            value={shownText}
+            data-proposed={status === "proposed" ? "true" : undefined}
+            data-edited={status === "edited" ? "true" : undefined}
+            onChange={(event) => onDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </label>
+        <div className={styles.fieldMeta}>
+          <ProposalMeta
+            proposalKey={proposalKey}
+            fieldLabel={label}
+            bound={bound}
+            draft={draft}
+            savedText={saved.trim() !== "" ? `“${saved}”` : t("empty")}
+            busy={busy}
+            protectLibrary={protectLibrary}
+            onAction={onAction}
+            onResolveNewer={onResolveNewer}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // Case 3: Plain hand-edited field (no proposal waiting).
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    // Every key typed here is the field's: never the deck's, the list's or the view's.
     event.stopPropagation();
     if (event.key === "Enter") {
       event.preventDefault();
       if (event.repeat) return;
-      if (event.ctrlKey || event.metaKey) onSaveThenMark(save);
-      else void save();
+      if (event.ctrlKey || event.metaKey) onSaveThenMark(saveHand);
+      else void saveHand();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      latest.current.draft = null;
-      setDraft(null);
+      latest.current.handDraft = null;
+      setHandDraft(null);
     }
   };
-
-  const id = `intake-field-${label}`;
   return (
-    <label className={styles.field} htmlFor={id}>
-      <span className={styles.label}>{label}</span>
-      <input
-        id={id}
-        className={styles.input}
-        type="text"
-        spellCheck={false}
-        value={draft ?? saved}
-        data-pending={saving ? "" : undefined}
-        onChange={(event) => {
-          latest.current.draft = event.target.value;
-          setDraft(event.target.value);
-        }}
-        onBlur={() => { void save(); }}
-        onKeyDown={onKeyDown}
-      />
-    </label>
+    <div className={styles.fieldWithProposals}>
+      <label className={styles.field} htmlFor={id}>
+        <span className={styles.label}>{label}</span>
+        <input
+          id={id}
+          className={styles.input}
+          type="text"
+          spellCheck={false}
+          value={handDraft ?? saved}
+          data-pending={saving ? "" : undefined}
+          onChange={(event) => {
+            latest.current.handDraft = event.target.value;
+            setHandDraft(event.target.value);
+          }}
+          onBlur={() => { void saveHand(); }}
+          onKeyDown={onKeyDown}
+        />
+      </label>
+    </div>
   );
 }
