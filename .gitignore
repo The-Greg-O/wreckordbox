@@ -66,3 +66,8 @@ desktop-test-results/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local secrets (API keys for lookups): never committed.
+.env
+.env.*
+!.env.example
