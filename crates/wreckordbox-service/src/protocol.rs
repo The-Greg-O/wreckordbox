@@ -204,6 +204,10 @@ pub struct TrackQuery {
     /// The most tracks to return; [`DEFAULT_TRACK_LIMIT`] when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    /// Return full track records instead of the default six-field rows, so a
+    /// client can project any field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
 }
 
 /// How many tracks `tracks.list` returns when the client names no limit:
@@ -218,6 +222,15 @@ pub struct TrackList {
     pub tracks: Vec<Track>,
     /// How many tracks matched, which is more than were returned when the
     /// limit cut the list short.
+    pub total: usize,
+}
+
+/// What `tracks.list` answers when `full` is set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FullTrackList {
+    /// In the collection's own order, as full track records.
+    pub tracks: Vec<crate::tracks::TrackRecord>,
+    /// How many tracks matched before `limit`.
     pub total: usize,
 }
 

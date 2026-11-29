@@ -195,6 +195,28 @@ impl OpenLibrary {
         })
     }
 
+    /// [`Self::tracks`] returning full [`crate::tracks::TrackRecord`] rows.
+    pub(crate) fn tracks_full(
+        &self,
+        query: &TrackQuery,
+    ) -> Result<(Vec<crate::tracks::TrackRecord>, usize), ServiceError> {
+        let index = self.index()?;
+        let view = index.open_view(&ViewSpec {
+            source: TrackSource::Collection,
+            sort: SortColumn::TrackNo,
+            descending: false,
+            query: query.filter.clone(),
+            filter: TrackFilter::default(),
+        });
+        let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
+        let tracks = view
+            .window(0, limit)
+            .iter()
+            .map(|&row| crate::tracks::record(&index, row))
+            .collect();
+        Ok((tracks, view.len()))
+    }
+
     /// The service's one way to change the Library: every command that
     /// does comes through here, whatever it changes and however the edit
     /// history treats it. Library Protection is enforced by the core

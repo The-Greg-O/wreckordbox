@@ -18,10 +18,13 @@ use wreckordbox_service::{Client, ServiceError};
 
 #[derive(Args)]
 pub struct ShowArgs {
-    /// The track's identifier: the ID column of `tracks list` and
+    /// One or more track identifiers: the ID column of `tracks list` and
     /// `tracks query`.
-    #[arg(value_name = "ID")]
-    id: String,
+    #[arg(value_name = "ID", required = true, num_args = 1..)]
+    ids: Vec<String>,
+    /// Only these fields, separated by commas (in both text and `--json`).
+    #[arg(long, value_delimiter = ',', value_name = "FIELDS")]
+    fields: Vec<String>,
 }
 
 /// A number or a date is one value (`2021`) or an inclusive range
@@ -177,16 +180,45 @@ fn my_tag_picks(picked: &[String], any: &[String]) -> Result<Vec<MyTagPick>, Ser
 
 /// What `tracks show` prints.
 pub fn show(client: &mut Client, args: &ShowArgs, as_json: bool) -> Result<String, ServiceError> {
-    let track: TrackRecord = client.call(
-        TRACKS_GET,
-        json!(TrackId {
-            id: args.id.clone()
-        }),
-    )?;
+    if !args.fields.is_empty() {
+        crate::track_fields::validate(&args.fields)?;
+    }
+    let mut tracks = Vec::with_capacity(args.ids.len());
+    for id in &args.ids {
+        let track: TrackRecord = client.call(TRACKS_GET, json!(TrackId { id: id.clone() }))?;
+        tracks.push(track);
+    }
+    if let [track] = tracks.as_slice() {
+        return Ok(if as_json {
+            if args.fields.is_empty() {
+                json!(track).to_string()
+            } else {
+                crate::track_fields::project_json(track, &args.fields).to_string()
+            }
+        } else if args.fields.is_empty() {
+            record_text(track)
+        } else {
+            crate::track_fields::single_text(track, &args.fields)
+        });
+    }
     Ok(if as_json {
-        json!(track).to_string()
+        if args.fields.is_empty() {
+            json!({ "tracks": tracks }).to_string()
+        } else {
+            let rows: Vec<_> = tracks
+                .iter()
+                .map(|track| crate::track_fields::project_json(track, &args.fields))
+                .collect();
+            json!({ "tracks": rows }).to_string()
+        }
+    } else if args.fields.is_empty() {
+        tracks
+            .iter()
+            .map(record_text)
+            .collect::<Vec<_>>()
+            .join("\n\n")
     } else {
-        record_text(&track)
+        crate::track_fields::table_text(&tracks, &args.fields)
     })
 }
 

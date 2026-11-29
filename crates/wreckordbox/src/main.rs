@@ -34,6 +34,7 @@ mod stems_write;
 mod stick;
 mod stick_load;
 mod stick_rebuild;
+mod track_fields;
 mod tracks;
 
 use std::fmt::Write as _;
@@ -274,6 +275,9 @@ enum TrackCommands {
         /// tracks matched.
         #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_TRACK_LIMIT)]
         limit: usize,
+        /// Only these fields, separated by commas (in both text and `--json`).
+        #[arg(long, value_delimiter = ',', value_name = "FIELDS")]
+        fields: Vec<String>,
     },
     /// Set a track's rating and report what it was and what it is now.
     ///
@@ -381,17 +385,46 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             }
         }
         Commands::Tracks {
-            command: TrackCommands::List { filter, limit },
+            command:
+                TrackCommands::List {
+                    filter,
+                    limit,
+                    fields,
+                },
             ..
         } => {
-            let list = connect(&config)?.tracks(&TrackQuery {
-                filter: filter.clone(),
-                limit: Some(*limit),
-            })?;
-            if cli.json {
-                print(&json!(list).to_string());
+            if !fields.is_empty() {
+                track_fields::validate(fields)?;
+                let list = connect(&config)?.tracks_full(&TrackQuery {
+                    filter: filter.clone(),
+                    limit: Some(*limit),
+                    full: true,
+                })?;
+                if cli.json {
+                    let rows: Vec<_> = list
+                        .tracks
+                        .iter()
+                        .map(|track| track_fields::project_json(track, fields))
+                        .collect();
+                    print(&json!({ "tracks": rows, "total": list.total }).to_string());
+                } else {
+                    print(&track_fields::list_table_text(
+                        &list.tracks,
+                        list.total,
+                        fields,
+                    ));
+                }
             } else {
-                print(&tracks_text(&list));
+                let list = connect(&config)?.tracks(&TrackQuery {
+                    filter: filter.clone(),
+                    limit: Some(*limit),
+                    full: false,
+                })?;
+                if cli.json {
+                    print(&json!(list).to_string());
+                } else {
+                    print(&tracks_text(&list));
+                }
             }
         }
         Commands::Tracks {

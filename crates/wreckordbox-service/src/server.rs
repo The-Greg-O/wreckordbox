@@ -529,7 +529,12 @@ impl Shared {
             }
             commands::TRACKS_LIST => {
                 let query: TrackQuery = arguments(request)?;
-                to_value(&self.with_library(|library| library.tracks(&query))??)
+                if query.full {
+                    let (tracks, total) = self.with_library(|library| library.tracks_full(&query))??;
+                    Ok(json!({ "tracks": tracks, "total": total }))
+                } else {
+                    to_value(&self.with_library(|library| library.tracks(&query))??)
+                }
             }
             commands::TRACKS_RATE => {
                 let edit: RateTrack = required_arguments(request)?;

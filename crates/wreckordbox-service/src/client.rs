@@ -125,6 +125,16 @@ impl Client {
         self.call(commands::TRACKS_LIST, json!(query))
     }
 
+    /// Tracks in the Library as full records (with `full: true`), for field projection.
+    pub fn tracks_full(
+        &mut self,
+        query: &TrackQuery,
+    ) -> Result<crate::protocol::FullTrackList, ServiceError> {
+        let mut query = query.clone();
+        query.full = true;
+        self.call(commands::TRACKS_LIST, json!(query))
+    }
+
     /// Sets a track's rating, 0 to 5 stars, by its identifier. Every
     /// subscribed client is told the Library changed.
     pub fn rate_track(&mut self, id: &str, rating: u8) -> Result<RatedTrack, ServiceError> {
