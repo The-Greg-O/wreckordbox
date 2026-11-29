@@ -259,7 +259,8 @@
 .shellLibrary { display: flex; flex: 1; min-width: 0; min-height: 0; position: relative; }
 .shellList { display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); flex: 1; min-width: 0; min-height: 0; }
 .shellInfo {
-  display: flex; flex-direction: column; width: 340px; max-width: 48%; min-height: 0;
+  position: relative; flex: none;
+  display: flex; flex-direction: column; width: 340px; max-width: 70%; min-height: 0;
   border-left: 1px solid var(--role-border); background: var(--role-panel); color: var(--role-text);
 }
 .shellInfo > header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }

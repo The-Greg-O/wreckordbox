@@ -47,13 +47,14 @@ import { FIELD_LABEL } from "./fieldLabel";
 import type { Backend, RelatedPlaylist, RowDto, SelectionDetails, TrackDetails, TrackField, TrackLookups } from "@/ipc/types";
 import { RatingStar } from "@/components/RatingStar";
 import { useTranslation } from "@/i18n";
+import { LyricsTab } from "./LyricsTab";
 import styles from "./InfoPanel.module.css";
 import {
   acceptable, COLORS, commitsTyping, dateSegments, selectionView, singleView, summaryFacts, type InfoView,
 } from "./fields";
 import { usePreferences, useTooltip } from "@/store/usePreferences";
 
-export type InfoTab = "summary" | "info" | "artwork";
+export type InfoTab = "summary" | "info" | "lyrics" | "artwork";
 
 export interface InfoPanelProps {
   /** The one track shown, when the selection is not several tracks. */
@@ -119,7 +120,7 @@ export function InfoPanel({
   const multiple = selection.length > 1;
   // rekordbox greys Summary for several tracks and moves to Info, and stays
   // on Info when the selection is one track again [OBS].
-  if (multiple && tab === "summary") setTab("info");
+  if (multiple && (tab === "summary" || tab === "lyrics")) setTab("info");
   const trackId = multiple ? null : (track?.id ?? null);
 
   // The selection's record, read again when the selection or the library
@@ -196,7 +197,7 @@ export function InfoPanel({
   return (
     <aside className={styles.panel} aria-label="Information">
       <div className={styles.tabs} role="tablist" aria-label="Information">
-        {(["summary", "info", "artwork"] as const).map((id) => (
+        {(["summary", "info", "lyrics", "artwork"] as const).map((id) => (
           <button
             key={id}
             type="button"
@@ -205,7 +206,7 @@ export function InfoPanel({
             aria-selected={tab === id}
             aria-controls={`info-panel-${id}`}
             className={styles.tab}
-            disabled={multiple && id === "summary"}
+            disabled={multiple && (id === "summary" || id === "lyrics")}
             onClick={() => setTab(id)}
           >
             {TAB_LABEL[id]}
@@ -255,6 +256,10 @@ export function InfoPanel({
         )
       ) : track === null ? (
         <p className={styles.empty}>Select a track.</p>
+      ) : tab === "lyrics" ? (
+        <div role="tabpanel" id="info-panel-lyrics" aria-labelledby="info-tab-lyrics" className={styles.lyricsPanel}>
+          <LyricsTab trackId={track.id} />
+        </div>
       ) : tab === "summary" ? (
         <div role="tabpanel" id="info-panel-summary" aria-labelledby="info-tab-summary" className={styles.summary}>
           <Summary track={track} details={record} playlists={relatedPlaylists} onOpenPlaylist={onOpenPlaylist} />
@@ -290,7 +295,7 @@ export function InfoPanel({
   );
 }
 
-const TAB_LABEL: Record<InfoTab, string> = { summary: "Summary", info: "Info", artwork: "Artwork" };
+const TAB_LABEL: Record<InfoTab, string> = { summary: "Summary", info: "Info", lyrics: "Lyrics", artwork: "Artwork" };
 
 // ------------------------------------------------------------------ Summary
 

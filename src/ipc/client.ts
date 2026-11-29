@@ -26,6 +26,7 @@ import { fromServiceColours, type ServiceColours } from "@/lib/intakeEdits";
 import { fromServicePanel, fromServiceTagsSet } from "@/lib/tagPanel";
 import { fromServicePage, type ServiceQueuePage } from "@/lib/intakeQueue";
 import { fromServiceListing, fromServiceRejected, outcomeOf } from "@/lib/reviewQueue";
+import { lyricsFromService } from "@/lib/lyrics";
 import { fromKeptReport, fromServiceDryRun, fromServiceLoad, fromServiceSticks } from "@/lib/stickLoad";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -818,6 +819,7 @@ async function realBackend(): Promise<Backend> {
     filterValues: (spec) => invoke<FilterValues>("filter_values", { spec }),
     trackDetails: (trackId) => invoke<TrackDetails>("track_details", { track: trackId }),
     trackPlaylists: (trackId) => invoke<RelatedPlaylist[]>("track_playlists", { track: trackId }),
+    trackLyrics: async (trackId) => lyricsFromService(await invoke<unknown>("track_lyrics", { track: trackId })),
     selectionDetails: (trackIds) => invoke<SelectionDetails>("selection_details", { tracks: trackIds }),
     trackLookups: () => invoke<TrackLookups>("track_lookups"),
     selectionMyTags: (trackIds) => invoke<string[]>("selection_my_tags", { tracks: trackIds }),

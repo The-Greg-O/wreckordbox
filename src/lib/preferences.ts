@@ -10,7 +10,7 @@
  * the same way: a hand-edited value, a value from a build that spelt a choice
  * differently, or nothing at all must each come back as a working set.
  */
-import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT, JOURNEY_HEIGHT } from "./shellDimensions";
+import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT, JOURNEY_HEIGHT, INFO_WIDTH } from "./shellDimensions";
 
 import { ANALYSIS_SLOTS, SLOTS } from "./queue";
 import { KEY_PRESETS, type KeyPreset } from "./keyPresets";
@@ -207,6 +207,8 @@ export interface ViewPreferences {
   shellTreeReviewDecided: boolean;
   libraryRows: "compact" | "comfortable";
   libraryInfoOpen: boolean;
+  /** The track information panel's width in the Library view, dragged by its edge. */
+  libraryInfoWidth: number;
   setPlanJourneyHeight: number;
   /**
    * The Stick view's running load drawn as the loud display (wbx-73), or,
@@ -511,6 +513,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     viewShell: true,
     libraryRows: "compact",
     libraryInfoOpen: false,
+    libraryInfoWidth: INFO_WIDTH.initial,
     setPlanJourneyHeight: JOURNEY_HEIGHT.initial,
     skin: "system",
     loudStickLoad: true,
@@ -725,6 +728,7 @@ export function sanitisePreferences(value: unknown): Preferences {
       loudStickLoad: bool(view.loudStickLoad, d.view.loudStickLoad),
       shellJumpBeats: compactJumpBeats(view.shellJumpBeats),
       libraryInfoOpen: bool(view.libraryInfoOpen, false),
+      libraryInfoWidth: shellDimension(view.libraryInfoWidth, INFO_WIDTH),
       setPlanJourneyHeight: shellDimension(view.setPlanJourneyHeight, JOURNEY_HEIGHT),
       libraryWaveformOpen: view.libraryWaveformShownByDefault === true ? bool(view.libraryWaveformOpen, true) : true,
       libraryWaveformShownByDefault: true,

@@ -155,6 +155,7 @@ const Welcome = lazy(() => import("@/views/library/Welcome").then(m => ({ defaul
 const LinkDeckStrip = lazy(() => import("@/views/statusbar/LinkDeckStrip").then(m => ({ default: m.LinkDeckStrip })));
 const StickProtectionDialog = lazy(() => import("@/views/shell/StickProtectionDialog").then(m => ({ default: m.StickProtectionDialog })));
 const DevicePanel = lazy(() => import("@/views/devices/DevicePanel").then(m => ({ default: m.DevicePanel })));
+import { InfoResizeHandle } from "@/views/shell/InfoResizeHandle";
 const InfoPanel = lazy(() => import("@/views/info/InfoPanel").then(m => ({ default: m.InfoPanel })));
 const LogView = lazy(() => import("@/views/log/LogView").then(m => ({ default: m.LogView })));
 const Preferences = lazy(() => import("@/views/settings/Preferences").then(m => ({ default: m.Preferences })));
@@ -4291,7 +4292,8 @@ function AppBody() {
           stickHoldsLibrary={selectedDevice !== null}
           library={setPlans.selected === null ? <div className={styles.shellLibrary}>
             <div className={styles.shellList}>{library}</div>
-            {viewPrefs.libraryInfoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="">
+            {viewPrefs.libraryInfoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="" style={{ width: viewPrefs.libraryInfoWidth }}>
+              <InfoResizeHandle width={viewPrefs.libraryInfoWidth} onWidth={(width) => prefs.update("view", { libraryInfoWidth: width })} />
               <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => prefs.update("view", { libraryInfoOpen: false })}>×</button></header>
               <Suspense fallback={null}><InfoPanel
                 track={infoSelection.length > 1 ? null : selectedRow ?? playerTrack} selection={infoSelection}

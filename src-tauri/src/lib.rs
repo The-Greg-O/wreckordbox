@@ -73,6 +73,7 @@ mod scripting;
 pub mod service_host;
 pub mod cli_tool;
 pub mod intake_tags;
+pub mod lyrics_view;
 pub mod intake_stems;
 pub mod intake_view;
 pub mod review_view;
@@ -666,6 +667,7 @@ pub fn run() {
             intake_view::intake_configure,
             intake_view::intake_set_prep_colour,
             intake_tags::intake_tag_panel,
+            lyrics_view::track_lyrics,
             intake_tags::intake_set_tags,
             service_status::service_activity,
             service_host::library_protection,

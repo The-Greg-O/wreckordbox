@@ -48,6 +48,7 @@ import { fromKeptReport, fromServiceDryRun, fromServiceLoad, fromServiceSticks }
 import { mockCueHooks } from "./mock-cue-pads";
 import { createMockTagPanel } from "./mock-tag-panel";
 import { keyLightRows } from "./mock-key-lights";
+import { mockLyrics } from "@/lib/lyrics";
 import { FILTER_FIXTURE_SIZE, filterFixtureColors, filterFixtureMembers, filterFixtureRows, filterFixtureTags } from "./mock-filter-fixture";
 
 const ARTISTS = [
@@ -4664,6 +4665,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       // A copy: the panel must not be able to edit the backend's own record.
       return wait({ ...detailsOf(row) });
     },
+    trackLyrics: (trackId) => wait(mockLyrics(trackId)),
     trackPlaylists: (trackId) => {
       if (!ready) return notReady();
       // Folder names above a playlist, as the real command's `path` holds

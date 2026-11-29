@@ -1610,6 +1610,8 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "track_cues",
     "track_details",
     "track_lookups",
+    // Reads the Sidecar's lyrics through the service; writes nothing.
+    "track_lyrics",
     "track_missing",
     "track_pcm_waveform",
     "track_phrases",

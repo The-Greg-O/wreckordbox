@@ -1491,6 +1491,11 @@ export interface Backend {
    */
   trackDetails(trackId: string): Promise<TrackDetails>;
   trackPlaylists(trackId: string): Promise<RelatedPlaylist[]>;
+  /**
+   * The lyrics the Sidecar holds for one track (the service's `lyrics.show`):
+   * the record that stands, for reading. Lyrics are never in the Library.
+   */
+  trackLyrics(trackId: string): Promise<import("@/lib/lyrics").TrackLyrics>;
 
   /**
    * Several tracks for the information panel's multiple selection: the

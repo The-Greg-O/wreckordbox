@@ -1,0 +1,35 @@
+.note {
+  margin: 0;
+  padding: 12px;
+  color: var(--c-text-dim);
+  font-size: var(--f-size-ui);
+  line-height: 1.45;
+}
+.lyrics {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 12px 14px 16px;
+  user-select: text;
+}
+/* The words as they were stored: line breaks and blank lines kept, wrapped to
+   the panel, at a size to read rather than scan. */
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--c-text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.lines { list-style: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.6; color: var(--c-text); }
+.lines li { display: grid; grid-template-columns: 5ch 1fr; gap: 8px; }
+.at { color: var(--c-text-dim); font-variant-numeric: tabular-nums; }
+.source {
+  margin: 14px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--role-border, var(--c-raised));
+  color: var(--c-text-dim);
+  font-size: var(--f-size-info);
+  overflow-wrap: anywhere;
+}
