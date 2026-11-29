@@ -42,6 +42,8 @@ export interface DeckControls {
   error(): string | null;
   /** The PLAY button, with the sync and quantize it applies. */
   togglePlay(): void;
+  /** Moves the playhead to `seconds` on the loaded track. */
+  seek?: (seconds: number) => void;
 }
 
 const decks = new Map<DeckId, DeckControls>();

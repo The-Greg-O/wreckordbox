@@ -2650,6 +2650,14 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     applyTag: (track, dimension, terms) => tagApply.fn?.(track, dimension, terms) ?? Promise.resolve(),
     tagsNow: (track, dimension) => tagsNow.fn?.(track, dimension) ?? { terms: [], label: "" },
     tagAccept: (track, dimension, terms) => tagAccept.fn?.(track, dimension, terms) ?? null,
+    applyFirstBeat: async (track, timeMs) => {
+      try {
+        await edits.gridEdit(track, { kind: "downbeat", timeMs });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    },
   });
   // The Intake tag panel (wbx-65): `mock-tag-panel.ts`.
   const tagPanel = createMockTagPanel({

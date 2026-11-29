@@ -42,6 +42,8 @@ export const DEFAULT_THRESHOLD = 0.8;
 export interface ReviewViewProps {
   /** Loads a track into the deck and plays it, staying in the view. */
   onListen?: ((row: RowDto) => void) | undefined;
+  /** Loads a track if needed, seeks to `timeMs` and opens the Wave. */
+  onShowFirstBeat?: ((row: RowDto, timeMs: number) => void) | undefined;
   /** A track of the list is being dragged (to the Player band, as from the List), or the drag is over. */
   onDragRow?: ((row: RowDto | null) => void) | undefined;
   /** The deck's track, marked on its rows. */
@@ -126,7 +128,7 @@ function changeLine(c: ListingChanges): string {
   return parts.join(", ");
 }
 
-export function ReviewView({ onListen, onDragRow, loadedTrackId = null }: ReviewViewProps) {
+export function ReviewView({ onListen, onShowFirstBeat, onDragRow, loadedTrackId = null }: ReviewViewProps) {
   const read = useReviewRead(true);
   const [board, setBoard] = useState<Board>(emptyBoard);
   const seen = useRef<unknown>(null);
@@ -400,6 +402,10 @@ export function ReviewView({ onListen, onDragRow, loadedTrackId = null }: Review
     const row = shown?.decks[track];
     if (row && onListen) onListen(row);
   };
+  const showFirstBeat = (track: string, timeMs: number) => {
+    const row = shown?.decks[track];
+    if (row && onShowFirstBeat) onShowFirstBeat(row, timeMs);
+  };
 
   return (
     <section className={styles.view} data-testid="review-view" data-own-activation="" aria-label="Review" onKeyDownCapture={stopRepeats}
@@ -433,7 +439,7 @@ export function ReviewView({ onListen, onDragRow, loadedTrackId = null }: Review
         <label>Reject ceiling <ConfidenceInput value={ceiling} onChange={setCeiling} label="Reject ceiling" /></label>
         <button type="button" className={styles.button} disabled={busy || confirming || stale || rejectFiltered.length === 0}
           onClick={firstOfGesture(() => void decideFiltered("reject"))}>{bulkLabel("reject", matching, rejectFiltered, ceiling)}</button>
-        {groups.some(group => group.rows.some(({ fact }) => fact.field === "title" || fact.field === "artist")) ? <span className={styles.dim}>Titles and artists are accepted individually.</span> : null}
+        {groups.some(group => group.rows.some(({ fact }) => fact.field === "title" || fact.field === "artist" || fact.field === "first_beat")) ? <span className={styles.dim}>Titles, artists and first beats are accepted individually.</span> : null}
       </div> : null}
 
       {/* The list and its footer pin together: the chosen bar's count and the
@@ -460,6 +466,7 @@ export function ReviewView({ onListen, onDragRow, loadedTrackId = null }: Review
           <ReviewCards rows={groups.flatMap((group) => group.rows)} deckOf={(track) => shown?.decks[track]} board={board}
             busy={busy || stale} protectedLibrary={protectedLibrary} loadedTrackId={loadedTrackId}
             canListen={(track) => onListen !== undefined && shown?.decks[track] !== undefined} onListen={listen}
+            onShowFirstBeat={onShowFirstBeat ? showFirstBeat : undefined}
             onDecide={(verb, facts) => void decide(verb, facts)} onDragRow={onDragRow} onHold={setCardHold}
             undo={rowUndo} onUndo={() => void undoRow()} once={firstOfGesture} />
         ) : null}

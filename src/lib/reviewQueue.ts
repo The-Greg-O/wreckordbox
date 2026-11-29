@@ -11,9 +11,10 @@
  * decide again.
  */
 import type { RowDto } from "@/ipc/types";
+import { firstBeatValueText } from "@/views/shell/reviewFirstBeat";
 
-/** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles and artists (wbx-66). */
-export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | (string & {});
+/** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles, artists, tags and first beats. */
+export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | "tag" | "first_beat" | (string & {});
 
 export interface ReviewSource {
   kind: string;
@@ -172,7 +173,7 @@ export function bulkLabel(verb: "accept" | "reject", facts: readonly WaitingFact
  * the DJ accepts only by choosing its row.
  */
 export function bulkAcceptable(facts: readonly WaitingFact[], threshold: number): number[] {
-  return atOrAbove(facts.filter((f) => f.field !== "title" && f.field !== "artist"), threshold);
+  return atOrAbove(facts.filter((f) => f.field !== "title" && f.field !== "artist" && f.field !== "first_beat"), threshold);
 }
 
 /** Below this an agent was unsure: drawn to stand out (docs/design/screens/review). */
@@ -197,6 +198,7 @@ export function valueText(field: ReviewField, value: unknown): string {
     if (dimension && label) return `${dimension}: ${label}`;
     return label || dimension || "—";
   }
+  if (field === "first_beat") return firstBeatValueText(value);
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
@@ -225,6 +227,7 @@ export function fieldText(field: ReviewField): string {
   if (field === "artist") return "Artist";
   // A proposed tag (wbx-45.26). The dimension is in the value, not the field name.
   if (field === "tag") return "Tag";
+  if (field === "first_beat") return "First beat";
   return field;
 }
 
@@ -254,7 +257,7 @@ export function whyText(fact: Pick<WaitingFact, "reason" | "threshold" | "source
 }
 
 /** The fields the Review filter offers, always in this order; one this view does not know goes after them, by name. */
-const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "tag"];
+const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "tag", "first_beat"];
 
 /**
  * The Field menu's entries: the fields waiting now (and the one chosen,

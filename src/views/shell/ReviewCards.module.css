@@ -111,3 +111,7 @@
 .card[data-side="now"] .line[data-changed] dd:has(.chips) { text-decoration: none; }
 /* "none" and "not set" on the Now card are never struck through: nothing is being taken away. */
 .card[data-side="now"] .line[data-changed] .none { display: inline-block; text-decoration: none; }
+
+/* First-beat line: "bar 1 starts here", quiet flags, and a Show control beside it. */
+.firstBeat { display: inline-flex; align-items: center; gap: var(--s-shell-space-3); min-width: 0; }
+.flags { color: var(--role-text-dim); font-size: var(--f-size-shell-label); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }

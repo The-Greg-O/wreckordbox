@@ -47,6 +47,10 @@
  * row whose field is "tag"; Intake lists it with field "setting" and the
  * term ids. `__reviewProposeTag(track, dimension, terms, label, dimensionLabel)`
  * records one more. Accepting it sets the tags through the tag panel.
+ * Proposed first beat, with `?firstBeat`: the first track has a `first_beat`
+ * proposal (beat 4 of bar 1 at 1.84 s -> bar 1 beat 1, shift 3, Run 41).
+ * `__reviewProposeFirstBeat(track, timeMs, gridBar, gridBeat, shiftBeats, flags)`
+ * records one more live. Accepting it runs the mock's downbeat grid edit.
  */
 import type { EditHistoryState, RowDto } from "./types";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
@@ -76,12 +80,14 @@ export interface MockReviewSource {
   tagsNow?: (track: string, dimension: string) => { terms: string[]; label: string };
   /** What accepting a tag row does now (wbx-hpd): added or replacing, and whether it would change nothing. */
   tagAccept?: (track: string, dimension: string, terms: readonly string[]) => { accept: "add" | "replace"; adds: string[]; adds_label: string; unchanged: boolean } | null;
+  /** Applies a proposed first-beat downbeat edit through the mock's grid editor. */
+  applyFirstBeat?: (track: string, timeMs: number) => Promise<{ ok: true } | { ok: false; message: string }>;
 }
 
 interface Held {
   fact: number;
   track: string;
-  field: "energy" | "prep_colour" | "title" | "artist" | "tag";
+  field: "energy" | "prep_colour" | "title" | "artist" | "tag" | "first_beat";
   before: unknown;
   after: unknown;
   source: { kind: string; name: string };
@@ -149,15 +155,16 @@ export function createMockReview(source: MockReviewSource) {
 
   const track = (i: number) => source.all[i % Math.max(1, source.all.length)]!;
   const energy = (row: RowDto) => (row.rating ? row.rating : null);
-  const add = (h: Omit<Held, "fact" | "before">) => {
+  const add = (h: Omit<Held, "fact" | "before">, beforeOverride?: unknown) => {
     const row = source.all.find((r) => r.id === h.track);
     const proposed = h.after as { dimension?: string; dimension_label?: string };
-    const before = h.field === "energy" ? (row ? energy(row) : null)
-      : h.field === "title" ? (row?.title ?? "")
-        : h.field === "artist" ? (row?.artist ?? "")
-          : h.field === "tag"
-            ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
-            : null;
+    const before = beforeOverride !== undefined ? beforeOverride
+      : h.field === "energy" ? (row ? energy(row) : null)
+        : h.field === "title" ? (row?.title ?? "")
+          : h.field === "artist" ? (row?.artist ?? "")
+            : h.field === "tag"
+              ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
+              : null;
     waiting.push({ ...h, fact: nextFact++, before });
   };
   /** A row's `before` as the service lists it: a tag's is what the track holds at the read. */
@@ -218,6 +225,18 @@ export function createMockReview(source: MockReviewSource) {
     }
   }
 
+  if (url.has("firstBeat")) {
+    const first = track(0);
+    add(
+      {
+        track: first.id, field: "first_beat",
+        after: { time_ms: 1840, shift_beats: 3, flags: [] as string[], grid_hash: "bg1:mock" },
+        source: runs[2]!.source, confidence: 0.91, reason: "waits_for_dj", run: 41,
+      },
+      { time_ms: 1840, grid_bar: 1, grid_beat: 4, grid_hash: "bg1:mock" },
+    );
+  }
+
   const rowVersion = new Map<number, number>();
   const rowToken = (fact: number) => `r${fact}.${rowVersion.get(fact) ?? 0}`;
   const changed = () => {
@@ -267,6 +286,10 @@ export function createMockReview(source: MockReviewSource) {
       else if (h.field === "tag") {
         const after = h.after as { dimension?: string; terms?: string[] };
         await source.applyTag?.(h.track, String(after.dimension ?? ""), after.terms ?? []);
+      } else if (h.field === "first_beat") {
+        const after = h.after as { time_ms?: number };
+        const result = await source.applyFirstBeat?.(h.track, Number(after.time_ms ?? 0));
+        if (result && !result.ok) return outcomeOf(refuse("library_write_failed", result.message));
       } else await source.colour(h.track, Number((h.after as { id: number }).id));
     }
     const applied = new Set((apply as Held[]).map((h) => h.fact));
@@ -338,6 +361,26 @@ export function createMockReview(source: MockReviewSource) {
         after: { dimension, terms, label, dimension_label: dimensionLabel },
         source: runs[2]!.source, confidence: 0.77, reason: "waits_for_dj", run: 41,
       });
+      changed();
+      return nextFact - 1;
+    };
+    hooks.__reviewProposeFirstBeat = (
+      track: string,
+      timeMs: number,
+      gridBar = 1,
+      gridBeat = 4,
+      shiftBeats = 3,
+      flags: string[] = [],
+      confidence = 0.91,
+    ) => {
+      add(
+        {
+          track, field: "first_beat",
+          after: { time_ms: timeMs, shift_beats: shiftBeats, flags, grid_hash: "bg1:mock" },
+          source: runs[2]!.source, confidence, reason: "waits_for_dj", run: 41,
+        },
+        { time_ms: timeMs, grid_bar: gridBar, grid_beat: gridBeat, grid_hash: "bg1:mock" },
+      );
       changed();
       return nextFact - 1;
     };

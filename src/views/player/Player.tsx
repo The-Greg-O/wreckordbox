@@ -1989,11 +1989,12 @@ export const Player = memo(function Player({
   const scriptPlaying = useEventCallback(() => playback.wantsPlaying());
   const scriptError = useEventCallback(() => playback.error);
   const scriptPlay = useEventCallback(() => togglePlay());
+  const scriptSeek = useEventCallback((seconds: number) => playback.seek(seconds));
   useEffect(
     () => registerDeck(deck, {
-      track: scriptTrack, idle: scriptIdle, playing: scriptPlaying, error: scriptError, togglePlay: scriptPlay,
+      track: scriptTrack, idle: scriptIdle, playing: scriptPlaying, error: scriptError, togglePlay: scriptPlay, seek: scriptSeek,
     }),
-    [deck, scriptTrack, scriptIdle, scriptPlaying, scriptError, scriptPlay],
+    [deck, scriptTrack, scriptIdle, scriptPlaying, scriptError, scriptPlay, scriptSeek],
   );
 
 
