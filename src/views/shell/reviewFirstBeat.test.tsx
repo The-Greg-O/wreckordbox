@@ -225,9 +225,9 @@ describe("ReviewCards first_beat line", () => {
     act(() => { showBtn?.click(); });
     expect(onShowFirstBeat).toHaveBeenCalledWith(TRACK.id, 1840);
 
-    // Track bar's Accept-all must stay disabled when only first_beat is waiting.
+    // The track bar's Accept takes the first beat too: it covers every line shown.
     const acceptAll = host.querySelector<HTMLButtonElement>('[data-testid="review-accept-all"]');
-    expect(acceptAll?.disabled).toBe(true);
+    expect(acceptAll?.disabled).toBe(false);
 
     // Accepting on the First beat line itself calls onDecide with that single Fact id.
     const lineAccept = proposedCard?.querySelector<HTMLButtonElement>(

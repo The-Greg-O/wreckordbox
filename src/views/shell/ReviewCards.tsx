@@ -359,8 +359,9 @@ export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loade
     : null;
   const live = current ? current.rows.filter((row) => !row.ghost).map((row) => row.fact) : [];
   const liveIds = live.map((fact) => fact.fact);
-  // First-beat proposals are accepted only on their own line, never via Accept all.
-  const barAcceptIds = live.filter((fact) => fact.field !== "first_beat").map((fact) => fact.fact);
+  // Accept all takes everything shown for the track, the first beat and its
+  // entry cue included: the DJ sees every line it covers (2026-11-28).
+  const barAcceptIds = liveIds;
   const sources = [...new Set(live.map((fact) => sourceText(fact.source)))].join(", ");
 
   // When the last change of a track is decided, the next track with something waiting comes up, as Intake moves on.
