@@ -246,7 +246,7 @@ max_moves = 2`,
         throw new Error("Set plan not found");
       }
       if (command === "facts.standing") return { standing: null };
-      const id = String(args.id ?? "");
+      const id = typeof args.id === "string" ? args.id : "";
       const at2 = lateRows.findIndex(r => r.id === id);
       if (at2 >= 0) {
         const times = (asked2.get(at2) ?? 0) + 1;
