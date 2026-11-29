@@ -1615,17 +1615,30 @@ back for the DJ.
 
 Per track, `status` is one of:
 
-- `propose`: a confident entry-point fix with no blocking uncertainty flags;
+- `propose`: something confident to accept, with no blocking uncertainty
+  flags: either a bar-line fix (`shift_beats` 1..=3), or a **cue-only**
+  proposal (`shift_beats: 0`) when the grid is already right but no memory cue
+  sits on the entry point. Record it the same way in both cases;
   `proposal` holds `{time_ms, shift_beats, grid_bar, grid_beat, flags, grid_hash, candidate, agreement, agreeing_landmarks?, phrase_beats?}`
   ready for `facts record <ID> first_beat '<json>'`. Accepting in Review sets
   bar 1 there and ensures a memory cue sits on that beat (on Pioneer/AlphaTheta
   players, setting Auto Cue to **Memory** is what makes the first memory cue
   the track's load point).
-- `aligned`: the entry point already sits on beat 1 of bar 1 (`shift_beats: 0`).
+- `aligned`: the entry point already sits on beat 1 and a memory cue is
+  already on it. Nothing to propose.
 - `uncertain`: a blocking flag was raised (`grid_off_beats`, `no_clear_kick`,
   `half_or_double_tempo`, `possible_count_in`, `tempo_drift`,
   `weak_phrase_evidence`); hold the track back for the DJ instead of guessing.
 - `error`: missing beat grid or unreadable audio (`error` says why).
+
+`entry_cue` reports the track's memory cues against the entry point:
+`{present, earlier_memory_cue_ms?}`. `earlier_memory_cue_ms` means an earlier
+memory cue would still be the player's load point after accepting; say so to
+the DJ, since no command removes a cue for them.
+
+A `first_beat` proposal is tied to the grid it was measured on (`grid_hash`).
+If the grid changes afterwards the proposal can no longer be accepted: measure
+again and record a fresh one.
 
 ### `wreckordbox intensity`
 

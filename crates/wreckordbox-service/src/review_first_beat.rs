@@ -135,19 +135,31 @@ pub(crate) fn earlier_cue_notice(earlier_ms: u32) -> String {
 /// Inspects a track's memory cues from the loaded index around `time_ms`:
 /// returns `(has_memory_cue_at, earliest_earlier_ms)`.
 fn index_memory_cue_state(cues: &[rbl_index::Cue], time_ms: u32) -> (bool, Option<u32>) {
+    memory_cue_state(
+        cues.iter()
+            .filter(|cue| cue.is_memory())
+            .map(|cue| cue.position_ms),
+        time_ms,
+    )
+}
+
+/// The same question over memory cue positions alone: is there one on
+/// `time_ms` (within the accept tolerance), and where is the earliest one
+/// before it.
+pub(crate) fn memory_cue_state(
+    memory_cues_ms: impl IntoIterator<Item = u32>,
+    time_ms: u32,
+) -> (bool, Option<u32>) {
     let tol = rbl_library::grid_edit::MEMORY_CUE_TOLERANCE_MS;
     let earlier_cutoff = time_ms.saturating_sub(tol);
     let mut has_at = false;
     let mut earliest_earlier: Option<u32> = None;
-    for cue in cues {
-        if !cue.is_memory() {
-            continue;
-        }
-        if cue.position_ms.abs_diff(time_ms) <= tol {
+    for position_ms in memory_cues_ms {
+        if position_ms.abs_diff(time_ms) <= tol {
             has_at = true;
-        } else if cue.position_ms < earlier_cutoff {
+        } else if position_ms < earlier_cutoff {
             earliest_earlier =
-                Some(earliest_earlier.map_or(cue.position_ms, |cur| cur.min(cue.position_ms)));
+                Some(earliest_earlier.map_or(position_ms, |cur| cur.min(position_ms)));
         }
     }
     (has_at, earliest_earlier)
@@ -296,11 +308,7 @@ pub(crate) type ApplyResult =
 /// [`OpenLibrary::apply_grid_downbeat`], publishing `grid_changed` and
 /// `cues_changed` as needed and returning any notices (such as an earlier
 /// memory cue that the player will still load at).
-pub(crate) fn apply(
-    library: &OpenLibrary,
-    stems: &Stems,
-    items: &[Held],
-) -> ApplyResult {
+pub(crate) fn apply(library: &OpenLibrary, stems: &Stems, items: &[Held]) -> ApplyResult {
     let mut applied = Vec::new();
     let mut changed = None;
     let mut notices = Vec::new();

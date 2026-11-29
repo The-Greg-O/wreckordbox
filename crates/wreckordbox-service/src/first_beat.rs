@@ -55,10 +55,12 @@ pub struct MeasureArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// Confident fix: the first full-level kick is not on beat 1 (`shift_beats` 1..=3)
-    /// and no uncertainty flags were raised.
+    /// Confident and something to do: the entry point is not on beat 1
+    /// (`shift_beats` 1..=3), or it is but has no memory cue on it
+    /// (`shift_beats` 0, a cue-only proposal). No uncertainty flags were raised.
     Propose,
-    /// Confident and already aligned: the first full-level kick is on beat 1 (`shift_beats` 0).
+    /// Confident and nothing to do: the entry point is on beat 1 and a memory
+    /// cue already sits on it.
     Aligned,
     /// One or more uncertainty flags were raised; held back for the DJ.
     Uncertain,
@@ -90,6 +92,17 @@ pub struct ProposalValue {
     pub phrase_beats: Option<u16>,
 }
 
+/// Where a track's memory cues stand against its measured entry point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryCue {
+    /// A memory cue already sits on the entry point.
+    pub present: bool,
+    /// The earliest memory cue before the entry point, if any: a player set
+    /// to load at the first memory cue would load there instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub earlier_memory_cue_ms: Option<u32>,
+}
+
 /// Measurement outcome for one track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackFirstBeat {
@@ -105,7 +118,11 @@ pub struct TrackFirstBeat {
     pub grid_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measurement: Option<FirstBeat>,
-    /// Present whenever a bar-line shift (1..=3 beats) was measured.
+    /// The track's memory cues around the measured entry point.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry_cue: Option<EntryCue>,
+    /// Present whenever accepting would change something: a bar-line shift
+    /// (1..=3 beats), or a missing memory cue on the entry point (shift 0).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<ProposalValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +143,8 @@ pub(crate) struct Target {
     pub artist: String,
     pub original_audio: PathBuf,
     pub analysis_dat: Option<PathBuf>,
+    /// Positions of the track's memory cues, as the index holds them.
+    pub memory_cues_ms: Vec<u32>,
 }
 
 /// Stable FNV-1a hash of a track's beat grid (`bg1:...`), used to verify
@@ -209,6 +228,12 @@ pub(crate) fn targets(library: &OpenLibrary, ids: &[String]) -> Result<Vec<Targe
             artist: index.artist_name(row).to_owned(),
             original_audio: PathBuf::from(index.folder_path.get(at)),
             analysis_dat: (!analysis.is_empty()).then(|| rbl_anlz::resolve(&share_root, analysis)),
+            memory_cues_ms: index
+                .cues_of(row)
+                .iter()
+                .filter(|cue| cue.is_memory())
+                .map(|cue| cue.position_ms)
+                .collect(),
         });
     }
     Ok(out)
@@ -277,6 +302,7 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
             audio_source,
             grid_hash: hash,
             measurement: None,
+            entry_cue: None,
             proposal: None,
             error: Some(error),
         };
@@ -333,6 +359,20 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
     let needs_entry_cue_after_bar1 = measurement.chosen == ChosenCandidate::PhraseAnchored
         && measurement.grid_bar.is_some_and(|bar| bar > 1);
 
+    let entry_cue = measurement.time_ms.map(|time_ms| {
+        let (present, earlier_memory_cue_ms) = crate::review_first_beat::memory_cue_state(
+            target.memory_cues_ms.iter().copied(),
+            time_ms,
+        );
+        EntryCue {
+            present,
+            earlier_memory_cue_ms,
+        }
+    });
+    // Accepting a `first_beat` proposal also puts a memory cue on the entry
+    // point, so a right grid with no cue there is still worth proposing.
+    let needs_entry_cue = entry_cue.is_some_and(|cue| !cue.present);
+
     let proposal = match (
         measurement.time_ms,
         measurement.shift_beats,
@@ -340,7 +380,7 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
         measurement.grid_beat,
     ) {
         (Some(time_ms), Some(shift_beats), Some(grid_bar), Some(grid_beat))
-            if shift_beats > 0 || needs_entry_cue_after_bar1 =>
+            if shift_beats > 0 || needs_entry_cue_after_bar1 || needs_entry_cue =>
         {
             Some(ProposalValue {
                 time_ms,
@@ -379,6 +419,7 @@ fn measure_one(target: &Target) -> TrackFirstBeat {
         audio_source: Some(audio_source.to_owned()),
         grid_hash: Some(hash),
         measurement: Some(measurement),
+        entry_cue,
         proposal,
         error: None,
     }

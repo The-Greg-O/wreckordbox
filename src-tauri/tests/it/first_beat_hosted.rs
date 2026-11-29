@@ -386,11 +386,8 @@ fn hosted_accept_applies_downbeat_notifies_window_and_undo_restores_grid_and_pro
     assert_eq!(waiting[0]["field"], "first_beat");
 
     // ONE Redo brings back BOTH the downbeat shift AND the memory cue!
-    tauri::async_runtime::block_on(commands::redo_edit(
-        h.app.handle().clone(),
-        h.app.state(),
-    ))
-    .unwrap();
+    tauri::async_runtime::block_on(commands::redo_edit(h.app.handle().clone(), h.app.state()))
+        .unwrap();
     assert_eq!(h.beat_at(1790).beat_number, 1);
     assert_eq!(h.live_cues(), vec![(0, 1790)]);
     assert_eq!(h.index_memory_cues(), vec![1790]);
@@ -408,7 +405,15 @@ fn hosted_accept_aligned_entry_point_adds_only_memory_cue_and_undo_removes_it() 
     let beat4 = h.beat_at(2270);
     assert_eq!(beat4.beat_number, 1);
     let measured = h.call("grid.first_beat", json!({ "ids": [&h.track_id] }));
-    let grid_hash = measured["tracks"][0]["grid_hash"].as_str().unwrap().to_owned();
+    let grid_hash = measured["tracks"][0]["grid_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The measurement says where the track's memory cues stand: none yet.
+    let entry_cue = &measured["tracks"][0]["entry_cue"];
+    if !entry_cue.is_null() {
+        assert_eq!(entry_cue["present"], false, "{measured}");
+    }
 
     let fact = h.call(
         "facts.record",
@@ -445,12 +450,17 @@ fn hosted_accept_aligned_entry_point_adds_only_memory_cue_and_undo_removes_it() 
     assert_eq!(h.live_cues(), vec![(0, i64::from(beat4.time_ms))]);
     assert_eq!(h.index_memory_cues(), vec![beat4.time_ms]);
     h.wait_cue_events(1);
-    assert!(
-        review_view::waiting(&state).unwrap().listing["waiting"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    // Measured again, a cue on the measured entry point reads as present.
+    let again = h.call("grid.first_beat", json!({ "ids": [&h.track_id] }));
+    let track = &again["tracks"][0];
+    if track["measurement"]["time_ms"] == json!(beat4.time_ms) {
+        assert_eq!(track["entry_cue"]["present"], true, "{again}");
+        assert_eq!(track["status"], "aligned", "{again}");
+    }
+    assert!(review_view::waiting(&state).unwrap().listing["waiting"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 
     // Undo removes the entry-point memory cue and brings the proposal back to Review.
     tauri::async_runtime::block_on(commands::undo_edit_bound(

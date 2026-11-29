@@ -90,7 +90,10 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
             if pa.total_landmarks == 1 { "landmark" } else { "landmarks" },
         );
     } else {
-        let _ = writeln!(out, "  phrase-anchored: none (no structural landmarks found)");
+        let _ = writeln!(
+            out,
+            "  phrase-anchored: none (no structural landmarks found)"
+        );
     }
     let agreement_text = match m.agreement {
         CandidateAgreement::Agree => "agree",
@@ -111,6 +114,21 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
         let names: Vec<&str> = m.flags.iter().map(|f| f.as_str()).collect();
         let _ = writeln!(out, "  flags: {}", names.join(", "));
     }
+    if let Some(cue) = &track.entry_cue {
+        let mut line = if cue.present {
+            "  entry cue: a memory cue is on the entry point".to_owned()
+        } else {
+            "  entry cue: no memory cue on the entry point".to_owned()
+        };
+        if let Some(earlier) = cue.earlier_memory_cue_ms {
+            let _ = write!(
+                line,
+                "; an earlier memory cue at {} would still be the load point",
+                format_time(earlier)
+            );
+        }
+        let _ = writeln!(out, "{line}");
+    }
     match track.status {
         Status::Propose => {
             if let Some(p) = &track.proposal {
@@ -128,17 +146,28 @@ fn format_track(out: &mut String, track: &TrackFirstBeat) {
                     }
                     _ => "first kick".to_owned(),
                 };
-                let _ = writeln!(
-                    out,
-                    "  would propose: bar 1 + memory cue at {} (shift {} {}; {why})",
-                    format_time(p.time_ms),
-                    p.shift_beats,
-                    if p.shift_beats == 1 { "beat" } else { "beats" },
-                );
+                if p.shift_beats == 0 {
+                    let _ = writeln!(
+                        out,
+                        "  would propose: memory cue at {} (grid already right, shift 0; {why})",
+                        format_time(p.time_ms),
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  would propose: bar 1 + memory cue at {} (shift {} {}; {why})",
+                        format_time(p.time_ms),
+                        p.shift_beats,
+                        if p.shift_beats == 1 { "beat" } else { "beats" },
+                    );
+                }
             }
         }
         Status::Aligned => {
-            let _ = writeln!(out, "  would propose: nothing (already beat 1)");
+            let _ = writeln!(
+                out,
+                "  would propose: nothing (already beat 1, memory cue in place)"
+            );
         }
         Status::Uncertain => {
             let _ = writeln!(out, "  would propose: hold back for DJ (uncertain)");
