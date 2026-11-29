@@ -247,6 +247,39 @@ A track with no Prep colour is in Intake; the chosen Problem colour
 puts it in Problems (`intake problems`). Hot cues and the beat grid are set in
 the window.
 
+### Propose a track as done
+
+The DJ's rule (2026-11-28): **when a track's information checks out and its
+grid and entry cue look right, propose the done Prep colour for it.** Do this
+as the last step of every Intake pass on a track, without being asked; it is a
+proposal like any other and waits in Review for the DJ's decision. The done
+colour is the one `intake colours` reports as `clean` (many DJs use Green):
+never assume its name.
+
+A track is ready when all of these hold:
+
+- **Information**: title, artist, mix name, album, label and genre agree with
+  the file's own tags (`tracks file-tags`) and with a lookup where you made
+  one, with nothing left that you would correct.
+- **Energy and tags**: `intake list` shows no `energy` or `tags` among the
+  track's `needs`.
+- **Grid and entry cue**: `grid first-beat` answers `aligned` (the entry point
+  is beat 1, a memory cue is on it and none sits before it) with no flags.
+
+```sh
+wreckordbox --json intake colours                      # read clean: the done colour
+wreckordbox --json facts record 10001 prep_colour Green --run 7 --confidence 0.85 \
+  --reason "Tags and file agree; Energy and tags set; grid aligned with the entry cue in place"
+```
+
+When the only things outstanding are proposals you are recording in the same
+Run (a title fix, tags, an entry cue), propose the done colour too, at a lower
+confidence, and say in `--reason` which proposals it depends on, so the DJ can
+accept the track in one pass. When something is uncertain or needs the DJ's
+ear (`grid first-beat` answers `uncertain`, the information conflicts between
+sources, you could not read the file), do not propose it: say what is in the
+way. Never propose the Problem colour unless the DJ asked for that.
+
 ### Sweep Intake for first-beat fixes
 
 Measure tracks in Intake to locate the first beat of the first full phrase
