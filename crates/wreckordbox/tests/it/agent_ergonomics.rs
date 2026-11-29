@@ -349,3 +349,130 @@ fn tracks_list_missing_and_unrated_filters_match_intake_needs() {
     assert!(msg.contains("prep-colour"), "{msg}");
     assert!(msg.contains("hot-cues"), "{msg}");
 }
+
+#[test]
+fn intensity_list_and_calibration_read_stored_facts_without_audio_and_never_mix_versions() {
+    use rbl_db::fixture::Shape;
+    use wreckordbox_sidecar::{Fingerprint, Kind, NewFact, Sidecar, Source, SourceKind};
+
+    let sandbox = Sandbox::with_shape(Shape {
+        tracks: 7,
+        ..Shape::default()
+    });
+    // Empty sidecar: neither command creates a Sidecar file.
+    let empty = ok(&sandbox, &["intensity", "list"]);
+    assert_eq!(empty["total"], 0);
+    assert_eq!(empty["unmeasured"], 7);
+    assert!(
+        !sandbox.sidecar_dir().join("sidecar.db").exists(),
+        "reading intensity list must not create a Sidecar"
+    );
+    ok(&sandbox, &["stop"]);
+
+    // Rate tracks 0..=4 (10000..10004); leave 10005 unrated and 10006 rated but unmeasured.
+    sandbox.describe_track(0, "Quiet Opener", "Artist A", "8A", 2);
+    sandbox.describe_track(1, "Mid Groove", "Artist B", "8A", 3);
+    sandbox.describe_track(2, "Driving", "Artist C", "9A", 3);
+    sandbox.describe_track(3, "Peak Roller", "Artist D", "9A", 3);
+    sandbox.describe_track(4, "V3 Track", "Artist E", "10A", 3);
+    sandbox.describe_track(5, "Unrated Measured", "Artist F", "10A", 0);
+    sandbox.describe_track(6, "Rated Unmeasured", "Artist G", "11A", 4);
+
+    // Record stored Intensity Measurements directly in the Sidecar (no audio files exist at fixture paths!).
+    let sidecar = Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+    let source = Source::new(SourceKind::Tool, "wreckordbox-intensity");
+    let run = sidecar
+        .begin_run(&source, "Test stored Intensity fixtures")
+        .unwrap();
+    let fp = Fingerprint::from_stored("blake3:0123456789abcdef0123456789abcdef".to_owned());
+    let record_intensity = |track_id: &str, intensity: f64, version: u32| {
+        sidecar
+            .record(&NewFact {
+                track_id,
+                fingerprint: Some(&fp),
+                kind: Kind::measurement("intensity"),
+                value: json!({
+                    "method": { "name": "wreckordbox-intensity", "version": version },
+                    "summary": { "intensity": intensity, "low": 0.1, "high": 0.9 }
+                }),
+                source: &source,
+                confidence: 1.0,
+                run,
+            })
+            .unwrap();
+    };
+    record_intensity("10000", 0.30, 2);
+    record_intensity("10001", 0.40, 2);
+    record_intensity("10002", 0.50, 2);
+    record_intensity("10003", 0.80, 2);
+    // Version 3 measurement on a rated Energy=3 track — must NOT mix into v2 calibration!
+    record_intensity("10004", 0.99, 3);
+    // Version 2 measurement on an unrated track.
+    record_intensity("10005", 0.65, 2);
+    sidecar.finish_run(run, "done").unwrap();
+    drop(sidecar);
+
+    // `intensity list` returns all 6 measured tracks, reporting 1 unmeasured.
+    let all = ok(&sandbox, &["intensity", "list"]);
+    assert_eq!(all["total"], 6, "{all}");
+    assert_eq!(all["unmeasured"], 1, "{all}");
+    assert_eq!(all["tracks"][0]["id"], "10000");
+    assert_eq!(all["tracks"][0]["energy"], 2);
+    assert_eq!(all["tracks"][0]["intensity"], 0.3);
+    assert_eq!(all["tracks"][0]["method_version"], 2);
+    assert_eq!(all["tracks"][4]["id"], "10004");
+    assert_eq!(all["tracks"][4]["method_version"], 3);
+    assert_eq!(all["tracks"][5]["id"], "10005");
+    assert_eq!(all["tracks"][5]["energy"], json!(null));
+
+    // `--rated` excludes 10005; `--limit 2` caps rows while preserving `total`.
+    let rated = ok(&sandbox, &["intensity", "list", "--rated", "--limit", "2"]);
+    assert_eq!(rated["total"], 5, "{rated}");
+    assert_eq!(rated["unmeasured"], 1, "{rated}");
+    assert_eq!(rated["tracks"].as_array().unwrap().len(), 2);
+
+    // `--track` lists exact tracks including unmeasured (intensity: null).
+    let picked = ok(
+        &sandbox,
+        &["intensity", "list", "--track", "10006", "--track", "10000"],
+    );
+    assert_eq!(picked["total"], 2);
+    assert_eq!(picked["unmeasured"], 1);
+    assert_eq!(picked["tracks"][0]["id"], "10006");
+    assert_eq!(picked["tracks"][0]["intensity"], json!(null));
+    assert_eq!(picked["tracks"][0]["method_version"], json!(null));
+    assert_eq!(picked["tracks"][1]["id"], "10000");
+    assert_eq!(picked["tracks"][1]["intensity"], 0.3);
+
+    // `intensity calibration` defaults to current method version (2) and excludes v3.
+    let cal = ok(&sandbox, &["intensity", "calibration"]);
+    assert_eq!(cal["method_version"], 2, "{cal}");
+    assert_eq!(cal["total"], 4, "{cal}");
+    assert_eq!(cal["skipped_other_versions"], 1, "{cal}");
+    assert_eq!(cal["other_versions"], json!([3]));
+    let levels = cal["levels"].as_array().unwrap();
+    assert_eq!(levels.len(), 5);
+    assert_eq!(levels[0], json!({ "energy": 1, "count": 0, "q1": null, "median": null, "q3": null }));
+    assert_eq!(levels[1], json!({ "energy": 2, "count": 1, "q1": 0.3, "median": 0.3, "q3": 0.3 }));
+    // Energy 3 has [0.40, 0.50, 0.80]: Q1 = 0.45, median = 0.50, Q3 = 0.65.
+    assert_eq!(levels[2], json!({ "energy": 3, "count": 3, "q1": 0.45, "median": 0.5, "q3": 0.65 }));
+    assert_eq!(levels[3]["count"], 0);
+    assert_eq!(levels[4]["count"], 0);
+
+    // Explicit `--method-version 3` calibrates over v3 only.
+    let cal_v3 = ok(&sandbox, &["intensity", "calibration", "--method-version", "3"]);
+    assert_eq!(cal_v3["method_version"], 3, "{cal_v3}");
+    assert_eq!(cal_v3["total"], 1);
+    assert_eq!(cal_v3["skipped_other_versions"], 4);
+    assert_eq!(cal_v3["other_versions"], json!([2]));
+    assert_eq!(cal_v3["levels"][2]["median"], 0.99);
+
+    // Text output renders clean tables.
+    let list_text = sandbox.cli(&["intensity", "list", "--rated"]);
+    assert!(list_text.status.success(), "{}", list_text.stderr);
+    assert!(list_text.stdout.contains("INTENSITY") && list_text.stdout.contains("0.300"));
+    let cal_text = sandbox.cli(&["intensity", "calibration"]);
+    assert!(cal_text.status.success(), "{}", cal_text.stderr);
+    assert!(cal_text.stdout.contains("MEDIAN") && cal_text.stdout.contains("0.500"));
+    assert!(cal_text.stdout.contains("Skipped 1 rated track"));
+}

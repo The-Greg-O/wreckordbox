@@ -1876,7 +1876,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "facts.kinds", "facts.of_track", "facts.record", "facts.standing",
     "history.list", "history.tracks",
     "intake.colours", "intake.configure", "intake.counts", "intake.list", "intake.problems", "intake.set_tags", "intake.tag_panel",
-    "intensity.cancel", "intensity.measure", "intensity.show",
+    "intensity.calibration", "intensity.cancel", "intensity.list", "intensity.measure", "intensity.show",
     // Rebuild from a Stick (wbx-b1d): the Stick only read, without recovery
     // or a lock made; the Library written through the core.
     "library.rebuild_from_stick",

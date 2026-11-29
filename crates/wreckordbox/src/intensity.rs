@@ -47,6 +47,12 @@ pub enum IntensityCommands {
         #[arg(long, value_name = "MILLISECONDS")]
         wait_ms: Option<u64>,
     },
+    /// List stored Intensity summary values, method versions and Energy
+    /// across tracks in one call, without reading any audio.
+    List(crate::intensity_reads::ListArgs),
+    /// Per-Energy summary statistics (count, Q1, median, Q3) of Intensity
+    /// across rated tracks, for one method version only.
+    Calibration(crate::intensity_reads::CalibrationArgs),
     /// Stop the measuring in progress. Tracks already measured are kept;
     /// measuring again later carries on with the rest.
     Cancel,
@@ -179,6 +185,10 @@ pub fn run(
             } else {
                 shown_text(&shown)
             })
+        }
+        IntensityCommands::List(args) => crate::intensity_reads::list(client, as_json, args),
+        IntensityCommands::Calibration(args) => {
+            crate::intensity_reads::calibration(client, as_json, args)
         }
         IntensityCommands::Cancel => {
             let cancelled: Cancelled = client.call(commands::INTENSITY_CANCEL, json!({}))?;

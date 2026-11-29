@@ -720,6 +720,10 @@ impl Shared {
                     },
                 )
             }
+            intensity if crate::intensity_reads::answers(intensity) => self
+                .with_library(|library| {
+                    crate::intensity_reads::answer(library, &self.stems, request)
+                })?,
             intensity if crate::intensity::answers(intensity) => {
                 // As for Stems: only finding the tracks takes the Library.
                 crate::intensity::answer(&self.stems, request, &|wanted| {
