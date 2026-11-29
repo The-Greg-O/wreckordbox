@@ -18,11 +18,13 @@ import {
 
 describe("sanitisePreferences", () => {
   it("starts information closed and remembers bounded journey height independently of old sessions", () => {
-    expect(sanitisePreferences({}).view).toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 240 });
-    expect(sanitisePreferences({ view: { libraryInfoOpen: true, setPlanJourneyHeight: 320 } }).view)
-      .toMatchObject({ libraryInfoOpen: true, setPlanJourneyHeight: 320 });
-    expect(sanitisePreferences({ view: { libraryInfoOpen: "yes", setPlanJourneyHeight: 900 } }).view)
-      .toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 420 });
+    expect(sanitisePreferences({}).view).toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 240, setPlanOverlapSeconds: 30 });
+    expect(sanitisePreferences({ view: { libraryInfoOpen: true, setPlanJourneyHeight: 320, setPlanOverlapSeconds: 45 } }).view)
+      .toMatchObject({ libraryInfoOpen: true, setPlanJourneyHeight: 320, setPlanOverlapSeconds: 45 });
+    expect(sanitisePreferences({ view: { libraryInfoOpen: "yes", setPlanJourneyHeight: 900, setPlanOverlapSeconds: 400 } }).view)
+      .toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 420, setPlanOverlapSeconds: 180 });
+    expect(sanitisePreferences({ view: { setPlanOverlapSeconds: -10 } }).view.setPlanOverlapSeconds).toBe(0);
+    expect(sanitisePreferences({ view: { setPlanOverlapSeconds: "wide" } }).view.setPlanOverlapSeconds).toBe(30);
   });
   it("fills new shell fields in older blobs without replacing later choices", () => {
     const old = sanitisePreferences({ view: { viewShell: true, tooltips: true } });

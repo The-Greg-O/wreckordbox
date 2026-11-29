@@ -210,6 +210,8 @@ export interface ViewPreferences {
   /** The track information panel's width in the Library view, dragged by its edge. */
   libraryInfoWidth: number;
   setPlanJourneyHeight: number;
+  /** Assumed overlap per transition in the Set plan lanes view, in seconds (0..180, default 30). */
+  setPlanOverlapSeconds: number;
   /**
    * The Stick view's running load drawn as the loud display (wbx-73), or,
    * off, as the plain progress bar.
@@ -515,6 +517,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     libraryInfoOpen: false,
     libraryInfoWidth: INFO_WIDTH.initial,
     setPlanJourneyHeight: JOURNEY_HEIGHT.initial,
+    setPlanOverlapSeconds: 30,
     skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,
@@ -730,6 +733,9 @@ export function sanitisePreferences(value: unknown): Preferences {
       libraryInfoOpen: bool(view.libraryInfoOpen, false),
       libraryInfoWidth: shellDimension(view.libraryInfoWidth, INFO_WIDTH),
       setPlanJourneyHeight: shellDimension(view.setPlanJourneyHeight, JOURNEY_HEIGHT),
+      setPlanOverlapSeconds: typeof view.setPlanOverlapSeconds === "number" && Number.isFinite(view.setPlanOverlapSeconds)
+        ? Math.round(Math.min(180, Math.max(0, view.setPlanOverlapSeconds)))
+        : d.view.setPlanOverlapSeconds,
       libraryWaveformOpen: view.libraryWaveformShownByDefault === true ? bool(view.libraryWaveformOpen, true) : true,
       libraryWaveformShownByDefault: true,
       libraryWaveformHeight: shellDimension(view.libraryWaveformHeight, WAVEFORM_HEIGHT),
