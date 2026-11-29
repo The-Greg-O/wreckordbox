@@ -23,6 +23,7 @@ mod fact_attachment;
 mod fact_producers_hold;
 mod facts;
 mod file_tags;
+mod first_beat;
 mod intake;
 mod intake_tags;
 mod intensity;

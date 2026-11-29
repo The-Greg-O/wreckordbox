@@ -283,7 +283,12 @@ it("offers the Sources keys switch (default off), lists the variables, and passe
   expect(varsText).toContain("WRECKORDBOX_DISCOGS_TOKEN");
   expect(varsText).not.toContain("discogs-secret-token-9999");
 
-  const toggle = host.querySelector<HTMLInputElement>('input[role="switch"]')!;
+  // The pane has more than one switch: take the one labelled for Sources keys.
+  const toggle = [...host.querySelectorAll<HTMLLabelElement>("label")]
+    .find((label) => label.textContent?.includes("Give the assistant my Sources keys"))
+    ?.querySelector<HTMLInputElement>('input[role="switch"]');
+  expect(toggle).toBeTruthy();
+  if (!toggle) throw new Error("no Sources keys switch");
   expect(toggle.checked).toBe(false);
   expect(current.assistant.passSourcesKeys).toBe(false);
 

@@ -134,3 +134,6 @@
   align-self: center;
   margin-left: var(--s-shell-space-1);
 }
+/* First-beat line: "bar 1 starts here", quiet flags, and a Show control beside it. */
+.firstBeat { display: inline-flex; align-items: center; gap: var(--s-shell-space-3); min-width: 0; }
+.flags { color: var(--role-text-dim); font-size: var(--f-size-shell-label); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }

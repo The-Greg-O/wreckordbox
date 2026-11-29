@@ -88,10 +88,36 @@ pub(crate) fn shown(value: &Value) -> String {
                     text.to_owned()
                 }
             }
-            _ => value.to_string(),
+            _ => {
+                if let (Some(ms), Some(beat), Some(bar)) = (
+                    object.get("time_ms").and_then(Value::as_u64),
+                    object.get("grid_beat").and_then(Value::as_u64),
+                    object.get("grid_bar").and_then(Value::as_u64),
+                ) {
+                    format!("beat {beat} of bar {bar} at {}", format_ms(ms))
+                } else if let (Some(ms), Some(shift)) = (
+                    object.get("time_ms").and_then(Value::as_u64),
+                    object.get("shift_beats").and_then(Value::as_u64),
+                ) {
+                    format!(
+                        "bar 1 at {} (shift {shift} {})",
+                        format_ms(ms),
+                        if shift == 1 { "beat" } else { "beats" }
+                    )
+                } else {
+                    value.to_string()
+                }
+            }
         },
         other => other.to_string(),
     }
+}
+
+fn format_ms(ms: u64) -> String {
+    let mins = ms / 60_000;
+    #[allow(clippy::cast_precision_loss, reason = "rem_ms is under 60_000")]
+    let secs = (ms % 60_000) as f64 / 1000.0;
+    format!("{mins}:{secs:05.2}")
 }
 
 fn text(report: &Report) -> String {

@@ -463,6 +463,21 @@ impl OpenLibrary {
         })
     }
 
+    /// Applies `Edit::Downbeat { time_ms }` to `track` through the Library
+    /// core's guarded, journalled, history-recorded grid edit path.
+    pub(crate) fn apply_grid_downbeat(
+        &self,
+        track: &str,
+        time_ms: u32,
+        expected_grid_hash: Option<&str>,
+    ) -> Result<(rbl_library::grid_edit::DownbeatOutcome, LibraryChanged), ServiceError> {
+        let planned =
+            crate::large_run::Planned::of(&Touched::Metadata(vec![track.to_owned()]), &[]);
+        self.change(planned, |core, host| {
+            core.apply_grid_downbeat(host, track, time_ms, expected_grid_hash)
+        })
+    }
+
     /// Sets one track's rating through the Library's single edit path, and
     /// answers what to tell the caller and what to tell every client.
     ///
@@ -557,6 +572,10 @@ fn edit_error(error: &DbError) -> ServiceError {
             ServiceError::new(codes::STICK_PROTECTED, why.clone())
         }
         DbError::WriteRefused(why) => ServiceError::new(codes::WRITE_REFUSED, why.clone()),
+        DbError::Conflict(why) => ServiceError::new(
+            crate::review::codes::CHANGED,
+            format!("{why}: nothing was written; list the waiting Facts again"),
+        ),
         // The core has no Library yet: a hosting window is still reading it.
         DbError::NotInstalled(why) if why == rbl_library::NOT_LOADED => {
             ServiceError::new(codes::LIBRARY_LOADING, why.clone())

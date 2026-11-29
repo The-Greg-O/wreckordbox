@@ -78,6 +78,8 @@ pub trait FrontEnd: Send + Sync + 'static {
     fn set_plan_built(&self) {}
     /// A Stick load moved on (`stick_load_progress`, wbx-72).
     fn stick_load_progress(&self, _progress: serde_json::Value) {}
+    /// A track's beat grid changed through the hosted service (e.g. Review first-beat accept).
+    fn grid_changed(&self, _track: &str) {}
 }
 
 /// The service the window is hosting, and for which Library.
@@ -190,6 +192,12 @@ impl AppState {
                         == wreckordbox_service::stick_load::events::STICK_LOAD_PROGRESS
                     {
                         front.stick_load_progress(event.data);
+                    } else if event.event
+                        == wreckordbox_service::review_first_beat::GRID_CHANGED_EVENT
+                    {
+                        if let Some(track) = event.data.get("track_id").and_then(serde_json::Value::as_str) {
+                            front.grid_changed(track);
+                        }
                     }
                 }
             });
@@ -322,6 +330,10 @@ impl<R: tauri::Runtime> FrontEnd for Interface<R> {
 
     fn stick_load_progress(&self, progress: serde_json::Value) {
         let _ = tauri::Emitter::emit(&self.0, STICK_LOAD_PROGRESS, progress);
+    }
+
+    fn grid_changed(&self, track: &str) {
+        let _ = tauri::Emitter::emit(&self.0, "grid:changed", track);
     }
 }
 

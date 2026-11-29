@@ -2,6 +2,7 @@
 
 mod about;
 mod commands;
+mod first_beat_hosted;
 mod intake_edits_hosted;
 mod intake_tags_hosted;
 mod intake_view;

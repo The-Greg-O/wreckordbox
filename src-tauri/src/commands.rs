@@ -3714,7 +3714,14 @@ async fn run_history<R: tauri::Runtime>(
         if let Some(entry) = entry {
             let history = worker.edit_history().lock();
             if history.latest_ledger_entry() != Some(entry)
-                || !history.next(true).is_some_and(|top| matches!(top.edit, LibraryEdit::Track(_) | LibraryEdit::TrackTags { .. } | LibraryEdit::Judgements(_))) {
+                || !history.next(true).is_some_and(|top| matches!(
+                    top.edit,
+                    LibraryEdit::Track(_)
+                        | LibraryEdit::TrackTags { .. }
+                        | LibraryEdit::Judgements(_)
+                        | LibraryEdit::Grid(_)
+                ))
+            {
                 return Err(AppError::new(ErrorKind::Conflict,
                     "A newer edit is now first in Undo. Use Edit > Undo to review it; nothing was undone."));
             }

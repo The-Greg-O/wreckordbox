@@ -10,6 +10,7 @@ mod barriers;
 mod decisions;
 mod facts;
 mod file_tags;
+mod grid;
 mod intake;
 mod intensity;
 mod intensity_reads;
@@ -199,6 +200,11 @@ enum Commands {
     Intensity {
         #[command(subcommand)]
         command: intensity::IntensityCommands,
+    },
+    /// Beat-grid measurements (read-only).
+    Grid {
+        #[command(subcommand)]
+        command: grid::GridCommands,
     },
     /// Recipes and Set plans: check a Recipe, build a Set plan from one
     /// and a pool of tracks, and read the plans kept in the Sidecar. Never
@@ -587,6 +593,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         }
         Commands::Intensity { command } => {
             print(&intensity::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Grid { command } => {
+            print(&grid::run(&mut connect(&config)?, cli.json, command)?);
         }
         Commands::SetPlan { command } => {
             let (text, ok) = set_plan::run(&mut connect(&config)?, cli.json, command)?;

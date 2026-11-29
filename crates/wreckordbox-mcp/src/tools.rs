@@ -626,14 +626,14 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_review_waiting",
         "review.waiting",
-        "The Facts Projection held back, and the titles, artists, native Genre fields and tags agents proposed, for the DJ to decide \
+        "The Facts Projection held back, and the titles, artists, native Genre fields, tags and first beats agents proposed, for the DJ to decide \
          (`wreckordbox review waiting`). Show them to the \
          DJ: accepting or rejecting them is the DJ's decision and is not a tool. \
          A proposed tag's `after.accept` is `add`, `remove`, or `replace` (a plain list adds to set tags in a multi-tag dimension \
          or replaces a single-tag one; `{\"add\": [...], \"remove\": [...]}` removes or replaces named terms).",
         vec![
             ("tracks", texts("Only these tracks.")),
-            ("field", json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag"]})),
+            ("field", json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag", "first_beat"]})),
             ("at_least", number("Only at or above this confidence, 0 to 1.")),
         ],
         vec![],
@@ -646,7 +646,7 @@ pub fn catalogue() -> Vec<Tool> {
             ("tracks", texts("Only these tracks.")),
             (
                 "field",
-                json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag"]}),
+                json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag", "first_beat"]}),
             ),
         ],
         vec![],

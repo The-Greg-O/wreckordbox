@@ -473,6 +473,11 @@ impl Kinds {
                 ValueType::Texts,
                 "The themes of the track's lyrics, as whoever read them judged.",
             ),
+            judgement(
+                "first_beat",
+                ValueType::Object,
+                "Proposed first beat of bar 1 ({time_ms, shift_beats, flags, grid_hash}). Waits in Review; never projected.",
+            ),
         ]
     }
 

@@ -194,9 +194,10 @@ pub struct Wanted {
 
 /// A native field a Projection writes, or one Review decides on.
 ///
-/// Energy and Prep colour are projected. Title, Artist and Tag never are:
-/// an agent's proposal only ever waits for the DJ in Review
-/// ([`crate::review_text`], wbx-66; [`crate::review_tags`], wbx-45.26), and
+/// Energy and Prep colour are projected. Title, Artist, Genre, Tag and First
+/// beat never are: an agent's proposal only ever waits for the DJ in Review
+/// ([`crate::review_text`], wbx-66; [`crate::review_tags`], wbx-45.26;
+/// [`crate::review_first_beat`]), and
 /// only the DJ's accept writes it. A tag's dimension and terms are in the
 /// row's `before` and `after`, not in this variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -214,6 +215,8 @@ pub enum Field {
     GenreField,
     /// A tag of some dimension (Review only; never projected).
     Tag,
+    /// First beat of bar 1 (Review only; never projected).
+    FirstBeat,
 }
 
 impl Field {
@@ -229,6 +232,7 @@ impl Field {
             Self::Artist => "artist",
             Self::GenreField => "genre_field",
             Self::Tag => "tag",
+            Self::FirstBeat => "first_beat",
         }
     }
 
@@ -241,6 +245,7 @@ impl Field {
             Self::GenreField => "GenreID",
             // Never projected, so never a column of a plan.
             Self::Tag => "tag",
+            Self::FirstBeat => "first_beat",
         }
     }
 }
@@ -309,7 +314,9 @@ impl Policy {
         match field {
             Field::Energy => &self.energy,
             Field::PrepColour => &self.prep_colour,
-            Field::Title | Field::Artist | Field::GenreField | Field::Tag => &ALWAYS_WAIT,
+            Field::Title | Field::Artist | Field::GenreField | Field::Tag | Field::FirstBeat => {
+                &ALWAYS_WAIT
+            }
         }
     }
 
@@ -1046,7 +1053,7 @@ fn native(index: &rbl_index::Library, row: u32, field: Field, labels: &[PrepColo
         Field::Title | Field::Artist | Field::GenreField => {
             json!(crate::review_text::native(index, row, field))
         }
-        Field::Tag => Value::Null,
+        Field::Tag | Field::FirstBeat => Value::Null,
     }
 }
 
@@ -1080,7 +1087,7 @@ fn target(field: Field, value: &Value, labels: &[PrepColour]) -> Result<Value, S
                 .map(|colour| json!(colour))
                 .ok_or_else(|| format!("there is no colour label {id}"))
         }
-        Field::Title | Field::Artist | Field::GenreField | Field::Tag => {
+        Field::Title | Field::Artist | Field::GenreField | Field::Tag | Field::FirstBeat => {
             Err(format!("{} is never projected", field.name()))
         }
     }
@@ -1168,7 +1175,11 @@ fn write(
                     Some(i64::from(now.color.get(row as usize).copied().unwrap_or(0)))
                 }
                 // Never projected: never part of a plan to write.
-                Field::Title | Field::Artist | Field::GenreField | Field::Tag => None,
+                Field::Title
+                | Field::Artist
+                | Field::GenreField
+                | Field::Tag
+                | Field::FirstBeat => None,
             });
             if stamp.as_ref() != Some(&p.row) || current != Some(native_number(&change.before)) {
                 return Err(refused(format!(
@@ -1190,7 +1201,11 @@ fn write(
                     &change.track,
                     Some(&native_number(&change.after).to_string()),
                 ),
-                Field::Title | Field::Artist | Field::GenreField | Field::Tag => {
+                Field::Title
+                | Field::Artist
+                | Field::GenreField
+                | Field::Tag
+                | Field::FirstBeat => {
                     Err(DbError::WriteRefused(format!(
                         "{} is never projected",
                         change.field.name()

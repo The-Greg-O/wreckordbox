@@ -192,7 +192,7 @@ static WATCHING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 fn tells_the_queue(event: &str) -> bool {
     matches!(
         event,
-        "sidecar_changed" | "facts_reattached" | "library_changed"
+        "sidecar_changed" | "facts_reattached" | "library_changed" | "grid_changed"
     ) || event == wreckordbox_service::review_runs::REVIEW_DECIDED
 }
 

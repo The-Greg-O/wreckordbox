@@ -105,7 +105,7 @@ import type { PreferencesTarget } from "@/views/settings/Preferences";
 import { PreferencesProvider, usePreferencesStore } from "@/store/usePreferences";
 import { formatKey, stepUiScale, type PreferencePane } from "@/lib/preferences";
 import { useEffectiveWaveform } from "@/lib/waveTheme";
-import { answer, deckNumber, setPlaying, whenLoaded, withSetting, type ScriptHandler } from "@/lib/scripting";
+import { answer, deckControls, deckNumber, setPlaying, whenLoaded, withSetting, type ScriptHandler } from "@/lib/scripting";
 import { continuesFrom, playedToEnd, skipRowIndex, type ListPosition } from "@/lib/continuousPlay";
 import { useAnalysis } from "@/store/useAnalysis";
 import type { AnalysisChoice } from "@/views/analysis/AnalysisDialog";
@@ -3913,6 +3913,21 @@ function AppBody() {
       setTimeout(tryPlay, 0);
     })();
   }, [openInDeckA]);
+  // Review's First-beat Show: load the track if needed, seek to the proposed beat and open the Wave.
+  const showFirstBeatFromReview = useCallback((row: RowDto, timeMs: number) => {
+    updatePreferences("view", { libraryWaveformOpen: true });
+    void (async () => {
+      try {
+        if (deckControls("a")?.track() !== row.id) {
+          if (!await openInDeckA(row)) return;
+          await whenLoaded("a", row.id);
+        }
+        deckControls("a")?.seek?.(timeMs / 1000);
+      } catch {
+        // Track failed to load; the player already reports the error.
+      }
+    })();
+  }, [openInDeckA, updatePreferences]);
   const intakeProblem = useRef<string | null>(null);
   const reportIntakeProblem = useCallback((message: string | null) => {
     const before = intakeProblem.current;
@@ -4262,7 +4277,7 @@ function AppBody() {
           // Intake shows its own loading state and reads once the Library is up.
           libraryAbsent={libraryState === "open" || libraryState === "loading" ? null : libraryAbsentNote(libraryState)}
           review={libraryState === "loading" ? <EmptyView title="Review" note={libraryAbsentNote("loading")} />
-            : <ReviewOnDemand.View onListen={listenFromReview} onDragRow={setIntakeDragged} loadedTrackId={playerTrack?.id ?? null} />}
+            : <ReviewOnDemand.View onListen={listenFromReview} onShowFirstBeat={showFirstBeatFromReview} onDragRow={setIntakeDragged} loadedTrackId={playerTrack?.id ?? null} />}
           tags={<TagsOnDemand.View libraryAbsent={libraryState === "open" ? null : libraryAbsentNote(libraryState)} />}
           intake={(queue) => (
             <IntakeOnDemand.View

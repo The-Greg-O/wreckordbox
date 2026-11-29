@@ -1885,6 +1885,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "history.list", "history.tracks",
     "intake.colours", "intake.configure", "intake.counts", "intake.list", "intake.problems", "intake.set_tags", "intake.tag_panel",
     "intensity.calibration", "intensity.cancel", "intensity.list", "intensity.measure", "intensity.show",
+    "grid.first_beat",
     // Rebuild from a Stick (wbx-b1d): the Stick only read, without recovery
     // or a lock made; the Library written through the core.
     "library.rebuild_from_stick",
@@ -1923,6 +1924,9 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "sticks.dry_run", "sticks.list",
     "tracks.get", "tracks.list", "tracks.query", "tracks.rate", "tracks.remove_from_collection",
     "tracks.set_prep_colour",
+    // Audio file tags (h-file-tags): read only, from an offline copy or the
+    // original through bounded probes; nothing is written anywhere.
+    "tracks.file_tags",
     "status", "subscribe", "stop",
 ];
 

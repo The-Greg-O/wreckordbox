@@ -116,6 +116,7 @@ fn reads(track: &str) -> Vec<(&'static str, Value)> {
         ("intake.problems", json!({ "label": "Red" })),
         ("intake.tag_panel", json!({ "id": track })),
         ("intensity.show", json!({ "id": track })),
+        ("grid.first_beat", json!({ "ids": [track] })),
         ("lookup.describe", json!({ "id": track })),
         ("lyrics.list", json!({})),
         ("lyrics.search", json!({ "text": "harbour" })),

@@ -30,6 +30,7 @@ import { acceptNote, fieldText, isLow, sourceText, valueText, whyText, type Boar
 import type { TagPanel } from "@/lib/tagPanel";
 import { usePreferences } from "@/store/usePreferences";
 import { TrackArtwork } from "./TrackArtwork";
+import { firstBeatLineNodes } from "./reviewFirstBeat";
 import styles from "./ReviewCards.module.css";
 
 export interface ReviewCardsProps {
@@ -41,6 +42,8 @@ export interface ReviewCardsProps {
   loadedTrackId: string | null;
   canListen: (track: string) => boolean;
   onListen: (track: string) => void;
+  /** Loads the track if needed, seeks to the proposed first beat and opens the Wave. */
+  onShowFirstBeat?: ((track: string, timeMs: number) => void) | undefined;
   /** A track of the list is being dragged to the Player band, or the drag is over. */
   onDragRow?: ((row: RowDto | null) => void) | undefined;
   /** The pointer or the focus is on a control that decides (or left it): the listing shown must not change under it. */
@@ -134,7 +137,14 @@ function pairs(items: readonly (readonly [string, ReactNode])[]): ReactNode {
   return <span className={styles.pairs}>{items.map(([label, value], at) => <span key={label} className={styles.pair2}>{at > 0 ? <span className={styles.pairLabel}>{label}</span> : null}<span>{value}</span></span>)}</span>;
 }
 
-export function cardLines(deck: RowDto | undefined, title: string, rows: readonly ShownRow[], keyDisplay: Parameters<typeof formatKey>[1], panel: TagPanel | null): { now: Line[]; proposed: Line[] } {
+export function cardLines(
+  deck: RowDto | undefined,
+  title: string,
+  rows: readonly ShownRow[],
+  keyDisplay: Parameters<typeof formatKey>[1],
+  panel: TagPanel | null,
+  showFirstBeat?: { canShow: boolean; onShow?: ((track: string, timeMs: number) => void) | undefined },
+): { now: Line[]; proposed: Line[] } {
   const facts: readonly WaitingFact[] = rows.map((row) => row.fact);
   const rowOf = (fact: WaitingFact) => rows.find((row) => row.fact.fact === fact.fact);
   const by = (field: string) => facts.filter((fact) => fact.field === field);
@@ -187,9 +197,18 @@ export function cardLines(deck: RowDto | undefined, title: string, rows: readonl
     const tagLine = tagProposalNodes(fact);
     put(tagLine.key, tagLine.label, tagLine.before, tagLine.after, fact);
   });
+  const firstBeat = one("first_beat");
+  if (firstBeat) {
+    const nodes = firstBeatLineNodes(firstBeat, {
+      canShow: showFirstBeat?.canShow ?? false,
+      onShow: showFirstBeat?.onShow,
+      styles: { firstBeat: styles.firstBeat ?? "", flags: styles.flags ?? "", button: styles.button ?? "" },
+    });
+    put("first_beat", "First beat", nodes.before, nodes.after, firstBeat);
+  }
   // Any other field a later Fact kind brings: shown, never dropped.
   for (const fact of facts) {
-    if (["title", "artist", "genre_field", "energy", "prep_colour", "tag"].includes(fact.field)) continue;
+    if (["title", "artist", "genre_field", "energy", "prep_colour", "tag", "first_beat"].includes(fact.field)) continue;
     put(`${fact.field}:${fact.fact}`, fieldText(fact.field), shown(fact.field, fact.before), shown(fact.field, fact.after), fact);
   }
   return { now, proposed };
@@ -274,7 +293,7 @@ function Card({ side, deck, lines, deciding }: { side: "now" | "proposed"; deck:
   );
 }
 
-export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loadedTrackId, canListen, onListen, onDragRow, onHold, onDecide, undo, onUndo, once }: ReviewCardsProps) {
+export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loadedTrackId, canListen, onListen, onShowFirstBeat, onDragRow, onHold, onDecide, undo, onUndo, once }: ReviewCardsProps) {
   const { keyDisplay } = usePreferences().view;
   // One entry a track, in the order its first row comes, whichever Run its rows are from.
   const tracks: { track: string; rows: ShownRow[] }[] = [];
@@ -332,9 +351,16 @@ export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loade
 
   const deck = current ? deckOf(current.track) : undefined;
   const title = current?.rows[0]?.fact.title ?? "";
-  const lines = current ? cardLines(deck, title, current.rows, keyDisplay, panel?.track?.id === current.track ? panel : null) : null;
+  const lines = current
+    ? cardLines(deck, title, current.rows, keyDisplay, panel?.track?.id === current.track ? panel : null, {
+        canShow: canListen(current.track),
+        onShow: onShowFirstBeat,
+      })
+    : null;
   const live = current ? current.rows.filter((row) => !row.ghost).map((row) => row.fact) : [];
   const liveIds = live.map((fact) => fact.fact);
+  // First-beat proposals are accepted only on their own line, never via Accept all.
+  const barAcceptIds = live.filter((fact) => fact.field !== "first_beat").map((fact) => fact.fact);
   const sources = [...new Set(live.map((fact) => sourceText(fact.source)))].join(", ");
 
   // When the last change of a track is decided, the next track with something waiting comes up, as Intake moves on.
@@ -414,9 +440,9 @@ export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loade
             </span>
             <button type="button" className={styles.button} disabled={!canListen(current.track)} title="Load this track and play it"
               onClick={(event) => { event.currentTarget.focus(); onListen(current.track); }}>▶ Listen</button>
-            <button type="button" className={styles.yes} data-testid="review-accept-all" disabled={busy || protectedLibrary || live.length === 0}
-              title={protectedLibrary ? "Library Protection is on — Accept unavailable" : "Accept every change shown for this track"}
-              onClick={once(() => onDecide("accept", liveIds))}>✓ {live.length > 1 ? `Accept all ${live.length}` : "Accept"}</button>
+            <button type="button" className={styles.yes} data-testid="review-accept-all" disabled={busy || protectedLibrary || barAcceptIds.length === 0}
+              title={protectedLibrary ? "Library Protection is on — Accept unavailable" : barAcceptIds.length === 0 && live.length > 0 ? "Accept First beat on its own line above" : "Accept every change shown for this track"}
+              onClick={once(() => onDecide("accept", barAcceptIds))}>✓ {barAcceptIds.length > 1 ? `Accept all ${barAcceptIds.length}` : "Accept"}</button>
             <button type="button" className={styles.no} data-testid="review-reject-all" disabled={busy || live.length === 0}
               title="Reject every change shown for this track"
               onClick={once(() => onDecide("reject", liveIds))}>✕ {live.length > 1 ? `Reject all ${live.length}` : "Reject"}</button>
