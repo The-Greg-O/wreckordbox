@@ -1900,6 +1900,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "tracks.artwork.fill",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
+    "assistants.propose_only.get", "assistants.propose_only.set",
     "protection.get", "protection.set",
     // Review (wbx-27): a read, a Library edit through the core, a Sidecar entry.
     "review.accept", "review.reject", "review.rejected", "review.reopen", "review.waiting",

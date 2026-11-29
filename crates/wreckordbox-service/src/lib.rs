@@ -44,6 +44,7 @@ pub mod playlist_making;
 pub mod preview_fingerprints;
 pub mod projection;
 pub mod projection_barriers;
+pub mod propose_only;
 pub mod protection;
 pub mod protocol;
 pub mod reading;

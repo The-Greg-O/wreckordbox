@@ -460,6 +460,8 @@ export interface AssistantPreferences {
   terminal: AssistantTerminal;
   /** The Terminal command, for a terminal not in the list. */
   terminalCommand: string;
+  /** Mirror of the backend-owned "Assistants may only propose" switch (default off). */
+  proposeOnly: boolean;
 }
 
 export interface Preferences {
@@ -493,7 +495,7 @@ export type PreferencePane = keyof Preferences;
  */
 export const DEFAULT_PREFERENCES: Preferences = {
   rekordbox: { syncBrowseSettings: true },
-  assistant: { agent: "claude", customCommand: "", folder: "", prompt: null, terminal: "auto", terminalCommand: "" },
+  assistant: { agent: "claude", customCommand: "", folder: "", prompt: null, terminal: "auto", terminalCommand: "", proposeOnly: false },
   view: {
     locale: "en",
     showBpmChanges: true,
@@ -699,6 +701,7 @@ export function sanitisePreferences(value: unknown): Preferences {
       prompt: typeof assistant.prompt === "string" ? assistant.prompt.slice(0, 8000) : null,
       terminal: oneOf(assistant.terminal, ASSISTANT_TERMINALS, d.assistant.terminal),
       terminalCommand: text(assistant.terminalCommand),
+      proposeOnly: bool(assistant.proposeOnly, d.assistant.proposeOnly),
     },
     usbExport: { deleteUnlistedMusic: bool(usb.deleteUnlistedMusic, false), maximumCompatibility: bool(usb.maximumCompatibility, false), conversionFormat: oneOf(usb.conversionFormat, ["wav", "aiff", "mp3"] as const, "wav"), verifyAllFiles: bool(usb.verifyAllFiles, false), importButtonCues: bool(usb.importButtonCues, true), importButtonHistory: bool(usb.importButtonHistory, true), importButtonSettings: bool(usb.importButtonSettings, false), importButtonRatings: bool(usb.importButtonRatings, true) },
     view: {

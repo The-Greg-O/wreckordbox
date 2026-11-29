@@ -476,3 +476,215 @@ fn intensity_list_and_calibration_read_stored_facts_without_audio_and_never_mix_
     assert!(cal_text.stdout.contains("MEDIAN") && cal_text.stdout.contains("0.500"));
     assert!(cal_text.stdout.contains("Skipped 1 rated track"));
 }
+
+#[test]
+fn assistants_propose_only_refuses_agent_library_edits_while_allowing_sidecar_and_dj_and_tools() {
+    use crate::review::refused;
+    use std::time::Duration;
+
+    let sandbox = Sandbox::new();
+    sandbox.dj_prep_colours();
+
+    // Default is off.
+    let initial = ok(&sandbox, &["assistants", "propose-only"]);
+    assert_eq!(initial["propose_only"], false, "{initial}");
+
+    // Subscribe a second client to verify `propose_only_changed` event delivery.
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+
+    // Turn it on.
+    let turned_on = ok(&sandbox, &["assistants", "propose-only", "on"]);
+    assert_eq!(turned_on["propose_only"], true, "{turned_on}");
+    assert_eq!(turned_on["previous"], false, "{turned_on}");
+    assert!(
+        sandbox
+            .state_dir()
+            .join(wreckordbox_service::propose_only::FILE)
+            .is_file(),
+        "state file kept under state_dir beside Library Protection"
+    );
+
+    let event = watcher
+        .next_event(Duration::from_secs(5))
+        .unwrap()
+        .expect("propose_only_changed event");
+    assert_eq!(event.event, "propose_only_changed");
+    assert_eq!(event.data["propose_only"], true);
+    assert_eq!(event.data["revision"], turned_on["revision"]);
+
+    // State persists across a service restart.
+    drop(watcher);
+    ok(&sandbox, &["stop"]);
+    let after_restart = ok(&sandbox, &["assistants", "propose-only"]);
+    assert_eq!(after_restart["propose_only"], true, "{after_restart}");
+
+    // Start an agent Run (Sidecar write: allowed!).
+    let agent_run = ok(
+        &sandbox,
+        &[
+            "runs",
+            "start",
+            "--source",
+            "agent:claude",
+            "--description",
+            "Propose Intake metadata",
+        ],
+    )["id"]
+        .as_i64()
+        .unwrap()
+        .to_string();
+
+    // Sidecar writes from agent:* are allowed: Facts and Decisions succeed.
+    let fact_res = ok(
+        &sandbox,
+        &[
+            "facts",
+            "record",
+            "10001",
+            "energy",
+            "4",
+            "--run",
+            &agent_run,
+            "--confidence",
+            "0.8",
+        ],
+    );
+    assert_eq!(fact_res["facts"].as_array().unwrap().len(), 1);
+
+    let decision = ok(
+        &sandbox,
+        &[
+            "decisions",
+            "create",
+            "--type",
+            "yes-no",
+            "--question",
+            "Peak time?",
+            "--track",
+            "10001",
+            "--source",
+            "agent:claude",
+        ],
+    );
+    let decision_id = decision["id"].as_i64().unwrap().to_string();
+    ok(
+        &sandbox,
+        &[
+            "decisions",
+            "answer",
+            &decision_id,
+            "yes",
+            "--decider",
+            "agent:claude",
+            "--probability",
+            "0.8",
+        ],
+    );
+
+    // Every direct Library edit from agent:* (explicit --source OR via agent --run)
+    // is refused with `propose_only` and tells the agent to record a Fact for Review.
+    let check_refused = |args: &[&str]| {
+        let err = refused(&sandbox, args);
+        assert_eq!(err["code"], "propose_only", "{args:?}: {err}");
+        let msg = err["message"].as_str().unwrap();
+        assert!(
+            msg.contains("Fact") && msg.contains("Review"),
+            "{args:?}: message should direct to Facts/Review: {msg}"
+        );
+    };
+
+    check_refused(&["tracks", "--source", "agent:claude", "rate", "10001", "4"]);
+    check_refused(&["tracks", "--run", &agent_run, "rate", "10001", "4"]);
+    check_refused(&[
+        "intake",
+        "--source",
+        "agent:claude",
+        "colour",
+        "10001",
+        "Green",
+    ]);
+    check_refused(&[
+        "mytags",
+        "--source",
+        "agent:claude",
+        "assign",
+        "700002",
+        "10001",
+    ]);
+    check_refused(&[
+        "playlists",
+        "--source",
+        "agent:claude",
+        "create",
+        "Agent Set",
+        "10001",
+    ]);
+    check_refused(&[
+        "intake",
+        "--source",
+        "agent:claude",
+        "tag",
+        "10001",
+        "700001",
+        "700002",
+    ]);
+    check_refused(&[
+        "tracks",
+        "--source",
+        "agent:claude",
+        "artwork",
+        "fill",
+        "10001",
+        "--apply",
+    ]);
+    check_refused(&[
+        "tracks",
+        "--source",
+        "agent:claude",
+        "remove",
+        "10001",
+        "--confirm",
+    ]);
+    // Projection apply from agent:* is also refused when it would write.
+    policy(&sandbox, "[energy]\napply = 0.5\n");
+    check_refused(&["project", "--source", "agent:claude"]);
+
+    // Nothing in the Library changed from those refused attempts.
+    let track = ok(&sandbox, &["tracks", "show", "10001"]);
+    assert_eq!(track["rating"], 0);
+    assert_eq!(track["prep_colour"], json!(null));
+    assert_eq!(track["my_tags"], json!([]));
+
+    // Finish the agent Run (Sidecar write: allowed!).
+    ok(
+        &sandbox,
+        &["runs", "finish", &agent_run, "--outcome", "recorded facts"],
+    );
+
+    // Edits by `dj`, `tool:*`, and unnamed CLI (`tool:wreckordbox`) are unaffected!
+    ok(&sandbox, &["tracks", "--source", "dj", "rate", "10001", "4"]);
+    let tool_edit = ok(
+        &sandbox,
+        &["intake", "--source", "tool:prep", "colour", "10001", "Green"],
+    );
+    let tool_run = tool_edit["run"]["id"].as_i64().unwrap().to_string();
+    // Unwind by agent:* is refused with propose_only too!
+    check_refused(&["runs", "unwind", &tool_run, "--source", "agent:claude"]);
+    ok(&sandbox, &["tracks", "rate", "10002", "3"]);
+    let track1 = ok(&sandbox, &["tracks", "show", "10001"]);
+    assert_eq!(track1["rating"], 4);
+    assert_eq!(track1["prep_colour"], "Green");
+    let track2 = ok(&sandbox, &["tracks", "show", "10002"]);
+    assert_eq!(track2["rating"], 3);
+
+    // Turning it off re-allows agent:* Library edits.
+    let turned_off = ok(&sandbox, &["assistants", "propose-only", "off"]);
+    assert_eq!(turned_off["propose_only"], false, "{turned_off}");
+    assert_eq!(turned_off["previous"], true, "{turned_off}");
+    ok(
+        &sandbox,
+        &["tracks", "--source", "agent:claude", "rate", "10003", "5"],
+    );
+    assert_eq!(ok(&sandbox, &["tracks", "show", "10003"])["rating"], 5);
+}

@@ -4,6 +4,7 @@
 //! when none is running. Results go to standard output, as text or with
 //! `--json` as JSON; errors go to standard error with a non-zero status.
 
+mod assistants;
 mod backup;
 mod barriers;
 mod decisions;
@@ -130,6 +131,13 @@ enum Commands {
         run: ledger::RunOptions,
         #[command(subcommand)]
         command: Option<protection::ProtectionCommands>,
+    },
+    /// Configure how AI assistants may interact with the Library.
+    Assistants {
+        #[command(flatten)]
+        run: ledger::RunOptions,
+        #[command(subcommand)]
+        command: assistants::AssistantsCommands,
     },
     /// Say whether a Stick is protected, or unlock or lock it.
     ///
@@ -372,6 +380,13 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     {
         ledger::begin(run, cli.json);
     }
+    if let Commands::Assistants {
+        run,
+        command: assistants::AssistantsCommands::ProposeOnly { command: Some(_) },
+    } = &cli.command
+    {
+        ledger::begin(run, cli.json);
+    }
     // A dry run writes nothing, so it takes no Run.
     if let Commands::Library { run, command } = &cli.command {
         if !command.dry_run() {
@@ -507,6 +522,13 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                 &mut connect(&config)?,
                 cli.json,
                 command.as_ref(),
+            )?);
+        }
+        Commands::Assistants { command, .. } => {
+            print(&assistants::run(
+                &mut connect(&config)?,
+                cli.json,
+                command,
             )?);
         }
         Commands::Stems { command } => {

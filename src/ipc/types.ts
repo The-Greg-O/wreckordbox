@@ -378,6 +378,12 @@ export interface LibraryProtection {
   revision: number;
 }
 
+export interface AssistantsProposeOnly {
+  proposeOnly: boolean;
+  /** Higher for every later change; a lower one than already seen is stale. */
+  revision: number;
+}
+
 /** A track's offline copy, as its row shows it (`offline.rs`). */
 export type OfflineState = "offline" | "stale" | "copying" | "streaming";
 
@@ -562,6 +568,12 @@ export interface Backend {
    * made before that is not heard, so ask for the state only after it.
    */
   onLibraryProtectionChanged(listener: (now: LibraryProtection) => void): Promise<() => void>;
+  /** "Assistants may only propose" as the backend holds it (off by default). */
+  assistantsProposeOnly(): Promise<AssistantsProposeOnly>;
+  /** Turns "Assistants may only propose" on or off; resolves once recorded. */
+  setAssistantsProposeOnly(proposeOnly: boolean): Promise<AssistantsProposeOnly>;
+  /** "Assistants may only propose" was turned, by whoever; in order of `revision`. */
+  onAssistantsProposeOnlyChanged(listener: (now: AssistantsProposeOnly) => void): Promise<() => void>;
 
   /**
    * Makes a new, empty library where rekordbox keeps one and loads it;

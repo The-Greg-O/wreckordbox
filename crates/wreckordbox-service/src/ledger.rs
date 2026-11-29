@@ -761,7 +761,29 @@ pub(crate) fn takes_run(command: &str) -> bool {
         // Settings that decide how the Library is treated: recorded with
         // their caller's source in a Run (review 1.2, 2.4).
         || command == crate::protection::commands::SET
+        || command == crate::propose_only::commands::SET
         || command == crate::intake::commands::INTAKE_CONFIGURE
+}
+
+/// Whether the command currently being answered on this thread is attributed
+/// to an `agent:*` source (either directly via `--source agent:*` or by
+/// joining an agent's Run). False for the hosting window, `dj`, `tool:*`,
+/// `web:*`, or when no command is running.
+pub(crate) fn current_is_agent() -> bool {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .is_some_and(|scope| match &scope.target {
+                Target::Window => false,
+                Target::Joined {
+                    source,
+                    run_is_agent,
+                    ..
+                } => source.kind == SourceKind::Agent || *run_is_agent,
+                Target::Own { source, .. } => source.kind == SourceKind::Agent,
+            })
+    })
 }
 
 pub(crate) fn answers(command: &str) -> bool {
@@ -1050,7 +1072,11 @@ enum Target {
     /// A Run that was open before the command and stays open. The command
     /// is admitted to it ([`Keeper::admit`]): the Run cannot end until the
     /// command is over.
-    Joined { run: RunId, source: Source },
+    Joined {
+        run: RunId,
+        source: Source,
+        run_is_agent: bool,
+    },
     /// A Run of the command's own, made when its first change is recorded.
     Own {
         source: Source,
@@ -1476,9 +1502,11 @@ impl Keeper {
                 self.leave(run.id);
                 return Err(refused);
             }
+            let run_is_agent = run.source.kind == SourceKind::Agent;
             return Ok(Some(Target::Joined {
                 run: run.id,
                 source: source.unwrap_or(run.source),
+                run_is_agent,
             }));
         }
         // A projection is never the DJ's, even asked for by the window: it
@@ -1970,7 +1998,7 @@ impl Keeper {
         CURRENT.with(|current| {
             let mut current = current.borrow_mut();
             let (run, source) = match current.as_mut().map(|scope| &mut scope.target) {
-                Some(Target::Joined { run, source }) => (*run, source.clone()),
+                Some(Target::Joined { run, source, .. }) => (*run, source.clone()),
                 Some(Target::Own {
                     source,
                     description,
@@ -2088,7 +2116,7 @@ impl Keeper {
                 };
                 (run, Source::new(SourceKind::Tool, "link"), files::PLAYER_RUN.to_owned())
             } else { match (current.as_mut().map(|scope| &mut scope.target), &sidecar) {
-                (Some(Target::Joined { run, source }), _) => {
+                (Some(Target::Joined { run, source, .. }), _) => {
                     (Ok(*run), source.clone(), String::new())
                 }
                 (Some(Target::Own { source, description, made }), sidecar) => {
@@ -2252,7 +2280,7 @@ impl Keeper {
                 );
             }
             match current.as_ref().map(|scope| &scope.target) {
-                Some(Target::Joined { run, source }) => {
+                Some(Target::Joined { run, source, .. }) => {
                     (false, Some(*run), source.clone(), String::new(), command)
                 }
                 Some(Target::Own {

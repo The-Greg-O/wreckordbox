@@ -50,6 +50,10 @@ pub mod codes {
     /// done; the message is the window's own. See
     /// [`protection`](crate::protection).
     pub const LIBRARY_PROTECTED: &str = "library_protected";
+    /// "Assistants may only propose" is on, so direct Library edits from
+    /// `agent:*` sources are refused; the assistant should record a Fact for
+    /// Review instead. See [`propose_only`](crate::propose_only).
+    pub const PROPOSE_ONLY: &str = "propose_only";
     /// The Stick is protected (wbx-45.11): nothing is written to it until
     /// the DJ unlocks it, in the window or with `wreckordbox stick unlock`.
     pub const STICK_PROTECTED: &str = "stick_protected";

@@ -539,6 +539,7 @@ pub fn run() {
             }
             // Every turn of Library Protection reaches the interface, in order.
             service_host::announce_protection(app.handle());
+            service_host::announce_propose_only(app.handle());
             #[cfg(target_os = "macos")]
             if let Some(store) = crate::test_port::data_store() {
                 let config = app.config().app.windows.iter().find(|window| window.label == MAIN_WINDOW)
@@ -668,6 +669,8 @@ pub fn run() {
             cli_tool::cli_tool_remove,
             service_host::adopt_library_protection,
             service_host::set_library_protection,
+            service_host::assistants_propose_only,
+            service_host::set_assistants_propose_only,
             new_library::create_library,
             new_library::use_default_library,
             new_library::database_drives,

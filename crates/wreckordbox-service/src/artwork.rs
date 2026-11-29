@@ -176,6 +176,7 @@ fn with_library<T>(
 /// again under its gate; this is so that a refusal comes first, and also
 /// when there would be nothing to fill.
 fn refuse_writes(library: &OpenLibrary) -> Result<(), ServiceError> {
+    library.check_propose_only()?;
     if library.protection().protect_library {
         return Err(crate::protection::refusal());
     }

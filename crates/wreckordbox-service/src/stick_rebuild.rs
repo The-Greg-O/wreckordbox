@@ -1855,6 +1855,7 @@ pub(crate) fn answer(
     }
     // Refused before anything is begun; the edit path refuses again under
     // its gate.
+    library.check_propose_only()?;
     if library.protection().protect_library {
         return Err(ServiceError::new(
             shared_codes::LIBRARY_PROTECTED,

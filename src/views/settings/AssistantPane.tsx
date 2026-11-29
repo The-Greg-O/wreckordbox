@@ -20,7 +20,7 @@ import type { AssistantAgent, AssistantTerminal } from "@/lib/preferences";
 import { usePreferencesContext } from "@/store/usePreferences";
 import styles from "./AssistantPane.module.css";
 import layout from "./PaneLayout.module.css";
-import { Button, Note, Radios, Section, Select } from "./controls";
+import { Button, Note, Radios, Section, Select, Toggle } from "./controls";
 
 const AGENT_CHOICES: readonly { value: AssistantAgent; label: string }[] = [
   { value: "claude", label: "Claude Code" },
@@ -49,6 +49,12 @@ export function AssistantPane() {
   const [launched, setLaunched] = useState<Launched | null>(null);
   const [busy, setBusy] = useState(false);
   const [protection, setProtection] = useState<boolean | null>(null);
+  const [proposeOnly, setProposeOnly] = useState(false);
+  const [savingProposeOnly, setSavingProposeOnly] = useState(false);
+  const [proposeOnlyFailure, setProposeOnlyFailure] = useState<string | null>(null);
+  const proposeOnlyRevision = useRef(-1);
+  const setRef = useRef(set);
+  setRef.current = set;
   const asked = useRef(0);
 
   const look = useCallback(async (fresh = false) => {
@@ -79,16 +85,53 @@ export function AssistantPane() {
 
   useEffect(() => {
     let live = true;
-    let stop: (() => void) | undefined;
+    let stopProtection: (() => void) | undefined;
+    let stopProposeOnly: (() => void) | undefined;
+    const applyProposeOnly = (now: { proposeOnly: boolean; revision: number }) => {
+      if (!live || now.revision < proposeOnlyRevision.current) return;
+      proposeOnlyRevision.current = now.revision;
+      setProposeOnly(now.proposeOnly);
+      setRef.current({ proposeOnly: now.proposeOnly });
+    };
     void getBackend().then(async (backend) => {
-      const off = await backend.onLibraryProtectionChanged((now) => { if (live) setProtection(now.protectLibrary); });
-      if (!live) { off(); return; }
-      stop = off;
-      const now = await backend.libraryProtection();
-      if (live) setProtection(now.protectLibrary);
+      const offProtection = await backend.onLibraryProtectionChanged((now) => { if (live) setProtection(now.protectLibrary); });
+      if (!live) { offProtection(); return; }
+      stopProtection = offProtection;
+      const offProposeOnly = await backend.onAssistantsProposeOnlyChanged(applyProposeOnly);
+      if (!live) { offProposeOnly(); return; }
+      stopProposeOnly = offProposeOnly;
+      const [prot, prop] = await Promise.all([
+        backend.libraryProtection(),
+        backend.assistantsProposeOnly(),
+      ]);
+      if (live) setProtection(prot.protectLibrary);
+      applyProposeOnly(prop);
     }).catch(() => undefined);
-    return () => { live = false; stop?.(); };
+    return () => { live = false; stopProtection?.(); stopProposeOnly?.(); };
   }, []);
+
+  const setProposeOnlySwitch = async (on: boolean) => {
+    setProposeOnlyFailure(null);
+    setSavingProposeOnly(true);
+    try {
+      const backend = await getBackend();
+      const now = await backend.setAssistantsProposeOnly(on);
+      proposeOnlyRevision.current = Math.max(proposeOnlyRevision.current, now.revision);
+      setProposeOnly(now.proposeOnly);
+      set({ proposeOnly: now.proposeOnly });
+    } catch (error) {
+      setProposeOnlyFailure(errorMessage(error));
+      const backend = await getBackend().catch(() => null);
+      const now = await backend?.assistantsProposeOnly().catch(() => null);
+      if (now) {
+        proposeOnlyRevision.current = Math.max(proposeOnlyRevision.current, now.revision);
+        setProposeOnly(now.proposeOnly);
+        set({ proposeOnly: now.proposeOnly });
+      }
+    } finally {
+      setSavingProposeOnly(false);
+    }
+  };
 
   const ready = readiness(status, plan, prefs);
   const agent = AGENTS[prefs.agent];
@@ -182,6 +225,16 @@ export function AssistantPane() {
           <p className={styles.caution}>Library Protection is off: the agent can change the Library once you agree to a change. Turn Protection on to let it only read.</p>
         ) : null}
       </div>
+      <Toggle
+        label="Assistants may only propose"
+        checked={proposeOnly}
+        disabled={savingProposeOnly}
+        onChange={(on) => { void setProposeOnlySwitch(on); }}
+      />
+      <p className={layout.help}>
+        Refuse direct Library edits from assistants so they record Facts for Review instead. Your own edits and tools are unaffected.
+      </p>
+      {proposeOnlyFailure ? <Note failed>{proposeOnlyFailure}</Note> : null}
     </Section>
 
     <Section title="Agent">

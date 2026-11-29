@@ -19,10 +19,28 @@ let host: HTMLDivElement;
 let root: Root;
 let current: Preferences;
 
-function backendWith(protectLibrary: boolean): Backend {
+function backendWith(
+  protectLibrary: boolean,
+  options: {
+    proposeOnly?: boolean;
+    setAssistantsProposeOnly?: (on: boolean) => Promise<{ proposeOnly: boolean; revision: number }>;
+  } = {},
+): Backend {
+  let state = { proposeOnly: options.proposeOnly ?? false, revision: 1 };
+  const listeners = new Set<(now: { proposeOnly: boolean; revision: number }) => void>();
   return {
     libraryProtection: () => Promise.resolve({ protectLibrary, revision: 1 }),
     onLibraryProtectionChanged: () => Promise.resolve(() => undefined),
+    assistantsProposeOnly: () => Promise.resolve(state),
+    setAssistantsProposeOnly: options.setAssistantsProposeOnly ?? ((on: boolean) => {
+      state = { proposeOnly: on, revision: state.revision + 1 };
+      listeners.forEach((listener) => listener(state));
+      return Promise.resolve(state);
+    }),
+    onAssistantsProposeOnlyChanged: (listener: (now: { proposeOnly: boolean; revision: number }) => void) => {
+      listeners.add(listener);
+      return Promise.resolve(() => { listeners.delete(listener); });
+    },
   } as unknown as Backend;
 }
 
@@ -246,4 +264,25 @@ it("does not open in iTerm when iTerm is not installed", async () => {
   await settle();
   expect(button("Open in terminal")?.disabled).toBe(true);
   expect(byTest("assistant-open-blocked")?.textContent).toBe("iTerm was not found. Choose another terminal.");
+});
+
+it("reads and toggles Assistants may only propose through the backend", async () => {
+  const setProposeOnly = vi.fn((on: boolean) => Promise.resolve({ proposeOnly: on, revision: 2 }));
+  __setAssistant(createMockAssistant());
+  __setBackend(backendWith(false, { proposeOnly: false, setAssistantsProposeOnly: setProposeOnly }));
+  act(() => root.render(<Harness initial={DEFAULT_PREFERENCES} />));
+  await settle();
+
+  const toggle = host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Assistants may only propose"]')
+    ?? [...host.querySelectorAll<HTMLLabelElement>("label")]
+      .find((label) => label.textContent?.includes("Assistants may only propose"))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  expect(toggle).not.toBeNull();
+  expect(toggle!.checked).toBe(false);
+
+  act(() => toggle!.click());
+  await settle();
+  expect(setProposeOnly).toHaveBeenCalledWith(true);
+  expect(toggle!.checked).toBe(true);
+  expect(current.assistant.proposeOnly).toBe(true);
 });
