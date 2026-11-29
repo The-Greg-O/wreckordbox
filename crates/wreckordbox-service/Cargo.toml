@@ -27,6 +27,10 @@ rbl-backup = { path = "../rbl-backup" }
 wreckordbox-sidecar = { path = "../wreckordbox-sidecar" }
 # Intensity: the measurement itself, and the beat grid it is aligned to.
 wreckordbox-intensity = { path = "../wreckordbox-intensity" }
+# First-beat measurement and its audio decoder and bounded mount probes.
+rbl-analysis = { path = "../rbl-analysis" }
+rbl-audio = { path = "../rbl-audio" }
+wreckordbox-bounded = { path = "../wreckordbox-bounded" }
 # Recipes and the Set plan sequencer (wbx-39), pure.
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
 rbl-anlz = { path = "../rbl-anlz" }

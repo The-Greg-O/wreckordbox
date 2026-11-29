@@ -194,6 +194,7 @@ fn sweep(s: &Sandbox, id: &str, playlist: &str, tag: &str, populated: bool) {
         ("stems.show", json!({"id":id})),
         ("stems.status", json!({"id":id})),
         ("intensity.show", json!({"id":id})),
+        ("grid.first_beat", json!({"ids":[id]})),
         ("lyrics.show", json!({"id":id})),
         ("lyrics.list", json!({})),
         ("lyrics.search", json!({"text":"harbour"})),

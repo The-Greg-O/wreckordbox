@@ -716,6 +716,11 @@ impl Shared {
                     self.with_library(|library| crate::intensity::targets(library, wanted))?
                 })
             }
+            crate::first_beat::commands::FIRST_BEAT => {
+                crate::first_beat::answer(request, &|ids| {
+                    self.with_library(|library| crate::first_beat::targets(library, ids))?
+                })
+            }
             plans if crate::set_plans::answers(plans) => {
                 // Only finding the pool takes the Library; a plan is kept
                 // in the Sidecar alone (wbx-39).
