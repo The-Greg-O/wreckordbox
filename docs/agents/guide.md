@@ -30,6 +30,10 @@ protected. They are not suggestions.
 - **Never turn Library Protection off** (`protection off`) unless the DJ asked
   you to. While it is on, every change you try is refused; that is the DJ
   saying "not now". Turning it back on (`protection on`) is always safe.
+- **Never turn "Assistants may only propose" off** (`assistants propose-only off`)
+  unless the DJ asked you to. While it is on, every Library edit from an
+  `agent:*` source is refused with `propose_only`; record Facts for Review
+  instead. Turning it on (`assistants propose-only on`) is always safe.
 - **Never claim to be the DJ.** `--source dj` records a change as the DJ's own
   hand. Use `--source agent:<your-name>` for your work. The DJ-only commands
   above take `--source dj` only because the DJ told you, in this conversation,
@@ -64,6 +68,7 @@ the other decisions remain CLI only:
 | `wreckordbox runs spills discard <ID> --source dj --reason TEXT` | that set-aside Ledger records are given up |
 | `wreckordbox backup restore <BACKUP> --yes` | that the Library and Sidecar are replaced (also not a tool: no service) |
 | `wreckordbox protection off` | that the Library may be changed at all |
+| `wreckordbox assistants propose-only off` | that assistants may edit the Library directly again |
 
 Backup restore remains CLI only. `read_protection`, `change_protection_on` and
 `change_protection_off` expose the switch; the last still requires the DJ's
@@ -89,8 +94,9 @@ explicit request to turn Library Protection off, and takes a required
   changes that), `service_failed`, `bad_request` (wrong or missing
   arguments; the message says which), `track_not_found`. Any command that
   changes the Library can also fail with `library_protected` (Library
-  Protection is on) and `write_refused` (another guard said no, such as
-  rekordbox running; the message is the reason).
+  Protection is on), `propose_only` ("Assistants may only propose" is on for
+  `agent:*` sources: record a Fact for Review instead), and `write_refused`
+  (another guard said no, such as rekordbox running; the message is the reason).
 - **Reads never write.** No reading command changes the Library, the Sidecar
   or a Stick.
 - **What "changes the Library" means.** Ratings, colour labels, MyTags,
@@ -257,6 +263,28 @@ printf '%s\n' '{"track":"10003","kind":"genre","value":["Tech House"],"confidenc
 `project --dry-run` then shows what Projection would write into the Library
 from standing Facts, and what it holds back for the DJ (`review waiting`).
 
+### Calibrate Energy from Intensity
+
+Use the bulk Intensity commands rather than calling `intensity show` in a loop
+or listing the whole Library. Intensity numbers from different method versions
+(for example v2 and v3) are on different scales and must never be mixed;
+`intensity calibration` uses one method version at a time and reports any rated
+tracks measured with other versions.
+
+```sh
+# 1. Per-Energy count, Q1, median and Q3 over the DJ's rated tracks (current method version):
+wreckordbox --json intensity calibration
+# 2. Or inspect individual rated tracks' stored Intensity without reading any audio:
+wreckordbox --json intensity list --rated --limit 50
+# 3. Find tracks still missing Energy, selecting only the fields you need:
+wreckordbox --json tracks list --unrated --fields id,title,artist,bpm,key,energy,prep_colour
+# 4. Read stored Intensity for those tracks in one call (no audio read):
+wreckordbox --json intensity list --track 10010 10011 10012
+# 5. Propose Energy as Facts for Review (works even with "Assistants may only propose" on):
+wreckordbox --json facts record 10010 energy 4 --source agent:claude --confidence 0.8
+wreckordbox --json review waiting --compact
+```
+
 ### Look a track up on the web
 
 Wreckordbox never uses the network: you search, with your own tools, and
@@ -365,24 +393,37 @@ The group for finding, rating and removing tracks. Takes the Run options.
 ### `wreckordbox tracks list`
 
 Reads the Library. `--filter TEXT` (the window's search box: every word must
-appear), `--limit ROWS` (default 50).
+appear), `--limit ROWS` (default 50), `--missing energy,prep-colour,tags,hot-cues,grid`
+(matches tracks missing any of the named Intake needs, reusing Intake's own
+checks; unknown names fail with `bad_request` listing the valid ones),
+`--unrated` (tracks with no Energy / rating 0), and `--fields a,b,c` (selects
+only those fields from the full `tracks show` record in both text and `--json`;
+validated against the 23 track field names). Without `--fields`, `--json` keeps
+its default six-field shape.
 
 ```sh
 wreckordbox --json tracks list --filter "deep house" --limit 2
+wreckordbox --json tracks list --missing energy,prep-colour --fields id,title,energy,prep_colour
 ```
 ```json
 {"total": 40, "tracks": [{"id": "10000", "title": "Fixture Track 0", "artist": "", "bpm": 128.0, "key": "", "rating": 0}]}
 ```
 
 `total` counts every match before the limit. `bpm` is `null` for a track with
-none. Fails: only the common errors.
+none. Fails: `bad_request` for an unknown `--fields` or `--missing` name, and
+the common errors.
 
 ### `wreckordbox tracks show`
 
-Reads one track in full. Argument: `<ID>`.
+Reads one or more tracks in full. Arguments: `<ID>...`, `--fields a,b,c`
+(selects only those fields in both text and `--json`; validated against the 23
+track field names). For a single ID, `--json` returns one track object (as
+before); for several IDs, `--json` returns `{"tracks": [...]}` and text prints
+a table when `--fields` is given or one block per track otherwise.
 
 ```sh
 wreckordbox --json tracks show 10001
+wreckordbox --json tracks show 10001 10002 --fields id,title,energy,prep_colour
 ```
 ```json
 {"id": "10001", "title": "Fixture Track 1", "artist": "", "album": "", "genre": "", "label": "",
@@ -714,6 +755,42 @@ be `true` (the DJ asked, in so many words, for Library Protection to be turned
 off), which is recorded with the turn; the tool is marked as one a person
 should confirm (`destructiveHint`). Never call it to get past a
 `library_protected` refusal.
+
+### `wreckordbox assistants`
+
+The group for how AI assistants may interact with the Library. Takes `--source`
+and `--description` when changing a switch.
+
+### `wreckordbox assistants propose-only`
+
+Without a subcommand: reads whether "Assistants may only propose" is on (default
+off). Kept in the shared state folder beside Library Protection and mirrored in
+Preferences › Assistant.
+
+```json
+{"propose_only": false, "revision": 0}
+```
+
+### `wreckordbox assistants propose-only on`
+
+Changes the switch (not the Library): every Library edit whose source is
+`agent:*` (explicit `--source agent:*`, joining an agent's Run, or an MCP tool
+call) is refused at the service's single edit path with error code
+`propose_only` and a message directing the assistant to record a Fact for
+Review instead. Sidecar writes (Facts, Runs, Decisions) remain allowed, and
+edits by `dj`, `tool:*` and the window itself are unaffected. Always safe to
+run. Recorded in the Ledger (`assistants_propose_only`) when the state changes.
+
+```json
+{"propose_only": true, "previous": false, "revision": 1}
+```
+
+### `wreckordbox assistants propose-only off`
+
+Changes the switch: allows `agent:*` sources to edit the Library directly again
+(subject to Library Protection). **Only when the DJ asks for exactly that.**
+Recorded in the Ledger with `--source`. Never run it to get past a
+`propose_only` refusal.
 
 ### `wreckordbox stick`
 
@@ -1395,6 +1472,43 @@ For a Library hosted on a Stick nothing is read in the background and no
 evidence is kept on this computer: the file is read within the command, for
 as long as `--wait-ms` allows (to the end when it is not given).
 
+### `wreckordbox intensity list`
+
+Reads stored Intensity summary values across tracks in one call, without
+reading any audio file or creating a Sidecar. Options: `--rated` (only tracks
+with Energy 1–5), `--track ID...` (only those tracks, returning `intensity: null`
+for unmeasured ones), `--limit N` (cap returned rows; `total` reports the full
+match count). Without `--track`, returns only tracks that have a stored
+Intensity and reports how many matching tracks were `unmeasured`.
+
+```sh
+wreckordbox --json intensity list --rated --limit 50
+```
+```json
+{"total": 42, "unmeasured": 3, "tracks": [{"id": "10001", "title": "...", "artist": "...", "energy": 4, "intensity": 0.72, "method_version": 2}]}
+```
+
+Fails: `track_not_found` for an unknown `--track` ID.
+
+### `wreckordbox intensity calibration`
+
+Reads per-Energy summary statistics (`count`, `q1`, `median`, `q3`) of stored
+Intensity across the DJ's rated tracks (levels 1 to 5), without reading any
+audio. Uses a single method version only (defaulting to the current build's
+version; pass `--method-version N` for another) so values from different
+versions (such as v2 and v3) are never mixed; any rated tracks stored under
+other versions are counted in `skipped_other_versions` and listed in
+`other_versions`.
+
+```sh
+wreckordbox --json intensity calibration
+```
+```json
+{"method_version": 2, "total": 42, "skipped_other_versions": 0,
+ "levels": [{"energy": 1, "count": 0, "q1": null, "median": null, "q3": null},
+            {"energy": 2, "count": 5, "q1": 0.31, "median": 0.38, "q3": 0.44}]}
+```
+
 ### `wreckordbox intensity cancel`
 
 Stops the measuring in progress; finished tracks are kept.
@@ -1677,7 +1791,12 @@ the Intake queue shows the same rows). Filters on every subcommand: `--track`,
 
 ### `wreckordbox review waiting`
 
-Reads the waiting Facts and a `token` for the listing.
+Reads the waiting Facts and a `token` for the listing. Default text output is
+one compact line per waiting Fact (fact id, track id, title, field,
+`before → after`, source, confidence). Pass `--json --compact` to drop
+window-only `runs`, `row_tokens`, `library_protected`, and per-row `reason` /
+`threshold` while keeping `count`, `token`, and the compact `waiting` rows;
+default `--json` keeps its full shape.
 
 ```json
 {"count": 0, "waiting": [], "token": "7b7d.09612b07b5ecb5a5", "row_tokens": {}, "runs": [], "library_protected": true}
