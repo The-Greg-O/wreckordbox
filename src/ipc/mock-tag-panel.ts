@@ -320,29 +320,82 @@ export function createMockTagPanel(source: MockTagPanelSource) {
   };
 
   /**
-   * What accepting `terms` does (wbx-hpd), as the service's row says it: in
-   * a dimension of several tags they are ADDED to those set (`adds`: the
-   * ones not set yet); a single-tag dimension's tag is replaced.
+   * What accepting `terms` (and optional `remove`) does (wbx-hpd and tag deltas),
+   * as the service's row says it: adds, removes, or replaces terms in the dimension.
    */
-  const acceptOf = (track: string, dimensionId: string, terms: readonly string[]) => {
+  const acceptOf = (track: string, dimensionId: string, terms: readonly string[], remove: readonly string[] = []) => {
     const dimension = describe().find((d) => d.id === dimensionId);
-    if (!dimension) return { accept: "replace" as const, result: [...terms], adds: [] as string[], adds_label: "", unchanged: false };
-    const set = source.all.some((row) => row.id === track) ? stateOf(track, dimension).set : [];
-    if (dimension.single) {
-      const result = mostSpecific(dimension, terms);
-      return { accept: "replace" as const, result, adds: [] as string[], adds_label: "", unchanged: result.join() === set.join() };
+    if (!dimension) {
+      return {
+        accept: "replace" as const,
+        result: [...terms],
+        result_label: "",
+        adds: [] as string[],
+        adds_label: "",
+        removes: [] as string[],
+        removes_label: "",
+        unchanged: remove.length > 0,
+      };
     }
-    const result = mostSpecific(dimension, [...set, ...terms.filter((id) => !set.includes(id))]);
-    // As the service: what the accept leaves set that was not (an implied tree parent adds nothing).
+    const labelOf = (ids: readonly string[]) => ids.map((id) => dimension.tags.find((tag) => tag.id === id)?.name ?? id).join(", ");
+    const set = source.all.some((row) => row.id === track) ? stateOf(track, dimension).set : [];
+    const isRemoved = (id: string) => remove.includes(id) || ancestors(dimension, id).some((anc) => remove.includes(anc));
+    if (remove.length === 0) {
+      if (dimension.single) {
+        const result = mostSpecific(dimension, terms);
+        return {
+          accept: "replace" as const,
+          result,
+          result_label: labelOf(result),
+          adds: [] as string[],
+          adds_label: "",
+          removes: [] as string[],
+          removes_label: "",
+          unchanged: result.join() === set.join(),
+        };
+      }
+      const result = mostSpecific(dimension, [...set, ...terms.filter((id) => !set.includes(id))]);
+      // As the service: what the accept leaves set that was not (an implied tree parent adds nothing).
+      const adds = result.filter((id) => !set.includes(id));
+      return {
+        accept: "add" as const,
+        result,
+        result_label: labelOf(result),
+        adds,
+        adds_label: labelOf(adds),
+        removes: [] as string[],
+        removes_label: "",
+        unchanged: result.join() === set.join(),
+      };
+    }
+    const kept = set.filter((id) => !isRemoved(id));
+    const result = dimension.single
+      ? (terms.length > 0 ? mostSpecific(dimension, terms) : kept)
+      : mostSpecific(dimension, [...kept, ...terms.filter((id) => !kept.includes(id))]);
+    const implied = new Set(result.flatMap((id) => ancestors(dimension, id)));
     const adds = result.filter((id) => !set.includes(id));
-    const adds_label = adds.map((id) => dimension.tags.find((tag) => tag.id === id)?.name ?? id).join(", ");
-    return { accept: "add" as const, result, adds, adds_label, unchanged: result.join() === set.join() };
+    const removes = set.filter((id) => !result.includes(id) && !implied.has(id));
+    const accept: "add" | "remove" | "replace" = adds.length === 0 && removes.length > 0
+      ? "remove"
+      : removes.length > 0 || dimension.single
+        ? "replace"
+        : "add";
+    return {
+      accept,
+      result,
+      result_label: labelOf(result),
+      adds,
+      adds_label: labelOf(adds),
+      removes,
+      removes_label: labelOf(removes),
+      unchanged: result.join() === set.join(),
+    };
   };
 
-  /** Accepts a proposed tag at the panel's current version (wbx-45.26): added, or replacing a single tag (wbx-hpd). */
-  const applyProposed = (track: string, dimensionId: string, terms: readonly string[]) => {
+  /** Accepts a proposed tag at the panel's current version (wbx-45.26): add, remove, or replace. */
+  const applyProposed = (track: string, dimensionId: string, terms: readonly string[], remove: readonly string[] = []) => {
     const now = panel(track) as { track: { versions: Record<string, string> } };
-    return intakeSetTags(track, dimensionId, acceptOf(track, dimensionId, terms).result, now.track.versions[dimensionId] ?? "", []);
+    return intakeSetTags(track, dimensionId, acceptOf(track, dimensionId, terms, remove).result, now.track.versions[dimensionId] ?? "", []);
   };
 
   /** What a track holds in a dimension now, as a tag row's `before` says it. */

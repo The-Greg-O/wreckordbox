@@ -38,8 +38,27 @@ pub enum FactCommands {
         #[arg(value_name = "KIND")]
         kind: String,
         /// The value. More than one only for a kind that takes a list.
-        #[arg(value_name = "VALUE", required = true)]
+        /// Leave out when proposing tag changes with `--add` or `--remove`.
+        #[arg(value_name = "VALUE", conflicts_with_all = ["add", "remove"])]
         value: Vec<String>,
+        /// Terms to add to a Tag schema dimension (can be combined with `--remove`).
+        #[arg(
+            long,
+            value_name = "TERM",
+            num_args = 1..,
+            action = clap::ArgAction::Append,
+            conflicts_with = "value"
+        )]
+        add: Vec<String>,
+        /// Terms to remove from a Tag schema dimension (can be combined with `--add`).
+        #[arg(
+            long,
+            value_name = "TERM",
+            num_args = 1..,
+            action = clap::ArgAction::Append,
+            conflicts_with = "value"
+        )]
+        remove: Vec<String>,
         #[command(flatten)]
         how: RecordOptions,
     },
@@ -121,6 +140,9 @@ pub struct RecordOptions {
     /// What to call the Run made for this command.
     #[arg(long, value_name = "TEXT")]
     description: Option<String>,
+    /// Why this Fact is proposed (plain text, up to 500 characters), shown in Review.
+    #[arg(long, value_name = "TEXT")]
+    reason: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -217,14 +239,26 @@ pub fn facts(
             track,
             kind,
             value,
+            add,
+            remove,
             how,
         } => {
             let kinds: DeclaredKinds = client.call(commands::FACTS_KINDS, json!({}))?;
             let declared = kinds.kinds.iter().find(|declared| declared.name == *kind);
+            let value = if !add.is_empty() || !remove.is_empty() {
+                json!({ "add": add, "remove": remove })
+            } else if value.is_empty() {
+                return Err(bad(
+                    "give a value, or `--add` / `--remove` terms for a Tag schema dimension"
+                        .to_owned(),
+                ));
+            } else {
+                value_of(declared, kind, value)?
+            };
             let fact = json!({
                 "track": track,
                 "kind": kind,
-                "value": value_of(declared, kind, value)?,
+                "value": value,
             });
             record(client, as_json, how, &[fact])
         }
@@ -351,6 +385,9 @@ fn record(
     }
     if let Some(confidence) = how.confidence {
         args["confidence"] = json!(confidence);
+    }
+    if let Some(reason) = &how.reason {
+        args["reason"] = json!(reason);
     }
     let recorded: Recorded = client.call(commands::FACTS_RECORD, args)?;
     Ok(if as_json {
@@ -505,11 +542,19 @@ fn shown_text(shown: &TrackFacts) -> String {
 }
 
 fn fact_row(fact: &Fact) -> [String; 8] {
-    let note = match (fact.stale, fact.superseded) {
+    let status = match (fact.stale, fact.superseded) {
         (true, true) => "stale, replaced",
         (true, false) => "stale",
         (false, true) => "replaced",
         (false, false) => "",
+    };
+    let note = match (&fact.reason, status) {
+        (Some(reason), "") => reason.split_whitespace().collect::<Vec<_>>().join(" "),
+        (Some(reason), s) => format!(
+            "{s}; {}",
+            reason.split_whitespace().collect::<Vec<_>>().join(" ")
+        ),
+        (None, s) => s.to_owned(),
     };
     [
         fact.id.to_string(),
@@ -519,7 +564,7 @@ fn fact_row(fact: &Fact) -> [String; 8] {
         fact.confidence.to_string(),
         fact.run.to_string(),
         time_text(fact.recorded_at),
-        note.to_owned(),
+        note,
     ]
 }
 

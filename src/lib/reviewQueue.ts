@@ -12,8 +12,8 @@
  */
 import type { RowDto } from "@/ipc/types";
 
-/** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles and artists (wbx-66). */
-export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | (string & {});
+/** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles, artists, native genres and tags. */
+export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "tag" | (string & {});
 
 export interface ReviewSource {
   kind: string;
@@ -35,6 +35,8 @@ export interface WaitingFact {
   /** Why Projection held it back: `waits_for_dj`, `below_confidence`, or another the service names. */
   reason: string;
   threshold: number | undefined;
+  /** Optional plain-text reason from whoever proposed the Fact. */
+  factReason?: string | undefined;
 }
 
 /** A Run some waiting Facts were recorded in. */
@@ -91,6 +93,7 @@ export function fromServiceListing(answer: unknown): ReviewListing {
         confidence: num(w.confidence),
         reason: str(w.reason),
         threshold: typeof w.threshold === "number" ? w.threshold : undefined,
+        ...(typeof w.fact_reason === "string" && w.fact_reason.trim() !== "" ? { factReason: w.fact_reason } : {}),
       };
     }),
     token: str(listing.token),
@@ -168,11 +171,14 @@ export function bulkLabel(verb: "accept" | "reject", facts: readonly WaitingFact
 
 /**
  * What a confidence-based bulk accept takes: the Facts at or above the
- * threshold, but never a proposed title or artist (wbx-66 review), which
+ * threshold, but never a proposed title, artist or native Genre field, which
  * the DJ accepts only by choosing its row.
  */
 export function bulkAcceptable(facts: readonly WaitingFact[], threshold: number): number[] {
-  return atOrAbove(facts.filter((f) => f.field !== "title" && f.field !== "artist"), threshold);
+  return atOrAbove(
+    facts.filter((f) => f.field !== "title" && f.field !== "artist" && f.field !== "genre_field"),
+    threshold,
+  );
 }
 
 /** Below this an agent was unsure: drawn to stand out (docs/design/screens/review). */
@@ -189,11 +195,28 @@ export function valueText(field: ReviewField, value: unknown): string {
     const v = value as { label?: unknown; colour?: unknown };
     return str(v.label) || str(v.colour) || "—";
   }
-  // A proposed tag carries its dimension and the label the chip would show.
+  // A proposed tag carries its dimension and the label the chip would show,
+  // plus `accept` / `adds_label` / `removes_label` when removing or replacing.
   if (field === "tag" && typeof value === "object" && value !== null) {
-    const v = value as { dimension_label?: unknown; label?: unknown };
+    const v = value as {
+      dimension_label?: unknown;
+      label?: unknown;
+      accept?: unknown;
+      adds_label?: unknown;
+      removes_label?: unknown;
+    };
     const dimension = str(v.dimension_label);
     const label = str(v.label);
+    const accept = str(v.accept);
+    const addsLabel = str(v.adds_label);
+    const removesLabel = str(v.removes_label);
+    if (accept === "remove" && removesLabel) {
+      return dimension ? `${dimension}: removes ${removesLabel}` : `removes ${removesLabel}`;
+    }
+    if (accept === "replace" && addsLabel && removesLabel) {
+      const summary = `${addsLabel} (removes ${removesLabel})`;
+      return dimension ? `${dimension}: ${summary}` : summary;
+    }
     if (dimension && label) return `${dimension}: ${label}`;
     return label || dimension || "—";
   }
@@ -201,18 +224,26 @@ export function valueText(field: ReviewField, value: unknown): string {
 }
 
 /**
- * What accepting a proposed tag does to the tags set (wbx-hpd), as the
- * service's row says it (`after.accept`): "adds to “Peak”" in a dimension of
- * several tags, "replaces “Peak”" in a single-tag one; "" when nothing is set
+ * What accepting a proposed tag does to the tags set (wbx-hpd and tag deltas),
+ * as the service's row says it (`after.accept`): "adds to “Peak”",
+ * "removes “Progressive”", or "replaces “Progressive”"; "" when nothing is set
  * or the row is not a tag.
  */
 export function acceptNote(field: ReviewField, before: unknown, after: unknown): string {
   if (field !== "tag" || typeof after !== "object" || after === null) return "";
+  const a = after as { accept?: unknown; removes_label?: unknown };
   const held = typeof before === "object" && before !== null ? str((before as { label?: unknown }).label) : "";
+  const removesLabel = str(a.removes_label);
+  if (a.accept === "remove") {
+    const target = removesLabel || held;
+    return target ? `removes “${target}”` : "";
+  }
+  if (a.accept === "replace") {
+    const target = removesLabel || held;
+    return target ? `replaces “${target}”` : "";
+  }
   if (held === "") return "";
-  const accept = (after as { accept?: unknown }).accept;
-  if (accept === "add") return `adds to “${held}”`;
-  if (accept === "replace") return `replaces “${held}”`;
+  if (a.accept === "add") return `adds to “${held}”`;
   return "";
 }
 
@@ -220,9 +251,10 @@ export function acceptNote(field: ReviewField, before: unknown, after: unknown):
 export function fieldText(field: ReviewField): string {
   if (field === "energy") return "Energy";
   if (field === "prep_colour") return "Prep colour";
-  // Proposed titles and artists wait here too (wbx-66).
+  // Proposed titles, artists and native genres wait here too.
   if (field === "title") return "Title";
   if (field === "artist") return "Artist";
+  if (field === "genre_field") return "Genre";
   // A proposed tag (wbx-45.26). The dimension is in the value, not the field name.
   if (field === "tag") return "Tag";
   return field;
@@ -238,23 +270,38 @@ export function reasonText(fact: Pick<WaitingFact, "reason" | "threshold">): str
 }
 
 /**
- * The Why column in plain words: who proposed the value, how sure they
- * were, and what it would replace (round 3 of the user tests: "waits for
- * you" said nothing a DJ could weigh). A Fact held for another reason says
- * that too.
+ * The Why column in plain words: the proposer's own reason (when given), then
+ * who proposed the value, how sure they were, and what it would replace, add to,
+ * or remove. A Fact held for another reason says that too.
  */
-export function whyText(fact: Pick<WaitingFact, "reason" | "threshold" | "source" | "confidence" | "field" | "before"> & { after?: unknown }): string {
+export function whyText(
+  fact: Pick<WaitingFact, "reason" | "threshold" | "source" | "confidence" | "field" | "before"> & {
+    after?: unknown;
+    factReason?: string | undefined;
+  },
+): string {
   const who = fact.source.name ? `${fact.source.kind}:${fact.source.name}` : fact.source.kind;
   const now = valueText(fact.field, fact.before);
-  // A tag added to the tags set replaces nothing (wbx-hpd).
-  const adds = fact.field === "tag" && (fact.after as { accept?: unknown } | null | undefined)?.accept === "add";
-  const holds = now === "—" || now.trim() === "" ? "your value is empty" : `${adds ? "adds to" : "replaces"} “${now}”`;
+  const afterObj = fact.field === "tag" && typeof fact.after === "object" && fact.after !== null
+    ? (fact.after as { accept?: unknown; removes_label?: unknown })
+    : null;
+  const accept = afterObj?.accept;
+  const removesLabel = str(afterObj?.removes_label);
+  const holds = accept === "remove"
+    ? `removes “${removesLabel || now}”`
+    : accept === "replace" && removesLabel
+      ? `replaces “${removesLabel}”`
+      : now === "—" || now.trim() === ""
+        ? "your value is empty"
+        : `${accept === "add" ? "adds to" : "replaces"} “${now}”`;
   const said = `${who} suggested this at ${fact.confidence.toFixed(2)} · ${holds}`;
-  return fact.reason === "waits_for_dj" ? said : `${said} · ${reasonText(fact)}`;
+  const generated = fact.reason === "waits_for_dj" ? said : `${said} · ${reasonText(fact)}`;
+  const why = typeof fact.factReason === "string" ? fact.factReason.trim() : "";
+  return why ? `${why} · ${generated}` : generated;
 }
 
 /** The fields the Review filter offers, always in this order; one this view does not know goes after them, by name. */
-const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "tag"];
+const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "genre_field", "tag"];
 
 /**
  * The Field menu's entries: the fields waiting now (and the one chosen,
@@ -277,7 +324,7 @@ export function sourceText(s: ReviewSource): string {
 
 /** Everything about a row that decides what accepting it would do. */
 function rowKey(f: WaitingFact): string {
-  return JSON.stringify([f.track, f.field, f.before, f.after, f.source, f.confidence, f.reason, f.threshold ?? null]);
+  return JSON.stringify([f.track, f.field, f.before, f.after, f.source, f.confidence, f.reason, f.threshold ?? null, f.factReason ?? null]);
 }
 
 export interface ListingChanges {

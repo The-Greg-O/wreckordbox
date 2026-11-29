@@ -1072,30 +1072,54 @@ confidence, in the Sidecar. Never changes the Library.
 Changes the Sidecar: one Fact. Arguments: `<TRACK_ID> <KIND> <VALUE>...`
 (text as it is; several values for a list kind; anything else as JSON),
 `--source` (required unless `--run`), `--confidence 0..1` (not for `dj`),
-`--run`, `--description`. The same source recording the same kind again
-replaces its own earlier Fact; another source's stays beside it.
+`--reason TEXT` (optional plain text, up to 500 characters, stored with the
+Fact and shown in `facts show` and Review), `--run`, `--description`.
+The same source recording the same kind again replaces its own earlier Fact;
+another source's stays beside it.
+
+For a Tag schema dimension, `--add <TERM>...` and `--remove <TERM>...` propose
+removing or replacing named terms without disturbing unrelated tags the DJ set
+in that dimension (only for non-DJ proposals; plain positional terms remain
+add-only in multi-tag dimensions). For the Library's native Genre text column
+(rekordbox's Genre column, separate from the Tag schema's `genre` tree), use
+the built-in `genre_field` kind.
 
 ```sh
-wreckordbox --json facts record 10001 mood Dark Hypnotic --source agent:claude --confidence 0.7 --run 1
+# With a reason shown in Review:
+wreckordbox --json facts record 10002 energy 2 --source agent:claude --confidence 0.82 \
+  --reason "Intensity 0.71 sits on the median of Energy 2 tracks" --run 1
+
+# Tag removal and replacement on a Tag schema dimension:
+wreckordbox --json facts record 10001 genre --remove progressive --add downtempo \
+  --source agent:claude --confidence 0.85 \
+  --reason "Downtempo feel rather than Progressive" --run 1
+
+# Native Genre text field (distinct from the Tag schema's genre tree):
+wreckordbox --json facts record 10001 genre_field "Indie Dance" \
+  --source agent:claude --confidence 0.88 \
+  --reason "Original release is Rock, but this remix plays as Indie Dance" --run 1
 ```
 ```json
-{"created_run": false, "facts": [{"id": 1, "track_id": "10001", "kind": "mood", "value": ["Dark", "Hypnotic"],
-  "nature": "judgement", "confidence": 0.7, "source": {"kind": "agent", "name": "claude"}, "run": 1, "stale": false, ...}],
+{"created_run": false, "facts": [{"id": 1, "track_id": "10002", "kind": "energy", "value": 2,
+  "nature": "judgement", "confidence": 0.82, "source": {"kind": "agent", "name": "claude"}, "run": 1,
+  "stale": false, "reason": "Intensity 0.71 sits on the median of Energy 2 tracks", ...}],
  "marked_stale": [], "run": {...}}
 ```
 
 Fails: `invalid_source` (no source and no Run), an undeclared kind or a value
-of the wrong type, `track_not_found`, a Tag schema with a mistake (every
-`facts.*` command is refused until it is fixed).
+of the wrong type (including overlapping `--add`/`--remove` terms or `--remove`
+with `--source dj`), `bad_request` (reason over 500 characters or control
+characters), `track_not_found`, a Tag schema with a mistake (every `facts.*`
+command is refused until it is fixed).
 
 ### `wreckordbox facts record-many`
 
 Changes the Sidecar: many Facts in one Run, all or none. Reads one JSON object
 per line (or a JSON array) from standard input or `--file PATH`:
-`{"track": "10003", "kind": "genre", "value": ["Tech House"], "confidence": 0.8}`.
-`--source`, `--confidence`, `--run`, `--description` apply to every line that
-does not say them. Fails: `bad_request` ("there are no Facts to record") and
-the `facts record` errors, naming the line.
+`{"track": "10003", "kind": "genre", "value": {"add": ["downtempo"], "remove": ["progressive"]}, "confidence": 0.8, "reason": "Downtempo rather than Progressive"}`.
+`--source`, `--confidence`, `--reason`, `--run`, `--description` apply to every
+line that does not say them. Fails: `bad_request` ("there are no Facts to
+record") and the `facts record` errors, naming the line.
 
 ### `wreckordbox facts show`
 
@@ -1874,9 +1898,11 @@ asked for that barrier. Not an MCP tool.
 ### `wreckordbox review`
 
 The group for Facts Projection held back for the DJ, and for the titles,
-artists and tags agents proposed (never projected: they wait for the DJ, and
-the Intake queue shows the same rows). Filters on every subcommand: `--track`,
-`--field energy|prep_colour|title|artist|tag`, `--from SOURCE`,
+artists, native Genre fields (`genre_field`) and tags agents proposed (never
+projected: they wait for the DJ, and the Intake queue shows proposed titles,
+artists and tags). Each waiting row also carries `fact_reason` when the Fact
+was recorded with `--reason`. Filters on every subcommand: `--track`,
+`--field energy|prep_colour|title|artist|genre_field|tag`, `--from SOURCE`,
 `--at-least CONFIDENCE`.
 
 ### `wreckordbox review waiting`
@@ -1908,18 +1934,19 @@ selection. Library Protection and Stick-hosted refusals still apply.
 **Changes the Library** as the DJ's own hand set. `--source dj` and
 `--token` (from the listing the DJ decided from) are required; `[FACT]...` or
 `--all`. Refused with `review_not_the_djs` for any other source. A proposed
-title or artist is accepted only by naming its Fact: `--all` and a filter or
-confidence never take one, and `--field title|artist` is refused. A proposed
-tag is field `tag`; `before` and `after` carry `dimension`, `terms`, `label`
-and `dimension_label`. Accepting a proposed tag **adds** its terms to the tags
-the track already has in that dimension, and takes none off; only a dimension
-that takes one tag (such as `vocals`) has its tag replaced. `after.accept`
-says which (`add` or `replace`); for `add`, `after.adds` and `after.adds_label`
-name the terms not set yet. A proposal whose terms are all set already does not
-wait. So propose only the tags to add: a proposal that leaves out a set tag
-does not remove it, and a removal cannot be proposed (the DJ takes a tag off in
-Intake). A rejection is keyed on the dimension and the terms,
-not on the word `tag`. `--all` and a confidence filter do take tag rows.
+title, artist or native Genre (`genre_field`) is accepted only by naming its
+Fact: `--all` and a filter or confidence never take one, and
+`--field title|artist|genre_field` is refused. A proposed tag is field `tag`;
+`before` and `after` carry `dimension`, `terms`, `label` and `dimension_label`.
+Plain list proposals **add** their terms to the tags the track already has in a
+multi-tag dimension (and replace the tag in a single-tag one); proposals
+recorded with `--remove` (optionally with `--add`) remove or replace only the
+named terms (and, in a tree, any set descendants of a removed parent) while
+keeping unrelated tags. `after.accept` says which (`add`, `remove` or
+`replace`), with `after.adds`/`adds_label` and `after.removes`/`removes_label`
+naming what actually changes. A proposal that is already true does not wait.
+A rejection is keyed on the dimension and the proposed add/remove terms, not
+on the word `tag`. `--all` and a confidence filter do take tag rows.
 Two proposals for the same track and field (for a tag, the same dimension)
 in one accept are refused (`review_competing`): the DJ chooses one. Each
 accepted tag is the tag panel's own edit, after any native rows in the same

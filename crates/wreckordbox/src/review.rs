@@ -17,7 +17,7 @@ pub struct Filter {
     /// Only this track; repeat for more.
     #[arg(long = "track", value_name = "TRACK_ID")]
     tracks: Vec<String>,
-    /// Only this field: `energy`, `prep_colour`, `title` or `artist`.
+    /// Only this field: `energy`, `prep_colour`, `title`, `artist`, `genre_field` or `tag`.
     #[arg(long, value_name = "FIELD", value_parser = parse_field)]
     field: Option<Field>,
     /// Only Facts from this source (`agent:NAME`, `tool:NAME`, ...).
@@ -109,8 +109,9 @@ pub enum ReviewCommands {
 }
 
 fn parse_field(text: &str) -> Result<Field, String> {
-    serde_json::from_value(json!(text))
-        .map_err(|_| format!("{text:?} is not a field: energy, prep_colour, title, artist or tag"))
+    serde_json::from_value(json!(text)).map_err(|_| {
+        format!("{text:?} is not a field: energy, prep_colour, title, artist, genre_field or tag")
+    })
 }
 
 fn selection(facts: &[i64], filter: &Filter, all: bool, source: Option<&SourceArg>) -> Selection {
@@ -253,6 +254,7 @@ fn field_name(field: Field) -> &'static str {
         Field::PrepColour => "prep_colour",
         Field::Title => "title",
         Field::Artist => "artist",
+        Field::GenreField => "genre_field",
         Field::Tag => "tag",
     }
 }
@@ -294,6 +296,9 @@ fn line(out: &mut String, h: &Held) {
         source_text(&h.source),
         h.confidence,
     );
+    if let Some(why) = &h.fact_reason {
+        let _ = writeln!(out, "    reason: {why}");
+    }
 }
 
 fn waiting_text(listed: &Waiting) -> String {

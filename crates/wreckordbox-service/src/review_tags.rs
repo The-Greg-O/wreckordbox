@@ -28,7 +28,7 @@ use crate::library::OpenLibrary;
 use crate::projection::{Field, Held};
 use crate::protocol::{LibraryChanged, ServiceError};
 use crate::stems::Stems;
-use crate::tag_panel::{self, PanelDimension};
+use crate::tag_panel::{self, PanelDimension, TagDelta};
 
 /// Why every such row waits: only the DJ decides.
 pub(crate) const REASON: &str = "waits_for_dj";
@@ -45,6 +45,24 @@ pub(crate) fn canonical(dimension: &str, terms: &[String]) -> i64 {
     crate::review_text::canonical(&format!("{dimension}\u{1}{}", terms.join("\u{1}")))
 }
 
+/// The rejection key for a tag delta: identical to [`canonical`] when nothing
+/// is removed, and distinct when terms are removed so rejecting a removal does
+/// not reject adding the same term.
+pub(crate) fn canonical_delta(dimension: &str, add: &[String], remove: &[String]) -> i64 {
+    if remove.is_empty() {
+        return canonical(dimension, add);
+    }
+    let mut add = add.to_vec();
+    add.sort();
+    let mut remove = remove.to_vec();
+    remove.sort();
+    crate::review_text::canonical(&format!(
+        "{dimension}\u{1}{}\u{2}{}",
+        add.join("\u{1}"),
+        remove.join("\u{1}")
+    ))
+}
+
 /// The dimension a tag row proposes, when it carries one.
 pub(crate) fn dimension_of(held: &Held) -> Option<String> {
     held.after
@@ -53,10 +71,9 @@ pub(crate) fn dimension_of(held: &Held) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The explicit terms a tag row proposes.
-pub(crate) fn terms_of(value: &Value) -> Vec<String> {
+fn string_list(value: &Value, key: &str) -> Vec<String> {
     value
-        .get("terms")
+        .get(key)
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -68,10 +85,55 @@ pub(crate) fn terms_of(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The explicit terms a tag row proposes.
+pub(crate) fn terms_of(value: &Value) -> Vec<String> {
+    string_list(value, "terms")
+}
+
+/// The [`TagDelta`] carried by a tag row's `after` value.
+pub(crate) fn delta_of(value: &Value) -> TagDelta {
+    if value.get("proposed_remove").is_some() {
+        TagDelta {
+            add: string_list(value, "proposed_add"),
+            remove: string_list(value, "proposed_remove"),
+        }
+    } else {
+        TagDelta {
+            add: terms_of(value),
+            remove: Vec::new(),
+        }
+    }
+}
+
+/// Human-readable label for a tag row's `after` value (used by Intake suggestions).
+pub(crate) fn summary_label(after: &Value) -> String {
+    let accept = after.get("accept").and_then(Value::as_str).unwrap_or("");
+    let adds_label = after
+        .get("adds_label")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let removes_label = after
+        .get("removes_label")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if accept == "remove" && !removes_label.is_empty() {
+        return format!("removes {removes_label}");
+    }
+    if accept == "replace" && !adds_label.is_empty() && !removes_label.is_empty() {
+        return format!("{adds_label} (removes {removes_label})");
+    }
+    after
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// The field and canonical a rejection of this row records.
 pub(crate) fn rejection_of(held: &Held) -> (String, i64) {
     let dimension = dimension_of(held).unwrap_or_default();
-    let canonical = canonical(&dimension, &terms_of(&held.after));
+    let delta = delta_of(&held.after);
+    let canonical = canonical_delta(&dimension, &delta.add, &delta.remove);
     (dimension, canonical)
 }
 
@@ -155,18 +217,15 @@ pub(crate) fn of_dimension(
         .filter(|fact| fact.source.kind != SourceKind::Dj)
         .filter(|fact| decided.is_none_or(|decision| fact.id > decision))
         .filter_map(|fact| {
-            let proposed = tag_panel::explicit_terms(dimension, &tag_panel::term_ids(&fact.value));
-            // Nothing to decide when accepting would change nothing: in a
-            // dimension of several tags, every proposed tag is set already.
-            if proposed.is_empty()
-                || tag_panel::accepted_selection(dimension, current, &proposed) == current
-            {
+            let delta = tag_panel::parse_tag_proposal(dimension, &fact.value)?;
+            // Nothing to decide when accepting would change nothing.
+            if tag_panel::accepted_delta(dimension, current, &delta) == current {
                 return None;
             }
             let suggestion = Suggestion::new(
                 track,
                 &dimension.id,
-                canonical(&dimension.id, &proposed),
+                canonical_delta(&dimension.id, &delta.add, &delta.remove),
                 &fact.source,
             );
             if rejected.contains(&suggestion) {
@@ -177,12 +236,13 @@ pub(crate) fn of_dimension(
                 title: title.to_owned(),
                 field: Field::Tag,
                 before: payload(dimension, current),
-                after: proposal(dimension, current, &proposed),
+                after: proposal_delta(dimension, current, &delta),
                 fact: fact.id,
                 source: fact.source.clone(),
                 confidence: fact.confidence,
                 reason: REASON.to_owned(),
                 threshold: None,
+                fact_reason: fact.reason.clone(),
             })
         })
         .collect();
@@ -211,12 +271,12 @@ pub(crate) fn apply(
                 ),
             ));
         };
-        match tag_panel::accept_proposed(
+        match tag_panel::accept_proposed_delta(
             library,
             stems,
             &held.track,
             &dimension,
-            &terms_of(&held.after),
+            &delta_of(&held.after),
         ) {
             Ok(next) => {
                 applied.push(held.fact);
@@ -244,10 +304,7 @@ fn label_of(dimension: &PanelDimension, terms: &[String]) -> String {
         .join(", ")
 }
 
-/// A proposal's row value: its terms, and what accepting it does (wbx-hpd).
-/// `accept` is `add` in a dimension of several tags (`adds` are the tags
-/// the accept sets that are not set yet, an implied tree parent never among
-/// them; `adds_label` their names) and `replace` in a single-tag one.
+/// A proposal's row value for an add-only or single-tag replacement proposal.
 fn proposal(dimension: &PanelDimension, current: &[String], proposed: &[String]) -> Value {
     let mut value = payload(dimension, proposed);
     if dimension.single {
@@ -263,6 +320,39 @@ fn proposal(dimension: &PanelDimension, current: &[String], proposed: &[String])
         value["adds_label"] = json!(label_of(dimension, &adds));
         value["adds"] = json!(adds);
     }
+    value
+}
+
+/// A proposal's row value for a [`TagDelta`]: keeps the exact existing shape
+/// when nothing is removed, and carries `accept` (`add` | `remove` | `replace`),
+/// `adds`/`adds_label`, `removes`/`removes_label`, and `proposed_add`/`proposed_remove`
+/// when removals are proposed.
+fn proposal_delta(dimension: &PanelDimension, current: &[String], delta: &TagDelta) -> Value {
+    if delta.remove.is_empty() {
+        return proposal(dimension, current, &delta.add);
+    }
+    let result = tag_panel::accepted_delta(dimension, current, delta);
+    let adds: Vec<String> = result
+        .iter()
+        .filter(|id| !current.contains(id))
+        .cloned()
+        .collect();
+    let removes = tag_panel::removed_terms(dimension, current, &result);
+    let accept = if adds.is_empty() && !removes.is_empty() {
+        "remove"
+    } else if !removes.is_empty() || dimension.single {
+        "replace"
+    } else {
+        "add"
+    };
+    let mut value = payload(dimension, &result);
+    value["accept"] = json!(accept);
+    value["adds"] = json!(adds);
+    value["adds_label"] = json!(label_of(dimension, &adds));
+    value["removes"] = json!(removes);
+    value["removes_label"] = json!(label_of(dimension, &removes));
+    value["proposed_add"] = json!(delta.add);
+    value["proposed_remove"] = json!(delta.remove);
     value
 }
 
@@ -340,5 +430,52 @@ mod tests {
         // A proposed child of a set parent narrows to it: it is what is added.
         let row = proposal(&tree, &ids(&["house"]), &ids(&["deep"]));
         assert_eq!(row["adds"], json!(["deep"]));
+    }
+
+    #[test]
+    fn delta_proposals_report_removals_and_distinct_rejection_keys() {
+        let tree = dimension(
+            false,
+            &[
+                ("house", None),
+                ("prog", Some("house")),
+                ("deep", Some("house")),
+                ("downtempo", None),
+            ],
+        );
+        // Remove Progressive, add Downtempo while Deep stays.
+        let replace = TagDelta {
+            add: ids(&["downtempo"]),
+            remove: ids(&["prog"]),
+        };
+        let row = proposal_delta(&tree, &ids(&["prog", "deep"]), &replace);
+        assert_eq!(row["accept"], "replace");
+        assert_eq!(row["terms"], json!(["deep", "downtempo"]));
+        assert_eq!(row["adds"], json!(["downtempo"]));
+        assert_eq!(row["adds_label"], "downtempo");
+        assert_eq!(row["removes"], json!(["prog"]));
+        assert_eq!(row["removes_label"], "prog");
+        assert_eq!(delta_of(&row), replace);
+
+        // Pure removal of Progressive.
+        let remove = TagDelta {
+            add: Vec::new(),
+            remove: ids(&["prog"]),
+        };
+        let row = proposal_delta(&tree, &ids(&["prog"]), &remove);
+        assert_eq!(row["accept"], "remove");
+        assert_eq!(row["terms"], json!([]));
+        assert_eq!(row["removes"], json!(["prog"]));
+        assert_eq!(summary_label(&row), "removes prog");
+
+        // Rejecting a removal does not collide with rejecting an addition of the same term.
+        assert_ne!(
+            canonical_delta("d", &ids(&["prog"]), &[]),
+            canonical_delta("d", &[], &ids(&["prog"]))
+        );
+        assert_eq!(
+            canonical_delta("d", &ids(&["prog"]), &[]),
+            canonical("d", &ids(&["prog"]))
+        );
     }
 }

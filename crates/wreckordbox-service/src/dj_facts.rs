@@ -75,6 +75,26 @@ pub(crate) fn derive(
                         })
                     },
                 ),
+                "GenreID" => (
+                    "genre_field",
+                    if value.is_null() || value == "" {
+                        Ok(Value::Null)
+                    } else {
+                        database(&mut db, location).and_then(|db| {
+                            db.connection()
+                                .query_row(
+                                    "SELECT Name FROM djmdGenre WHERE ID=?1",
+                                    [value.as_str().unwrap_or_default()],
+                                    |r| r.get::<_, Option<String>>(0),
+                                )
+                                .map(|v| {
+                                    v.filter(|s| !s.is_empty())
+                                        .map_or(Value::Null, Value::String)
+                                })
+                                .map_err(|e| e.to_string())
+                        })
+                    },
+                ),
                 _ => continue,
             };
             match value {
@@ -309,7 +329,7 @@ fn colour(value: &Value) -> Result<Value, String> {
 /// No configuration or audio reads, and errors become recovery metadata.
 pub(crate) fn snapshot(db: &Library, preparation: &Preparation, command: Option<&Value>) -> Value {
     let mut tracks = preparation.tracks.clone();
-    let mut columns = vec!["Rating", "ColorID", "Title", "ArtistID"];
+    let mut columns = vec!["Rating", "ColorID", "Title", "ArtistID", "GenreID"];
     if let Some(command) = command {
         match command["name"].as_str() {
             Some("tracks.rate") => {
@@ -382,6 +402,7 @@ fn native(db: &Library, track: &str, column: &str) -> Result<Value, String> {
         "ColorID" => "SELECT ColorID FROM djmdContent WHERE ID=?1",
         "Title" => "SELECT Title FROM djmdContent WHERE ID=?1",
         "ArtistID" => "SELECT ArtistID FROM djmdContent WHERE ID=?1",
+        "GenreID" => "SELECT GenreID FROM djmdContent WHERE ID=?1",
         _ => return Err("unknown recovery column".into()),
     };
     db.connection()

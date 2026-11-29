@@ -210,6 +210,8 @@ pub enum Field {
     Title,
     /// The artist (Review only; never projected).
     Artist,
+    /// The Library's native Genre text field (Review only; never projected).
+    GenreField,
     /// A tag of some dimension (Review only; never projected).
     Tag,
 }
@@ -225,6 +227,7 @@ impl Field {
             Self::PrepColour => "prep_colour",
             Self::Title => "title",
             Self::Artist => "artist",
+            Self::GenreField => "genre_field",
             Self::Tag => "tag",
         }
     }
@@ -235,6 +238,7 @@ impl Field {
             Self::PrepColour => "ColorID",
             Self::Title => "Title",
             Self::Artist => "ArtistID",
+            Self::GenreField => "GenreID",
             // Never projected, so never a column of a plan.
             Self::Tag => "tag",
         }
@@ -305,7 +309,7 @@ impl Policy {
         match field {
             Field::Energy => &self.energy,
             Field::PrepColour => &self.prep_colour,
-            Field::Title | Field::Artist | Field::Tag => &ALWAYS_WAIT,
+            Field::Title | Field::Artist | Field::GenreField | Field::Tag => &ALWAYS_WAIT,
         }
     }
 
@@ -379,6 +383,9 @@ pub struct Held {
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
+    /// Optional plain-text reason from whoever recorded this Fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fact_reason: Option<String>,
 }
 
 /// A value a projection does not own, left as it is although a Fact
@@ -1001,6 +1008,7 @@ fn decide(
         confidence: winner.confidence,
         reason: reason.into(),
         threshold,
+        fact_reason: winner.reason.clone(),
     };
     match policy.rule(field).apply {
         Apply::Wait(_) => report.held.push(held("waits_for_dj", None)),
@@ -1035,7 +1043,9 @@ fn native(index: &rbl_index::Library, row: u32, field: Field, labels: &[PrepColo
                 .find(|colour| colour.id == id)
                 .map_or(Value::Null, |colour| json!(colour))
         }
-        Field::Title | Field::Artist => json!(crate::review_text::native(index, row, field)),
+        Field::Title | Field::Artist | Field::GenreField => {
+            json!(crate::review_text::native(index, row, field))
+        }
         Field::Tag => Value::Null,
     }
 }
@@ -1070,7 +1080,7 @@ fn target(field: Field, value: &Value, labels: &[PrepColour]) -> Result<Value, S
                 .map(|colour| json!(colour))
                 .ok_or_else(|| format!("there is no colour label {id}"))
         }
-        Field::Title | Field::Artist | Field::Tag => {
+        Field::Title | Field::Artist | Field::GenreField | Field::Tag => {
             Err(format!("{} is never projected", field.name()))
         }
     }
@@ -1158,7 +1168,7 @@ fn write(
                     Some(i64::from(now.color.get(row as usize).copied().unwrap_or(0)))
                 }
                 // Never projected: never part of a plan to write.
-                Field::Title | Field::Artist | Field::Tag => None,
+                Field::Title | Field::Artist | Field::GenreField | Field::Tag => None,
             });
             if stamp.as_ref() != Some(&p.row) || current != Some(native_number(&change.before)) {
                 return Err(refused(format!(
@@ -1180,10 +1190,12 @@ fn write(
                     &change.track,
                     Some(&native_number(&change.after).to_string()),
                 ),
-                Field::Title | Field::Artist | Field::Tag => Err(DbError::WriteRefused(format!(
-                    "{} is never projected",
-                    change.field.name()
-                ))),
+                Field::Title | Field::Artist | Field::GenreField | Field::Tag => {
+                    Err(DbError::WriteRefused(format!(
+                        "{} is never projected",
+                        change.field.name()
+                    )))
+                }
             };
             match wrote {
                 Ok((_, edit)) => done.push(edit),

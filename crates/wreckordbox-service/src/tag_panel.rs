@@ -815,52 +815,159 @@ pub(crate) fn explicit_terms(dimension: &PanelDimension, values: &[String]) -> V
     most_specific(dimension, &known)
 }
 
-/// What a dimension holds once a proposal of `proposed` is accepted over
-/// `current` (wbx-hpd, the DJ's decision of 2026-11-16):
+/// What a tag Fact proposes for one dimension: terms to add and/or remove.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TagDelta {
+    /// Terms to add (or, for a single-tag dimension, the replacement term).
+    pub add: Vec<String>,
+    /// Terms to remove (in a tree, also removes any set descendant of a removed ancestor).
+    pub remove: Vec<String>,
+}
+
+/// Parses a Fact's value into a [`TagDelta`] for `dimension`. Plain strings
+/// and arrays are add-only (or replace for a single-tag dimension); objects
+/// `{"add": [...], "remove": [...]}` can also remove named terms.
+pub(crate) fn parse_tag_proposal(dimension: &PanelDimension, value: &Value) -> Option<TagDelta> {
+    match value {
+        Value::Object(map) => {
+            let strings = |key: &str| -> Vec<String> {
+                map.get(key)
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let add = explicit_terms(dimension, &strings("add"));
+            let raw_remove = strings("remove");
+            let remove: Vec<String> = dimension
+                .tags
+                .iter()
+                .filter(|tag| raw_remove.contains(&tag.id))
+                .map(|tag| tag.id.clone())
+                .collect();
+            if add.is_empty() && remove.is_empty() {
+                None
+            } else {
+                Some(TagDelta { add, remove })
+            }
+        }
+        Value::Array(_) | Value::String(_) => {
+            let add = explicit_terms(dimension, &term_ids(value));
+            if add.is_empty() {
+                None
+            } else {
+                Some(TagDelta {
+                    add,
+                    remove: Vec::new(),
+                })
+            }
+        }
+        _ => None,
+    }
+}
+
+/// What a dimension holds once a [`TagDelta`] is accepted over `current`:
 ///
-/// - a dimension that takes one tag (`single`): the proposal replaces it;
-/// - any other: the proposal is ADDED to what is set. Nothing set is taken
-///   off: a proposal that leaves out a set tag does not remove it (an agent
-///   cannot propose a removal; the DJ takes a tag off by hand).
-///
-/// In the tree, the most specific tags: a proposed parent of a set child
-/// adds nothing, and a proposed child of a set parent narrows to it (the
-/// parent stays implied).
+/// - named removals (and, in a tree, any set descendants of a removed
+///   ancestor) are taken off;
+/// - additions are then merged in (for a single-tag dimension, an addition
+///   replaces the one tag; for a multi-tag dimension, additions add to what
+///   remains without disturbing other tags);
+/// - in a tree, only the most specific terms are kept (parents are implied).
+pub(crate) fn accepted_delta(
+    dimension: &PanelDimension,
+    current: &[String],
+    delta: &TagDelta,
+) -> Vec<String> {
+    let is_removed = |id: &String| -> bool {
+        delta.remove.contains(id)
+            || ancestors(dimension, id)
+                .iter()
+                .any(|anc| delta.remove.contains(anc))
+    };
+    if dimension.single {
+        if !delta.add.is_empty() {
+            return most_specific(dimension, &delta.add);
+        }
+        return current
+            .iter()
+            .filter(|id| !is_removed(id))
+            .cloned()
+            .collect();
+    }
+    let mut all: Vec<String> = current
+        .iter()
+        .filter(|id| !is_removed(id))
+        .cloned()
+        .collect();
+    for id in &delta.add {
+        if !all.contains(id) {
+            all.push(id.clone());
+        }
+    }
+    most_specific(dimension, &all)
+}
+
+/// Terms in `current` that accepting `result` genuinely removes: neither kept
+/// in `result` nor still implied as an ancestor of a term in `result`.
+pub(crate) fn removed_terms(
+    dimension: &PanelDimension,
+    current: &[String],
+    result: &[String],
+) -> Vec<String> {
+    let implied: BTreeSet<String> = result
+        .iter()
+        .flat_map(|id| ancestors(dimension, id))
+        .collect();
+    current
+        .iter()
+        .filter(|id| !result.contains(id) && !implied.contains(*id))
+        .cloned()
+        .collect()
+}
+
+/// What a dimension holds once an add-only proposal of `proposed` is accepted
+/// over `current` (wbx-hpd, the DJ's decision of 2026-11-16).
 pub(crate) fn accepted_selection(
     dimension: &PanelDimension,
     current: &[String],
     proposed: &[String],
 ) -> Vec<String> {
-    if dimension.single {
-        return most_specific(dimension, proposed);
-    }
-    let mut all = current.to_vec();
-    all.extend(proposed.iter().filter(|id| !current.contains(id)).cloned());
-    most_specific(dimension, &all)
+    accepted_delta(
+        dimension,
+        current,
+        &TagDelta {
+            add: proposed.to_vec(),
+            remove: Vec::new(),
+        },
+    )
 }
 
-/// The DJ's accept of a proposed tag: `intake.set_tags` with what the
-/// dimension holds once it is accepted ([`accepted_selection`]: added to
-/// the set tags, or replacing the one tag of a single-tag dimension),
-/// asserted, and no panel version (the accept is bound to the Review row,
-/// which was checked already). One Undo step.
-pub(crate) fn accept_proposed(
+/// The DJ's accept of a proposed tag delta: `intake.set_tags` with what the
+/// dimension holds once `delta` is accepted ([`accepted_delta`]), asserted,
+/// and no panel version (the accept is bound to the Review row, which was
+/// checked already). One Undo step.
+pub(crate) fn accept_proposed_delta(
     library: &OpenLibrary,
     stems: &Stems,
     track: &str,
     dimension: &str,
-    terms: &[String],
+    delta: &TagDelta,
 ) -> Result<Option<LibraryChanged>, ServiceError> {
     let resolved = Resolved::read(library, stems)?;
     let terms = match resolved.dimension(dimension) {
-        Some(found) if !found.single => {
+        Some(found) => {
             let now = track_tags(library, stems, &resolved, track)?;
             let current = now.set.get(dimension).cloned().unwrap_or_default();
-            accepted_selection(found, &current, terms)
+            accepted_delta(found, &current, delta)
         }
-        // A single-tag dimension is replaced; a dimension no longer in the
-        // panel is refused by `set_tags` as stale.
-        _ => terms.to_vec(),
+        // A dimension no longer in the panel is refused by `set_tags` as stale.
+        None => delta.add.clone(),
     };
     let set = SetTags {
         id: track.to_owned(),
@@ -1309,6 +1416,65 @@ pub(crate) mod tests {
         assert_eq!(
             accepted_selection(&tree, &ids(&["deep"]), &ids(&["techno"])),
             ids(&["deep", "techno"])
+        );
+    }
+
+    #[test]
+    fn tag_deltas_remove_and_replace_named_terms_including_tree_descendants() {
+        let tree = dimension(
+            false,
+            &[
+                ("house", None),
+                ("prog", Some("house")),
+                ("deep", Some("house")),
+                ("downtempo", None),
+            ],
+        );
+        // Replace Progressive with Downtempo, leaving Deep untouched.
+        let replace = TagDelta {
+            add: ids(&["downtempo"]),
+            remove: ids(&["prog"]),
+        };
+        let result = accepted_delta(&tree, &ids(&["prog", "deep"]), &replace);
+        assert_eq!(result, ids(&["deep", "downtempo"]));
+        assert_eq!(
+            removed_terms(&tree, &ids(&["prog", "deep"]), &result),
+            ids(&["prog"])
+        );
+        // Removing an ancestor removes its set descendants too.
+        let drop_parent = TagDelta {
+            add: Vec::new(),
+            remove: ids(&["house"]),
+        };
+        let result = accepted_delta(&tree, &ids(&["prog", "downtempo"]), &drop_parent);
+        assert_eq!(result, ids(&["downtempo"]));
+        assert_eq!(
+            removed_terms(&tree, &ids(&["prog", "downtempo"]), &result),
+            ids(&["prog"])
+        );
+        // Narrowing House -> Deep keeps House implied, so nothing is counted as removed.
+        let narrow = TagDelta {
+            add: ids(&["deep"]),
+            remove: Vec::new(),
+        };
+        let result = accepted_delta(&tree, &ids(&["house"]), &narrow);
+        assert_eq!(result, ids(&["deep"]));
+        assert_eq!(
+            removed_terms(&tree, &ids(&["house"]), &result),
+            Vec::<String>::new()
+        );
+        // Single-valued dimension can be cleared by removing its set term.
+        let one = dimension(true, &[("male", None), ("female", None)]);
+        assert_eq!(
+            accepted_delta(
+                &one,
+                &ids(&["male"]),
+                &TagDelta {
+                    add: Vec::new(),
+                    remove: ids(&["male"]),
+                }
+            ),
+            Vec::<String>::new()
         );
     }
 }

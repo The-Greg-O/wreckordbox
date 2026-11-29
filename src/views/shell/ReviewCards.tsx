@@ -53,7 +53,16 @@ export interface ReviewCardsProps {
 }
 
 /** One line of a card: a field, what it holds, and whether a proposal changes it. */
-interface Line { key: string; label: string; value: ReactNode; changed: boolean; /** The proposal that changes it. */ row?: ShownRow }
+export interface Line {
+  key: string;
+  label: string;
+  value: ReactNode;
+  changed: boolean;
+  /** The proposer's plain-text reason, shown under the Proposed value and mirrored invisibly on Now so cards stay level. */
+  reason?: string;
+  /** The proposal that changes it. */
+  row?: ShownRow;
+}
 
 function energy(value: unknown): ReactNode {
   const level = typeof value === "number" ? Math.max(0, Math.min(5, Math.round(value))) : 0;
@@ -79,14 +88,45 @@ function names(value: unknown, field = "label"): string[] {
   return typeof label === "string" && label !== "" ? label.split(", ") : [];
 }
 
-/** A dimension's tags as chips; `mark` says which are being added or taken away. */
-function chips(all: readonly string[], mark: readonly string[] = [], how?: "added" | "removed"): ReactNode {
-  if (all.length === 0) return <span className={styles.none}>none</span>;
+/** A dimension's tags as chips; `mark` says which are being added or taken away, and `removedNote` names removals on the Proposed card. */
+function chips(all: readonly string[], mark: readonly string[] = [], how?: "added" | "removed", removedNote: readonly string[] = []): ReactNode {
+  if (all.length === 0 && removedNote.length === 0) return <span className={styles.none}>none</span>;
   return (
     <span className={styles.chips}>
-      {all.map((name) => <span key={name} className={styles.chip} data-how={mark.includes(name) ? how : undefined}>{mark.includes(name) && how === "added" ? "+ " : ""}{name}</span>)}
+      {all.length === 0 ? <span className={styles.none}>none</span>
+        : all.map((name) => <span key={name} className={styles.chip} data-how={mark.includes(name) ? how : undefined}>{mark.includes(name) && how === "added" ? "+ " : ""}{name}</span>)}
+      {removedNote.length > 0 ? <span className={styles.removedNote} data-part="removed-note">removes {removedNote.join(", ")}</span> : null}
     </span>
   );
+}
+
+/** Builds the Now and Proposed tag-chip nodes for one tag proposal (add, remove, or replace). */
+function tagProposalNodes(fact: WaitingFact): { key: string; label: string; before: ReactNode; after: ReactNode } {
+  const after = (typeof fact.after === "object" && fact.after !== null ? fact.after : {}) as Record<string, unknown>;
+  const dimension = typeof after.dimension === "string" ? after.dimension : String(fact.fact);
+  const label = typeof after.dimension_label === "string" && after.dimension_label !== "" ? after.dimension_label : "Tag";
+  const before = names(fact.before);
+  const proposedNames = names(fact.after);
+  const added = names(fact.after, "adds_label");
+  const explicitRemoved = names(fact.after, "removes_label");
+  const isRemove = after.accept === "remove";
+  const isReplace = after.accept === "replace";
+  const hasDelta = isRemove || explicitRemoved.length > 0 || Array.isArray(after.proposed_remove);
+  const removed = explicitRemoved.length > 0
+    ? explicitRemoved
+    : (isReplace || isRemove ? before.filter((name) => !proposedNames.includes(name)) : []);
+  const shownAfter = hasDelta || isReplace
+    ? proposedNames
+    : [...before, ...proposedNames.filter((name) => !before.includes(name))];
+  const addedMarks = isRemove
+    ? []
+    : (added.length > 0 ? added : shownAfter.filter((name) => !before.includes(name)));
+  return {
+    key: `dim:${dimension}`,
+    label,
+    before: chips(before, removed, "removed"),
+    after: chips(shownAfter, addedMarks, "added", removed),
+  };
 }
 
 /** Several short facts on one line, each under its own small label. */
@@ -94,7 +134,7 @@ function pairs(items: readonly (readonly [string, ReactNode])[]): ReactNode {
   return <span className={styles.pairs}>{items.map(([label, value], at) => <span key={label} className={styles.pair2}>{at > 0 ? <span className={styles.pairLabel}>{label}</span> : null}<span>{value}</span></span>)}</span>;
 }
 
-function cardLines(deck: RowDto | undefined, title: string, rows: readonly ShownRow[], keyDisplay: Parameters<typeof formatKey>[1], panel: TagPanel | null): { now: Line[]; proposed: Line[] } {
+export function cardLines(deck: RowDto | undefined, title: string, rows: readonly ShownRow[], keyDisplay: Parameters<typeof formatKey>[1], panel: TagPanel | null): { now: Line[]; proposed: Line[] } {
   const facts: readonly WaitingFact[] = rows.map((row) => row.fact);
   const rowOf = (fact: WaitingFact) => rows.find((row) => row.fact.fact === fact.fact);
   const by = (field: string) => facts.filter((fact) => fact.field === field);
@@ -105,6 +145,7 @@ function cardLines(deck: RowDto | undefined, title: string, rows: readonly Shown
     { key: "artist", label: "Artist", value: text(deck?.artist), changed: false },
     // What no proposal changes shares a line: the card keeps its room for what can change.
     { key: "album", label: "Album", value: pairs([["Album", text(deck?.album)], ["Label", text(deck?.label)]]), changed: false },
+    { key: "genre_field", label: "Genre", value: text(deck?.genre), changed: false },
     { key: "bpm", label: "BPM", value: pairs([
       ["BPM", deck && deck.bpmX100 > 0 ? formatBpm(deck.bpmX100) : text(undefined)],
       ["Key", deck?.key ? formatKey(deck.key, keyDisplay) : text(undefined)],
@@ -122,8 +163,9 @@ function cardLines(deck: RowDto | undefined, title: string, rows: readonly Shown
   const put = (key: string, label: string, before: ReactNode, after: ReactNode, fact: WaitingFact) => {
     const row = rowOf(fact);
     const at = now.findIndex((line) => line.key === key);
-    const was: Line = { key, label, value: before, changed: true };
-    const will: Line = { key, label, value: after, changed: true, ...(row ? { row } : {}) };
+    const reason = fact.factReason?.trim() || undefined;
+    const was: Line = { key, label, value: before, changed: true, ...(reason ? { reason } : {}) };
+    const will: Line = { key, label, value: after, changed: true, ...(reason ? { reason } : {}), ...(row ? { row } : {}) };
     if (at >= 0) {
       now[at] = was;
       proposed[at] = will;
@@ -136,24 +178,18 @@ function cardLines(deck: RowDto | undefined, title: string, rows: readonly Shown
     const fact = one(field);
     if (fact) put(field, fieldText(field), shown(field, fact.before), shown(field, fact.after), fact);
   }
+  const genreField = one("genre_field");
+  if (genreField) put("genre_field", fieldText("genre_field"), shown("genre_field", genreField.before), shown("genre_field", genreField.after), genreField);
   const colour = one("prep_colour");
   if (colour) put("prep_colour", "Prep colour", shown("prep_colour", colour.before), shown("prep_colour", colour.after), colour);
-  // A proposed tag change is a dimension's line: the tags it adds marked on the right, those it would replace on the left.
+  // A proposed tag change is a dimension's line: added chips marked on the right, removed ones struck on the left and noted on the right.
   by("tag").forEach((fact) => {
-    const after = (typeof fact.after === "object" && fact.after !== null ? fact.after : {}) as Record<string, unknown>;
-    const dimension = typeof after.dimension === "string" ? after.dimension : String(fact.fact);
-    const label = typeof after.dimension_label === "string" && after.dimension_label !== "" ? after.dimension_label : "Tag";
-    const before = names(fact.before);
-    const proposedNames = names(fact.after);
-    const added = names(fact.after, "adds_label");
-    const replaces = after.accept === "replace";
-    const shownAfter = replaces ? proposedNames : [...before, ...proposedNames.filter((name) => !before.includes(name))];
-    put(`dim:${dimension}`, label, chips(before, replaces ? before.filter((name) => !proposedNames.includes(name)) : [], "removed"),
-      chips(shownAfter, added.length > 0 ? added : proposedNames.filter((name) => !before.includes(name)), "added"), fact);
+    const tagLine = tagProposalNodes(fact);
+    put(tagLine.key, tagLine.label, tagLine.before, tagLine.after, fact);
   });
   // Any other field a later Fact kind brings: shown, never dropped.
   for (const fact of facts) {
-    if (["title", "artist", "energy", "prep_colour", "tag"].includes(fact.field)) continue;
+    if (["title", "artist", "genre_field", "energy", "prep_colour", "tag"].includes(fact.field)) continue;
     put(`${fact.field}:${fact.fact}`, fieldText(fact.field), shown(fact.field, fact.before), shown(fact.field, fact.after), fact);
   }
   return { now, proposed };
@@ -191,6 +227,7 @@ function Card({ side, deck, lines, deciding }: { side: "now" | "proposed"; deck:
                 <div key={line.key} className={styles.line} data-changed={line.changed || undefined} data-field={line.key.split(":")[0]}>
                   <dt>{line.label}</dt>
                   <dd>{line.value}</dd>
+                  {line.reason ? <p className={`${styles.reason} ${styles.reasonSpacer}`} aria-hidden="true">{line.reason}</p> : null}
                 </div>
               );
             }
@@ -199,8 +236,10 @@ function Card({ side, deck, lines, deciding }: { side: "now" | "proposed"; deck:
             const low = isLow(f.confidence);
             const marked = deciding.board.marked;
             const mark = marked?.added.includes(f.fact) ? "added" : marked?.changed.includes(f.fact) ? "changed" : undefined;
-            const note = acceptNote(f.field, f.before, f.after);
-            const what = `${fieldText(f.field)} ${valueText(f.field, f.after)} for ${f.title || f.track}`;
+            const afterText = valueText(f.field, f.after);
+            const rawNote = acceptNote(f.field, f.before, f.after);
+            const note = rawNote && !afterText.includes("removes ") ? rawNote : "";
+            const what = `${fieldText(f.field)} ${afterText} for ${f.title || f.track}`;
             return (
               <div key={line.key} role="row" className={`${styles.line} ${styles.hunk}`} data-changed="" data-field={line.key.split(":")[0]}
                 data-fact={f.fact} data-track={f.track} data-low={low || undefined} data-ghost={ghost ?? undefined} data-marked={mark}>
@@ -225,6 +264,7 @@ function Card({ side, deck, lines, deciding }: { side: "now" | "proposed"; deck:
                     </>
                   )}
                 </span>
+                {line.reason ? <p className={styles.reason} data-part="reason">{line.reason}</p> : null}
               </div>
             );
           })}

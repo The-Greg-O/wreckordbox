@@ -45,6 +45,7 @@ mod projection_barriers;
 mod projection_failures;
 mod projection_marks;
 mod review;
+mod review_proposals;
 mod review_races;
 mod review_tags;
 mod review_titles;

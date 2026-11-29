@@ -66,28 +66,43 @@ export interface MockReviewSource {
   colour: (id: string, colour: number) => Promise<unknown>;
   /** Whether Library Protection is on now. */
   protectedNow: () => boolean;
-  /** The mock's own title or artist write (wbx-66). */
-  setText?: (id: string, field: "title" | "artist", value: string) => Promise<unknown>;
+  /** The mock's own title, artist or genre write. */
+  setText?: (id: string, field: "title" | "artist" | "genre", value: string) => Promise<unknown>;
   /** The tracks proposals go on with `?proposals`: Intake's first ones. */
   proposalTracks?: () => string[];
-  /** Sets a proposed tag (wbx-45.26). Late-bound: the tag panel is built after Review. */
-  applyTag?: (track: string, dimension: string, terms: readonly string[]) => Promise<unknown>;
+  /** Sets a proposed tag (wbx-45.26 and tag deltas). Late-bound: the tag panel is built after Review. */
+  applyTag?: (track: string, dimension: string, terms: readonly string[], remove?: readonly string[]) => Promise<unknown>;
   /** What a track holds in a dimension now: a tag row's `before`. Late-bound too. */
   tagsNow?: (track: string, dimension: string) => { terms: string[]; label: string };
-  /** What accepting a tag row does now (wbx-hpd): added or replacing, and whether it would change nothing. */
-  tagAccept?: (track: string, dimension: string, terms: readonly string[]) => { accept: "add" | "replace"; adds: string[]; adds_label: string; unchanged: boolean } | null;
+  /** What accepting a tag row does now (wbx-hpd and tag deltas): added, removed, or replacing, and whether it would change nothing. */
+  tagAccept?: (
+    track: string,
+    dimension: string,
+    terms: readonly string[],
+    remove?: readonly string[],
+  ) => {
+    accept: "add" | "remove" | "replace";
+    result: string[];
+    result_label: string;
+    adds: string[];
+    adds_label: string;
+    removes: string[];
+    removes_label: string;
+    unchanged: boolean;
+  } | null;
 }
 
 interface Held {
   fact: number;
   track: string;
-  field: "energy" | "prep_colour" | "title" | "artist" | "tag";
+  field: "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "tag";
   before: unknown;
   after: unknown;
   source: { kind: string; name: string };
   confidence: number;
   reason: string;
   threshold?: number;
+  fact_reason?: string;
   run: number;
 }
 
@@ -155,9 +170,10 @@ export function createMockReview(source: MockReviewSource) {
     const before = h.field === "energy" ? (row ? energy(row) : null)
       : h.field === "title" ? (row?.title ?? "")
         : h.field === "artist" ? (row?.artist ?? "")
-          : h.field === "tag"
-            ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
-            : null;
+          : h.field === "genre_field" ? (row?.genre ?? "")
+            : h.field === "tag"
+              ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
+              : null;
     waiting.push({ ...h, fact: nextFact++, before });
   };
   /** A row's `before` as the service lists it: a tag's is what the track holds at the read. */
@@ -166,15 +182,30 @@ export function createMockReview(source: MockReviewSource) {
     const after = h.after as { dimension?: string };
     return { ...(h.before as object), ...(source.tagsNow?.(h.track, String(after.dimension ?? "")) ?? {}) };
   };
-  /** A tag row's `after` as the service lists it: with what an accept does (wbx-hpd). */
+  /** A tag row's `after` as the service lists it: with what an accept does (wbx-hpd and tag deltas). */
   const effectOf = (h: Held) => {
     if (h.field !== "tag") return null;
-    const after = h.after as { dimension?: string; terms?: string[] };
-    return source.tagAccept?.(h.track, String(after.dimension ?? ""), after.terms ?? []) ?? null;
+    const after = h.after as { dimension?: string; terms?: string[]; proposed_add?: string[]; proposed_remove?: string[] };
+    const addTerms = Array.isArray(after.proposed_remove) ? (after.proposed_add ?? []) : (after.terms ?? []);
+    const removeTerms = after.proposed_remove ?? [];
+    return source.tagAccept?.(h.track, String(after.dimension ?? ""), addTerms, removeTerms) ?? null;
   };
   const afterOf = (h: Held): unknown => {
     const effect = effectOf(h);
     if (effect === null) return h.after;
+    const after = h.after as { proposed_remove?: string[] };
+    if (Array.isArray(after.proposed_remove) && after.proposed_remove.length > 0) {
+      return {
+        ...(h.after as object),
+        terms: effect.result,
+        label: effect.result_label,
+        accept: effect.accept,
+        adds: effect.adds,
+        adds_label: effect.adds_label,
+        removes: effect.removes,
+        removes_label: effect.removes_label,
+      };
+    }
     return { ...(h.after as object), accept: effect.accept, ...(effect.accept === "add" ? { adds: effect.adds, adds_label: effect.adds_label } : {}) };
   };
   /** A tag whose accept would change nothing (every tag set already) does not wait, as in the service. */
@@ -182,13 +213,78 @@ export function createMockReview(source: MockReviewSource) {
   if (url.get("review") !== "empty") {
     const confidences = [0.91, 0.62, 0.74, 0.83, 0.58, 0.88, 0.81, 0.44, 0.97];
     confidences.forEach((confidence, i) => {
-      add({ track: track(i).id, field: "energy", after: 1 + (i % 5), source: runs[2]!.source, confidence, reason: "waits_for_dj", run: 41 });
+      add({
+        track: track(i).id,
+        field: "energy",
+        after: 1 + (i % 5),
+        source: runs[2]!.source,
+        confidence,
+        reason: "waits_for_dj",
+        ...(i === 0 ? { fact_reason: "Intensity 0.71 sits on the median of your Energy 1 tracks" } : {}),
+        run: 41,
+      });
     });
     [0.65, 0.52, 0.61].forEach((confidence, i) => {
       add({ track: track(10 + i).id, field: "energy", after: 2 + i, source: runs[0]!.source, confidence, reason: "below_confidence", threshold: 0.7, run: 38 });
     });
     [5, 2].forEach((colour, i) => {
-      add({ track: track(14 + i).id, field: "prep_colour", after: { id: colour, ...COLOURS[colour] }, source: runs[1]!.source, confidence: 0.8 + i * 0.1, reason: "waits_for_dj", run: 40 });
+      add({
+        track: track(14 + i).id,
+        field: "prep_colour",
+        after: { id: colour, ...COLOURS[colour] },
+        source: runs[1]!.source,
+        confidence: 0.8 + i * 0.1,
+        reason: "waits_for_dj",
+        ...(i === 0 ? { fact_reason: "Beat grid confirmed, cues set, and tags complete" } : {}),
+        run: 40,
+      });
+    });
+    // Richer proposals (reason, tag remove/replace, and native Genre field) for `pnpm dev:mock`.
+    const first = track(0);
+    add({
+      track: first.id,
+      field: "genre_field",
+      after: first.genre === "Indie Dance" ? "Deep House" : "Indie Dance",
+      source: runs[2]!.source,
+      confidence: 0.86,
+      reason: "waits_for_dj",
+      fact_reason: "Original release carries a broad genre, but this remix plays as a club cut",
+      run: 41,
+    });
+    add({
+      track: first.id,
+      field: "tag",
+      after: {
+        dimension: "3",
+        terms: ["t-warm"],
+        label: "Warm-up",
+        dimension_label: "Situation",
+        proposed_add: ["t-warm"],
+        proposed_remove: ["t-peak"],
+      },
+      source: runs[2]!.source,
+      confidence: 0.84,
+      reason: "waits_for_dj",
+      fact_reason: "Slower groove and softer kick fit Warm-up rather than Peak",
+      run: 41,
+    });
+    const fifth = track(4);
+    add({
+      track: fifth.id,
+      field: "tag",
+      after: {
+        dimension: "3",
+        terms: [],
+        label: "",
+        dimension_label: "Situation",
+        proposed_add: [],
+        proposed_remove: ["t-peak"],
+      },
+      source: runs[2]!.source,
+      confidence: 0.79,
+      reason: "waits_for_dj",
+      fact_reason: "Long ambient breakdown sits better without a Peak tag",
+      run: 41,
     });
   }
 
@@ -232,6 +328,7 @@ export function createMockReview(source: MockReviewSource) {
       track: h.track, title: source.all.find((r) => r.id === h.track)?.title ?? h.track, field: h.field,
       before: beforeOf(h), after: afterOf(h), fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
       ...(h.threshold === undefined ? {} : { threshold: h.threshold }),
+      ...(h.fact_reason === undefined ? {} : { fact_reason: h.fact_reason }),
     }));
     const used = runs.filter((r) => shown.some((h) => h.run === r.id));
     const tracks = [...new Set(shown.map((h) => h.track))];
@@ -264,9 +361,11 @@ export function createMockReview(source: MockReviewSource) {
     for (const h of apply as Held[]) {
       if (h.field === "energy") await source.rate(h.track, Number(h.after));
       else if (h.field === "title" || h.field === "artist") await source.setText?.(h.track, h.field, String(h.after));
+      else if (h.field === "genre_field") await source.setText?.(h.track, "genre", String(h.after));
       else if (h.field === "tag") {
-        const after = h.after as { dimension?: string; terms?: string[] };
-        await source.applyTag?.(h.track, String(after.dimension ?? ""), after.terms ?? []);
+        const after = h.after as { dimension?: string; terms?: string[]; proposed_add?: string[]; proposed_remove?: string[] };
+        const addTerms = Array.isArray(after.proposed_remove) ? (after.proposed_add ?? []) : (after.terms ?? []);
+        await source.applyTag?.(h.track, String(after.dimension ?? ""), addTerms, after.proposed_remove ?? []);
       } else await source.colour(h.track, Number((h.after as { id: number }).id));
     }
     const applied = new Set((apply as Held[]).map((h) => h.fact));

@@ -181,6 +181,9 @@ pub enum CheckedText {
     /// The artist, by name: its `djmdArtist` row is found or made, as
     /// [`Writer::set_field`] makes it.
     Artist,
+    /// The genre, by name: its `djmdGenre` row is found or made, as
+    /// [`Writer::set_field`] makes it.
+    Genre,
 }
 
 impl CheckedText {
@@ -188,6 +191,7 @@ impl CheckedText {
         match self {
             Self::Title => "Title",
             Self::Artist => "ArtistID",
+            Self::Genre => "GenreID",
         }
     }
 
@@ -197,6 +201,9 @@ impl CheckedText {
             Self::Title => "COALESCE(Title, '')",
             Self::Artist => {
                 "COALESCE((SELECT a.Name FROM djmdArtist a WHERE a.ID = djmdContent.ArtistID), '')"
+            }
+            Self::Genre => {
+                "COALESCE((SELECT g.Name FROM djmdGenre g WHERE g.ID = djmdContent.GenreID), '')"
             }
         }
     }
@@ -268,6 +275,10 @@ impl Writer {
             CheckedText::Title => Value::Text(value.to_owned()),
             CheckedText::Artist => Value::Text(
                 super::intern(&tx, "djmdArtist", "Name", value, &mut self.rng, &stamp)?
+                    .unwrap_or_default(),
+            ),
+            CheckedText::Genre => Value::Text(
+                super::intern(&tx, "djmdGenre", "Name", value, &mut self.rng, &stamp)?
                     .unwrap_or_default(),
             ),
         };

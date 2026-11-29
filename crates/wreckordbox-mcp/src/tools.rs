@@ -626,15 +626,14 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_review_waiting",
         "review.waiting",
-        "The Facts Projection held back, and the titles, artists and tags agents proposed, for the DJ to decide \
+        "The Facts Projection held back, and the titles, artists, native Genre fields and tags agents proposed, for the DJ to decide \
          (`wreckordbox review waiting`). Show them to the \
          DJ: accepting or rejecting them is the DJ's decision and is not a tool. \
-         The DJ's accept of a proposed tag adds it to the tags the track has in that dimension \
-         (a one-tag dimension's tag is replaced; `after.accept` says which), so propose only tags to add: \
-         a tag left out of a proposal is not removed.",
+         A proposed tag's `after.accept` is `add`, `remove`, or `replace` (a plain list adds to set tags in a multi-tag dimension \
+         or replaces a single-tag one; `{\"add\": [...], \"remove\": [...]}` removes or replaces named terms).",
         vec![
             ("tracks", texts("Only these tracks.")),
-            ("field", json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "tag"]})),
+            ("field", json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag"]})),
             ("at_least", number("Only at or above this confidence, 0 to 1.")),
         ],
         vec![],
@@ -647,7 +646,7 @@ pub fn catalogue() -> Vec<Tool> {
             ("tracks", texts("Only these tracks.")),
             (
                 "field",
-                json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "tag"]}),
+                json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag"]}),
             ),
         ],
         vec![],
@@ -1202,8 +1201,9 @@ pub fn catalogue() -> Vec<Tool> {
                         "properties": {
                             "track": {"type": "string"},
                             "kind": {"type": "string"},
-                            "value": {"description": "Of the kind's type: text, a list of texts, a number, ..."},
-                            "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+                            "value": {"description": "Of the kind's type: text, a list of texts, a number, or for a Tag schema dimension {\"add\": [...], \"remove\": [...]} to remove or replace terms."},
+                            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                            "reason": {"type": "string", "description": "Optional plain-text reason (up to 500 characters) shown in Review."}
                         },
                         "required": ["track", "kind", "value"],
                         "additionalProperties": false
@@ -1211,6 +1211,7 @@ pub fn catalogue() -> Vec<Tool> {
                 }),
             ),
             ("confidence", json!({"type": "number", "minimum": 0, "maximum": 1, "description": "How sure, 0 to 1, for every Fact that does not say."})),
+            ("reason", text("Optional plain-text reason (up to 500 characters) for every Fact that does not say.")),
         ],
         vec!["facts"],
         json!({}),

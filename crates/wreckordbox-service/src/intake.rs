@@ -849,15 +849,11 @@ impl Known {
         }
         for row in self.tag_rows.iter().filter(|row| row.track == track.id) {
             let terms = crate::review_tags::terms_of(&row.after);
+            let value = crate::review_tags::summary_label(&row.after);
             suggestions.push(Suggestion {
                 field: crate::review_tags::dimension_of(row).unwrap_or_default(),
                 fact_id: row.fact,
-                value: row
-                    .after
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                value,
                 source: row.source.clone(),
                 confidence: row.confidence,
                 before: row

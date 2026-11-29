@@ -109,7 +109,10 @@ impl Preparation {
                     (parts.track, parts.column)
                 })
                 .filter(|(_, column)| {
-                    matches!(column.as_str(), "Rating" | "ColorID" | "Title" | "ArtistID")
+                    matches!(
+                        column.as_str(),
+                        "Rating" | "ColorID" | "Title" | "ArtistID" | "GenreID"
+                    )
                 })
                 .collect(),
             LibraryEdit::TrackTags { tags, .. } => tags

@@ -703,6 +703,8 @@ struct Row {
     title: String,
     /// The artist's name.
     artist: String,
+    /// The native Genre text.
+    genre: String,
 }
 
 fn read_row(db: &rbl_db::Library, track: &str) -> Option<Row> {
@@ -711,7 +713,8 @@ fn read_row(db: &rbl_db::Library, track: &str) -> Option<Row> {
             "SELECT COALESCE(c.rb_local_usn, 0), COALESCE(c.updated_at, ''),
                     COALESCE(c.Rating, 0), COALESCE(CAST(c.ColorID AS INTEGER), 0),
                     COALESCE(c.Title, ''),
-                    COALESCE((SELECT a.Name FROM djmdArtist a WHERE a.ID = c.ArtistID), '')
+                    COALESCE((SELECT a.Name FROM djmdArtist a WHERE a.ID = c.ArtistID), ''),
+                    COALESCE((SELECT g.Name FROM djmdGenre g WHERE g.ID = c.GenreID), '')
              FROM djmdContent c WHERE c.ID = ?1 AND COALESCE(c.rb_local_deleted, 0) = 0",
             [track],
             |r| {
@@ -722,6 +725,7 @@ fn read_row(db: &rbl_db::Library, track: &str) -> Option<Row> {
                     colour: r.get(3)?,
                     title: r.get(4)?,
                     artist: r.get(5)?,
+                    genre: r.get(6)?,
                 })
             },
         )
@@ -735,6 +739,7 @@ fn shows(row: &Row, field: Field, value: &Value) -> bool {
         Field::PrepColour => row.colour == native_number(value),
         Field::Title => value.as_str() == Some(row.title.as_str()),
         Field::Artist => value.as_str() == Some(row.artist.as_str()),
+        Field::GenreField => value.as_str() == Some(row.genre.as_str()),
         // A tag's before is the panel selection, already covered by the
         // row token. It is not a column of this content row.
         Field::Tag => true,
@@ -941,6 +946,7 @@ fn accept_natives(
                                 Field::PrepColour => row.colour = wrote,
                                 Field::Title => row.title = text(),
                                 Field::Artist => row.artist = text(),
+                                Field::GenreField => row.genre = text(),
                                 Field::Tag => {}
                             }
                         }
@@ -1060,7 +1066,7 @@ fn to_accept(
     Ok((chosen, watermark))
 }
 
-/// Refuses an accept by a filter naming a title or an artist: those are
+/// Refuses an accept by a filter naming a title, artist or genre: those are
 /// accepted only by naming their Facts or rows (wbx-66 review).
 fn by_name(asked: &Selection) -> Result<(), ServiceError> {
     if asked.facts.is_empty()
@@ -1068,7 +1074,7 @@ fn by_name(asked: &Selection) -> Result<(), ServiceError> {
         && asked.field.is_some_and(crate::review_text::is_text)
     {
         return Err(bad_request(
-            "a proposed title or artist is accepted only by naming it: give its Fact (or row), not a filter",
+            "a proposed title, artist or genre is accepted only by naming it: give its Fact (or row), not a filter",
         ));
     }
     Ok(())
@@ -1161,6 +1167,9 @@ fn write_one(
         }
         Field::Artist => {
             writer.set_text_if_unchanged(&held.track, CheckedText::Artist, text, &revision)
+        }
+        Field::GenreField => {
+            writer.set_text_if_unchanged(&held.track, CheckedText::Genre, text, &revision)
         }
         Field::Tag => Err(DbError::WriteRefused(
             "a tag is applied through the tag panel, not as a track column".into(),

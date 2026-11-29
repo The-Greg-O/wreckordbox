@@ -95,15 +95,19 @@ fn a_store_from_before_the_index_is_migrated_with_its_lyrics_searchable() {
         let sidecar = Sidecar::open(&folder).unwrap();
         record(&sidecar, "10003", &agent("a"), "Velvet thunder rolls")
     };
-    // Back to the version before the index, as such a store was.
+    // Back to version 10 (before the lyrics index at 11 and Fact reasons at 12).
     {
         let db = Connection::open(folder.join("sidecar.db")).unwrap();
-        db.execute_batch(&format!(
+        db.execute_batch(
             "DROP TRIGGER lyrics_search_add; DROP TRIGGER lyrics_search_drop;
              DROP TABLE lyrics_search;
-             UPDATE meta SET value = '{}' WHERE key = 'schema_version';",
-            SCHEMA_VERSION - 1
-        ))
+             DROP VIEW attached_fact;
+             ALTER TABLE fact DROP COLUMN reason;
+             CREATE VIEW attached_fact AS
+                 SELECT fact.*, fact_track.track_id AS effective_track_id
+                 FROM fact_track JOIN fact ON fact.id = fact_track.fact_id;
+             UPDATE meta SET value = '10' WHERE key = 'schema_version';",
+        )
         .unwrap();
     }
     let sidecar = Sidecar::open(&folder).unwrap();
@@ -119,14 +123,13 @@ fn a_store_from_before_the_index_is_migrated_with_its_lyrics_searchable() {
     assert_eq!(hits(&sidecar, "thunder"), [("10003".to_owned(), id)]);
 }
 
-/// Set plans took schema version 10 and the lyrics index 11 (the two
-/// branches both claimed 10; the integration renumbered lyrics). A store
-/// at 10 holding a Set plan comes up to 11 with the plan as it was kept.
+/// Set plans took schema version 10, the lyrics index 11, and Fact reasons 12.
+/// A store at 10 holding a Set plan comes up to the current schema with the plan intact.
 #[test]
-fn a_version_10_store_with_a_set_plan_is_migrated_to_11_with_the_plan_intact() {
+fn a_version_10_store_with_a_set_plan_is_migrated_to_current_with_the_plan_intact() {
     use wreckordbox_sidecar::set_plans::NewSetPlan;
 
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("sidecar");
     let kept = {
@@ -145,12 +148,17 @@ fn a_version_10_store_with_a_set_plan_is_migrated_to_11_with_the_plan_intact() {
             })
             .unwrap()
     };
-    // Back to version 10 exactly: the Set plan table, no lyrics index.
+    // Back to version 10 exactly: the Set plan table, no lyrics index, no fact.reason.
     {
         let db = Connection::open(folder.join("sidecar.db")).unwrap();
         db.execute_batch(
             "DROP TRIGGER lyrics_search_add; DROP TRIGGER lyrics_search_drop;
              DROP TABLE lyrics_search;
+             DROP VIEW attached_fact;
+             ALTER TABLE fact DROP COLUMN reason;
+             CREATE VIEW attached_fact AS
+                 SELECT fact.*, fact_track.track_id AS effective_track_id
+                 FROM fact_track JOIN fact ON fact.id = fact_track.fact_id;
              UPDATE meta SET value = '10' WHERE key = 'schema_version';",
         )
         .unwrap();
@@ -164,7 +172,7 @@ fn a_version_10_store_with_a_set_plan_is_migrated_to_11_with_the_plan_intact() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "11");
+    assert_eq!(version, SCHEMA_VERSION.to_string());
     assert_eq!(sidecar.set_plan(kept.id).unwrap(), Some(kept.clone()));
     assert_eq!(sidecar.set_plans().unwrap(), [kept]);
     // And the index the migration added works.

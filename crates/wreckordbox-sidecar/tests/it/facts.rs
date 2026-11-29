@@ -263,3 +263,159 @@ fn what_is_known_of_some_audio_is_found_on_every_track_that_has_it() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn fact_reason_is_stored_bounded_and_migrated_from_schema_version_11() {
+    use rusqlite::Connection;
+    use wreckordbox_sidecar::{FactsSnapshot, Kinds, TagSchema, MAX_REASON_CHARS, SCHEMA_VERSION};
+
+    assert_eq!(SCHEMA_VERSION, 12);
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("sidecar");
+    let old_id = {
+        let sidecar = Sidecar::open(&folder).unwrap();
+        let run = sidecar.begin_run(&agent(), "before reason").unwrap();
+        sidecar
+            .record(&NewFact {
+                track_id: "10001",
+                fingerprint: None,
+                kind: GENRE,
+                value: json!(["House"]),
+                source: &agent(),
+                confidence: 0.8,
+                run,
+            })
+            .unwrap()
+            .id
+    };
+
+    // Wind back to schema version 11 (no `reason` column on `fact`).
+    {
+        let db = Connection::open(folder.join("sidecar.db")).unwrap();
+        db.execute_batch(
+            "DROP VIEW attached_fact;
+             ALTER TABLE fact DROP COLUMN reason;
+             CREATE VIEW attached_fact AS
+                 SELECT fact.*, fact_track.track_id AS effective_track_id
+                 FROM fact_track JOIN fact ON fact.id = fact_track.fact_id;
+             UPDATE meta SET value = '11' WHERE key = 'schema_version';",
+        )
+        .unwrap();
+    }
+
+    // Opening migrates 11 -> 12 without losing existing Facts; new Facts store reason.
+    let sidecar = Sidecar::open(&folder).unwrap();
+    let old = sidecar.fact(old_id).unwrap().unwrap();
+    assert_eq!(old.reason, None);
+
+    let run = sidecar.begin_run(&agent(), "with reason").unwrap();
+    let reason = "Intensity 0.71 sits on the median of Energy 2 tracks";
+    let with_reason = sidecar
+        .record_with_reason(
+            &NewFact {
+                track_id: "10001",
+                fingerprint: None,
+                kind: Kind::judgement("energy"),
+                value: json!(2),
+                source: &agent(),
+                confidence: 0.75,
+                run,
+            },
+            Some(&format!("  {reason}  ")),
+        )
+        .unwrap();
+    assert_eq!(with_reason.reason.as_deref(), Some(reason));
+
+    // Overlong and control-character reasons are refused.
+    let too_long = "x".repeat(MAX_REASON_CHARS + 1);
+    assert!(matches!(
+        sidecar.record_with_reason(
+            &NewFact {
+                track_id: "10001",
+                fingerprint: None,
+                kind: Kind::judgement("energy"),
+                value: json!(3),
+                source: &agent(),
+                confidence: 0.75,
+                run,
+            },
+            Some(&too_long),
+        ),
+        Err(SidecarError::Invalid(_))
+    ));
+    assert!(matches!(
+        sidecar.record_with_reason(
+            &NewFact {
+                track_id: "10001",
+                fingerprint: None,
+                kind: Kind::judgement("energy"),
+                value: json!(3),
+                source: &agent(),
+                confidence: 0.75,
+                run,
+            },
+            Some("bad\u{0007}bell"),
+        ),
+        Err(SidecarError::Invalid(_))
+    ));
+    drop(sidecar);
+
+    // Immutable snapshot reads the migrated reason column too.
+    let FactsSnapshot::Open(reader) = FactsSnapshot::open(&folder).unwrap() else {
+        panic!("expected open snapshot");
+    };
+    let read_back = reader.facts("10001", "energy").unwrap();
+    assert_eq!(read_back[0].reason.as_deref(), Some(reason));
+
+    // Built-in `genre_field` and Tag schema delta validation.
+    let schema = TagSchema::parse(
+        r#"version = 1
+[genre]
+terms = [
+  { id = "prog", name = "Progressive" },
+  { id = "down", name = "Downtempo" },
+]
+[dimensions.vocals]
+terms = [
+  { id = "male", name = "Male" },
+  { id = "female", name = "Female" },
+]
+"#,
+    )
+    .unwrap();
+    let kinds = Kinds::load_declared(&folder)
+        .unwrap()
+        .with_schema(&schema)
+        .unwrap();
+    let gf = kinds.get("genre_field").expect("genre_field built in");
+    assert!(gf.check(&json!("Indie Dance")).is_ok());
+    assert!(gf.check(&json!({"add": ["Indie Dance"]})).is_err());
+
+    let genre = kinds.get("genre").unwrap();
+    assert!(genre
+        .check(&json!({"add": ["down"], "remove": ["prog"]}))
+        .is_ok());
+    assert!(genre.check(&json!({"remove": ["prog"]})).is_ok());
+    assert!(genre
+        .check(&json!({"add": ["prog"], "remove": ["prog"]}))
+        .is_err());
+    assert!(genre.check(&json!({"add": [], "remove": []})).is_err());
+    assert!(genre.check(&json!({"remove": ["unknown"]})).is_err());
+    assert_eq!(
+        genre.normalise(json!({"add": ["down"], "remove": []})),
+        json!(["down"])
+    );
+    assert_eq!(
+        genre.normalise(json!({"remove": ["prog"]})),
+        json!({"add": [], "remove": ["prog"]})
+    );
+
+    let vocals = kinds.get("vocals").unwrap();
+    assert!(vocals.check(&json!({"remove": ["male"]})).is_ok());
+    assert!(vocals
+        .check(&json!({"add": ["female"], "remove": ["male"]}))
+        .is_ok());
+    assert!(vocals
+        .check(&json!({"add": ["male", "female"], "remove": []}))
+        .is_err());
+}
