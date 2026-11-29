@@ -21,6 +21,8 @@ pub mod decisions;
 mod entries;
 mod fact_hold;
 pub mod facts;
+pub mod file_tags;
+pub mod file_tags_read;
 pub mod intake;
 pub mod intensity;
 pub mod large_run;

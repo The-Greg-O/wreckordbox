@@ -1573,3 +1573,32 @@ fn review_artwork_fill_is_a_guarded_tool_whose_run_unwinds() {
     structured(&server.call("change_run_unwind", json!({"id": run})));
     assert_eq!(image_path(&sandbox, &covered), "", "unwound");
 }
+
+#[test]
+fn read_tracks_file_tags_is_compact_by_default_and_supports_raw() {
+    let sandbox = Sandbox::new();
+    let wav = sandbox.path("mcp-tags.wav");
+    audio_with_cover(&wav);
+    let id = {
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        writer.import_file(&wav).unwrap()
+    };
+
+    let mut server = sandbox.server();
+    server.start();
+
+    let compact = structured(&server.call("read_tracks_file_tags", json!({"ids": [id]}))).clone();
+    assert_eq!(compact["tracks"][0]["format"], "wav", "{compact}");
+    assert!(compact["tracks"][0]["raw"].is_null(), "{compact}");
+    assert_eq!(compact["tracks"][0]["summary"]["artwork"]["present"], true);
+
+    let full = structured(&server.call(
+        "read_tracks_file_tags",
+        json!({"ids": [id], "raw": true}),
+    ))
+    .clone();
+    assert!(full["tracks"][0]["raw"].is_array(), "{full}");
+    assert!(!full["tracks"][0]["raw"].as_array().unwrap().is_empty());
+}

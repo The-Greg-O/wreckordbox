@@ -178,6 +178,7 @@ fn sweep(s: &Sandbox, id: &str, playlist: &str, tag: &str, populated: bool) {
         ("protection.get", json!({})),
         ("tracks.list", json!({})),
         ("tracks.get", json!({"id":id})),
+        ("tracks.file_tags", json!({"ids":[id],"raw":true})),
         ("tracks.query", json!({})),
         ("mytags.list", json!({})),
         ("mytags.of_track", json!({"id":id})),

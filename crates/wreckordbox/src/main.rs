@@ -8,6 +8,7 @@ mod backup;
 mod barriers;
 mod decisions;
 mod facts;
+mod file_tags;
 mod intake;
 mod intensity;
 mod ledger;
@@ -298,6 +299,10 @@ enum TrackCommands {
     },
     /// Show everything the Library holds about one track.
     Show(tracks::ShowArgs),
+    /// Read every tag frame and an interpreted summary from one or more
+    /// tracks' audio files (at most 50 per call). Never changes the Library,
+    /// the Sidecar or the files.
+    FileTags(file_tags::FileTagsArgs),
     /// Find tracks by any of their fields, by MyTag and by playlist, a page
     /// at a time. Every option given must hold.
     ///
@@ -458,6 +463,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             command: TrackCommands::Show(args),
             ..
         } => print(&tracks::show(&mut connect(&config)?, args, cli.json)?),
+        Commands::Tracks {
+            command: TrackCommands::FileTags(args),
+            ..
+        } => print(&file_tags::run(&mut connect(&config)?, args, cli.json)?),
         Commands::Tracks {
             command: TrackCommands::Query(args),
             ..

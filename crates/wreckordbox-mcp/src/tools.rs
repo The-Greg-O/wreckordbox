@@ -302,6 +302,31 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["id"],
     );
     b.read(
+        "read_tracks_file_tags",
+        "tracks.file_tags",
+        "Read metadata tags directly from one or more tracks' audio files (1 to 50 tracks per call; \
+         reads the offline copy when present, otherwise probes the original with a timeout; \
+         `wreckordbox tracks file-tags`). Returns an interpreted summary with frame provenance by \
+         default; set `raw: true` to include every raw tag frame/field as found.",
+        vec![
+            (
+                "ids",
+                json!({
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "description": "Track identifiers to inspect (1 to 50 per call)."
+                }),
+            ),
+            (
+                "raw",
+                boolean("Include every raw tag frame/field as found in the file (default false, summary only)."),
+            ),
+        ],
+        vec!["ids"],
+    );
+    b.read(
         "read_tracks_query",
         "tracks.query",
         "Tracks by any field, MyTag or playlist, a page at a time; every argument given must hold \
