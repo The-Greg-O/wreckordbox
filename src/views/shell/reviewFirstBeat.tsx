@@ -4,7 +4,9 @@
  * Kept in its own module so `ReviewCards.tsx` stays minimal and easy to merge
  * alongside sibling proposal tickets.
  */
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+
+import { hideProposedGrid, showProposedGrid, useProposedGrid } from "@/lib/proposedGrid";
 
 import type { WaitingFact } from "@/lib/reviewQueue";
 
@@ -155,18 +157,50 @@ export function firstBeatLineNodes(
         </span>
       ) : null}
       {timeMs !== null && options.onShow ? (
-        <button
-          type="button"
-          className={options.styles.button}
-          data-testid="review-first-beat-show"
+        <ProposedOnWave
+          fact={fact.fact}
+          track={fact.track}
+          timeMs={timeMs}
+          addsCue={asObj(fact.after).adds_memory_cue !== false}
           disabled={!options.canShow}
-          title="Load this track, move the playhead to the proposed beat and open the Wave"
-          onClick={() => options.onShow?.(fact.track, timeMs)}
-        >
-          Show
-        </button>
+          className={options.styles.button}
+          onShow={options.onShow}
+        />
       ) : null}
     </span>
   );
   return { before, after };
+}
+
+/**
+ * The switch between the saved grid and the proposed one on the Wave. On: the
+ * track is loaded at the proposed beat and the Wave draws the bar lines and
+ * memory cue as accepting would leave them. Off, or the proposal gone
+ * (decided, or another track chosen): the saved grid again. Nothing is saved.
+ */
+function ProposedOnWave({ fact, track, timeMs, addsCue, disabled, className, onShow }: {
+  fact: number; track: string; timeMs: number; addsCue: boolean; disabled: boolean; className: string;
+  onShow: (track: string, timeMs: number) => void;
+}) {
+  const on = useProposedGrid()?.fact === fact;
+  useEffect(() => () => hideProposedGrid(fact), [fact]);
+  return (
+    <button
+      type="button"
+      className={className}
+      data-testid="review-first-beat-show"
+      aria-pressed={on}
+      disabled={disabled}
+      title={on
+        ? "Draw the saved grid and cues on the Wave again"
+        : "Load this track at the proposed beat and draw the proposed bar lines and memory cue on the Wave. Nothing is saved"}
+      onClick={() => {
+        if (on) { hideProposedGrid(fact); return; }
+        showProposedGrid({ fact, track, timeMs, addsCue });
+        onShow(track, timeMs);
+      }}
+    >
+      {on ? "Show current" : "Show proposed"}
+    </button>
+  );
 }

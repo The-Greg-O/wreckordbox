@@ -118,6 +118,7 @@ import { usePlayRecorder } from "./usePlayRecorder";
 import { previousRestarts } from "@/lib/continuousPlay";
 import { useTrackDetails } from "./useTrackDetails";
 import { useTrackGrid } from "./useTrackGrid";
+import { cuesWithProposed, gridWithBarAt, useProposedGrid } from "@/lib/proposedGrid";
 import { useGridEditor } from "./useGridEditor";
 import { nudgeGrid } from "@/lib/gridEdit";
 import { gridOffReason } from "@/lib/gridOffReason";
@@ -1208,9 +1209,19 @@ export const Player = memo(function Player({
 
   // The beats the detail window actually draws, found by binary search rather
   // than by filtering the whole grid on every tick.
+  // A first-beat proposal Review asked to see: drawn in place of the saved
+  // bar lines and with its memory cue, and nothing else. Loops, jumps, the
+  // metronome and the GRID panel keep working on the saved grid.
+  const proposedAny = useProposedGrid();
+  const proposed = proposedAny !== null && proposedAny.track === track?.id && gridTrackId === track.id ? proposedAny : null;
+  const drawnGrid = useMemo(() => (proposed ? gridWithBarAt(grid, proposed.timeMs) : grid), [grid, proposed]);
   const beats = useMemo(
-    () => (total > 0 ? beatsIn(grid, window.from * total * 1000, window.to * total * 1000) : []),
-    [grid, window, total],
+    () => (total > 0 ? beatsIn(drawnGrid, window.from * total * 1000, window.to * total * 1000) : []),
+    [drawnGrid, window, total],
+  );
+  const drawnCues = useMemo(
+    () => (proposed?.addsCue ? cuesWithProposed(cues, proposed.timeMs) : cues),
+    [cues, proposed],
   );
 
   // The tempo, for the bar count the frame loop prints.
@@ -2509,14 +2520,15 @@ export const Player = memo(function Player({
                 />
               ) : null}
               <BeatGrid
-                grid={grid}
+                grid={drawnGrid}
                 beats={beats}
                 totalMs={total * 1000}
                 window={window}
                 everyBeat={showsEveryBeat(bars)}
                 fromMs={gridEditor.fromMs}
               />
-              <CueMarkers cues={cues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              <CueMarkers cues={drawnCues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              {proposed ? <span className={styles.proposedNote} data-testid="wave-proposed-note">Showing the proposed grid{proposed.addsCue ? " and memory cue" : ""} · not saved</span> : null}
             </div>
           </div>
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
@@ -2808,7 +2820,7 @@ export const Player = memo(function Player({
                   half={viewPrefs.overviewWaveform === "half"}
                 />
               ) : null}
-              <CueMarkers cues={cues} totalMs={total * 1000} loop={playback.loop} />
+              <CueMarkers cues={drawnCues} totalMs={total * 1000} loop={playback.loop} />
               <OverviewTempoMarkers grid={grid} totalMs={total * 1000} />
             </div>
             {/* How far through the track the head is, under the overview. */}
@@ -3009,7 +3021,7 @@ export const Player = memo(function Player({
                 />
               ) : null}
               <BeatGrid
-                grid={grid}
+                grid={drawnGrid}
                 beats={beats}
                 totalMs={total * 1000}
                 window={window}
@@ -3020,7 +3032,8 @@ export const Player = memo(function Player({
               {gridEditor.fromMs !== null && total > 0 ? (
                 <GridEditBoundary fromMs={gridEditor.fromMs} totalMs={total * 1000} window={window} />
               ) : null}
-              <CueMarkers cues={cues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              <CueMarkers cues={drawnCues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              {proposed ? <span className={styles.proposedNote} data-testid="wave-proposed-note">Showing the proposed grid{proposed.addsCue ? " and memory cue" : ""} · not saved</span> : null}
             </div>
             {/* Bars elapsed, printed to the left of the playhead. Its text and
                 its position are both the frame loop's, so React renders it
