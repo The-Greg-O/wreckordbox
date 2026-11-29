@@ -164,6 +164,7 @@ export type Action =
   // `GO_TO_TREE` in `shellTreeOverlay.ts`). No row in `BINDINGS` either.
   | "goToTree"
   | "setPlanMoveUp" | "setPlanMoveDown" | "setPlanSwap" | "setPlanReset"
+  | "setPlanPrevTrack" | "setPlanNextTrack" | "setPlanAudition" | "setPlanToggleOrder"
   | "addToTarget"
   | "moveTargetUp"
   | "moveTargetDown"
