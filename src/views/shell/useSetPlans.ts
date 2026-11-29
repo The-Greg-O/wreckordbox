@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { Backend, RowDto } from "@/ipc/types";
-import type { PlanTrack, Recipe, SetPlan, SetPlanData, SetPlanListing, TrackMeasurement } from "@/lib/setPlan";
+import { planIntensityVersion, type PlanTrack, type Recipe, type SetPlan, type SetPlanData, type SetPlanListing, type TrackMeasurement } from "@/lib/setPlan";
 
 /**
  * The Library's Set plans, read while `enabled`: the shell is on and a
@@ -38,29 +38,65 @@ export function useSetPlans(enabled: boolean) {
   return { plans, error: enabled ? error : null, selected, select, refresh };
 }
 
-export async function measured(backend: Backend, track: PlanTrack, row?: RowDto): Promise<PlanTrack> {
+interface IntensityShown {
+  intensity: { value: TrackMeasurement; stale: boolean; superseded: boolean } | null;
+  audio?: string;
+  /** The method version the service measures with. */
+  method_version?: number;
+  /** The track's current Measurement is of an older method version and waits to be measured again. */
+  needs_remeasure?: boolean;
+}
+
+/** What `measured` puts on a track, and `recheck` and `withSettled` take off again before asking anew. */
+const MEASURED = ["measuredSummary", "curve", "curveOffset", "curveStep", "unchecked", "otherVersion", "measurementVersion", "needsRemeasure", "problem"] as const;
+function unmeasured(track: PlanTrack): PlanTrack {
+  const next = { ...track };
+  for (const key of MEASURED) delete next[key];
+  return next;
+}
+
+async function ask(backend: Backend, track: PlanTrack, row: RowDto | undefined, planVersion: number | null): Promise<{ track: PlanTrack; methodVersion: number | null }> {
   const result: PlanTrack = { ...track, ...(row ? { row, duration: row.durationSec } : { problem: "Track no longer in the Library" }) };
+  let methodVersion: number | null = null;
   try {
-    const shown = await backend.setPlanRead("intensity.show", { id: track.id }) as { intensity: { value: TrackMeasurement; stale: boolean; superseded: boolean } | null; audio?: string };
+    const shown = await backend.setPlanRead("intensity.show", { id: track.id }) as IntensityShown;
+    if (Number.isFinite(shown.method_version)) methodVersion = shown.method_version!;
+    if (shown.needs_remeasure) result.needsRemeasure = true;
     const held = shown.intensity;
     // Shown as last recorded while the service has not compared it with the audio file.
     if (shown.audio === "unchecked" && held) result.unchecked = true;
-    if (held && !held.stale && !held.superseded && Number.isFinite(held.value.summary?.intensity)) {
-      result.measuredMean = held.value.summary!.intensity;
-    }
-    const curve = held && !held.stale && !held.superseded ? held.value.curve : undefined;
-    if (curve?.intensity.length && curve.intensity.every(Number.isFinite) && curve.step_seconds > 0) {
-      result.curve = curve.intensity; result.curveOffset = curve.offset_seconds; result.curveStep = curve.step_seconds;
+    const current = held && !held.stale && !held.superseded ? held.value : undefined;
+    const version = current?.method?.version;
+    if (current && version !== undefined) result.measurementVersion = version;
+    // Numbers of two method versions are never mixed: a Measurement of another
+    // version than the plan's leaves the plan's own value, and gives no curve.
+    // A plan with no version of its own takes the service's current one.
+    const wanted = planVersion ?? methodVersion;
+    if (current && wanted !== null && version !== wanted) result.otherVersion = true;
+    else if (current) {
+      if (Number.isFinite(current.summary?.intensity)) result.measuredSummary = current.summary!.intensity;
+      const curve = current.curve;
+      if (curve?.intensity.length && curve.intensity.every(Number.isFinite) && curve.step_seconds > 0) {
+        result.curve = curve.intensity; result.curveOffset = curve.offset_seconds; result.curveStep = curve.step_seconds;
+      }
     }
   } catch (e) { result.problem = `${result.problem ? `${result.problem}; ` : ""}Intensity unavailable: ${errorMessage(e)}`; }
-  return result;
+  return { track: result, methodVersion };
+}
+
+/**
+ * `track` with its current Measurement, for a plan whose Intensity values are
+ * of method version `planVersion` (null: the service's current version, for a
+ * plan with no Intensity values of its own). A Measurement of another version is not
+ * taken (`otherVersion`): the track keeps the value it came with.
+ */
+export async function measured(backend: Backend, track: PlanTrack, row: RowDto | undefined, planVersion: number | null): Promise<PlanTrack> {
+  return (await ask(backend, track, row, planVersion)).track;
 }
 
 /** The track asked about again, for one whose Intensity was not checked against the audio yet. */
-export function recheck(backend: Backend, track: PlanTrack): Promise<PlanTrack> {
-  const again = { ...track };
-  delete again.measuredMean; delete again.curve; delete again.curveOffset; delete again.curveStep; delete again.unchecked; delete again.problem;
-  return measured(backend, again, track.row);
+export function recheck(backend: Backend, track: PlanTrack, planVersion: number | null): Promise<PlanTrack> {
+  return measured(backend, unmeasured(track), track.row, planVersion);
 }
 
 /** `tracks` with the measurements of `settled` (by id), order and everything else kept. */
@@ -68,23 +104,29 @@ export function withSettled(tracks: readonly PlanTrack[], settled: ReadonlyMap<s
   return tracks.map(track => {
     const now = settled.get(track.id);
     if (!now) return track;
-    const next = { ...track };
-    delete next.measuredMean; delete next.curve; delete next.curveOffset; delete next.curveStep; delete next.unchecked; delete next.problem;
-    return { ...next, ...(now.measuredMean === undefined ? {} : { measuredMean: now.measuredMean }), ...(now.curve ? { curve: now.curve, curveOffset: now.curveOffset, curveStep: now.curveStep } : {}), ...(now.problem ? { problem: now.problem } : {}) };
+    const next: Record<string, unknown> = { ...unmeasured(track) };
+    for (const key of MEASURED) if (key !== "unchecked" && now[key] !== undefined) next[key] = now[key];
+    return next as unknown as PlanTrack;
   });
 }
 
 export async function readSetPlan(id: number): Promise<SetPlanData> {
   const backend = await getBackend();
   const stored = await backend.setPlanRead("setplans.show", { id }) as SetPlan;
-  const checked = await backend.setPlanRead("setplans.check", { recipe: stored.recipe }) as { valid: boolean; recipe: Recipe; problems: { message: string }[] };
+  // `stored`: the Recipe of a plan already built, read as written. Without it a
+  // Recipe not marked with the current Intensity version is refused, and no
+  // plan built under an older version would open.
+  const checked = await backend.setPlanRead("setplans.check", { recipe: stored.recipe, stored: true }) as { valid: boolean; recipe: Recipe; problems: { message: string }[] };
   if (!checked.valid) throw new Error(`Recipe cannot be checked: ${checked.problems.map(p => p.message).join("; ")}`);
   const pool = await backend.setPlanRows([...new Set([...stored.pool, ...stored.plan.tracks.map(t => t.id)])]);
+  const planVersion = planIntensityVersion(stored);
   // Four questions at a time; the service answers each without reading audio
   // (a track it has yet to compare with its file comes back `unchecked`).
   const tracks: PlanTrack[] = [];
+  let methodVersion: number | null = null;
   for (let i = 0; i < stored.plan.tracks.length; i += 4) {
-    tracks.push(...await Promise.all(stored.plan.tracks.slice(i, i + 4).map(t => measured(backend, t, pool.find(r => r.id === t.id)))));
+    const answers = await Promise.all(stored.plan.tracks.slice(i, i + 4).map(t => ask(backend, t, pool.find(r => r.id === t.id), planVersion)));
+    for (const answer of answers) { tracks.push(answer.track); methodVersion ??= answer.methodVersion; }
   }
-  return { stored, recipe: checked.recipe, tracks, pool };
+  return { stored, recipe: checked.recipe, tracks, pool, methodVersion };
 }
