@@ -48,23 +48,9 @@ pub fn quiet_sparse(seconds: f64) -> Vec<f32> {
     out
 }
 
-/// A kick on every beat at `bpm`, a noise hat on every sixteenth and a
-/// held bass note, `gain` times as loud as the full-strength pattern.
+/// The hard, bright loop ([`hard_bright`]) at `bpm`, `gain` times as loud.
 pub fn loud_busy_at(seconds: f64, bpm: f64, gain: f32) -> Vec<f32> {
-    let mut out = vec![0.0; frames(seconds)];
-    sine(&mut out, 55.0, 0.2 * gain);
-    let beat = 60.0 / bpm;
-    let mut at = 0.0;
-    let mut sixteenth = 0;
-    while at < seconds {
-        if sixteenth % 4 == 0 {
-            hit(&mut out, at, 0.15, 60.0, 0.6 * gain);
-        }
-        hit(&mut out, at, 0.03, 0.0, 0.2 * gain);
-        sixteenth += 1;
-        at = f64::from(sixteenth) * beat / 4.0;
-    }
-    out
+    hard_bright(seconds, bpm, gain)
 }
 
 pub fn loud_busy(seconds: f64) -> Vec<f32> {

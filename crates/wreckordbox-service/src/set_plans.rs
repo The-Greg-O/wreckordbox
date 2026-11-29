@@ -14,7 +14,9 @@
 //!   "none".
 //! - **Intensity** is `summary.intensity` of the track's current Intensity:
 //!   a live Fact from `wreckordbox-intensity`, valid for this method
-//!   version, of the audio the file holds now (by the evidence a measuring
+//!   version (never an older version's: such a track is named as waiting
+//!   to be measured again, and a Recipe says which version its numbers are
+//!   for), of the audio the file holds now (by the evidence a measuring
 //!   left of the file's size and time, `audio_check`; a file that has
 //!   changed since is fingerprinted once; nothing is recorded or marked).
 //!
@@ -72,6 +74,11 @@ pub mod events {
 pub struct Check {
     /// The Recipe's text.
     pub recipe: String,
+    /// The Recipe of a Set plan already built, to be read as it was
+    /// written: its `[intensity] version` may be missing or an older one.
+    /// For showing a kept plan; a Recipe to build from is checked without.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stored: bool,
 }
 
 /// What `setplans.check` answers. A Recipe with mistakes is an answer
@@ -111,6 +118,11 @@ pub struct Built {
     pub built: bool,
     pub set_plan: Option<SetPlan>,
     pub unsatisfiable: Option<Unsatisfiable>,
+    /// The pool's tracks whose Intensity was measured by an older method
+    /// version: they are waiting to be measured again (`intensity measure`)
+    /// and were not used, because versions are never mixed in a plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_remeasure: Vec<String>,
 }
 
 /// Arguments of `setplans.show`.
@@ -209,7 +221,7 @@ pub(crate) fn answer(
     let value = match request.command.as_str() {
         commands::SETPLANS_CHECK => {
             let check: Check = facts::arguments(request)?;
-            to_value(&checked(stems, &check.recipe))
+            to_value(&checked(stems, &check.recipe, check.stored))
         }
         commands::SETPLANS_BUILD => {
             let wanted: Build = facts::arguments(request)?;
@@ -264,8 +276,12 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, ServiceError> {
 
 /// Reads a Recipe and checks the Situations it names against the Tag
 /// schema's `situation` dimension, when a valid schema has one.
-fn read_recipe(stems: &Stems, text: &str) -> Result<Recipe, Vec<Problem>> {
-    let recipe = Recipe::parse(text)?;
+fn read_recipe(stems: &Stems, text: &str, stored: bool) -> Result<Recipe, Vec<Problem>> {
+    let recipe = if stored {
+        Recipe::parse_stored(text)?
+    } else {
+        Recipe::parse(text)?
+    };
     let path = stems.sidecar_dir().join(TAG_SCHEMA_FILE);
     if !path.is_file() {
         return Ok(recipe);
@@ -303,8 +319,8 @@ fn read_recipe(stems: &Stems, text: &str) -> Result<Recipe, Vec<Problem>> {
     }
 }
 
-fn checked(stems: &Stems, text: &str) -> Checked {
-    match read_recipe(stems, text) {
+fn checked(stems: &Stems, text: &str, stored: bool) -> Checked {
+    match read_recipe(stems, text, stored) {
         Ok(recipe) => Checked {
             valid: true,
             problems: Vec::new(),
@@ -323,7 +339,7 @@ fn build(
     wanted: &Build,
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
 ) -> Result<Built, ServiceError> {
-    let recipe = read_recipe(stems, &wanted.recipe).map_err(|problems| {
+    let recipe = read_recipe(stems, &wanted.recipe, false).map_err(|problems| {
         let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
         ServiceError::new(
             codes::RECIPE_INVALID,
@@ -343,7 +359,7 @@ fn build(
         ));
     }
     let pool = lookup(wanted)?;
-    let (candidates, why) = candidates(stems, &recipe, &pool)?;
+    let (candidates, why, waiting_remeasure) = candidates(stems, &recipe, &pool)?;
     let pool_ids: Vec<String> = pool.iter().map(|t| t.id.clone()).collect();
     let explain = |left_out: &mut Vec<sequence::LeftOut>| {
         for out in left_out {
@@ -361,6 +377,7 @@ fn build(
                 built: false,
                 set_plan: None,
                 unsatisfiable: Some(*unsatisfiable),
+                waiting_remeasure,
             })
         }
         Ok(mut plan) => {
@@ -380,6 +397,7 @@ fn build(
                 built: true,
                 set_plan: Some(kept),
                 unsatisfiable: None,
+                waiting_remeasure,
             })
         }
     }
@@ -436,13 +454,24 @@ fn keep(
         .map_err(|e| stems::sidecar_error(&e))
 }
 
+/// A Recipe's Intensity numbers are written for the version the service
+/// measures with: the two crates must name the same one.
+const _: () = assert!(
+    wreckordbox_setplan::recipe::INTENSITY_VERSION == wreckordbox_intensity::METHOD_VERSION
+);
+
+/// What [`candidates`] answers: the sequencer's view of each pool track;
+/// for each track with no usable Intensity, why; and the tracks whose
+/// Intensity is of an older method version, waiting to be measured again.
+type Candidates = (Vec<Candidate>, BTreeMap<String, String>, Vec<String>);
+
 /// The sequencer's view of each pool track, and for each track with no
 /// usable Intensity, why.
 fn candidates(
     stems: &Stems,
     recipe: &Recipe,
     pool: &[PoolTrack],
-) -> Result<(Vec<Candidate>, BTreeMap<String, String>), ServiceError> {
+) -> Result<Candidates, ServiceError> {
     let rules = Rules::load(stems.sidecar_dir())
         .map_err(|why| ServiceError::new(crate::standing::RULES_INVALID, why))?;
     let wants_intensity = recipe.intensity.is_some();
@@ -464,6 +493,7 @@ fn candidates(
             .collect()
     })?;
     let mut why = BTreeMap::new();
+    let mut waiting = Vec::new();
     let mut out = Vec::with_capacity(pool.len());
     for (track, (situations, genres, intensities)) in pool.iter().zip(stored) {
         let situations = rules.standing(&situations).0.map(|fact| terms(&fact.value));
@@ -475,8 +505,11 @@ fn candidates(
         let intensity = if wants_intensity {
             match current_intensity(stems, track, &intensities) {
                 Ok(value) => Some(value),
-                Err(reason) => {
+                Err(NoIntensity { reason, older }) => {
                     why.insert(track.id.clone(), reason);
+                    if older {
+                        waiting.push(track.id.clone());
+                    }
                     None
                 }
             }
@@ -495,7 +528,7 @@ fn candidates(
             added: track.added.clone(),
         });
     }
-    Ok((out, why))
+    Ok((out, why, waiting))
 }
 
 /// A Fact's value as a list of terms (a single text is a list of one).
@@ -510,8 +543,28 @@ fn terms(value: &Value) -> Vec<String> {
     }
 }
 
+/// Why a pool track has no Intensity a plan can use.
+struct NoIntensity {
+    reason: String,
+    /// It has one of this audio, by an older method version.
+    older: bool,
+}
+
+impl From<String> for NoIntensity {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            older: false,
+        }
+    }
+}
+
 /// The track's current Intensity summary, or why it has none.
-fn current_intensity(stems: &Stems, track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
+fn current_intensity(
+    stems: &Stems,
+    track: &PoolTrack,
+    facts: &[Fact],
+) -> Result<f64, NoIntensity> {
     let ours: Vec<&Fact> = facts
         .iter()
         .filter(|fact| crate::intensity::is_ours(fact) && fact.is_live())
@@ -520,20 +573,22 @@ fn current_intensity(stems: &Stems, track: &PoolTrack, facts: &[Fact]) -> Result
         return Err(format!(
             "never measured: `wreckordbox intensity measure {}` measures it",
             track.id
-        ));
+        )
+        .into());
     }
     if !track.path.is_file() {
         return Err(format!(
             "its audio file is missing: there is no {}",
             track.path.display()
-        ));
+        )
+        .into());
     }
     // From the evidence a measuring left while the file is as it was then;
     // read only when it is not (wbx-2ce). A build holds nothing meanwhile.
     let audio = stems
         .audio
         .current(&track.path)
-        .map_err(|e| format!("its audio file cannot be read: {e}"))?;
+        .map_err(|e| NoIntensity::from(format!("its audio file cannot be read: {e}")))?;
     let current: Vec<&Fact> = ours
         .into_iter()
         .filter(|fact| {
@@ -546,15 +601,24 @@ fn current_intensity(stems: &Stems, track: &PoolTrack, facts: &[Fact]) -> Result
         return Err(format!(
             "its audio has changed since it was measured: `wreckordbox intensity measure {}` measures it again",
             track.id
-        ));
+        )
+        .into());
     }
     current
-        .into_iter()
+        .iter()
         .find_map(|fact| crate::intensity::valid(fact).map(|value| value.summary.intensity))
         .ok_or_else(|| {
-            format!(
-                "it was measured by an older method: `wreckordbox intensity measure {}` measures it again",
-                track.id
-            )
+            let stored = current
+                .iter()
+                .find_map(|fact| crate::intensity::version_of(&fact.value));
+            NoIntensity {
+                reason: format!(
+                    "waiting to be measured again: its Intensity is of method version {}, this build measures version {}, and the two are never mixed; `wreckordbox intensity measure {}` measures it again",
+                    stored.map_or_else(|| "?".to_owned(), |version| version.to_string()),
+                    wreckordbox_intensity::METHOD_VERSION,
+                    track.id
+                ),
+                older: true,
+            }
         })
 }

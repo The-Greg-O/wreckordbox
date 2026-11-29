@@ -7,6 +7,7 @@
 //! tracks = 8                    # how many tracks the Set plan holds
 //!
 //! [intensity]                   # how Intensity should move across the set
+//! version = 3                   # the Intensity method version the numbers below are written for
 //! shape = [                     # where in the set (0 first .. 1 last), the Intensity wanted there
 //!   { at = 0.0, intensity = 0.3 },
 //!   { at = 0.7, intensity = 0.9 },
@@ -50,6 +51,12 @@
 //! `max_change`, `max_moves`, a place with `require = true`) are never
 //! broken in a Set plan; the weights only rank the plans that keep them.
 //!
+//! `[intensity] version` is required with an `[intensity]` section: an
+//! Intensity of 0.8 is a different track under each method version, so a
+//! Recipe says which version its `shape` and `max_step` are written for, and
+//! one written for another version than [`INTENSITY_VERSION`] is refused
+//! with how to convert it ([`INTENSITY_CONVERSION`]).
+//!
 //! There is no clock here: recency is measured to `as_of`, or to the
 //! newest date added in the pool, so the same Recipe and pool always give
 //! the same plan.
@@ -61,6 +68,16 @@ use toml::Spanned;
 /// The only version of the format there is. Fields added since (wbx-b59)
 /// are optional with defaults that read an older Recipe as written.
 pub const VERSION: i64 = 1;
+
+/// The Intensity method version a Recipe's Intensity numbers must be
+/// written for: the version the Library service measures with (the service
+/// checks the two agree).
+pub const INTENSITY_VERSION: u32 = 3;
+
+/// How to turn Intensity numbers written for method version 2 into version
+/// 3's, in words for a [`Problem`]: the values at the same rank in a house
+/// and techno Library.
+pub const INTENSITY_CONVERSION: &str = "at the same Library rank, version 2's 0.70, 0.75, 0.79, 0.83 and 0.87 are version 3's 0.41, 0.50, 0.61, 0.74 and 0.85; the spread is about 2.5 times wider, so a max_step of 0.2 becomes about 0.5";
 
 /// One mistake in a Recipe: the line it is on when known, and what is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +110,11 @@ pub struct Recipe {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Intensity {
+    /// The Intensity method version the numbers are written for, as the
+    /// file says: [`INTENSITY_VERSION`] in every Recipe [`Recipe::parse`]
+    /// passes; whatever was written, or nothing, in one read by
+    /// [`Recipe::parse_stored`].
+    pub version: Option<u32>,
     pub shape: Vec<Point>,
     pub max_step: Option<f64>,
     pub missing: Missing,
@@ -224,6 +246,21 @@ impl Recipe {
     /// # Errors
     /// The text is not a valid Recipe; at least one [`Problem`].
     pub fn parse(text: &str) -> Result<Self, Vec<Problem>> {
+        Self::read(text, false)
+    }
+
+    /// Reads the Recipe of a Set plan already built, as it was written: as
+    /// [`Recipe::parse`], but its `[intensity] version` may be missing or
+    /// another version's. For showing a kept plan beside the Recipe it was
+    /// built from; never for building.
+    ///
+    /// # Errors
+    /// The text is not a valid Recipe; at least one [`Problem`].
+    pub fn parse_stored(text: &str) -> Result<Self, Vec<Problem>> {
+        Self::read(text, true)
+    }
+
+    fn read(text: &str, stored: bool) -> Result<Self, Vec<Problem>> {
         let raw: Raw = toml::from_str(text).map_err(|e| {
             let line = e.span().map(|span| line_of(text, span.start));
             vec![Problem {
@@ -233,6 +270,7 @@ impl Recipe {
         })?;
         let mut check = Check {
             text,
+            stored,
             problems: Vec::new(),
         };
         let recipe = check.recipe(raw);
@@ -292,6 +330,7 @@ struct Raw {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawIntensity {
+    version: Option<Spanned<i64>>,
     shape: Option<Spanned<Vec<Spanned<RawPoint>>>>,
     max_step: Option<Spanned<f64>>,
     #[serde(default)]
@@ -363,6 +402,8 @@ struct RawGenre {
 
 struct Check<'a> {
     text: &'a str,
+    /// The Recipe of a plan already built: any Intensity version is read.
+    stored: bool,
     problems: Vec<Problem>,
 }
 
@@ -658,6 +699,36 @@ impl Check<'_> {
 
     fn intensity(&mut self, section: &Spanned<RawIntensity>) -> Option<Intensity> {
         let raw = section.get_ref();
+        let version = raw
+            .version
+            .as_ref()
+            .and_then(|version| u32::try_from(*version.get_ref()).ok());
+        if !self.stored {
+            match &raw.version {
+                None => self.at(
+                    section,
+                    format!(
+                        "[intensity] does not say which Intensity method version its numbers are written for, so they were written for version 2 or earlier; this build measures version {INTENSITY_VERSION}, where the same numbers mean other tracks. Convert `shape` and `max_step` ({INTENSITY_CONVERSION}), then write `version = {INTENSITY_VERSION}` under [intensity]"
+                    ),
+                ),
+                Some(written) if version != Some(INTENSITY_VERSION) => {
+                    let found = *written.get_ref();
+                    self.at(
+                        written,
+                        if u32::try_from(found).is_ok_and(|found| found < INTENSITY_VERSION) {
+                            format!(
+                                "intensity.version is {found}: the Intensity numbers are written for method version {found}, and this build measures version {INTENSITY_VERSION}, where the same numbers mean other tracks. Convert `shape` and `max_step` ({INTENSITY_CONVERSION}), then write `version = {INTENSITY_VERSION}`"
+                            )
+                        } else {
+                            format!(
+                                "intensity.version is {found}; this build measures Intensity method version {INTENSITY_VERSION} and reads no other"
+                            )
+                        },
+                    );
+                }
+                Some(_) => {}
+            }
+        }
         let mut shape = Vec::new();
         match &raw.shape {
             None => self.at(
@@ -733,6 +804,7 @@ impl Check<'_> {
         };
         let weight = self.weight("intensity", raw.weight.as_ref());
         (!shape.is_empty()).then_some(Intensity {
+            version,
             shape,
             max_step,
             missing: raw.missing,

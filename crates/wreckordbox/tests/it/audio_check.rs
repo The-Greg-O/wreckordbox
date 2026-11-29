@@ -187,7 +187,7 @@ fn a_measured_track_is_shown_with_no_read_of_its_audio_by_this_service_and_the_n
     let recipe = sandbox.path().join("rise.toml");
     std::fs::write(
         &recipe,
-        "version = 1\ntracks = 2\n[intensity]\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+        "version = 1\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
     )
     .unwrap();
     let built = promptly(

@@ -2076,6 +2076,7 @@ version = 1
 name = "Warm-up to peak"
 tracks = 8
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 0.3 }, { at = 0.7, intensity = 0.9 }, { at = 1, intensity = 0.5 }]
 [tempo]
 max_change = 4          # percent; a hard limit

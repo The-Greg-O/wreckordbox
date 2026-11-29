@@ -473,6 +473,7 @@ name = "Warm-up hour"
 tracks = 12
 
 [intensity]
+version = 3
 shape = [
   { at = 0.0, intensity = 0.28 },
   { at = 0.45, intensity = 0.42 },
@@ -516,6 +517,7 @@ name = "Peak-time hour"
 tracks = 15
 
 [intensity]
+version = 3
 shape = [
   { at = 0.0, intensity = 0.72 },
   { at = 0.3, intensity = 0.88 },
@@ -559,6 +561,7 @@ name = "Closing set"
 tracks = 13
 
 [intensity]
+version = 3
 shape = [
   { at = 0.0, intensity = 0.78 },
   { at = 0.25, intensity = 0.82 },

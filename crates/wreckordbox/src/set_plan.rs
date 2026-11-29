@@ -14,7 +14,9 @@ use wreckordbox_service::{codes, Client, ServiceError};
 #[derive(Subcommand)]
 pub enum SetPlanCommands {
     /// Check a Recipe file, naming each mistake and its line. Fails when
-    /// the Recipe cannot be used.
+    /// the Recipe cannot be used. A Recipe whose `[intensity]` numbers are
+    /// not marked for the Intensity method version in use (`version = 3`)
+    /// is a mistake, reported with how to convert them.
     Check {
         #[arg(value_name = "RECIPE")]
         file: PathBuf,
@@ -93,7 +95,10 @@ pub fn run(
         SetPlanCommands::Check { file } => {
             let (recipe, _) = read(file)?;
             let checked: Checked =
-                client.call(commands::SETPLANS_CHECK, json!(Check { recipe }))?;
+                client.call(commands::SETPLANS_CHECK, json!(Check {
+                    recipe,
+                    stored: false
+                }))?;
             let text = if as_json {
                 json!(checked).to_string()
             } else if checked.valid {
@@ -136,16 +141,30 @@ pub fn run(
             let built: Built = client.call(commands::SETPLANS_BUILD, json!(asked))?;
             let text = if as_json {
                 json!(built).to_string()
-            } else if let Some(plan) = &built.set_plan {
-                plan_text(plan)
-            } else if let Some(why) = &built.unsatisfiable {
-                let mut out = why.message.clone();
-                for out_track in &why.left_out {
-                    let _ = write!(out, "\n  {}", out_track.message);
+            } else {
+                let mut out = if let Some(plan) = &built.set_plan {
+                    plan_text(plan)
+                } else if let Some(why) = &built.unsatisfiable {
+                    let mut out = why.message.clone();
+                    for out_track in &why.left_out {
+                        let _ = write!(out, "\n  {}", out_track.message);
+                    }
+                    out
+                } else {
+                    String::new()
+                };
+                if !built.waiting_remeasure.is_empty() {
+                    let count = built.waiting_remeasure.len();
+                    let _ = write!(
+                        out,
+                        "\n{count} {} of the pool {} waiting to be measured again (Intensity of an older method version, never mixed with this one) and {} not used: wreckordbox intensity measure {}",
+                        if count == 1 { "track" } else { "tracks" },
+                        if count == 1 { "is" } else { "are" },
+                        if count == 1 { "was" } else { "were" },
+                        built.waiting_remeasure.join(" ")
+                    );
                 }
                 out
-            } else {
-                String::new()
             };
             Ok((text, built.built))
         }
@@ -198,6 +217,18 @@ fn plan_text(kept: &SetPlan) -> String {
         plan["tracks"].as_array().map_or(0, Vec::len),
         plan["score"]
     );
+    let has_intensity = plan["tracks"]
+        .as_array()
+        .is_some_and(|tracks| tracks.iter().any(|track| track["intensity"].is_number()));
+    match plan["intensity_version"].as_u64() {
+        Some(version) => {
+            let _ = write!(out, "\nIntensity values are of method version {version}.");
+        }
+        None if has_intensity => out.push_str(
+            "\nBuilt with Intensity method version 2 or earlier: the Intensity values and targets below are on that version's scale, as they were when the plan was built, and are not comparable with a later version's. Build it again from a Recipe marked for the current version to plan on the current measure.",
+        ),
+        None => {}
+    }
     let reasons = |criteria: &serde_json::Value, out: &mut String| {
         for c in criteria.as_array().into_iter().flatten() {
             let _ = write!(

@@ -419,7 +419,7 @@ fn pinned_scores(values: &[f64]) -> Vec<f64> {
         })
         .collect();
     let recipe = Recipe::parse(&format!(
-        "version = 1\ntracks = {n}\n[intensity]\nshape = [{{ at = 0.0, intensity = 0.6 }}]\n[situations]\nweight = 0.0\nplace = [{}]\n",
+        "version = 1\ntracks = {n}\n[intensity]\nversion = 3\nshape = [{{ at = 0.0, intensity = 0.6 }}]\n[situations]\nweight = 0.0\nplace = [{}]\n",
         places.join(", ")
     ))
     .unwrap();
@@ -484,6 +484,7 @@ fn worked_transition_is_what_the_sequencer_scores() {
 version = 1
 tracks = 2
 [intensity]
+version = 3
 shape = [{ at = 0.0, intensity = 0.6 }]
 [tempo]
 max_change = 4.0
