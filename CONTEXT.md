@@ -142,6 +142,14 @@ _Avoid_: Rules, template, preset
 An ordered choice of tracks built from a Recipe, held in the Sidecar with the reason for each transition and a suggested place to mix. It reaches the Library and a Stick as an ordinary playlist.
 _Avoid_: Setlist, set, generated playlist
 
+**Running time**:
+A Set plan's elapsed set duration once transitions overlap, using supplied mix points where present and the DJ's assumed overlap per transition elsewhere, rather than the raw sum of full track lengths.
+_Avoid_: Total duration (when overlap is accounted for)
+
+**Audition**:
+Playing a Set plan transition from shortly before the outgoing track's mix-out point and cutting straight into the incoming track's mix-in point, so the DJ can hear the hand-over without sitting through the whole track.
+_Avoid_: Crossfade preview, automix
+
 **Round-trip**:
 Bringing cues, ratings and play history changed on a Stick at a gig back into the Library.
 _Avoid_: Sync back, import (import means adding audio files to the Library)
