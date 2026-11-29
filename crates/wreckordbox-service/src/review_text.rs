@@ -31,7 +31,7 @@ use crate::protocol::ServiceError;
 use crate::stems::Stems;
 
 /// The fields whose proposals wait here, in the order rows are listed.
-pub(crate) const FIELDS: [Field; 2] = [Field::Title, Field::Artist];
+pub(crate) const FIELDS: [Field; 3] = [Field::Title, Field::Artist, Field::GenreField];
 
 /// Why every such row waits: only the DJ decides.
 pub(crate) const REASON: &str = "waits_for_dj";
@@ -63,6 +63,7 @@ pub(crate) fn canonical(text: &str) -> i64 {
 pub(crate) fn native(index: &rbl_index::Library, row: u32, field: Field) -> String {
     match field {
         Field::Artist => index.artist_name(row).to_owned(),
+        Field::GenreField => index.genre_name(row).to_owned(),
         _ => index.title.get(row as usize).to_owned(),
     }
 }
@@ -109,6 +110,7 @@ pub(crate) fn of_track(
                 confidence: f.confidence,
                 reason: REASON.to_owned(),
                 threshold: None,
+                fact_reason: f.reason.clone(),
             })
         })
         .collect();
