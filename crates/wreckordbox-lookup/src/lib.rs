@@ -305,7 +305,7 @@ fn primary_artist(artist: &str) -> String {
     }
 }
 
-fn bare_title(title: &str) -> String {
+pub(crate) fn bare_title(title: &str) -> String {
     const PLAIN: [&str; 6] = [
         "original mix",
         "extended mix",

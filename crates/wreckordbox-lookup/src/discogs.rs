@@ -126,6 +126,7 @@ fn search_as_named(
     };
 
     let mut out = Vec::new();
+    let mut detailed = 0_usize;
     for item in response.results {
         let (parsed_artist, parsed_title) = split_discogs_title(&item.title);
         if parsed_artist.is_empty() || parsed_title.is_empty() {
@@ -163,6 +164,25 @@ fn search_as_named(
             candidate.insert("styles".to_owned(), json!(styles));
         }
 
+        // The search answer has no track lengths, and a release's title is
+        // not always the track's. The release's own track list has both, so
+        // the first few candidates are asked for theirs: without a duration
+        // `lookup check` can only hold a candidate, never accept it.
+        if detailed < DETAILED_RELEASES {
+            if let Some(id) = item.id {
+                detailed += 1;
+                if let Some(track) = release_track(http, base_url, &auth, id, title) {
+                    candidate.insert("title".to_owned(), json!(track.title));
+                    if let Some(seconds) = track.seconds {
+                        candidate.insert("duration".to_owned(), json!(seconds));
+                    }
+                    if let Some(position) = track.position {
+                        candidate.insert("track_position".to_owned(), json!(position));
+                    }
+                }
+            }
+        }
+
         let address = release_address(&web_base, &item);
         out.push(FetchedCandidate {
             source: SourceId::Discogs.as_str().to_owned(),
@@ -178,6 +198,86 @@ fn search_as_named(
         });
     }
     Ok(out)
+}
+
+/// How many search results are asked for their track list (one request each).
+const DETAILED_RELEASES: usize = 3;
+
+#[derive(Debug, Deserialize)]
+struct ReleaseDetail {
+    #[serde(default)]
+    tracklist: Vec<ReleaseTrack>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseTrack {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    duration: String,
+    #[serde(default)]
+    position: String,
+}
+
+struct MatchedTrack {
+    title: String,
+    seconds: Option<u32>,
+    position: Option<String>,
+}
+
+/// The track of release `id` that is the one asked for: the one whose title is
+/// the same once case, punctuation and plain-version wording are set aside, or
+/// the only track of a single. `None` when the release cannot be read or holds
+/// no such track; the candidate then stays as the search gave it.
+fn release_track(
+    http: &HttpLayer,
+    base_url: Option<&str>,
+    auth: &str,
+    id: u64,
+    wanted_title: &str,
+) -> Option<MatchedTrack> {
+    let url = endpoint_url(SourceId::Discogs, base_url, &format!("releases/{id}")).ok()?;
+    let detail: ReleaseDetail = http
+        .get_json(SourceId::Discogs, &url, &[("Authorization", auth)], false)
+        .ok()?;
+    let tracks: Vec<&ReleaseTrack> = detail
+        .tracklist
+        .iter()
+        .filter(|t| !t.title.trim().is_empty())
+        .collect();
+    let wanted = comparable_title(wanted_title);
+    let found = tracks
+        .iter()
+        .find(|t| comparable_title(&t.title) == wanted)
+        .or_else(|| (tracks.len() == 1).then(|| &tracks[0]))?;
+    Some(MatchedTrack {
+        title: found.title.trim().to_owned(),
+        seconds: clock_seconds(&found.duration),
+        position: Some(found.position.trim().to_owned()).filter(|p| !p.is_empty()),
+    })
+}
+
+fn comparable_title(title: &str) -> String {
+    crate::bare_title(title)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// `m:ss` or `h:mm:ss` as seconds; `None` for an empty or odd duration.
+fn clock_seconds(text: &str) -> Option<u32> {
+    let parts: Vec<&str> = text.trim().split(':').collect();
+    if parts.len() < 2 || parts.len() > 3 {
+        return None;
+    }
+    let mut total = 0_u32;
+    for part in parts {
+        total = total
+            .checked_mul(60)?
+            .checked_add(part.trim().parse::<u32>().ok()?)?;
+    }
+    (total > 0).then_some(total)
 }
 
 fn split_discogs_title(raw: &str) -> (String, String) {

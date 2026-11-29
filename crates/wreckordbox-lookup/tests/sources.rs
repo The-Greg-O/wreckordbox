@@ -337,6 +337,14 @@ fn discogs_found_not_configured_not_found_rate_limited_and_unreachable() {
                 "uri": "/release/987654-Kessler-Vane-Harbour-Lantern"
             }]
         })),
+        // The release's own track list, asked for its track length.
+        FakeResponse::ok_json(&json!({
+            "id": 987654,
+            "tracklist": [
+                {"position": "A1", "title": "Quiet Pier", "duration": "4:40"},
+                {"position": "A2", "title": "Harbour Lantern (Original Mix)", "duration": "5:12"}
+            ]
+        })),
         FakeResponse::ok_json(&json!({"results": []})),
         // Asked again by first artist and bare title before answering not found.
         FakeResponse::ok_json(&json!({"results": []})),
@@ -363,7 +371,9 @@ fn discogs_found_not_configured_not_found_rate_limited_and_unreachable() {
         )
     );
     assert_eq!(item.candidate["artist"], "Kessler & Vane");
-    assert_eq!(item.candidate["title"], "Harbour Lantern");
+    assert_eq!(item.candidate["title"], "Harbour Lantern (Original Mix)");
+    assert_eq!(item.candidate["duration"], 312);
+    assert_eq!(item.candidate["track_position"], "A2");
     assert_eq!(item.candidate["label"], "Lowfield Records");
     assert_eq!(item.candidate["catalog_number"], "LWF-007");
     assert_eq!(item.candidate["release_date"], "2024");
