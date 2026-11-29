@@ -10,8 +10,10 @@ description = "A Model Context Protocol server over stdio: a thin client of the 
 workspace = true
 
 [dependencies]
+wreckordbox-lookup = { path = "../wreckordbox-lookup" }
 wreckordbox-service = { path = "../wreckordbox-service" }
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

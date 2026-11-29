@@ -7562,8 +7562,10 @@ dependencies = [
  "lofty",
  "rbl-db",
  "rbl-export",
+ "serde",
  "serde_json",
  "tempfile",
+ "wreckordbox-lookup",
  "wreckordbox-service",
  "wreckordbox-setplan",
 ]

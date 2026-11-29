@@ -1,7 +1,9 @@
 //! A Model Context Protocol server for an agent outside wreckordbox: a thin
 //! client of the Library service, exactly as the `wreckordbox` command is.
 //!
-//! It has no Library access of its own and uses no network. Each tool is
+//! It has no Library access of its own; the Library service stays offline, and
+//! only the explicit fetch tools (`read_lookup_fetch`, `change_lyrics_fetch`)
+//! reach the four named lookup sources (ADR 0009). Each other tool is
 //! one service command: a tool call connects to the service for this
 //! machine's Library (starting one with the `wreckordbox` command beside
 //! this program when none is running), sends that command with the tool's
@@ -19,6 +21,7 @@
 //! waiting Fact, discarding a Ledger spill) are not tools; see
 //! `docs/agents/guide.md`.
 
+mod fetch;
 mod guardrails;
 mod rpc;
 mod schema;
