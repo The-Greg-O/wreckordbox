@@ -183,9 +183,50 @@ fn search_as_named(
 fn split_discogs_title(raw: &str) -> (String, String) {
     let trimmed = raw.trim();
     if let Some((artist, title)) = trimmed.split_once(" - ") {
-        (artist.trim().to_owned(), title.trim().to_owned())
+        (plain_artist_names(artist), title.trim().to_owned())
     } else {
         (String::new(), trimmed.to_owned())
+    }
+}
+
+/// Discogs tells artists of the same name apart with a number after the name
+/// ("Ada Vale (2), Bram Holt"). That number is Discogs' own bookkeeping, not
+/// part of the name, so it is dropped from each artist before the candidate is
+/// compared with a track.
+fn plain_artist_names(raw: &str) -> String {
+    raw.split(',')
+        .map(|name| {
+            let name = name.trim();
+            match name.rsplit_once(" (") {
+                Some((plain, number))
+                    if number.len() > 1
+                        && number.ends_with(')')
+                        && number[..number.len() - 1]
+                            .chars()
+                            .all(|c| c.is_ascii_digit()) =>
+                {
+                    plain.trim_end()
+                }
+                _ => name,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod artist_name_tests {
+    use super::plain_artist_names;
+
+    #[test]
+    fn the_disambiguation_number_is_dropped_and_nothing_else() {
+        assert_eq!(
+            plain_artist_names("Ada Vale (2), Bram Holt"),
+            "Ada Vale, Bram Holt"
+        );
+        assert_eq!(plain_artist_names("Ada Vale (12)"), "Ada Vale");
+        assert_eq!(plain_artist_names("Ada Vale (Live)"), "Ada Vale (Live)");
+        assert_eq!(plain_artist_names("Ada Vale"), "Ada Vale");
     }
 }
 
