@@ -135,5 +135,10 @@
   margin-left: var(--s-shell-space-1);
 }
 /* First-beat line: "bar 1 starts here", quiet flags, and a Show control beside it. */
-.firstBeat { display: inline-flex; align-items: center; gap: var(--s-shell-space-3); min-width: 0; }
+/* The first-beat line wraps: its evidence, cue note and flags can be long, and
+   the button that shows the proposal on the Wave must never be cut off, so it
+   comes first. */
+.firstBeat { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-shell-space-3); min-width: 0; }
+.firstBeat > button { order: -1; flex: none; }
+.line dd:has(.firstBeat) { white-space: normal; overflow: visible; padding: 3px 0; }
 .flags { color: var(--role-text-dim); font-size: var(--f-size-shell-label); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
