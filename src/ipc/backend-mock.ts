@@ -2628,9 +2628,20 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     suggestionsOf: (id) => review.suggestionsOf(id),
   });
   // The tag panel is built after Review, so a tag accept calls it through this cell.
-  const tagApply: { fn: ((track: string, dimension: string, terms: readonly string[]) => Promise<unknown>) | null } = { fn: null };
+  const tagApply: { fn: ((track: string, dimension: string, terms: readonly string[], remove?: readonly string[]) => Promise<unknown>) | null } = { fn: null };
   const tagsNow: { fn: ((track: string, dimension: string) => { terms: string[]; label: string }) | null } = { fn: null };
-  const tagAccept: { fn: ((track: string, dimension: string, terms: readonly string[]) => { accept: "add" | "replace"; adds: string[]; adds_label: string; unchanged: boolean }) | null } = { fn: null };
+  const tagAccept: {
+    fn: ((track: string, dimension: string, terms: readonly string[], remove?: readonly string[]) => {
+      accept: "add" | "remove" | "replace";
+      result: string[];
+      result_label: string;
+      adds: string[];
+      adds_label: string;
+      removes: string[];
+      removes_label: string;
+      unchanged: boolean;
+    }) | null;
+  } = { fn: null };
   // The Review queue (wbx-74): `mock-review.ts`.
   const setPlans = createMockSetPlan(all);
   const review = createMockReview({
@@ -2647,9 +2658,9 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     colour: (id, colour) => edits.setTrackColor([id], String(colour)),
     setText: (id, field, value) => writeTrackField([id], field, value),
     proposalTracks: () => all.filter((_, at) => (colors[at] ?? 0) === 0).slice(0, 2).map((row) => row.id),
-    applyTag: (track, dimension, terms) => tagApply.fn?.(track, dimension, terms) ?? Promise.resolve(),
+    applyTag: (track, dimension, terms, remove) => tagApply.fn?.(track, dimension, terms, remove) ?? Promise.resolve(),
     tagsNow: (track, dimension) => tagsNow.fn?.(track, dimension) ?? { terms: [], label: "" },
-    tagAccept: (track, dimension, terms) => tagAccept.fn?.(track, dimension, terms) ?? null,
+    tagAccept: (track, dimension, terms, remove) => tagAccept.fn?.(track, dimension, terms, remove) ?? null,
   });
   // The Intake tag panel (wbx-65): `mock-tag-panel.ts`.
   const tagPanel = createMockTagPanel({

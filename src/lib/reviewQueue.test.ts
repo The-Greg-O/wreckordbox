@@ -337,3 +337,80 @@ describe("what accepting a proposed tag does (wbx-hpd)", () => {
     expect(whyText({ ...fact, after: { ...before, label: "Warm-up", accept: "replace" } })).toBe("agent:tagger suggested this at 0.84 · replaces “Situation: Peak”");
   });
 });
+
+describe("richer proposals: reasons, tag removals/replacements, and genre_field", () => {
+  const agent = { kind: "agent", name: "tagger" };
+
+  it("lifts fact_reason from the service listing and puts it ahead of generated text in whyText", () => {
+    const raw = service(
+      [{ ...held(10, "10001", 0.82, 2, "energy"), fact_reason: "Intensity 0.71 sits on the median of Energy 2 tracks" } as ReturnType<typeof held>],
+      [{ id: 1, facts: [10] }],
+    );
+    const l = fromServiceListing(raw);
+    expect(l.facts[0]?.factReason).toBe("Intensity 0.71 sits on the median of Energy 2 tracks");
+    expect(whyText(l.facts[0]!)).toBe(
+      "Intensity 0.71 sits on the median of Energy 2 tracks · agent:tagger suggested this at 0.82 · your value is empty",
+    );
+  });
+
+  it("formats tag removal and replacement in valueText, acceptNote, and whyText", () => {
+    const before = { dimension: "genre", terms: ["prog", "deep"], label: "Progressive, Deep", dimension_label: "Genre" };
+    const removeAfter = {
+      dimension: "genre",
+      terms: ["deep"],
+      label: "Deep",
+      dimension_label: "Genre",
+      accept: "remove",
+      adds: [],
+      adds_label: "",
+      removes: ["prog"],
+      removes_label: "Progressive",
+    };
+    const replaceAfter = {
+      dimension: "genre",
+      terms: ["deep", "downtempo"],
+      label: "Deep, Downtempo",
+      dimension_label: "Genre",
+      accept: "replace",
+      adds: ["downtempo"],
+      adds_label: "Downtempo",
+      removes: ["prog"],
+      removes_label: "Progressive",
+    };
+    expect(valueText("tag", removeAfter)).toBe("Genre: removes Progressive");
+    expect(acceptNote("tag", before, removeAfter)).toBe("removes “Progressive”");
+    expect(whyText({
+      reason: "waits_for_dj",
+      threshold: undefined,
+      source: agent,
+      confidence: 0.81,
+      field: "tag",
+      before,
+      after: removeAfter,
+      factReason: "Too slow for Progressive",
+    })).toBe("Too slow for Progressive · agent:tagger suggested this at 0.81 · removes “Progressive”");
+
+    expect(valueText("tag", replaceAfter)).toBe("Genre: Downtempo (removes Progressive)");
+    expect(acceptNote("tag", before, replaceAfter)).toBe("replaces “Progressive”");
+    expect(whyText({
+      reason: "waits_for_dj",
+      threshold: undefined,
+      source: agent,
+      confidence: 0.86,
+      field: "tag",
+      before,
+      after: replaceAfter,
+    })).toBe("agent:tagger suggested this at 0.86 · replaces “Progressive”");
+  });
+
+  it("handles genre_field like title and artist: named Genre, ordered before tag, excluded from bulk accept", () => {
+    expect(fieldText("genre_field")).toBe("Genre");
+    expect(valueText("genre_field", "Indie Dance")).toBe("Indie Dance");
+    expect(fieldChoices(["tag", "genre_field", "artist"], "all")).toEqual(["artist", "genre_field", "tag"]);
+    const facts = listing(
+      [held(1, "a", 0.9, 3, "energy"), held(2, "b", 0.95, "Indie Dance", "genre_field")],
+      [{ id: 1, facts: [1, 2] }],
+    ).facts;
+    expect(bulkAcceptable(facts, 0.8)).toEqual([1]);
+  });
+});

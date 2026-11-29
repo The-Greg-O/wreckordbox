@@ -32,7 +32,7 @@
 
 .lines { display: grid; gap: 1px; margin: 0; min-width: 0; align-content: start; }
 /* One height for every line, with or without a decision on it, so the two cards stay level field for field. */
-.line { display: grid; grid-template-columns: 13ch minmax(0, 1fr); gap: var(--s-shell-space-3); padding: 0 var(--s-shell-space-3); min-height: 28px; align-items: center; }
+.line { display: grid; grid-template-columns: 13ch minmax(0, 1fr); grid-template-rows: minmax(28px, auto); gap: 0 var(--s-shell-space-3); padding: 0 var(--s-shell-space-3); min-height: 28px; align-items: center; }
 .line dt { color: var(--role-text-dim); font-size: var(--f-size-shell-label); letter-spacing: var(--f-tracking-shell-label); text-transform: uppercase; }
 .line dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--role-text-bright); }
 .line[data-field="title"] dd { font-weight: 700; }
@@ -111,3 +111,26 @@
 .card[data-side="now"] .line[data-changed] dd:has(.chips) { text-decoration: none; }
 /* "none" and "not set" on the Now card are never struck through: nothing is being taken away. */
 .card[data-side="now"] .line[data-changed] .none { display: inline-block; text-decoration: none; }
+
+/* The proposer's reason: a quieter wrapping line under the value, mirrored invisibly on Now so lines stay level. */
+.reason {
+  grid-column: 2 / -1;
+  margin: 0;
+  padding: 0 0 var(--s-shell-space-2) 0;
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-label);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reasonSpacer {
+  visibility: hidden;
+  user-select: none;
+  pointer-events: none;
+}
+.removedNote {
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-label);
+  align-self: center;
+  margin-left: var(--s-shell-space-1);
+}

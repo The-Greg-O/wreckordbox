@@ -433,7 +433,7 @@ export function ReviewView({ onListen, onDragRow, loadedTrackId = null }: Review
         <label>Reject ceiling <ConfidenceInput value={ceiling} onChange={setCeiling} label="Reject ceiling" /></label>
         <button type="button" className={styles.button} disabled={busy || confirming || stale || rejectFiltered.length === 0}
           onClick={firstOfGesture(() => void decideFiltered("reject"))}>{bulkLabel("reject", matching, rejectFiltered, ceiling)}</button>
-        {groups.some(group => group.rows.some(({ fact }) => fact.field === "title" || fact.field === "artist")) ? <span className={styles.dim}>Titles and artists are accepted individually.</span> : null}
+        {groups.some(group => group.rows.some(({ fact }) => fact.field === "title" || fact.field === "artist" || fact.field === "genre_field")) ? <span className={styles.dim}>Titles, artists and genres are accepted individually.</span> : null}
       </div> : null}
 
       {/* The list and its footer pin together: the chosen bar's count and the
@@ -701,9 +701,11 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
         {group.rows.map(({ fact: f, ghost }) => {
           const low = isLow(f.confidence);
           const mark = marked?.added.includes(f.fact) ? "added" : marked?.changed.includes(f.fact) ? "changed" : undefined;
-          const what = `${fieldText(f.field)} ${valueText(f.field, f.after)} for ${f.title || f.track}`;
-          // A tag's accept adds to the tags set, or replaces a single one (wbx-hpd).
-          const note = acceptNote(f.field, f.before, f.after);
+          const afterText = valueText(f.field, f.after);
+          const what = `${fieldText(f.field)} ${afterText} for ${f.title || f.track}`;
+          // A tag's accept adds to the tags set, removes, or replaces (wbx-hpd and tag deltas).
+          const rawNote = acceptNote(f.field, f.before, f.after);
+          const note = rawNote && !afterText.includes("removes ") ? rawNote : "";
           return (
             <div key={f.fact} role="row" className={styles.row} data-fact={f.fact} data-track={f.track}
               data-low={low || undefined} data-ghost={ghost ?? undefined} data-marked={mark}
