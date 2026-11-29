@@ -25,7 +25,13 @@ use crate::{io, Fingerprint, Result, SidecarError};
 /// The version of the stored shape this crate reads and writes. A store from
 /// a newer wreckordbox is refused rather than guessed at; an older one is
 /// brought up to date by [`MIGRATIONS`] when it is opened.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
+
+/// Maximum length of a Fact's optional plain-text reason, in Unicode scalar values.
+pub const MAX_REASON_CHARS: usize = 500;
+
+/// Migration for schema version 12: optional plain-text reason stored with each Fact.
+const FACT_REASON_SCHEMA: &str = "ALTER TABLE fact ADD COLUMN reason TEXT;";
 
 /// What each version after the first adds, in order: the version a store is
 /// at once the statements have run, and the statements. A new store is made
@@ -43,6 +49,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (9, crate::mutant_follow::SCHEMA),
     (10, crate::set_plans::SCHEMA),
     (11, crate::lyrics::SCHEMA),
+    (12, FACT_REASON_SCHEMA),
 ];
 
 // A migration added without raising `SCHEMA_VERSION`, or the reverse,
@@ -288,6 +295,9 @@ pub struct Fact {
     /// Recovered from the Library after an interrupted edit.
     #[serde(default)]
     pub reconciled: bool,
+    /// Optional plain-text reason from whoever recorded this Fact, shown in Review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl Fact {
@@ -471,9 +481,14 @@ impl Sidecar {
     /// source is marked superseded by it. Facts from other sources stand
     /// beside it untouched.
     pub fn record(&self, new: &NewFact) -> Result<Fact> {
+        self.record_with_reason(new, None)
+    }
+
+    /// Records one Fact with an optional plain-text reason shown in Review.
+    pub fn record_with_reason(&self, new: &NewFact, reason: Option<&str>) -> Result<Fact> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let fact = record_in(&tx, new)?;
+        let fact = record_in_with_reason(&tx, new, reason)?;
         tx.commit()?;
         Ok(fact)
     }
@@ -486,7 +501,20 @@ impl Sidecar {
         let tx = db.transaction()?;
         let facts = new
             .iter()
-            .map(|new| record_in(&tx, new))
+            .map(|new| record_in_with_reason(&tx, new, None))
+            .collect::<Result<Vec<Fact>>>()?;
+        tx.commit()?;
+        Ok(facts)
+    }
+
+    /// Records several Facts, each with an optional plain-text reason, all
+    /// of them or none.
+    pub fn record_many_with_reasons(&self, new: &[(NewFact<'_>, Option<&str>)]) -> Result<Vec<Fact>> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let facts = new
+            .iter()
+            .map(|(fact, reason)| record_in_with_reason(&tx, fact, *reason))
             .collect::<Result<Vec<Fact>>>()?;
         tx.commit()?;
         Ok(facts)
@@ -624,9 +652,43 @@ fn record_audio_changes(
     Ok(())
 }
 
+/// Checks and trims an optional plain-text Fact reason. Blank text becomes `None`.
+pub fn check_reason(raw: Option<&str>) -> Result<Option<String>> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(SidecarError::Invalid(
+            "a reason must be plain text without control characters".to_owned(),
+        ));
+    }
+    let len = trimmed.chars().count();
+    if len > MAX_REASON_CHARS {
+        return Err(SidecarError::Invalid(format!(
+            "a reason is at most {MAX_REASON_CHARS} characters (got {len})"
+        )));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 /// One Fact, inside a transaction: declares the kind, writes the Fact and
 /// supersedes the same source's earlier ones.
 pub(crate) fn record_in(tx: &rusqlite::Transaction, new: &NewFact) -> Result<Fact> {
+    record_in_with_reason(tx, new, None)
+}
+
+fn record_in_with_reason(
+    tx: &rusqlite::Transaction,
+    new: &NewFact,
+    reason: Option<&str>,
+) -> Result<Fact> {
     if !(0.0..=1.0).contains(&new.confidence) {
         return Err(SidecarError::Invalid(format!(
             "a confidence is from 0 to 1, not {}",
@@ -644,6 +706,7 @@ pub(crate) fn record_in(tx: &rusqlite::Transaction, new: &NewFact) -> Result<Fac
             new.kind.name
         )));
     }
+    let reason = check_reason(reason)?;
     let declared: Option<String> = tx
         .query_row(
             "SELECT nature FROM kind WHERE name = ?1",
@@ -669,8 +732,8 @@ pub(crate) fn record_in(tx: &rusqlite::Transaction, new: &NewFact) -> Result<Fac
     }
     let at = now();
     tx.execute(
-        "INSERT INTO fact (track_id, fingerprint, kind, value, source_kind, source_name, confidence, run_id, recorded_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT INTO fact (track_id, fingerprint, kind, value, source_kind, source_name, confidence, run_id, recorded_at, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             new.track_id,
             new.fingerprint.map(Fingerprint::as_str),
@@ -681,6 +744,7 @@ pub(crate) fn record_in(tx: &rusqlite::Transaction, new: &NewFact) -> Result<Fac
             new.confidence,
             new.run.0,
             at,
+            reason.as_deref(),
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -707,7 +771,8 @@ pub(crate) fn select(rest: &str) -> String {
                 fact.source_kind, fact.source_name, fact.confidence, fact.run_id, fact.recorded_at,
                 fact.stale_at, fact.superseded_at, fact.superseded_by,
                 (SELECT ledger_id FROM dj_fact WHERE fact_id = fact.id),
-                COALESCE((SELECT reconciled FROM dj_fact WHERE fact_id = fact.id), 0)
+                COALESCE((SELECT reconciled FROM dj_fact WHERE fact_id = fact.id), 0),
+                fact.reason
          FROM attached_fact AS fact JOIN kind ON kind.name = fact.kind {rest}"
     )
 }
@@ -735,6 +800,7 @@ pub(crate) fn read_fact(row: &Row) -> rusqlite::Result<Fact> {
         superseded_by: row.get(13)?,
         ledger_entry: row.get(14)?,
         reconciled: row.get(15)?,
+        reason: row.get(16)?,
     })
 }
 

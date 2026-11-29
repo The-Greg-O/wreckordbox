@@ -866,12 +866,12 @@ fn a_backup_whose_sidecar_schema_is_newer_than_this_build_reads_is_refused_befor
     assert_eq!(testing::rating(&fixture.location), 4);
 }
 
-/// Mutant follow is 9, Set plans 10 and the lyrics index 11: a backup at
-/// each of them restores with this build.
+/// Mutant follow is 9, Set plans 10, the lyrics index 11 and Fact reasons 12:
+/// a backup at each of them restores with this build.
 #[test]
-fn a_backup_whose_sidecar_schema_is_9_10_or_11_restores() {
-    assert_eq!(wreckordbox_sidecar::SCHEMA_VERSION, 11);
-    for version in [9, 10, 11] {
+fn a_backup_whose_sidecar_schema_is_9_10_11_or_12_restores() {
+    assert_eq!(wreckordbox_sidecar::SCHEMA_VERSION, 12);
+    for version in [9, 10, 11, 12] {
         // Each from its own fixture: a copy restamped at an earlier version
         // holds every later table, so it is restored but never reopened.
         let fixture = fixture();

@@ -73,7 +73,8 @@ pub use fingerprint::{
 };
 pub use kinds::{Declaration, Kinds, ValueType, KINDS_FILE};
 pub use store::{
-    Fact, Kind, Nature, NewFact, Run, RunId, Sidecar, Source, SourceKind, SCHEMA_VERSION,
+    check_reason, Fact, Kind, Nature, NewFact, Run, RunId, Sidecar, Source, SourceKind,
+    MAX_REASON_CHARS, SCHEMA_VERSION,
 };
 pub use tag_schema::{TagSchema, TAG_SCHEMA_FILE};
 pub use write_admission::WriteAdmission;

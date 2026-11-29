@@ -129,22 +129,24 @@ impl Declaration {
             ))
         };
         match self.value {
-            ValueType::Text => match value.as_str() {
-                Some(text) => self.check_text(text),
-                None => wrong(),
+            ValueType::Text => match value {
+                Value::String(text) => self.check_text(text),
+                Value::Object(map) if self.closed => self.check_tag_delta(map),
+                _ => wrong(),
             },
-            ValueType::Texts => {
-                let Some(items) = value.as_array() else {
-                    return wrong();
-                };
-                for item in items {
-                    match item.as_str() {
-                        Some(text) => self.check_text(text)?,
-                        None => return wrong(),
+            ValueType::Texts => match value {
+                Value::Array(items) => {
+                    for item in items {
+                        match item.as_str() {
+                            Some(text) => self.check_text(text)?,
+                            None => return wrong(),
+                        }
                     }
+                    Ok(())
                 }
-                Ok(())
-            }
+                Value::Object(map) if self.closed => self.check_tag_delta(map),
+                _ => wrong(),
+            },
             ValueType::Integer => {
                 if value.is_i64() || value.is_u64() {
                     self.check_range(value.as_f64().unwrap_or(f64::NAN))
@@ -164,12 +166,53 @@ impl Declaration {
 
     /// `value` as this kind holds it now. A kind that takes a list of texts
     /// may have Facts from when it took one text (genre did): that text is
-    /// a list of one. Anything else is as it is.
+    /// a list of one. A Tag schema dimension's add-only delta object
+    /// (`{"add": [...], "remove": []}`) normalises to the plain value, while a
+    /// delta with removals keeps the canonical `{"add": [...], "remove": [...]}`
+    /// shape. Anything else is as it is.
     #[must_use]
     pub fn normalise(&self, value: Value) -> Value {
         match value {
             Value::String(text) if self.value == ValueType::Texts => {
                 Value::Array(vec![Value::String(text)])
+            }
+            Value::Object(mut map)
+                if self.closed && matches!(self.value, ValueType::Text | ValueType::Texts) =>
+            {
+                let only_delta_keys = map.keys().all(|k| k == "add" || k == "remove");
+                if !only_delta_keys {
+                    return Value::Object(map);
+                }
+                let add_ok = map
+                    .get("add")
+                    .is_none_or(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_string)));
+                let remove_ok = map
+                    .get("remove")
+                    .is_none_or(|v| v.as_array().is_some_and(|a| a.iter().all(Value::is_string)));
+                if !add_ok || !remove_ok {
+                    return Value::Object(map);
+                }
+                let remove_empty = map
+                    .get("remove")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty);
+                let add_items = map
+                    .get("add")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if remove_empty && !add_items.is_empty() {
+                    if self.value == ValueType::Texts {
+                        return Value::Array(add_items);
+                    }
+                    if add_items.len() == 1 {
+                        return add_items.into_iter().next().unwrap_or(Value::Null);
+                    }
+                }
+                if !remove_empty && !map.contains_key("add") {
+                    map.insert("add".to_owned(), Value::Array(Vec::new()));
+                }
+                Value::Object(map)
             }
             value => value,
         }
@@ -211,6 +254,64 @@ impl Declaration {
             ValueType::Boolean => "true or false".to_owned(),
             ValueType::Object => "a JSON object".to_owned(),
         }
+    }
+
+    fn check_tag_delta(
+        &self,
+        map: &serde_json::Map<String, Value>,
+    ) -> std::result::Result<(), String> {
+        let name = &self.name;
+        for key in map.keys() {
+            if key != "add" && key != "remove" {
+                return Err(format!(
+                    "{name}: a tag change takes only \"add\" and \"remove\", not \"{key}\""
+                ));
+            }
+        }
+        let read_list = |key: &str| -> std::result::Result<Vec<&str>, String> {
+            let Some(val) = map.get(key) else {
+                return Ok(Vec::new());
+            };
+            let Some(items) = val.as_array() else {
+                return Err(format!(
+                    "{name}: \"{key}\" takes a list of terms, not {}",
+                    describe(val)
+                ));
+            };
+            let mut terms = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(text) = item.as_str() else {
+                    return Err(format!(
+                        "{name}: \"{key}\" takes terms as text, not {}",
+                        describe(item)
+                    ));
+                };
+                self.check_text(text)?;
+                terms.push(text);
+            }
+            Ok(terms)
+        };
+        let add = read_list("add")?;
+        let remove = read_list("remove")?;
+        if add.is_empty() && remove.is_empty() {
+            return Err(format!(
+                "{name}: a tag change must add or remove at least one term"
+            ));
+        }
+        if self.value == ValueType::Text && add.len() > 1 {
+            return Err(format!(
+                "{name} takes at most one term to add, not {}",
+                add.len()
+            ));
+        }
+        for term in &add {
+            if remove.contains(term) {
+                return Err(format!(
+                    "{name}: \"{term}\" cannot be both added and removed"
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn check_text(&self, text: &str) -> std::result::Result<(), String> {
@@ -354,6 +455,11 @@ impl Kinds {
             ),
             judgement("title", ValueType::Text, "The native title chosen by the DJ."),
             judgement("artist", ValueType::Text, "The native artist chosen by the DJ."),
+            judgement(
+                "genre_field",
+                ValueType::Text,
+                "The native Genre text field in the Library (rekordbox's Genre column, distinct from the Tag schema's genre tree).",
+            ),
             Declaration {
                 reserved: true,
                 ..judgement(
@@ -534,7 +640,7 @@ impl Kinds {
             }
             // Before native edits recorded these kinds, DJs declared them
             // themselves. Keep compatible declarations readable on upgrade.
-            if matches!(name.as_str(), "title" | "artist")
+            if matches!(name.as_str(), "title" | "artist" | "genre_field")
                 && entry.nature == Nature::Judgement
                 && entry.value == ValueType::Text
                 && entry.choices.is_empty()
