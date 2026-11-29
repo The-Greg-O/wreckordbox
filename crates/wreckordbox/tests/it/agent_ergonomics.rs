@@ -215,7 +215,11 @@ fn review_waiting_has_compact_text_and_compact_json_while_preserving_default_jso
     // `--compact` without `--json` is refused.
     let bad = s.cli(&["review", "waiting", "--compact"]);
     assert!(!bad.status.success());
-    assert!(bad.stderr.contains("--compact requires --json"), "{}", bad.stderr);
+    assert!(
+        bad.stderr.contains("--compact requires --json"),
+        "{}",
+        bad.stderr
+    );
 
     // Default text output has one compact line per waiting Fact with all required fields.
     let text = s.cli(&["review", "waiting"]);
@@ -225,7 +229,14 @@ fn review_waiting_has_compact_text_and_compact_json_while_preserving_default_jso
         .lines()
         .find(|line| line.contains(&format!("Fact {low}:")))
         .expect(&text.stdout);
-    for expected in ["10001", "Track 001", "energy", "none → 4", "agent:tagger", "0.6"] {
+    for expected in [
+        "10001",
+        "Track 001",
+        "energy",
+        "none → 4",
+        "agent:tagger",
+        "0.6",
+    ] {
         assert!(
             fact_line.contains(expected),
             "missing {expected:?} in {fact_line:?}"
@@ -452,15 +463,27 @@ fn intensity_list_and_calibration_read_stored_facts_without_audio_and_never_mix_
     assert_eq!(cal["other_versions"], json!([3]));
     let levels = cal["levels"].as_array().unwrap();
     assert_eq!(levels.len(), 5);
-    assert_eq!(levels[0], json!({ "energy": 1, "count": 0, "q1": null, "median": null, "q3": null }));
-    assert_eq!(levels[1], json!({ "energy": 2, "count": 1, "q1": 0.3, "median": 0.3, "q3": 0.3 }));
+    assert_eq!(
+        levels[0],
+        json!({ "energy": 1, "count": 0, "q1": null, "median": null, "q3": null })
+    );
+    assert_eq!(
+        levels[1],
+        json!({ "energy": 2, "count": 1, "q1": 0.3, "median": 0.3, "q3": 0.3 })
+    );
     // Energy 3 has [0.40, 0.50, 0.80]: Q1 = 0.45, median = 0.50, Q3 = 0.65.
-    assert_eq!(levels[2], json!({ "energy": 3, "count": 3, "q1": 0.45, "median": 0.5, "q3": 0.65 }));
+    assert_eq!(
+        levels[2],
+        json!({ "energy": 3, "count": 3, "q1": 0.45, "median": 0.5, "q3": 0.65 })
+    );
     assert_eq!(levels[3]["count"], 0);
     assert_eq!(levels[4]["count"], 0);
 
     // Explicit `--method-version 3` calibrates over v3 only.
-    let cal_v3 = ok(&sandbox, &["intensity", "calibration", "--method-version", "3"]);
+    let cal_v3 = ok(
+        &sandbox,
+        &["intensity", "calibration", "--method-version", "3"],
+    );
     assert_eq!(cal_v3["method_version"], 3, "{cal_v3}");
     assert_eq!(cal_v3["total"], 1);
     assert_eq!(cal_v3["skipped_other_versions"], 4);
@@ -663,10 +686,20 @@ fn assistants_propose_only_refuses_agent_library_edits_while_allowing_sidecar_an
     );
 
     // Edits by `dj`, `tool:*`, and unnamed CLI (`tool:wreckordbox`) are unaffected!
-    ok(&sandbox, &["tracks", "--source", "dj", "rate", "10001", "4"]);
+    ok(
+        &sandbox,
+        &["tracks", "--source", "dj", "rate", "10001", "4"],
+    );
     let tool_edit = ok(
         &sandbox,
-        &["intake", "--source", "tool:prep", "colour", "10001", "Green"],
+        &[
+            "intake",
+            "--source",
+            "tool:prep",
+            "colour",
+            "10001",
+            "Green",
+        ],
     );
     let tool_run = tool_edit["run"]["id"].as_i64().unwrap().to_string();
     // Unwind by agent:* is refused with propose_only too!

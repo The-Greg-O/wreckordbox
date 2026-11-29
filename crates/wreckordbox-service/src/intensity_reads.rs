@@ -119,23 +119,20 @@ pub(crate) fn answer(
             format!("bad arguments to {}: {e}", request.command),
         )
     };
-    let answer = match request.command.as_str() {
-        commands::INTENSITY_LIST => {
-            let args: ListArgs = if request.args.is_null() {
-                ListArgs::default()
-            } else {
-                serde_json::from_value(request.args.clone()).map_err(bad)?
-            };
-            serde_json::to_value(list(library, stems, &args)?)
-        }
-        _ => {
-            let args: CalibrationArgs = if request.args.is_null() {
-                CalibrationArgs::default()
-            } else {
-                serde_json::from_value(request.args.clone()).map_err(bad)?
-            };
-            serde_json::to_value(calibration(library, stems, &args)?)
-        }
+    let answer = if request.command == commands::INTENSITY_LIST {
+        let args: ListArgs = if request.args.is_null() {
+            ListArgs::default()
+        } else {
+            serde_json::from_value(request.args.clone()).map_err(bad)?
+        };
+        serde_json::to_value(list(library, stems, &args)?)
+    } else {
+        let args: CalibrationArgs = if request.args.is_null() {
+            CalibrationArgs::default()
+        } else {
+            serde_json::from_value(request.args.clone()).map_err(bad)?
+        };
+        serde_json::to_value(calibration(library, stems, &args)?)
     };
     answer.map_err(|e| ServiceError::new(service_codes::SERVICE_FAILED, e.to_string()))
 }
@@ -143,9 +140,8 @@ pub(crate) fn answer(
 /// Stored `(summary.intensity, method.version)` keyed by track ID, newest live
 /// non-stale Measurement per track.
 fn stored_map(stems: &Stems) -> Result<HashMap<String, (f64, u32)>, ServiceError> {
-    let facts = crate::mutant_reads::inspect(stems, |store| {
-        store.live_facts_of_kind(INTENSITY.name)
-    })?;
+    let facts =
+        crate::mutant_reads::inspect(stems, |store| store.live_facts_of_kind(INTENSITY.name))?;
     let mut by_track: HashMap<String, (f64, u32)> = HashMap::new();
     for fact in facts.into_iter().filter(is_ours) {
         if by_track.contains_key(&fact.track_id) {
@@ -179,9 +175,10 @@ fn list(
         let id = index.ids.get(at).copied().unwrap_or(0).to_string();
         let rating = index.rating.get(at).copied().unwrap_or(0);
         let energy = (rating > 0).then_some(rating);
-        let (intensity, method_version) = stored
-            .get(&id)
-            .map_or((None, None), |&(value, version)| (Some(value), Some(version)));
+        let (intensity, method_version) =
+            stored.get(&id).map_or((None, None), |&(value, version)| {
+                (Some(value), Some(version))
+            });
         IntensityEntry {
             id,
             title: index.title.get(at).to_owned(),
@@ -195,24 +192,7 @@ fn list(
     let mut entries = Vec::new();
     let mut unmeasured = 0;
 
-    if !args.tracks.is_empty() {
-        for id in &args.tracks {
-            let Some(row) = index.row_of(id) else {
-                return Err(ServiceError::new(
-                    service_codes::TRACK_NOT_FOUND,
-                    format!("there is no track {id} in the Library"),
-                ));
-            };
-            let entry = entry_of(row);
-            if args.rated && entry.energy.is_none() {
-                continue;
-            }
-            if entry.intensity.is_none() {
-                unmeasured += 1;
-            }
-            entries.push(entry);
-        }
-    } else {
+    if args.tracks.is_empty() {
         let view = index.open_view(&rbl_index::ViewSpec {
             source: rbl_index::TrackSource::Collection,
             sort: rbl_index::SortColumn::TrackNo,
@@ -228,6 +208,23 @@ fn list(
             if entry.intensity.is_none() {
                 unmeasured += 1;
                 continue;
+            }
+            entries.push(entry);
+        }
+    } else {
+        for id in &args.tracks {
+            let Some(row) = index.row_of(id) else {
+                return Err(ServiceError::new(
+                    service_codes::TRACK_NOT_FOUND,
+                    format!("there is no track {id} in the Library"),
+                ));
+            };
+            let entry = entry_of(row);
+            if args.rated && entry.energy.is_none() {
+                continue;
+            }
+            if entry.intensity.is_none() {
+                unmeasured += 1;
             }
             entries.push(entry);
         }
@@ -316,9 +313,8 @@ fn calibration(
     reason = "slice lengths and indices convert between usize and f64"
 )]
 fn quantile(sorted: &[f64], p: f64) -> f64 {
-    debug_assert!(!sorted.is_empty());
-    if sorted.len() == 1 {
-        return sorted[0];
+    if sorted.len() <= 1 {
+        return sorted.first().copied().unwrap_or(0.0);
     }
     let pos = p * (sorted.len() - 1) as f64;
     let lo = pos.floor() as usize;

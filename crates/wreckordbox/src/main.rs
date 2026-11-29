@@ -425,7 +425,14 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                 unrated: *unrated,
                 full: !fields.is_empty(),
             };
-            if !fields.is_empty() {
+            if fields.is_empty() {
+                let list = connect(&config)?.tracks(&query)?;
+                if cli.json {
+                    print(&json!(list).to_string());
+                } else {
+                    print(&tracks_text(&list));
+                }
+            } else {
                 track_fields::validate(fields)?;
                 let list = connect(&config)?.tracks_full(&query)?;
                 if cli.json {
@@ -441,13 +448,6 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                         list.total,
                         fields,
                     ));
-                }
-            } else {
-                let list = connect(&config)?.tracks(&query)?;
-                if cli.json {
-                    print(&json!(list).to_string());
-                } else {
-                    print(&tracks_text(&list));
                 }
             }
         }

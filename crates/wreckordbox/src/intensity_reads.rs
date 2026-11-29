@@ -95,8 +95,7 @@ fn list_text(found: &IntensityList) -> String {
             } else {
                 t.title.clone()
             },
-            t.energy
-                .map_or_else(|| "-".to_owned(), |e| e.to_string()),
+            t.energy.map_or_else(|| "-".to_owned(), |e| e.to_string()),
             t.intensity
                 .map_or_else(|| "-".to_owned(), |v| format!("{v:.3}")),
             t.method_version
