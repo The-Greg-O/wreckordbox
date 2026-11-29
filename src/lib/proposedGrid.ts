@@ -56,7 +56,23 @@ export function gridWithBarAt(grid: BeatGrid, timeMs: number): BeatGrid {
 
 export const PROPOSED_CUE_ID = "proposed-entry-cue";
 
-/** `cues` with the proposed memory cue added, for drawing only. */
-export function cuesWithProposed(cues: readonly Cue[], timeMs: number): Cue[] {
-  return [...cues, { id: PROPOSED_CUE_ID, positionMs: timeMs, outMs: 0, letter: "", memory: true, colour: null }];
+/** A memory cue this close to the proposed beat is the same cue (as the accept rule has it). */
+const SAME_CUE_MS = 20;
+
+/** The memory cues that sit before the proposed entry point: they stay after an accept. */
+export function earlierMemoryCues(cues: readonly Cue[], timeMs: number): Cue[] {
+  return cues.filter((cue) => cue.memory && cue.positionMs < timeMs - SAME_CUE_MS);
+}
+
+/**
+ * The cues to draw while a proposal is shown: the proposed memory cue added
+ * when accepting would add one, and the memory cues before it left out, so the
+ * entry point reads alone. Drawing only: the earlier cues are still saved, and
+ * the Wave's note says so.
+ */
+export function cuesWithProposed(cues: readonly Cue[], timeMs: number, addsCue: boolean): Cue[] {
+  const kept = cues.filter((cue) => !(cue.memory && cue.positionMs < timeMs - SAME_CUE_MS));
+  return addsCue
+    ? [...kept, { id: PROPOSED_CUE_ID, positionMs: timeMs, outMs: 0, letter: "", memory: true, colour: null }]
+    : kept;
 }

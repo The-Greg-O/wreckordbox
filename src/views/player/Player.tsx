@@ -118,7 +118,7 @@ import { usePlayRecorder } from "./usePlayRecorder";
 import { previousRestarts } from "@/lib/continuousPlay";
 import { useTrackDetails } from "./useTrackDetails";
 import { useTrackGrid } from "./useTrackGrid";
-import { cuesWithProposed, gridWithBarAt, useProposedGrid } from "@/lib/proposedGrid";
+import { cuesWithProposed, earlierMemoryCues, gridWithBarAt, useProposedGrid } from "@/lib/proposedGrid";
 import { useGridEditor } from "./useGridEditor";
 import { nudgeGrid } from "@/lib/gridEdit";
 import { gridOffReason } from "@/lib/gridOffReason";
@@ -1220,9 +1220,15 @@ export const Player = memo(function Player({
     [drawnGrid, window, total],
   );
   const drawnCues = useMemo(
-    () => (proposed?.addsCue ? cuesWithProposed(cues, proposed.timeMs) : cues),
+    () => (proposed ? cuesWithProposed(cues, proposed.timeMs, proposed.addsCue) : cues),
     [cues, proposed],
   );
+  const proposedNote = useMemo(() => {
+    if (!proposed) return null;
+    const earlier = earlierMemoryCues(cues, proposed.timeMs).length;
+    return `Showing the proposed grid and entry cue · not saved${earlier > 0
+      ? ` · ${earlier} earlier memory cue${earlier === 1 ? "" : "s"} hidden here, still saved` : ""}`;
+  }, [cues, proposed]);
 
   // The tempo, for the bar count the frame loop prints.
   const bpm = bpmX100 / 100;
@@ -2528,7 +2534,7 @@ export const Player = memo(function Player({
                 fromMs={gridEditor.fromMs}
               />
               <CueMarkers cues={drawnCues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
-              {proposed ? <span className={styles.proposedNote} data-testid="wave-proposed-note">Showing the proposed grid{proposed.addsCue ? " and memory cue" : ""} · not saved</span> : null}
+              {proposedNote ? <span className={styles.proposedNote} data-testid="wave-proposed-note">{proposedNote}</span> : null}
             </div>
           </div>
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
@@ -3033,7 +3039,7 @@ export const Player = memo(function Player({
                 <GridEditBoundary fromMs={gridEditor.fromMs} totalMs={total * 1000} window={window} />
               ) : null}
               <CueMarkers cues={drawnCues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
-              {proposed ? <span className={styles.proposedNote} data-testid="wave-proposed-note">Showing the proposed grid{proposed.addsCue ? " and memory cue" : ""} · not saved</span> : null}
+              {proposedNote ? <span className={styles.proposedNote} data-testid="wave-proposed-note">{proposedNote}</span> : null}
             </div>
             {/* Bars elapsed, printed to the left of the playhead. Its text and
                 its position are both the frame loop's, so React renders it
