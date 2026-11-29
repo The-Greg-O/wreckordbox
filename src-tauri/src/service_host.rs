@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use rbl_db::LibraryLocation;
 use rbl_library::Host;
+use rbl_library::propose_only::ProposeOnlyState;
 use rbl_library::protection::ProtectionState;
 use tauri::Manager as _;
 use wreckordbox_service::{codes, events, ChangeKind, Config, LibraryChanged, Service, ServiceError};
@@ -52,6 +53,10 @@ pub const STICK_LOAD_PROGRESS: &str = "stick-load:progress";
 /// whoever: a [`ProtectionDto`]. Sent in order; one with a lower revision
 /// than one already applied is stale.
 pub const PROTECTION_CHANGED: &str = "library-protection:changed";
+
+/// The interface's event for every turn of "Assistants may only propose",
+/// by whoever: a [`ProposeOnlyDto`]. Sent in order by `revision`.
+pub const PROPOSE_ONLY_CHANGED: &str = "assistants-propose-only:changed";
 
 /// What the DJ is told when the window's service stops under it.
 pub const STOPPED_MESSAGE: &str =
@@ -529,6 +534,75 @@ pub async fn set_library_protection(
             .map_err(|reason| not_the_writer(&reason))?
             .map(|turned| turned.now.into())
             .map_err(|error| not_recorded(&error))
+    })
+    .await
+}
+
+/// "Assistants may only propose" as the window is told it. The Library core
+/// owns the switch (`rbl_library::propose_only`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposeOnlyDto {
+    pub propose_only: bool,
+    pub revision: u64,
+}
+
+impl From<ProposeOnlyState> for ProposeOnlyDto {
+    fn from(state: ProposeOnlyState) -> Self {
+        Self { propose_only: state.propose_only, revision: state.revision }
+    }
+}
+
+/// Tells the interface of every turn of "Assistants may only propose", in
+/// order, as [`PROPOSE_ONLY_CHANGED`]. Call once when the app starts.
+pub fn announce_propose_only<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let (send, turns) = std::sync::mpsc::channel::<ProposeOnlyState>();
+    app.state::<Arc<AppState>>().core().watch_propose_only(move |state| send.send(state).is_ok());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for state in turns {
+            let _ = tauri::Emitter::emit(&app, PROPOSE_ONLY_CHANGED, ProposeOnlyDto::from(state));
+        }
+    });
+}
+
+/// "Assistants may only propose" as it stands.
+#[tauri::command]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a command is handed its state by value"
+)]
+pub fn assistants_propose_only(state: tauri::State<'_, Arc<AppState>>) -> ProposeOnlyDto {
+    state.core().propose_only().into()
+}
+
+/// Turns "Assistants may only propose" on or off, as the DJ does in
+/// Preferences › Assistant.
+#[tauri::command]
+pub async fn set_assistants_propose_only(
+    state: tauri::State<'_, Arc<AppState>>,
+    propose_only: bool,
+) -> AppResult<ProposeOnlyDto> {
+    let state = Arc::clone(&state);
+    crate::commands::blocking("set_assistants_propose_only", move || {
+        state
+            .as_protection_writer(|core| core.set_propose_only(propose_only))
+            .map_err(|reason| {
+                crate::error::AppError::new(
+                    crate::error::ErrorKind::ReadOnly,
+                    "This window cannot change the assistant switch: it is not the window changing this Library. \
+                     Change it in that window, or with `wreckordbox assistants propose-only on` or `off`.",
+                )
+                .with_detail(reason)
+            })?
+            .map(|turned| turned.now.into())
+            .map_err(|error| {
+                tracing::error!(%error, "assistants propose-only could not be saved");
+                crate::error::AppError::new(
+                    crate::error::ErrorKind::ReadOnly,
+                    format!("Assistants propose-only could not be saved: {error}"),
+                )
+            })
     })
     .await
 }

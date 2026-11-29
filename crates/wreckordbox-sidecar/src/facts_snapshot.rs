@@ -104,6 +104,18 @@ impl FactsReader {
             .collect::<rusqlite::Result<Vec<Fact>>>()?;
         Ok(facts)
     }
+
+    /// Every live, non-stale Fact of `kind` across all tracks, newest first.
+    pub fn live_facts_of_kind(&self, kind: &str) -> Result<Vec<Fact>> {
+        let mut statement = self.db.prepare_cached(&select(
+            "WHERE fact.kind = ?1 AND fact.superseded_at IS NULL AND fact.stale_at IS NULL \
+             ORDER BY fact.id DESC",
+        ))?;
+        let facts = statement
+            .query_map([kind], read_fact)?
+            .collect::<rusqlite::Result<Vec<Fact>>>()?;
+        Ok(facts)
+    }
 }
 
 impl FactsReader {

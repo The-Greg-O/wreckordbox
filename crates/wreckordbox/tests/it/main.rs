@@ -11,6 +11,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod agent_ergonomics;
 mod agent_guide;
 mod artwork_fill;
 mod audio_check;

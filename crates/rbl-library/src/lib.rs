@@ -20,6 +20,7 @@ pub mod grid_step;
 pub mod ledger;
 pub mod bulk;
 pub mod my_tags;
+pub mod propose_only;
 pub mod protection;
 pub mod file_edit;
 pub mod file_record;
@@ -236,6 +237,9 @@ pub struct LibraryCore {
     /// Library Protection, kept in the recovery folder; checked under the
     /// edit gate before every write. See [`protection`].
     protection: protection::Switch,
+    /// "Assistants may only propose", kept beside Library Protection. See
+    /// [`propose_only`].
+    propose_only: propose_only::Switch,
 }
 
 type Watcher = Box<dyn FnMut(Change) -> bool + Send>;
@@ -250,6 +254,7 @@ impl LibraryCore {
             edit_gate: parking_lot::ReentrantMutex::new(()),
             analysis_write: parking_lot::Mutex::new(()),
             protection: protection::Switch::new(recovery_dir.clone()),
+            propose_only: propose_only::Switch::new(recovery_dir.clone()),
             recovery_dir,
             inner: RwLock::new(Inner { next_view_id: 1, generation: 1, ..Inner::default() }),
             watchers: parking_lot::Mutex::new(Vec::new()),
@@ -584,7 +589,9 @@ impl LibraryCore {
     ) {
         host.library_replacing(&library);
         // Library Protection is per Library: a copy keeps its own.
-        self.protection.follow(protection::dir_for(&self.recovery_dir, &location));
+        let dir = protection::dir_for(&self.recovery_dir, &location);
+        self.protection.follow(dir.clone());
+        self.propose_only.follow(dir);
         let mut inner = self.inner.write();
         let another = inner.location.as_ref().is_some_and(|old| old.master_db != location.master_db);
         inner.library = Some(Arc::new(library));

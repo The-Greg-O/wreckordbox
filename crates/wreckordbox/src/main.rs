@@ -4,6 +4,7 @@
 //! when none is running. Results go to standard output, as text or with
 //! `--json` as JSON; errors go to standard error with a non-zero status.
 
+mod assistants;
 mod backup;
 mod barriers;
 mod decisions;
@@ -11,6 +12,7 @@ mod facts;
 mod file_tags;
 mod intake;
 mod intensity;
+mod intensity_reads;
 mod ledger;
 mod lookup;
 mod lyrics;
@@ -36,6 +38,7 @@ mod stems_write;
 mod stick;
 mod stick_load;
 mod stick_rebuild;
+mod track_fields;
 mod tracks;
 
 use std::fmt::Write as _;
@@ -130,6 +133,13 @@ enum Commands {
         run: ledger::RunOptions,
         #[command(subcommand)]
         command: Option<protection::ProtectionCommands>,
+    },
+    /// Configure how AI assistants may interact with the Library.
+    Assistants {
+        #[command(flatten)]
+        run: ledger::RunOptions,
+        #[command(subcommand)]
+        command: assistants::AssistantsCommands,
     },
     /// Say whether a Stick is protected, or unlock or lock it.
     ///
@@ -282,6 +292,16 @@ enum TrackCommands {
         /// tracks matched.
         #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_TRACK_LIMIT)]
         limit: usize,
+        /// Only tracks missing any of these Intake needs, separated by commas:
+        /// `energy`, `prep-colour`, `tags`, `hot-cues`, `grid`.
+        #[arg(long, value_delimiter = ',', value_name = "NEEDS")]
+        missing: Vec<String>,
+        /// Only tracks with no Energy (star rating 0).
+        #[arg(long)]
+        unrated: bool,
+        /// Only these fields, separated by commas (in both text and `--json`).
+        #[arg(long, value_delimiter = ',', value_name = "FIELDS")]
+        fields: Vec<String>,
     },
     /// Set a track's rating and report what it was and what it is now.
     ///
@@ -381,6 +401,13 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     {
         ledger::begin(run, cli.json);
     }
+    if let Commands::Assistants {
+        run,
+        command: assistants::AssistantsCommands::ProposeOnly { command: Some(_) },
+    } = &cli.command
+    {
+        ledger::begin(run, cli.json);
+    }
     // A dry run writes nothing, so it takes no Run.
     if let Commands::Library { run, command } = &cli.command {
         if !command.dry_run() {
@@ -402,17 +429,47 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             }
         }
         Commands::Tracks {
-            command: TrackCommands::List { filter, limit },
+            command:
+                TrackCommands::List {
+                    filter,
+                    limit,
+                    missing,
+                    unrated,
+                    fields,
+                },
             ..
         } => {
-            let list = connect(&config)?.tracks(&TrackQuery {
+            let query = TrackQuery {
                 filter: filter.clone(),
                 limit: Some(*limit),
-            })?;
-            if cli.json {
-                print(&json!(list).to_string());
+                missing: missing.clone(),
+                unrated: *unrated,
+                full: !fields.is_empty(),
+            };
+            if fields.is_empty() {
+                let list = connect(&config)?.tracks(&query)?;
+                if cli.json {
+                    print(&json!(list).to_string());
+                } else {
+                    print(&tracks_text(&list));
+                }
             } else {
-                print(&tracks_text(&list));
+                track_fields::validate(fields)?;
+                let list = connect(&config)?.tracks_full(&query)?;
+                if cli.json {
+                    let rows: Vec<_> = list
+                        .tracks
+                        .iter()
+                        .map(|track| track_fields::project_json(track, fields))
+                        .collect();
+                    print(&json!({ "tracks": rows, "total": list.total }).to_string());
+                } else {
+                    print(&track_fields::list_table_text(
+                        &list.tracks,
+                        list.total,
+                        fields,
+                    ));
+                }
             }
         }
         Commands::Tracks {
@@ -490,6 +547,13 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
                 &mut connect(&config)?,
                 cli.json,
                 command.as_ref(),
+            )?);
+        }
+        Commands::Assistants { command, .. } => {
+            print(&assistants::run(
+                &mut connect(&config)?,
+                cli.json,
+                command,
             )?);
         }
         Commands::Stems { command } => {

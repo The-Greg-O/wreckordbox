@@ -1484,6 +1484,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "intake_tag_panel",
     "itunes_default_library",
     "itunes_library_at",
+    "assistants_propose_only",
     "library_problem",
     "library_protection",
     "library_summary",
@@ -1565,6 +1566,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "set_channel_band",
     "set_channel_kill",
     "set_channel_trim",
+    "set_assistants_propose_only",
     "set_crossfade",
     "set_cue_colour",
     "set_cue_comment",
@@ -1882,7 +1884,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "facts.kinds", "facts.of_track", "facts.record", "facts.standing",
     "history.list", "history.tracks",
     "intake.colours", "intake.configure", "intake.counts", "intake.list", "intake.problems", "intake.set_tags", "intake.tag_panel",
-    "intensity.cancel", "intensity.measure", "intensity.show",
+    "intensity.calibration", "intensity.cancel", "intensity.list", "intensity.measure", "intensity.show",
     // Rebuild from a Stick (wbx-b1d): the Stick only read, without recovery
     // or a lock made; the Library written through the core.
     "library.rebuild_from_stick",
@@ -1906,6 +1908,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "tracks.artwork.fill",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
+    "assistants.propose_only.get", "assistants.propose_only.set",
     "protection.get", "protection.set",
     // Review (wbx-27): a read, a Library edit through the core, a Sidecar entry.
     "review.accept", "review.reject", "review.rejected", "review.reopen", "review.waiting",

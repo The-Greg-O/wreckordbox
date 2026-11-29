@@ -506,6 +506,19 @@ impl Sidecar {
         Ok(facts)
     }
 
+    /// Every live, non-stale Fact of `kind` across all tracks, newest first.
+    pub fn live_facts_of_kind(&self, kind: &str) -> Result<Vec<Fact>> {
+        let db = self.db();
+        let mut statement = db.prepare(&select(
+            "WHERE fact.kind = ?1 AND fact.superseded_at IS NULL AND fact.stale_at IS NULL \
+             ORDER BY fact.id DESC",
+        ))?;
+        let facts = statement
+            .query_map([kind], read_fact)?
+            .collect::<rusqlite::Result<Vec<Fact>>>()?;
+        Ok(facts)
+    }
+
     /// Every Fact of every kind recorded for the track, newest first.
     pub fn facts_of_track(&self, track_id: &str) -> Result<Vec<Fact>> {
         let db = self.db();

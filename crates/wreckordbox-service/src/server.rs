@@ -260,6 +260,22 @@ impl Service {
                             .is_ok()
                     })
                 });
+                // Every turn of "Assistants may only propose", on the same ordered queue.
+                let watching = Arc::downgrade(&shared);
+                owned.library.watch_propose_only(move |state| {
+                    let Some(shared) = watching.upgrade() else {
+                        return false;
+                    };
+                    let queue = lock(&shared.changes);
+                    queue.as_ref().is_some_and(|queue| {
+                        queue
+                            .send(Event {
+                                event: crate::propose_only::PROPOSE_ONLY_CHANGED.to_owned(),
+                                data: json!(crate::propose_only::ProposeOnly::from(state)),
+                            })
+                            .is_ok()
+                    })
+                });
             }
         }
         {
@@ -529,7 +545,17 @@ impl Shared {
             }
             commands::TRACKS_LIST => {
                 let query: TrackQuery = arguments(request)?;
-                to_value(&self.with_library(|library| library.tracks(&query))??)
+                if query.full {
+                    to_value(
+                        &self.with_library(|library| library.tracks_full(&self.stems, &query))??,
+                    )
+                } else {
+                    to_value(
+                        &self.with_library(|library| {
+                            library.tracks_filtered(&self.stems, &query)
+                        })??,
+                    )
+                }
             }
             commands::TRACKS_RATE => {
                 let edit: RateTrack = required_arguments(request)?;
@@ -583,6 +609,38 @@ impl Shared {
                     {
                         answer["recording_warning"] = json!(format!(
                             "Library Protection was turned, but its Ledger entry could not be recorded: {}",
+                            error.message
+                        ));
+                    }
+                }
+                Ok(answer)
+            }
+            crate::propose_only::commands::GET => {
+                to_value(&self.with_library(OpenLibrary::propose_only)?)
+            }
+            crate::propose_only::commands::SET => {
+                let set: crate::propose_only::SetProposeOnly = required_arguments(request)?;
+                let turned =
+                    self.with_library(|library| library.set_propose_only(set.propose_only))??;
+                let mut answer = to_value(&turned)?;
+                if turned.previous != turned.propose_only {
+                    let label = if turned.propose_only {
+                        "Turn assistants propose-only on"
+                    } else {
+                        "Turn assistants propose-only off"
+                    };
+                    let payload = json!({
+                        "before": turned.previous,
+                        "after": turned.propose_only,
+                        "dj_asked": set.dj_asked
+                    });
+                    if let Err(error) = self.ledger.record_setting(
+                        crate::propose_only::LEDGER_KIND,
+                        label,
+                        &payload,
+                    ) {
+                        answer["recording_warning"] = json!(format!(
+                            "Assistants propose-only was changed, but its Ledger entry could not be recorded: {}",
                             error.message
                         ));
                     }
@@ -715,6 +773,10 @@ impl Shared {
                     },
                 )
             }
+            intensity if crate::intensity_reads::answers(intensity) => self
+                .with_library(|library| {
+                    crate::intensity_reads::answer(library, &self.stems, request)
+                })?,
             intensity if crate::intensity::answers(intensity) => {
                 // As for Stems: only finding the tracks takes the Library.
                 crate::intensity::answer(&self.stems, request, &|wanted| {

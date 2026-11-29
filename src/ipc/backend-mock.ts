@@ -492,6 +492,14 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     protectionListeners.forEach((listener) => listener(now));
     return now;
   };
+  let proposeOnly: import("./types").AssistantsProposeOnly = { proposeOnly: false, revision: 0 };
+  const proposeOnlyListeners = new Set<(now: import("./types").AssistantsProposeOnly) => void>();
+  const recordProposeOnly = (on: boolean): import("./types").AssistantsProposeOnly => {
+    proposeOnly = { proposeOnly: on, revision: proposeOnly.revision + 1 };
+    const now = proposeOnly;
+    proposeOnlyListeners.forEach((listener) => listener(now));
+    return now;
+  };
   if (typeof window !== "undefined") {
     // Library Protection turned from outside the window, as
     // `wreckordbox protection on|off` turns it.
@@ -3692,6 +3700,12 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     onLibraryProtectionChanged: (listener) => {
       protectionListeners.add(listener);
       return Promise.resolve(() => { protectionListeners.delete(listener); });
+    },
+    assistantsProposeOnly: () => wait({ ...proposeOnly }),
+    setAssistantsProposeOnly: (on) => wait(recordProposeOnly(on)),
+    onAssistantsProposeOnlyChanged: (listener) => {
+      proposeOnlyListeners.add(listener);
+      return Promise.resolve(() => { proposeOnlyListeners.delete(listener); });
     },
     createLibrary: async () => {
       await wait(undefined);

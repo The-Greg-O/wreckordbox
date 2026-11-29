@@ -460,3 +460,46 @@ fn turning_protection_tells_subscribed_clients_in_order_with_a_rising_revision()
         .unwrap_err();
     assert_eq!(refused.code, codes::LIBRARY_PROTECTED);
 }
+
+#[test]
+fn propose_only_leaves_the_windows_own_edits_unaffected_while_refusing_agents() {
+    let front = shared_core();
+    front.load();
+    let hosted = front.host();
+    let mut client = front.client();
+    let id = fixture::track_id(1);
+
+    // Turn propose-only on via the core (as the Preferences switch does).
+    front.core.set_propose_only(true).unwrap();
+
+    // The window's own direct core edit succeeds.
+    front
+        .core
+        .edit(
+            &NoHost,
+            History::Outside,
+            Touched::Metadata(vec![id.clone()]),
+            |writer| writer.set_rating(&id, 3),
+        )
+        .unwrap();
+    assert_eq!(front.rating(&id), 3);
+
+    // The window's own `Service::call` (no socket connection -> Target::Window) succeeds.
+    hosted
+        .call("tracks.rate", json!({ "id": id, "rating": 4 }))
+        .unwrap();
+    assert_eq!(front.rating(&id), 4);
+
+    // An `agent:*` client edit through the socket is refused with `propose_only`.
+    client.in_run(Some(wreckordbox_service::ledger::RunArg {
+        id: None,
+        source: Some(wreckordbox_service::facts::SourceArg {
+            kind: wreckordbox_sidecar::SourceKind::Agent,
+            name: "claude".to_owned(),
+        }),
+        description: None,
+    }));
+    let err = client.rate_track(&id, 5).unwrap_err();
+    assert_eq!(err.code, codes::PROPOSE_ONLY);
+    assert_eq!(front.rating(&id), 4);
+}

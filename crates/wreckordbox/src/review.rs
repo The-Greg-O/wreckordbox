@@ -36,6 +36,10 @@ pub enum ReviewCommands {
     Waiting {
         #[command(flatten)]
         filter: Filter,
+        /// Compact JSON output: drops window-only `runs`, `row_tokens`, and
+        /// policy metadata. Requires `--json`.
+        #[arg(long)]
+        compact: bool,
     },
     /// Accept waiting Facts, as the DJ's own hand set: their values are
     /// written to the Library through the edit path, as one Undo step, in
@@ -134,12 +138,21 @@ pub fn run(
     }
     let client = &mut crate::connect(config)?;
     match command {
-        ReviewCommands::Waiting { filter } => {
+        ReviewCommands::Waiting { filter, compact } => {
+            if *compact && !as_json {
+                return Err(ServiceError::new(
+                    wreckordbox_service::protocol::codes::BAD_REQUEST,
+                    "--compact requires --json",
+                ));
+            }
             let listed: Waiting = client.call(
                 commands::REVIEW_WAITING,
                 json!(selection(&[], filter, false, None)),
             )?;
             if as_json {
+                if *compact {
+                    return Ok(compact_waiting_json(&listed).to_string());
+                }
                 return Ok(json!(listed).to_string());
             }
             Ok(waiting_text(&listed))
@@ -244,10 +257,34 @@ fn field_name(field: Field) -> &'static str {
     }
 }
 
+fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
+    let rows: Vec<serde_json::Value> = listed
+        .waiting
+        .iter()
+        .map(|h| {
+            json!({
+                "fact": h.fact,
+                "track": h.track,
+                "title": h.title,
+                "field": field_name(h.field),
+                "before": h.before,
+                "after": h.after,
+                "source": source_text(&h.source),
+                "confidence": h.confidence,
+            })
+        })
+        .collect();
+    json!({
+        "count": listed.count,
+        "token": listed.token,
+        "waiting": rows,
+    })
+}
+
 fn line(out: &mut String, h: &Held) {
     let _ = writeln!(
         out,
-        "  Fact {}: track {} {:?}, {} {} -> {}, from {} at {}, {}",
+        "  Fact {}: {} {:?}  {}  {} → {}  {}  {}",
         h.fact,
         h.track,
         h.title,
@@ -256,14 +293,6 @@ fn line(out: &mut String, h: &Held) {
         crate::project::shown(&h.after),
         source_text(&h.source),
         h.confidence,
-        match (h.reason.as_str(), h.threshold) {
-            ("below_confidence", Some(at)) => format!("below the policy's {at}"),
-            ("waits_for_dj", _) if matches!(h.field, Field::Title | Field::Artist | Field::Tag) => {
-                "proposed; only the DJ decides".to_owned()
-            }
-            ("waits_for_dj", _) => "the policy waits for the DJ".to_owned(),
-            (other, _) => other.to_owned(),
-        }
     );
 }
 

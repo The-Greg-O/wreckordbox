@@ -71,13 +71,23 @@ pub fn run(client: &mut Client, as_json: bool, args: &ProjectArgs) -> Result<Str
 pub(crate) fn shown(value: &Value) -> String {
     match value {
         Value::Null => "none".to_owned(),
-        Value::Object(colour) => match (colour.get("label"), colour.get("colour")) {
+        Value::Object(object) => match (object.get("label"), object.get("colour")) {
             (Some(label), Some(name)) if label == name => name.as_str().unwrap_or("").to_owned(),
             (Some(label), Some(name)) => format!(
                 "{} ({})",
                 label.as_str().unwrap_or(""),
                 name.as_str().unwrap_or("")
             ),
+            (Some(label), None) => {
+                let text = label.as_str().unwrap_or("");
+                if text.is_empty() {
+                    "none".to_owned()
+                } else if let Some(dim) = object.get("dimension_label").and_then(Value::as_str) {
+                    format!("{dim}: {text}")
+                } else {
+                    text.to_owned()
+                }
+            }
             _ => value.to_string(),
         },
         other => other.to_string(),

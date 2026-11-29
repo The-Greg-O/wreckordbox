@@ -50,6 +50,10 @@ pub mod codes {
     /// done; the message is the window's own. See
     /// [`protection`](crate::protection).
     pub const LIBRARY_PROTECTED: &str = "library_protected";
+    /// "Assistants may only propose" is on, so direct Library edits from
+    /// `agent:*` sources are refused; the assistant should record a Fact for
+    /// Review instead. See [`propose_only`](crate::propose_only).
+    pub const PROPOSE_ONLY: &str = "propose_only";
     /// The Stick is protected (wbx-45.11): nothing is written to it until
     /// the DJ unlocks it, in the window or with `wreckordbox stick unlock`.
     pub const STICK_PROTECTED: &str = "stick_protected";
@@ -204,6 +208,17 @@ pub struct TrackQuery {
     /// The most tracks to return; [`DEFAULT_TRACK_LIMIT`] when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
+    /// Only tracks missing any of these Intake needs:
+    /// `energy`, `prep-colour`, `tags`, `hot-cues`, `grid`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    /// Only tracks with no Energy (rating 0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unrated: bool,
+    /// Return full track records instead of the default six-field rows, so a
+    /// client can project any field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
 }
 
 /// How many tracks `tracks.list` returns when the client names no limit:
@@ -218,6 +233,15 @@ pub struct TrackList {
     pub tracks: Vec<Track>,
     /// How many tracks matched, which is more than were returned when the
     /// limit cut the list short.
+    pub total: usize,
+}
+
+/// What `tracks.list` answers when `full` is set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FullTrackList {
+    /// In the collection's own order, as full track records.
+    pub tracks: Vec<crate::tracks::TrackRecord>,
+    /// How many tracks matched before `limit`.
     pub total: usize,
 }
 
