@@ -465,13 +465,10 @@ export function TagPicker({ store, trackId, onClose, suggestions = [], onAccept,
     if (!option) return;
     if (option.dimension.edit === "fact" && panel?.track?.factsUnavailable) return;
     const state = tagState(option.dimension, store.shown(trackId, option.dimension), option.tag.id);
-    if (tagProposals?.has(option.dimension.id) && onToggleProposedTag) {
-      onToggleProposedTag(option.dimension, option.tag.id);
-    } else {
-      const proposal = state === "off" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
-      if (proposal && onAccept) onAccept(proposal);
-      else store.toggle(trackId, option.dimension, option.tag.id);
-    }
+    const proposal = state === "off" ? proposalFor(suggestions, option.dimension.id, option.tag.id) : null;
+    if (proposal && onAccept) onAccept(proposal);
+    else if (tagProposals?.has(option.dimension.id) && onToggleProposedTag) onToggleProposedTag(option.dimension, option.tag.id);
+    else store.toggle(trackId, option.dimension, option.tag.id);
     close();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

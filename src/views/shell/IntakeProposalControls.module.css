@@ -39,6 +39,10 @@
   color: var(--role-tab-to-ink, var(--role-tab-to));
   font-variant-numeric: tabular-nums;
 }
+@container shell (max-width: 800px) {
+  .switcher { padding: var(--s-shell-space-1) var(--s-shell-space-3); }
+  .switchBtn { padding: 1px var(--s-shell-space-2); }
+}
 
 /* Proposal metadata row under a pre-filled control. */
 .meta {

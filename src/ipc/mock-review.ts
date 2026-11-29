@@ -218,40 +218,39 @@ export function createMockReview(source: MockReviewSource) {
   /** A tag whose accept would change nothing (every tag set already) does not wait, as in the service. */
   const listed = () => waiting.filter((h) => effectOf(h)?.unchanged !== true);
   if (url.get("review") !== "empty") {
-    const confidences = [0.91, 0.62, 0.74, 0.83, 0.58, 0.88, 0.81, 0.44, 0.97];
-    confidences.forEach((confidence, i) => {
+    // Showcase track for `pnpm dev:mock`: first analysed track at index >= 4 that
+    // carries `t-peak` (seed % 4 === 0), so it sits #1 in Suggestions & Review with
+    // every kind of proposal while leaving Intake's first rows clean for hand-edit tests.
+    const showcase = source.all.find((r, i) => i >= 4 && i % 4 === 0 && r.analysed === 1) ?? track(4);
+    const showcaseIdx = Math.max(0, source.all.indexOf(showcase));
+    if (!url.has("proposals") && !url.has("reviewLong")) {
       add({
-        track: track(i).id,
-        field: "energy",
-        after: 1 + (i % 5),
+        track: showcase.id,
+        field: "title",
+        after: `${showcase.title} (Extended Mix)`,
         source: runs[2]!.source,
-        confidence,
+        confidence: 0.85,
         reason: "waits_for_dj",
-        ...(i === 0 ? { fact_reason: "Intensity 0.71 sits on the median of your Energy 1 tracks" } : {}),
+        fact_reason: "Release metadata includes the Extended Mix subtitle",
         run: 41,
       });
-    });
-    [0.65, 0.52, 0.61].forEach((confidence, i) => {
-      add({ track: track(10 + i).id, field: "energy", after: 2 + i, source: runs[0]!.source, confidence, reason: "below_confidence", threshold: 0.7, run: 38 });
-    });
-    [5, 2].forEach((colour, i) => {
+    }
+    if (!url.has("proposals")) {
       add({
-        track: track(14 + i).id,
-        field: "prep_colour",
-        after: { id: colour, ...COLOURS[colour] },
-        source: runs[1]!.source,
-        confidence: 0.8 + i * 0.1,
+        track: showcase.id,
+        field: "artist",
+        after: `${showcase.artist} & Solis`,
+        source: runs[2]!.source,
+        confidence: 0.73,
         reason: "waits_for_dj",
-        ...(i === 0 ? { fact_reason: "Beat grid confirmed, cues set, and tags complete" } : {}),
-        run: 40,
+        fact_reason: "Featured vocalist credited on the label release",
+        run: 41,
       });
-    });
-    // Richer proposals (reason, tag remove/replace, and native Genre field) for `pnpm dev:mock`.
-    const first = track(0);
+    }
     add({
-      track: first.id,
+      track: showcase.id,
       field: "genre_field",
-      after: first.genre === "Indie Dance" ? "Deep House" : "Indie Dance",
+      after: showcase.genre === "Indie Dance" ? "Deep House" : "Indie Dance",
       source: runs[2]!.source,
       confidence: 0.86,
       reason: "waits_for_dj",
@@ -259,7 +258,27 @@ export function createMockReview(source: MockReviewSource) {
       run: 41,
     });
     add({
-      track: first.id,
+      track: showcase.id,
+      field: "energy",
+      after: showcase.rating === 4 ? 3 : 4,
+      source: runs[2]!.source,
+      confidence: 0.91,
+      reason: "waits_for_dj",
+      fact_reason: "Intensity 0.71 sits on the median of your Energy 4 tracks",
+      run: 41,
+    });
+    add({
+      track: showcase.id,
+      field: "prep_colour",
+      after: { id: 5, ...COLOURS[5] },
+      source: runs[1]!.source,
+      confidence: 0.82,
+      reason: "waits_for_dj",
+      fact_reason: "Beat grid, cues and tags are ready to mark Clean",
+      run: 40,
+    });
+    add({
+      track: showcase.id,
       field: "tag",
       after: {
         dimension: "3",
@@ -275,9 +294,77 @@ export function createMockReview(source: MockReviewSource) {
       fact_reason: "Slower groove and softer kick fit Warm-up rather than Peak",
       run: 41,
     });
-    const fifth = track(4);
     add({
-      track: fifth.id,
+      track: showcase.id,
+      field: "tag",
+      after: {
+        dimension: "2",
+        terms: ["t-synth", "t-vocal"],
+        label: "Synth, Vocal",
+        dimension_label: "Components",
+      },
+      source: runs[2]!.source,
+      confidence: 0.78,
+      reason: "waits_for_dj",
+      fact_reason: "Lead synth hook and vocal refrain carry the main break",
+      run: 41,
+    });
+    if (!url.has("firstBeat")) {
+      add(
+        {
+          track: showcase.id,
+          field: "first_beat",
+          after: {
+            time_ms: 1840,
+            shift_beats: 3,
+            flags: [] as string[],
+            grid_hash: "bg1:mock",
+            candidate: "both",
+            agreement: "agree",
+            agreeing_landmarks: 3,
+            phrase_beats: 32,
+            adds_memory_cue: true,
+          },
+          source: runs[2]!.source,
+          confidence: 0.93,
+          reason: "waits_for_dj",
+          fact_reason: "First phrase and 3 landmarks align on beat 4 of bar 1",
+          run: 41,
+        },
+        { time_ms: 1840, grid_bar: 1, grid_beat: 4, grid_hash: "bg1:mock", has_memory_cue_at: false },
+      );
+    }
+    const confidences = [0.62, 0.74, 0.83, 0.58, 0.88, 0.81, 0.44, 0.97];
+    confidences.forEach((confidence, i) => {
+      const target = track(showcaseIdx + 1 + i);
+      add({
+        track: target.id,
+        field: "energy",
+        after: 1 + ((i + 1) % 5),
+        source: runs[2]!.source,
+        confidence,
+        reason: "waits_for_dj",
+        run: 41,
+      });
+    });
+    [0.65, 0.52, 0.61].forEach((confidence, i) => {
+      add({ track: track(showcaseIdx + 10 + i).id, field: "energy", after: 2 + i, source: runs[0]!.source, confidence, reason: "below_confidence", threshold: 0.7, run: 38 });
+    });
+    [5, 2].forEach((colour, i) => {
+      add({
+        track: track(showcaseIdx + 14 + i).id,
+        field: "prep_colour",
+        after: { id: colour, ...COLOURS[colour] },
+        source: runs[1]!.source,
+        confidence: 0.8 + i * 0.1,
+        reason: "waits_for_dj",
+        ...(i === 0 ? { fact_reason: "Beat grid confirmed, cues set, and tags complete" } : {}),
+        run: 40,
+      });
+    });
+    const removeTarget = source.all.find((_, i) => i > showcaseIdx && i % 4 === 0) ?? track(8);
+    add({
+      track: removeTarget.id,
       field: "tag",
       after: {
         dimension: "3",
@@ -477,7 +564,7 @@ export function createMockReview(source: MockReviewSource) {
       }
       changed();
     };
-    hooks.__reviewPropose = (track: string, field: "title" | "artist", value: string) => {
+    hooks.__reviewPropose = (track: string, field: "title" | "artist" | "genre_field" | "energy", value: string | number) => {
       add({ track, field, after: value, source: runs[2]!.source, confidence: 0.77, reason: "waits_for_dj", run: 41 });
       changed();
       return nextFact - 1;
@@ -567,8 +654,9 @@ export function createMockReview(source: MockReviewSource) {
 
   return {
     /** The track's proposals, as the service's Intake queue lists them (wbx-66, wbx-45.26). */
-    suggestionsOf: (trackId: string): IntakeSuggestion[] => listed()
+    suggestionsOf: (trackId: string): IntakeSuggestion[] => waiting
       .filter((h) => h.track === trackId && (h.field === "title" || h.field === "artist" || h.field === "tag"))
+      .filter((h) => effectOf(h)?.unchanged !== true)
       .sort((a, b) => b.fact - a.fact)
       .map((h) => {
         if (h.field === "tag") {

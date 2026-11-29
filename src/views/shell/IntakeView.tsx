@@ -579,12 +579,23 @@ export function IntakeView(props: IntakeViewProps) {
     if (colours?.clean) {
       const clean = colours.clean;
       const hasAnyProposals = proposals.indexed.all.length > 0;
-      const hasPrepProposal = proposals.indexed.prep_colour !== null && proposals.drafts.get("prep_colour")?.status !== "dismissed";
+      const prepProp = proposals.indexed.prep_colour;
+      const prepDraft = proposals.drafts.get("prep_colour");
+      const prepProposedId = prepProp ? (prepProp.fact.after as { id?: number } | null)?.id ?? null : null;
+      // Only skip setting Done colour if the proposal/draft already sets Done (or DJ explicitly picked another colour).
+      const prepAlreadyHandled = prepProp !== null && (
+        prepDraft?.status === "edited"
+        || (prepDraft === undefined && prepProposedId === clean.id)
+      );
       void exclusive(async () => {
         if (hasAnyProposals) {
+          // If a prep_colour proposal proposed something other than Done and DJ clicked Mark done, reject it first.
+          if (prepProp !== null && !prepAlreadyHandled) {
+            await proposals.decideField("prep_colour", "reject");
+          }
           const ok = await proposals.saveAllProposals();
           if (!ok || !owns(op)) return;
-          if (hasPrepProposal) {
+          if (prepAlreadyHandled) {
             await advance(op, true);
             return;
           }
