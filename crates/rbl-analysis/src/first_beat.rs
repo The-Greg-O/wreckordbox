@@ -98,6 +98,14 @@ pub enum UncertaintyFlag {
     PossibleCountIn,
     /// Tempo drift in the grid or between the audio kicks and the grid.
     TempoDrift,
+    /// Phrase-anchored entry point disagrees with the first full-level kick,
+    /// and several structural landmarks support preferring the phrase start
+    /// (for example a count-in, pickup, or non-phrase-length intro).
+    PhraseOverridesFirstKick,
+    /// Phrase-anchored entry point disagrees with the first full-level kick,
+    /// but phrase evidence is weak (only one landmark or split phases): held
+    /// back for the DJ.
+    WeakPhraseEvidence,
 }
 
 impl UncertaintyFlag {
@@ -110,6 +118,8 @@ impl UncertaintyFlag {
             Self::HalfOrDoubleTempo => "half_or_double_tempo",
             Self::PossibleCountIn => "possible_count_in",
             Self::TempoDrift => "tempo_drift",
+            Self::PhraseOverridesFirstKick => "phrase_overrides_first_kick",
+            Self::WeakPhraseEvidence => "weak_phrase_evidence",
         }
     }
 
@@ -122,16 +132,92 @@ impl UncertaintyFlag {
             Self::HalfOrDoubleTempo => "half or double tempo",
             Self::PossibleCountIn => "possible count-in",
             Self::TempoDrift => "tempo drift",
+            Self::PhraseOverridesFirstKick => "first phrase starts after first kick",
+            Self::WeakPhraseEvidence => "weak phrase evidence; candidates disagree",
         }
+    }
+
+    /// Whether this flag holds the measurement back as uncertain rather than
+    /// serving as an explanatory note on a strongly supported proposal.
+    #[must_use]
+    pub const fn is_blocking(self) -> bool {
+        !matches!(self, Self::PhraseOverridesFirstKick)
     }
 }
 
-/// Result of measuring where a track's first bar starts against its existing
-/// beat grid.
+/// One candidate entry point (first full-level kick).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub time_ms: u32,
+    pub beat_index: usize,
+    pub grid_bar: u32,
+    pub grid_beat: u16,
+    pub shift_beats: u8,
+}
+
+/// Phrase-anchored entry point measured by stepping back from structural
+/// landmarks in whole phrases (32 or 16 beats) to the earliest phrase start
+/// at or after the first sound of the track.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhraseCandidate {
+    pub time_ms: u32,
+    pub beat_index: usize,
+    pub grid_bar: u32,
+    pub grid_beat: u16,
+    pub shift_beats: u8,
+    /// Phrase step size in beats chosen by landmark phase voting (32 or 16).
+    pub phrase_beats: u16,
+    /// Number of detected structural landmarks agreeing with this phrase phase.
+    pub agreeing_landmarks: usize,
+    /// Total structural landmarks detected later in the track.
+    pub total_landmarks: usize,
+    /// 0-based beat indices of the agreeing landmarks.
+    #[serde(default)]
+    pub landmark_beats: Vec<usize>,
+    /// Confidence of the phrase-anchored measurement alone (`0.0..=1.0`).
+    pub confidence: f64,
+    /// Flags specific to the phrase-anchored measurement.
+    #[serde(default)]
+    pub flags: Vec<UncertaintyFlag>,
+}
+
+/// Agreement between the first full-level kick and the phrase-anchored entry point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateAgreement {
+    /// Both candidates exist and pick the exact same beat.
+    Agree,
+    /// Both candidates exist and pick different beats.
+    Disagree,
+    /// Only the first-kick candidate was found (no later structural landmarks).
+    #[default]
+    NoPhraseEvidence,
+    /// Only the phrase-anchored candidate was found (no clear kick).
+    PhraseOnly,
+    /// Neither candidate was found.
+    Neither,
+}
+
+/// Which candidate supplied the chosen top-level entry point fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChosenCandidate {
+    /// Both candidates agreed on the exact same beat.
+    Both,
+    /// Phrase-anchored was preferred over the first kick on strong landmark evidence.
+    PhraseAnchored,
+    /// First full-level kick was chosen.
+    #[default]
+    FirstKick,
+    /// No candidate could be chosen.
+    None,
+}
+
+/// Result of measuring where a track's first bar / first full phrase starts
+/// against its existing beat grid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FirstBeat {
-    /// Time in ms of the first grid beat carrying a full-level low-frequency
-    /// onset, or `None` when no clear kick was found.
+    /// Time in ms of the chosen entry point beat, or `None` when none was found.
     pub time_ms: Option<u32>,
     /// 0-based index of that beat in the input grid.
     pub beat_index: Option<usize>,
@@ -144,14 +230,35 @@ pub struct FirstBeat {
     pub shift_beats: Option<u8>,
     /// Confidence in `0.0..=1.0`, rounded to 3 decimal places.
     pub confidence: f64,
-    /// Named reasons the measurement is unsure. Empty when clean and confident.
+    /// Named reasons the measurement is unsure or overrode the first kick.
     pub flags: Vec<UncertaintyFlag>,
     /// The track's steady low-frequency kick onset level (30–160 Hz RMS rise).
     pub steady_kick_level: f64,
-    /// Low-frequency onset level at the detected first beat (`0.0` if none).
+    /// Low-frequency onset level at the detected first kick (`0.0` if none).
     pub first_kick_level: f64,
     /// Median absolute timing offset in ms between active kicks and grid beats.
     pub median_offset_ms: Option<f64>,
+    /// First full-level kick candidate, when found.
+    #[serde(default)]
+    pub first_kick: Option<Candidate>,
+    /// Phrase-anchored candidate from structural landmarks, when found.
+    #[serde(default)]
+    pub phrase_anchored: Option<PhraseCandidate>,
+    /// Whether the first-kick and phrase-anchored candidates agree.
+    #[serde(default)]
+    pub agreement: CandidateAgreement,
+    /// Which candidate supplied the chosen top-level fields.
+    #[serde(default)]
+    pub chosen: ChosenCandidate,
+}
+
+impl FirstBeat {
+    /// Whether any blocking uncertainty flag is present (holding the track back
+    /// for the DJ rather than proposing automatically).
+    #[must_use]
+    pub fn has_blocking_flags(&self) -> bool {
+        self.flags.iter().any(|f| f.is_blocking())
+    }
 }
 
 /// Measures where a track's first bar starts from decoded mono audio and an
@@ -222,24 +329,15 @@ pub fn measure(
     let onbeat_steady = compute_steady_level(&beat_onsets);
 
     let Some(steady_level) = onbeat_steady else {
-        let mut flags = Vec::new();
-        if interval_steady.is_some() {
-            flags.push(UncertaintyFlag::GridOffBeats);
-        } else {
-            flags.push(UncertaintyFlag::NoClearKick);
-        }
-        return FirstBeat {
-            time_ms: None,
-            beat_index: None,
-            grid_bar: None,
-            grid_beat: None,
-            shift_beats: None,
-            confidence: 0.0,
-            flags,
-            steady_kick_level: interval_steady.map_or(0.0, round4),
-            first_kick_level: 0.0,
-            median_offset_ms: None,
-        };
+        return no_kick_result(
+            slice,
+            sample_rate,
+            grid,
+            &beat_onsets,
+            phrase_start_beats,
+            interval_steady.unwrap_or(0.0),
+            interval_steady.is_some(),
+        );
     };
 
     let reference_level = interval_steady.map_or(steady_level, |iv| iv.max(steady_level));
@@ -251,24 +349,15 @@ pub fn measure(
     let first_idx = beat_onsets.iter().position(|&v| v >= full_threshold);
 
     let Some(first_idx) = first_idx else {
-        let mut flags = Vec::new();
-        if grid_off_by_energy {
-            flags.push(UncertaintyFlag::GridOffBeats);
-        } else {
-            flags.push(UncertaintyFlag::NoClearKick);
-        }
-        return FirstBeat {
-            time_ms: None,
-            beat_index: None,
-            grid_bar: None,
-            grid_beat: None,
-            shift_beats: None,
-            confidence: 0.0,
-            flags,
-            steady_kick_level: round4(reference_level),
-            first_kick_level: 0.0,
-            median_offset_ms: None,
-        };
+        return no_kick_result(
+            slice,
+            sample_rate,
+            grid,
+            &beat_onsets,
+            phrase_start_beats,
+            reference_level,
+            grid_off_by_energy,
+        );
     };
 
     let first_beat = grid[first_idx];
@@ -277,7 +366,15 @@ pub fn measure(
     let grid_beat = first_beat.beat_number;
     let shift_beats = u8::try_from(grid_beat.saturating_sub(1) % 4).unwrap_or(0);
 
-    // 4. Evaluate all five uncertainty flags.
+    let first_kick_cand = Candidate {
+        time_ms: first_beat.time_ms,
+        beat_index: first_idx,
+        grid_bar,
+        grid_beat,
+        shift_beats,
+    };
+
+    // 4. Evaluate all five kick/grid uncertainty flags.
     let mut flags = Vec::new();
 
     // (a) No clear kick in the first MAX_INTRO_BARS bars.
@@ -304,12 +401,15 @@ pub fn measure(
     }
 
     // (c) Half- or double-tempo kick pattern.
-    if detect_half_or_double_tempo(&beat_onsets[first_idx..], &mid_onsets, reference_level) {
+    let half_or_double =
+        detect_half_or_double_tempo(&beat_onsets[first_idx..], &mid_onsets, reference_level);
+    if half_or_double {
         flags.push(UncertaintyFlag::HalfOrDoubleTempo);
     }
 
     // (d) Tempo drift: either in the grid's own BPMs or audio kicks drifting against grid.
-    if detect_tempo_drift(grid, &offsets) {
+    let tempo_drift = detect_tempo_drift(grid, &offsets);
+    if tempo_drift {
         flags.push(UncertaintyFlag::TempoDrift);
     }
 
@@ -326,29 +426,197 @@ pub fn measure(
         flags.push(UncertaintyFlag::PossibleCountIn);
     }
 
+    // 5. Phrase-anchored entry point measurement from structural landmarks.
+    let first_sound = crate::phrase_entry::find_first_sound_beat(
+        slice,
+        sample_rate,
+        grid,
+        &beat_onsets,
+        reference_level,
+    )
+    .unwrap_or(first_idx)
+    .min(first_idx);
+    let phrase_measurement = crate::phrase_entry::measure_phrase_entry(
+        slice,
+        sample_rate,
+        grid,
+        phrase_start_beats,
+        first_sound,
+        Some(first_idx),
+    );
+
+    let grid_integrity_bad = grid_off || half_or_double || tempo_drift;
+    combine_candidates(
+        &first_kick_cand,
+        phrase_measurement,
+        &beat_onsets,
+        reference_level,
+        first_level,
+        median_abs_offset,
+        grid_integrity_bad,
+        flags,
+    )
+}
+
+fn no_kick_result(
+    slice: &[f32],
+    sample_rate: u32,
+    grid: &[Beat],
+    beat_onsets: &[f64],
+    phrase_start_beats: &[usize],
+    steady_kick_level: f64,
+    grid_off: bool,
+) -> FirstBeat {
+    let flags = if grid_off {
+        vec![UncertaintyFlag::GridOffBeats]
+    } else {
+        vec![UncertaintyFlag::NoClearKick]
+    };
+    let first_sound = crate::phrase_entry::find_first_sound_beat(
+        slice,
+        sample_rate,
+        grid,
+        beat_onsets,
+        steady_kick_level,
+    )
+    .unwrap_or(0);
+    let phrase = crate::phrase_entry::measure_phrase_entry(
+        slice,
+        sample_rate,
+        grid,
+        phrase_start_beats,
+        first_sound,
+        None,
+    );
+    let agreement = if phrase.candidate.is_some() {
+        CandidateAgreement::PhraseOnly
+    } else {
+        CandidateAgreement::Neither
+    };
+    FirstBeat {
+        time_ms: None,
+        beat_index: None,
+        grid_bar: None,
+        grid_beat: None,
+        shift_beats: None,
+        confidence: 0.0,
+        flags,
+        steady_kick_level: round4(steady_kick_level),
+        first_kick_level: 0.0,
+        median_offset_ms: None,
+        first_kick: None,
+        phrase_anchored: phrase.candidate,
+        agreement,
+        chosen: ChosenCandidate::None,
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "internal candidate combination")]
+fn combine_candidates(
+    first_kick: &Candidate,
+    phrase_measurement: crate::phrase_entry::PhraseMeasurement,
+    beat_onsets: &[f64],
+    reference_level: f64,
+    first_level: f64,
+    median_abs_offset: Option<f64>,
+    grid_integrity_bad: bool,
+    mut flags: Vec<UncertaintyFlag>,
+) -> FirstBeat {
+    let first_idx = first_kick.beat_index;
+    let (chosen, agreement, chosen_beat_idx, chosen_time_ms, chosen_bar, chosen_beat, chosen_shift) =
+        match &phrase_measurement.candidate {
+            None => (
+                ChosenCandidate::FirstKick,
+                CandidateAgreement::NoPhraseEvidence,
+                first_idx,
+                first_kick.time_ms,
+                first_kick.grid_bar,
+                first_kick.grid_beat,
+                first_kick.shift_beats,
+            ),
+            Some(phrase) if phrase.beat_index == first_idx => (
+                ChosenCandidate::Both,
+                CandidateAgreement::Agree,
+                first_idx,
+                first_kick.time_ms,
+                first_kick.grid_bar,
+                first_kick.grid_beat,
+                first_kick.shift_beats,
+            ),
+            Some(phrase) if phrase_measurement.strong && !grid_integrity_bad => {
+                flags.retain(|&f| {
+                    f != UncertaintyFlag::PossibleCountIn
+                        && !(f == UncertaintyFlag::NoClearKick && phrase.beat_index < first_idx)
+                });
+                flags.push(UncertaintyFlag::PhraseOverridesFirstKick);
+                (
+                    ChosenCandidate::PhraseAnchored,
+                    CandidateAgreement::Disagree,
+                    phrase.beat_index,
+                    phrase.time_ms,
+                    phrase.grid_bar,
+                    phrase.grid_beat,
+                    phrase.shift_beats,
+                )
+            }
+            Some(_) => {
+                flags.push(UncertaintyFlag::WeakPhraseEvidence);
+                (
+                    ChosenCandidate::FirstKick,
+                    CandidateAgreement::Disagree,
+                    first_idx,
+                    first_kick.time_ms,
+                    first_kick.grid_bar,
+                    first_kick.grid_beat,
+                    first_kick.shift_beats,
+                )
+            }
+        };
+
     flags.sort_unstable();
     flags.dedup();
 
-    // 5. Confidence score.
-    let confidence = compute_confidence(
-        &beat_onsets,
+    let mut confidence = compute_confidence(
+        beat_onsets,
         first_idx,
         reference_level,
         median_abs_offset,
         &flags,
     );
+    let has_blocking = flags.iter().any(|f| f.is_blocking());
+    if !has_blocking {
+        if let Some(phrase) = &phrase_measurement.candidate {
+            match chosen {
+                ChosenCandidate::Both if phrase_measurement.strong => {
+                    confidence = round3(confidence.max(phrase.confidence).min(0.98));
+                }
+                ChosenCandidate::PhraseAnchored => {
+                    let timing_score =
+                        median_abs_offset.map_or(0.6, |err| (1.0 - err / 50.0).clamp(0.0, 1.0));
+                    let combined =
+                        (0.35 * timing_score + 0.65 * phrase.confidence).clamp(0.68, 0.88);
+                    confidence = round3(combined);
+                }
+                _ => {}
+            }
+        }
+    }
 
     FirstBeat {
-        time_ms: Some(first_beat.time_ms),
-        beat_index: Some(first_idx),
-        grid_bar: Some(grid_bar),
-        grid_beat: Some(grid_beat),
-        shift_beats: Some(shift_beats),
+        time_ms: Some(chosen_time_ms),
+        beat_index: Some(chosen_beat_idx),
+        grid_bar: Some(chosen_bar),
+        grid_beat: Some(chosen_beat),
+        shift_beats: Some(chosen_shift),
         confidence,
         flags,
         steady_kick_level: round4(reference_level),
         first_kick_level: round4(first_level),
         median_offset_ms: median_abs_offset.map(round2),
+        first_kick: Some(first_kick.clone()),
+        phrase_anchored: phrase_measurement.candidate,
+        agreement,
+        chosen,
     }
 }
 
@@ -364,6 +632,10 @@ fn uncertain_empty() -> FirstBeat {
         steady_kick_level: 0.0,
         first_kick_level: 0.0,
         median_offset_ms: None,
+        first_kick: None,
+        phrase_anchored: None,
+        agreement: CandidateAgreement::Neither,
+        chosen: ChosenCandidate::None,
     }
 }
 
@@ -848,18 +1120,26 @@ fn compute_confidence(
         (0.45 * timing_score + 0.30 * contrast_score + 0.25 * follow_hits).clamp(0.0, 0.98);
 
     // Apply strict caps for each uncertainty flag so uncertain tracks never
-    // pass a confidence filter.
+    // pass a confidence filter. Advisory flags (PhraseOverridesFirstKick) cap
+    // below clean agreement without forcing the track below 0.60.
+    let mut blocking_count = 0_usize;
     for &flag in flags {
+        if flag.is_blocking() {
+            blocking_count += 1;
+        }
         let cap = match flag {
             UncertaintyFlag::GridOffBeats => 0.20,
             UncertaintyFlag::HalfOrDoubleTempo => 0.30,
             UncertaintyFlag::NoClearKick => 0.35,
-            UncertaintyFlag::PossibleCountIn | UncertaintyFlag::TempoDrift => 0.45,
+            UncertaintyFlag::PossibleCountIn
+            | UncertaintyFlag::TempoDrift
+            | UncertaintyFlag::WeakPhraseEvidence => 0.45,
+            UncertaintyFlag::PhraseOverridesFirstKick => 0.88,
         };
         score = score.min(cap);
     }
-    if flags.len() > 1 {
-        score *= 0.75_f64.powi((flags.len() - 1) as i32);
+    if blocking_count > 1 {
+        score *= 0.75_f64.powi((blocking_count - 1) as i32);
     }
 
     round3(score.clamp(0.0, 1.0))
