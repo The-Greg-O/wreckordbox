@@ -234,14 +234,13 @@ test("an Intensity not yet checked against the audio is shown as it is, quietly,
   await expect(rows(page)).toHaveCount(12);
   const header = view(page).locator("header");
   await expect(header).toContainText("4 not checked against the audio yet");
-  await expect(rows(page).nth(1)).toContainText("…");
+  // The order list no longer quotes Intensity (one line a track); the header and the lanes say it.
   if (process.env.SET_PLAN_SHOTS) {
     await mkdir(process.env.SET_PLAN_SHOTS, { recursive: true });
     await page.screenshot({ path: path.join(process.env.SET_PLAN_SHOTS, "unchecked.png") });
   }
   // The view asks again by itself; when the service has read the files, the note goes.
   await expect(header).not.toContainText("not checked against the audio", { timeout: 15_000 });
-  await expect(rows(page).nth(1)).not.toContainText("…");
   if (process.env.SET_PLAN_SHOTS) await page.screenshot({ path: path.join(process.env.SET_PLAN_SHOTS, "checked.png") });
 });
 
