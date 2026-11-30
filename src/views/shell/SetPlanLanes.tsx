@@ -521,7 +521,7 @@ export function SetPlanLanes({
     </g>
   );
 
-  // Pointer interactions: crosshair, wheel zoom/pan, drag pan, click select/seek, double-click play.
+  // Pointer interactions: crosshair, wheel zoom/pan, drag pan, click plays the track under the pointer from that place.
   const updateCrosshair = useCallback((clientX: number, rect: DOMRect) => {
     const x = Math.max(PAD_L, Math.min(rect.width - PAD_R, clientX - rect.left));
     const t = toT(x);
@@ -618,26 +618,12 @@ export function SetPlanLanes({
     const slot = timeline.slots[idx];
     if (!slot) return;
     onSelectTrack(slot.track);
-    if (loadedTrackId === slot.track.id) {
-      onSeekTrack(slot.track, deckPositionForSetTime(slot, t));
-    }
-  }, [timeline, viewport, innerW, toT, onSelectTransition, onSelectTrack, loadedTrackId, onSeekTrack]);
-
-  const handleDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const plot = (e.target as HTMLElement).closest<HTMLElement>("[data-lane-plot]");
-    if (!plot) return;
-    const rect = plot.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    if (x < PAD_L) return;
-    const t = toT(x);
-    const idx = trackIndexAtTime(timeline, t);
-    const slot = timeline.slots[idx];
-    if (!slot || !slot.track.row) return;
-    onSelectTrack(slot.track);
-    const laneId = plot.dataset.lanePlot;
-    const localSec = laneId === "tracks" ? deckPositionForSetTime(slot, t) : 0;
-    onPlayTrack(slot.track, localSec);
-  }, [timeline, toT, onSelectTrack, onPlayTrack]);
+    // A click is a place in the set: the track under it plays from there,
+    // whether or not it is the one loaded, so the DJ can skip around the plan.
+    const at = deckPositionForSetTime(slot, t);
+    if (loadedTrackId === slot.track.id) onSeekTrack(slot.track, at);
+    else if (slot.track.row) onPlayTrack(slot.track, at);
+  }, [timeline, viewport, innerW, toT, onSelectTransition, onSelectTrack, loadedTrackId, onSeekTrack, onPlayTrack]);
 
   // Overview lens dragging / clicking.
   const handleOverviewPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -833,7 +819,6 @@ export function SetPlanLanes({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerLeave={hideCrosshair}
-        onDoubleClick={handleDoubleClick}
       >
         {/* Lane 1: Clock ruler & rough/broken transition flags */}
         <div className={`${styles.laneRow} ${styles.laneRuler}`}>

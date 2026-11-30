@@ -29,6 +29,11 @@ test("lanes select ordered rows, rows light lanes, and Enter/Space control playb
   await view(page).locator('[data-lane-track]').nth(6).click();
   await expect(rows(page).nth(6)).toHaveAttribute("aria-current", "true");
   await expect(view(page).getByTestId("lanes-telemetry")).toContainText("#7 Cold Start");
+  // A click is a place in the set: the track under it plays from there, loaded or not.
+  await expect(page.getByTestId("compact-player-title")).toContainText("Cold Start");
+  const clicked = (await view(page).locator('[data-lane-track]').nth(6).boundingBox())!;
+  await expect.poll(async () => (await view(page).getByTestId("lanes-playhead").boundingBox())?.x ?? 0).toBeGreaterThan(clicked.x + clicked.width * 0.4);
+  expect((await view(page).getByTestId("lanes-playhead").boundingBox())!.x).toBeLessThan(clicked.x + clicked.width);
 
   // Clicking a row lights that track in the lanes.
   await rows(page).nth(1).click();
@@ -131,6 +136,9 @@ test("next/prev, Play in order switch and transition Audition work", async ({ pa
   await expect(view(page).getByTestId("audition-status")).toContainText("Auditioning #3→#4");
   await expect(page.getByTestId("compact-player-title")).toContainText("Glass Meridian");
   await expect(page.getByRole("region", { name: "Preview player" }).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  // The playhead is where the Audition starts in the outgoing track, late in its block, not at its start.
+  const outgoing = (await view(page).locator('[data-lane-track]').nth(2).boundingBox())!;
+  await expect.poll(async () => (await view(page).getByTestId("lanes-playhead").boundingBox())?.x ?? 0).toBeGreaterThan(outgoing.x + outgoing.width * 0.5);
 
   // Clicking near the end of outgoing track's block crosses mix-out and cuts into incoming track #4.
   const block3 = view(page).locator('[data-lane-track]').nth(2);

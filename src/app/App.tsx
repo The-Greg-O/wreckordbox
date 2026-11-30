@@ -3959,7 +3959,13 @@ function AppBody() {
       if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
       await whenLoaded("a", row.id);
     }
-    if (startSeconds !== undefined) deckControls("a")?.seek?.(startSeconds);
+    if (startSeconds !== undefined) {
+      // The deck's own seek may still belong to the track it held before (its
+      // length, or no track at all) for a moment after a load, and would then
+      // clamp or drop the move: tell the engine directly, then the head.
+      await (await getBackend()).deckSeek("a", startSeconds * 1000).catch(() => undefined);
+      deckControls("a")?.seek?.(startSeconds);
+    }
     setPlaying("a", true);
   }, [openInDeckA]);
   const shellTree = useShellTree({
