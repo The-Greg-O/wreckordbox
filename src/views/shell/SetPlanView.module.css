@@ -235,7 +235,7 @@
 .columns,
 .row {
   display: grid;
-  grid-template-columns: 52px 26px minmax(140px, 1fr) 50px 44px 86px 62px 48px 28px;
+  grid-template-columns: 52px 26px minmax(140px, 1fr) 50px 44px 62px 40px 28px;
   align-items: center;
   column-gap: 8px;
   padding: 0 12px;
@@ -561,16 +561,12 @@
   .presetBtn { display: none; }
   .columns,
   .row {
-    grid-template-columns: 44px 22px minmax(90px, 1fr) 44px 36px 28px;
+    grid-template-columns: 44px 22px minmax(90px, 1fr) 44px 36px 36px 28px;
     padding-inline: 8px;
     column-gap: 5px;
   }
   .columns > :nth-child(6),
-  .columns > :nth-child(7),
-  .columns > :nth-child(8),
-  .row > :nth-child(6),
-  .row > :nth-child(7),
-  .row > :nth-child(8) { display: none; }
+  .row > :nth-child(6) { display: none; }
   .transition,
   .transition[data-rough],
   .transition[data-broken] { padding: 4px 8px 4px 28px; gap: 4px 8px; flex-wrap: wrap; }
@@ -585,3 +581,7 @@
   .footer span { display: none; }
   .zoomPreset { display: none; }
 }
+
+/* The Audition button carries the transition's standing now that it has no row of its own. */
+.auditionRowBtn[data-rough] { color: var(--c-energy-4); border-color: var(--c-energy-4); }
+.auditionRowBtn[data-broken] { color: var(--c-energy-5); border-color: var(--c-energy-5); }

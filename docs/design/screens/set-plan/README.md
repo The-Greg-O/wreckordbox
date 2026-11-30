@@ -26,3 +26,5 @@ Source: `../mock.html#plan-1280`.
 - Opening-track violations, missing tracks, empty plans and service errors are reported directly in the view.
 - A Recipe that cannot be satisfied names the criterion in the way.
 - A plan compared with what was played (after Round-trip): not drawn.
+
+- **Order list, one line a track** (the DJ, 2026-11-29): set clock, position, title and artist, BPM, key, Energy, then **Aud.** (Audition of the transition out of this track) and Play. The transition has no row of its own: its key move, tempo and Intensity step, mix points and reasons are the Aud. button's note, and the button is coloured when the transition is rough or breaks the Recipe. Intensity and track length are read in the lanes.

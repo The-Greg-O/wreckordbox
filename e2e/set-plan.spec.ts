@@ -62,7 +62,9 @@ test("lanes select ordered rows, rows light lanes, and Enter/Space control playb
   // Missing Intensity curve stays honest, unrated Energy stays empty, mix points show.
   await expect(view(page)).toContainText("dashed placeholder");
   await expect(view(page)).toContainText("wreckordbox intensity measure");
-  await expect(view(page)).toContainText("Mix out 4:");
+  // One line a track: the transition's details are the Audition button's note.
+  await expect(view(page).locator('[data-plan-trans][title*="Mix out 4:"]')).not.toHaveCount(0);
+  await expect(view(page).locator("[data-plan-trans]").first()).toHaveText("Aud.");
   await expect(view(page).locator("[data-energy-empty]")).not.toHaveCount(0);
 });
 

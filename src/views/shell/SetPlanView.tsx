@@ -13,7 +13,6 @@ import {
   planIntensityVersion,
   remeasureNotice,
   signed,
-  summaryMeaning,
   time,
   trackProblems,
   transition,
@@ -21,7 +20,6 @@ import {
   type PlanTrack,
   type SetPlanData,
 } from "@/lib/setPlan";
-import { recipeTarget } from "@/lib/setPlanJourney";
 import {
   auditionPlan,
   camelotParts,
@@ -43,7 +41,6 @@ import {
   zoomAround,
   type AuditionSpec,
   type IntensityScaleMode,
-  type KeyMoveKind,
   type LanesViewport,
 } from "@/lib/setPlanLanes";
 import { SetPlanLanes } from "./SetPlanLanes";
@@ -51,16 +48,6 @@ import { measured, readSetPlan, recheck, withSettled } from "./useSetPlans";
 import styles from "./SetPlanView.module.css";
 
 const NO_TRACKS: PlanTrack[] = [];
-
-function keyMoveClass(kind: KeyMoveKind): string | undefined {
-  switch (kind) {
-    case "smooth": return styles.keyMoveSmooth;
-    case "lift": return styles.keyMoveLift;
-    case "wind": return styles.keyMoveWind;
-    case "clash": return styles.keyMoveClash;
-    default: return undefined;
-  }
-}
 
 export interface PlanDraft { data: SetPlanData; tracks: PlanTrack[]; selected: string | null }
 
@@ -181,10 +168,6 @@ export function SetPlanView({
   const checks = useMemo(
     () => tracks.slice(1).map((t, i) => transition(tracks[i]!, t, draft?.data.recipe ?? {}, i + 1, tracks.length)),
     [tracks, draft],
-  );
-  const targets = useMemo(
-    () => tracks.map((_, i) => recipeTarget(draft?.data.recipe.intensity?.shape, i / Math.max(1, tracks.length - 1))),
-    [tracks, draft?.data.recipe.intensity?.shape],
   );
   const broken = checks.filter(c => c.broken.length > 0).length;
   const moved = draft ? movedCount(draft.data.tracks, tracks) : 0;
@@ -782,9 +765,8 @@ export function SetPlanView({
         <span>TRACK / ARTIST</span>
         <span className={styles.colRight}>BPM</span>
         <span className={styles.colCenter}>KEY</span>
-        <span className={styles.colRight}>INTENSITY</span>
         <span>ENERGY</span>
-        <span className={styles.colRight}>TIME</span>
+        <span />
         <span />
       </div>
 
@@ -804,9 +786,16 @@ export function SetPlanView({
               : original?.criteria.map(c => c.reason).join(" · ") || "Within the Recipe’s transition limits";
           const energy = trackEnergy(track);
           const cam = camelotParts(track.key);
-          const summary = track.measuredSummary ?? track.intensity;
-          const tgt = targets[i] ?? track.target_intensity;
-          const intDiff = summary != null && tgt != null ? summary - tgt : null;
+          // What the transition's own row used to say, kept as the Audition button's note.
+          const transitionNote = next && check ? [
+            `${track.key || "?"} → ${check.heard || "?"} · ${check.key}`,
+            `Tempo ${check.change === null ? "unknown" : `${signed((next.bpm ?? 0) * check.factor - (track.bpm ?? 0))} BPM (${signed(check.change)}%)`}`,
+            `Intensity ${check.step === null ? "unknown" : signed(check.step, 2)}`,
+            original?.mix_out_seconds != null ? `Mix out ${time(original.mix_out_seconds)}` : null,
+            original?.mix_in_seconds != null ? `Mix in ${time(original.mix_in_seconds)}` : null,
+            reason,
+            ...check.unknown,
+          ].filter(Boolean).join(" · ") : undefined;
           const isPlayingTrack = loadedTrackId === track.id;
 
           return (
@@ -861,31 +850,10 @@ export function SetPlanView({
                 </span>
                 <div className={styles.track}>
                   <strong>{track.title}</strong>
-                  <span>
-                    {track.row?.artist ?? "Track unavailable"}
-                    {track.situations.length ? ` · ${track.situations.join(" / ")}` : ""}
-                  </span>
+                  <span>{track.row?.artist ?? "Track unavailable"}</span>
                 </div>
                 <span className={styles.bpmCell}>{track.bpm?.toFixed(1) ?? "—"}</span>
                 <span className={styles.keyCell}>{cam?.code ?? (track.key || "—")}</span>
-                <span
-                  className={styles.intCell}
-                  title={
-                    track.unchecked
-                      ? "Intensity as last measured; not checked against the audio file yet"
-                      : track.curve
-                        ? summaryMeaning(intensityVersion)
-                        : track.otherVersion
-                          ? `The plan’s own Intensity version ${intensityVersion} value; this track’s current Measurement is of another version and is not mixed in`
-                          : "No measured curve; run wreckordbox intensity measure"
-                  }
-                >
-                  <span>
-                    {summary?.toFixed(2) ?? "—"}
-                    {track.unchecked ? " …" : !track.curve && !track.otherVersion ? " ?" : ""}
-                  </span>
-                  {intDiff !== null ? <span className={styles.intDelta}>{signed(intDiff, 2)}</span> : null}
-                </span>
                 <span className={styles.energyCell} title={energy !== null ? `Energy ${energy}/5` : "No Energy rating"}>
                   {energy !== null ? (
                     [1, 2, 3, 4, 5].map(level => (
@@ -899,7 +867,24 @@ export function SetPlanView({
                     <span className={styles.energyNone}>—</span>
                   )}
                 </span>
-                <span className={styles.durCell}>{track.duration ? time(track.duration) : "—"}</span>
+                {next && check && moveInfo ? (
+                  <button
+                    type="button"
+                    className={styles.auditionRowBtn}
+                    data-plan-trans={i}
+                    data-broken={severity === "broken" || undefined}
+                    data-rough={severity === "rough" || undefined}
+                    disabled={!track.row || !next.row}
+                    aria-label={`Audition transition ${i + 1} to ${i + 2}`}
+                    title={transitionNote}
+                    onClick={e => {
+                      e.stopPropagation();
+                      startAudition(i);
+                    }}
+                  >
+                    Aud.
+                  </button>
+                ) : <span />}
                 <button
                   type="button"
                   className={styles.rowPlayBtn}
@@ -915,51 +900,6 @@ export function SetPlanView({
                 </button>
               </div>
               {track.problem ? <div className={styles.notice}>{track.problem}</div> : null}
-              {next && check && moveInfo ? (
-                <div
-                  className={styles.transition}
-                  data-plan-trans={i}
-                  data-broken={severity === "broken" || undefined}
-                  data-rough={severity === "rough" || undefined}
-                  data-selected-trans={selectedTransition === i || undefined}
-                  onClick={() => chooseTransition(i)}
-                >
-                  <span className={styles.transitionMain}>
-                    <span>{severity === "broken" ? "⚠" : severity === "rough" ? "!" : "↳"}</span>
-                    <b className={keyMoveClass(moveInfo.kind)}>
-                      {track.key || "?"} → {check.heard || "?"} · {check.key}
-                    </b>
-                    <span>
-                      Tempo {check.change === null ? "unknown" : `${signed((next.bpm ?? 0) * check.factor - (track.bpm ?? 0))} BPM (${signed(check.change)}%)`}
-                    </span>
-                    <span>Intensity {check.step === null ? "unknown" : signed(check.step, 2)}</span>
-                    {original?.mix_out_seconds != null || original?.mix_in_seconds != null ? (
-                      <span className={styles.mix}>
-                        {[
-                          original.mix_out_seconds != null ? `Mix out ${time(original.mix_out_seconds)}` : null,
-                          original.mix_in_seconds != null ? `Mix in ${time(original.mix_in_seconds)}` : null,
-                        ].filter(Boolean).join(" → ")}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className={styles.reason} title={reason}>
-                    {reason}
-                    {check.unknown.length ? ` · ${check.unknown.join("; ")}` : ""}
-                  </span>
-                  <button
-                    type="button"
-                    className={styles.auditionRowBtn}
-                    disabled={!track.row || !next.row}
-                    aria-label={`Audition transition ${i + 1} to ${i + 2}`}
-                    onClick={e => {
-                      e.stopPropagation();
-                      startAudition(i);
-                    }}
-                  >
-                    Audition
-                  </button>
-                </div>
-              ) : null}
             </Fragment>
           );
         })}
