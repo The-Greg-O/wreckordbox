@@ -147,8 +147,13 @@
   top: 0;
   bottom: 0;
   left: 0;
-  width: 1px;
-  background: var(--c-simple-head, var(--role-text-bright, var(--c-text)));
+  /* Two pixels of the Wave's own playhead white with a dark edge: the grey
+     hairline rekordbox's simple player uses is lost over a full waveform
+     (the DJ, 2026-11-29: "it's just gray"). */
+  width: 2px;
+  margin-left: -1px;
+  background: var(--c-playhead, var(--role-text-bright, var(--c-text)));
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.85);
   pointer-events: none;
   will-change: transform;
 }
