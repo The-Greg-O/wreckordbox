@@ -217,6 +217,8 @@
   position: relative;
   background: var(--c-black);
   min-height: 0;
+  padding-bottom: var(--s-shell-space-4);
+  scroll-padding-bottom: var(--s-shell-space-4);
   /* Pinned to the `1fr` row. With the Track Filter closed there is nothing
      in the `auto` row, and auto-placement put the scroller there instead:
      content-high, its horizontal bar directly under the last row of a short

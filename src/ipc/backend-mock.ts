@@ -2668,6 +2668,19 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     },
     protectedNow: () => protection?.protectLibrary ?? false,
   });
+  if (typeof window !== "undefined") {
+    const hooks = window as unknown as {
+      __mockAgentCueRemoval?: (trackId: string, description?: string) => void;
+      __mockPushAgentRun?: (entry: { description: string; counts?: { store: string; kind: string; count: number }[] }) => void;
+    };
+    hooks.__mockAgentCueRemoval = (trackId, description = "Remove memory cue") => {
+      hooks.__mockPushAgentRun?.({ description, counts: [{ store: "library", kind: "cues", count: 1 }] });
+      editUndo.push({ label: "Remove cues", undo: () => {}, redo: () => {} });
+      editRedo.length = 0;
+      announceHistory();
+      for (const listener of cueListeners) listener(trackId);
+    };
+  }
   const review = createMockReview({
     captureUndo: () => {
       const entry = editUndo.at(-1);

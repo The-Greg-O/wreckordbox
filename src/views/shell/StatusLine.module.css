@@ -5,7 +5,7 @@
   height: var(--s-shell-status-h);
   min-width: 0;
   padding: var(--s-shell-space-1) var(--s-shell-space-4);
-  border-top: var(--s-shell-border) solid var(--c-panel);
+  border-top: var(--s-shell-border) solid var(--role-border, var(--c-raised));
   background: var(--c-top);
   color: var(--c-text-dim);
   font: var(--f-size-shell-status) / 1.2 var(--f-shell);

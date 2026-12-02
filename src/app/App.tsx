@@ -126,6 +126,7 @@ import { EMPTY_FILTER, toSpecFilter, type FilterState } from "@/lib/trackFilter"
 import type { AnalysisResult, DeviceFormat, DeviceImportMissing, DevicePlaylistEdit, DevicePlaylistImportPlan, FilterValues, LinkPeerSeen, LinkStatus, ListTotals, RelocateSearch, SaveFilterRequest, SmartRule, StickWriteOperation, TrackLookups, UnanalysedTracks } from "@/ipc/types";
 import { statusBarListText } from "@/lib/format";
 import { StatusLine } from "@/views/shell/StatusLine";
+import { useAgentEditTrace } from "@/views/shell/useAgentEditTrace";
 import { autoRelocated, missingAmong, relocateSteps, relocateTracks } from "@/lib/relocate";
 import { useTooltip } from "@/store/usePreferences";
 import { useTranslation } from "@/i18n";
@@ -759,10 +760,14 @@ function AppBody() {
    * the library is open read-only" arrive the same way and are not the same
    * kind of news.
    */
-  const [note, setNote] = useState<{ text: string; failed: boolean; busy?: boolean } | null>(null);
+  const [note, setNote] = useState<{ text: string; failed: boolean; busy?: boolean; undoable?: boolean } | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const report = useCallback((text: string) => setNote({ text, failed: false }), []);
   const refuse = useCallback((text: string) => setNote({ text, failed: true }), []);
+  const reportAgentEdit = useCallback((text: string, undoable: boolean) => {
+    setNote({ text, failed: false, ...(undoable ? { undoable: true } : {}) });
+  }, []);
+  useAgentEditTrace({ enabled: shellOn && libraryOpen, onTrace: reportAgentEdit });
   useEffect(() => {
     if (analysis.recordingError) refuse(analysis.recordingError);
   }, [analysis.recordingError, refuse]);
@@ -2531,7 +2536,7 @@ function AppBody() {
     // Preferences" must not vanish under the pointer (round 3 of the user tests).
     if (note.failed && note.text === refusal(true)) return;
     // A message that says how to undo stays long enough to be read and used.
-    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : /undoes it\.$/.test(note.text) ? 12000 : 4000);
+    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : (note.undoable || /undoes it\.$/.test(note.text)) ? 12000 : 4000);
     return () => {
       clearTimeout(timer);
     };
@@ -4299,7 +4304,7 @@ function AppBody() {
           ? () => openPreferences("libraryProtection") : undefined}
         onOpenLibraryCopy={() => openPreferences("libraryCopy")}
         onDismissError={!playerError && !loadError && note?.failed ? () => setNote(null) : undefined}
-        onUndo={note !== null && !note.failed && /undoes it\.$/.test(note.text) ? () => { runMenu("undo"); } : undefined}
+        onUndo={note !== null && !note.failed && (note.undoable || /undoes it\.$/.test(note.text)) ? () => { runMenu("undo"); } : undefined}
         onCancelAnalysis={analysis.running ? analysis.cancel : undefined}
         analysisFailures={analysis.state.failed.length}
         sticks={devices.flatMap((device) => {
