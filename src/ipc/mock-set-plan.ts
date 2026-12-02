@@ -270,9 +270,9 @@ max_moves = 2`,
   if (rows.length > 0) plans.set(stored1.id, stored1);
   if (lateRows.length >= lateCount) plans.set(stored2.id, stored2);
   let nextPlanId = 3;
-  const previousOrders = new Map<number, string[]>();
+  const previousPlans = new Map<number, SetPlan["plan"]>();
   let run = 2;
-  const linkedPlaylists = new Map<string, { plan_id: number; recipe: string }>();
+  const linkedPlaylists = new Map<string, Pick<SetPlan, "id" | "name" | "recipe" | "run">>();
   const builtListeners = new Set<() => void>();
   const notifyBuilt = () => { for (const fn of builtListeners) fn(); };
 
@@ -310,11 +310,23 @@ max_moves = 2`,
       }
       if (command === "setplans.edit") {
         const id = Number(args.id);
-        const order = args.undo ? previousOrders.get(id) ?? [] : Array.isArray(args.order) ? args.order.filter((x): x is string => typeof x === "string") : [];
         const existing = plans.get(id);
         if (!existing) throw new Error("Set plan not found");
         if (args.expected_run !== undefined && args.expected_run !== existing.run) throw new Error("The Set plan changed.");
-        previousOrders.set(id, existing.plan.tracks.map(t => t.id));
+        if (args.undo) {
+          const before = previousPlans.get(id);
+          if (!before) throw new Error("This Set plan has no previous edit to undo");
+          previousPlans.set(id, existing.plan);
+          const updated = { ...existing, run: ++run, plan: before };
+          plans.set(id, updated);
+          notifyBuilt();
+          return { ...clonePlan(updated), dry_run: false };
+        }
+        if (!Array.isArray(args.order) || !args.order.every((t): t is string => typeof t === "string")) {
+          throw new Error("Give the complete track order");
+        }
+        const order = args.order;
+        previousPlans.set(id, existing.plan);
         const byId = new Map(existing.plan.tracks.map(t => [t.id, t]));
         const nextTracks = order.map((trackId, i) => {
           const prev = byId.get(trackId);
@@ -346,7 +358,7 @@ max_moves = 2`,
         };
         plans.set(id, updated);
         notifyBuilt();
-        return clonePlan(updated);
+        return { ...clonePlan(updated), dry_run: false };
       }
       if (command === "setplans.rename") {
         const id = Number(args.id);
@@ -365,7 +377,7 @@ max_moves = 2`,
         if (!existing) throw new Error("Set plan not found");
         plans.delete(id);
         notifyBuilt();
-        previousOrders.delete(id);
+        previousPlans.delete(id);
         return { id, name: existing.name, previous_name: existing.name, tracks: existing.plan.tracks.length, run: ++run, dry_run: false };
       }
       if (command === "setplans.to_playlist") {
@@ -378,10 +390,15 @@ max_moves = 2`,
         if (!playlistHooks) throw new Error("Playlist creation is unavailable");
         const name = typeof args.name === "string" && args.name.trim() ? args.name.trim() : existing.name;
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : null;
-        const created = await playlistHooks.createPlaylistWithTracks(name, folder, existing.plan.tracks.map(t => t.id));
-        linkedPlaylists.set(created.id, { plan_id: id, recipe: existing.recipe });
+        const joins = existing.plan.tracks.map(t => t.id);
+        const created = await playlistHooks.createPlaylistWithTracks(name, folder, joins);
+        linkedPlaylists.set(created.id, {
+          id, name: existing.name, recipe: existing.recipe,
+          ...(existing.run !== undefined ? { run: existing.run } : {}),
+        });
         notifyBuilt();
-        return { playlist: created.id, name: created.name, id, tracks: existing.plan.tracks.length, dry_run: false };
+        return { playlist: created.id, name: created.name, id, draft_run: existing.run,
+          tracks: joins.length, affected_count: new Set(joins).size, joins, leaves: [], dry_run: false };
       }
       if (command === "setplans.from_playlist") {
         const playlistId = String(args.playlist);
@@ -438,7 +455,7 @@ max_moves = 2`,
           set_plans: [...plans.values()].map(p => ({ id: p.id, run: p.run, name: p.name, tracks: p.plan.tracks.length })),
           linked_playlists: [...linkedPlaylists.entries()].map(([playlist_id, info]) => ({
             playlist_id,
-            plan_id: info.plan_id,
+            plan_id: info.id,
           })),
         };
       }
@@ -449,9 +466,14 @@ max_moves = 2`,
         const link = linkedPlaylists.get(playlist);
         const recipe = link?.recipe ?? null;
         const criteria: Recipe = recipe?.includes("late room") ? recipe2 : recipe?.includes("[intensity]") ? recipe1 : {};
-        const tracks = source.trackIds.flatMap(id => all.find(row => row.id === id) ?? []);
-        return { playlist, name: source.name, recipe, criteria, origin: link ? { id: link.plan_id, recipe } : null,
-          plan: { tracks: planTracksFromRows(tracks), transitions: [], intensity_version: criteria.intensity?.version } };
+        const rowsById = new Map(all.map(row => [row.id, row]));
+        const rows = source.trackIds.flatMap(id => lateRowById.get(id) ?? rowsById.get(id) ?? []);
+        const tracks = planTracksFromRows(rows);
+        const transitions = tracks.slice(1).map((next, i) => ({
+          from: i + 1, to: i + 2, from_track: tracks[i]!.id, to_track: next.id, score: 0, criteria: [],
+        }));
+        return { playlist, name: source.name, recipe, criteria, origin: link ?? null,
+          plan: { tracks, transitions, intensity_version: criteria.intensity?.version ?? null } };
       }
       if (command === "setplans.check") {
         const text = typeof args.recipe === "string" ? args.recipe : "";
