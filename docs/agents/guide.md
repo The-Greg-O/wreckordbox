@@ -23,6 +23,30 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
+  (other tracks from the pool for a span, where `--resequence` only
+  reorders and now says when nothing changed), spans in clock times
+  (`9:00pm..end`), `--hold-pins`, `--restore REVISION`, and an `--undo` that
+  says what it undid. New: `set-plan suggest` (ranked replacements for a
+  position), `set-plan history`, `set-plan unlink`. Every plan carries
+  `problems` (count and plain sentences) and `pins` (asked and landed);
+  deleting a draft says which playlists keep its Recipe. `runs unwind` takes
+  back a playlist saved from a Set plan, a playlist made and filled, and
+  removed cues, and over MCP a change's `unwind` is a command only when it
+  works. Every command that takes a playlist or folder accepts its
+  identifier or exact name; an ambiguous name is refused with the
+  candidates. `tracks query` filters on and answers `memory_cues`,
+  `hot_cues` and `intensity`, and an unknown field is refused with the valid
+  ones. New MCP tools `change_intensity_measure`, `read_set_plan_suggest`,
+  `read_set_plan_history`, `change_set_plan_unlink`; `read_intensity` is
+  short unless `curve: true`. Under Library Protection an agent is told to
+  ask the DJ. Sections: `rules-that-bind-you`, `undo`,
+  `find-tracks-by-tag-key-or-bpm`, `tracks-show`, `tracks-query`,
+  `cues-remove`, `playlists`, `playlists-tracks`, `protection-off`,
+  `stick-dry-run`, `runs-unwind`, `mutants-create`, `intensity-measure`,
+  `intensity-show`, `set-plan-show`, `set-plan-edit`, `set-plan-suggest`,
+  `set-plan-history`, `set-plan-from-playlist`, `set-plan-to-playlist`,
+  `set-plan-delete`, `set-plan-unlink`, `set-plan-list`, `tools`.
 - **3** (2026-12-01): A Recipe can specify length, start clock, pins and
   sections. Build, show and edit offer compact answers. Agents can edit,
   undo, rename and delete drafts, start one from a playlist and save one as
@@ -52,7 +76,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: e367adb2df2302f2 -->
+<!-- guide-content: 6048acc7c032faee -->
 
 ## Rules that bind you
 
@@ -71,7 +95,10 @@ protected. They are not suggestions.
   Run and kind the Ledger already recorded; never substitute the DJ or guess.
 - **Never turn Library Protection off** (`protection off`) unless the DJ asked
   you to. While it is on, every change you try is refused; that is the DJ
-  saying "not now". Turning it back on (`protection on`) is always safe.
+  saying "not now". The refusal an agent gets says so: "Library Protection is
+  on. Turning it off is the DJ's decision: ask him to turn it off in
+  Preferences, then try again." Tell the DJ that and wait; do not turn it off
+  yourself. Turning it back on (`protection on`) is always safe.
 - **Never turn "Assistants may only propose" off** (`assistants propose-only off`)
   unless the DJ asked you to. While it is on, every Library edit from an
   `agent:*` source is refused with `propose_only`; record Facts for Review
@@ -205,6 +232,15 @@ A finished Run can be reversed later and out of order with `runs unwind`.
 Start with `--dry-run`: values changed since are kept and reported with the
 expected and current values. Kinds without a durable inverse are named plainly.
 An Unwind is a new Run and one window Undo step; you can unwind that Run too.
+You cannot press Undo in the window, so `runs unwind` is your way back. It
+takes back a playlist saved from a Set plan (`set-plan to-playlist`, new or
+`--replace`), a playlist made and the tracks added to it, and removed cues,
+as well as track fields, MyTags and playlist order. Over MCP, a change's
+answer carries `unwind` (the command) only when it works for that Run. When
+it does not, `unwind` is null and `unwind_note` begins "This cannot be undone
+by an agent" and says what a hand needs to put it back; the tool's description
+and its dry run say the same before anything is changed. Tell the DJ, who can
+press Undo.
 Partial Unwind is not available yet (wbx-24).
 
 ### Where things are
@@ -233,9 +269,12 @@ wreckordbox --json tracks query --key 8A --key 9A --bpm 124..128 --limit 100
 wreckordbox --json tracks query --mytag "Peak" --energy 4..5
 wreckordbox --json tracks query --mytag-in Situation "Peak time" --prep-colour none
 wreckordbox --json tracks query --playlist "Friday" --analysed yes
+wreckordbox --json tracks query --playlist "Friday" --memory-cues 0 --intensity 0.6..
+wreckordbox --json tracks query --intensity none --compact --fields intensity,hot_cues
 ```
 
-Every option must hold. Page with `--offset`: each page's `next_offset` is
+Every option must hold. `--memory-cues`, `--hot-cues` and `--intensity` find
+tracks by their cue counts and stored Intensity (`none`: not measured yet). Page with `--offset`: each page's `next_offset` is
 the offset of the next page, `null` on the last. `tracks list --filter TEXT` is
 the window's search box, six columns only. `mytags list` gives the tag
 identifiers and names to filter by.
@@ -734,6 +773,7 @@ wreckordbox --json tracks show 10001 10002 --fields id,title,energy,prep_colour
  "bpm": 128.01, "key": "", "rating": 0, "energy": null, "colour_id": 0, "colour": null, "prep_colour": null,
  "comment": "", "year": null, "date_added": null, "duration_seconds": 2, "play_count": 0, "analysed": true,
  "file_name": "Fixture Track 1.wav", "location": "/.../Fixture Track 1.wav",
+ "memory_cues": 0, "hot_cues": 2,
  "my_tags": [], "playlists": [{"id": "900000", "name": "Playlist 0"}]}
 ```
 
@@ -778,8 +818,20 @@ hold. Options: `--search`, `--title`, `--artist`, `--album`, `--genre`,
 (1 to 5, 0 for none, repeatable), `--bpm-range` (repeatable), `--prep-colour`
 (repeatable, or `none`), `--analysed yes|no`, `--mytag NAME` (repeatable: all
 of), `--mytag-in CATEGORY TAG` with `--mytag-any CATEGORY`, `--playlist NAME|ID`,
+`--memory-cues`/`--hot-cues` (a count or a range: `0` none, `2..` two or
+more; memory loops count as memory cues), `--intensity` (`0.6..`, `..0.4`,
+`0.5..0.7`, or `none` for tracks with no current Intensity),
 `--limit` (50), `--offset` (0), `--compact` (requires `--json`),
 `--fields genre,album` (additional fields; requires `--compact`).
+
+Every record carries `memory_cues` and `hot_cues`. `intensity` is in a record
+when `--intensity` or `--fields intensity` asks for it: the track at its
+hardest (0 to 1) as last recorded by the method version in use, `null` when
+there is none (never measured, or waiting to be measured again). It comes
+from the Sidecar; no audio is read. `--fields` also takes `memory_cues`,
+`hot_cues` and `intensity`; a field it does not know is refused
+(`bad_request`) with the list of valid ones. MCP `read_tracks_query` takes the
+same three as arguments and as `fields`.
 
 ```sh
 wreckordbox --json tracks query --bpm 128..128.05 --limit 2
@@ -788,8 +840,10 @@ wreckordbox --json tracks query --bpm 128..128.05 --limit 2
 {"total": 6, "offset": 0, "limit": 2, "next_offset": 2, "tracks": [ /* full records, as tracks show */ ]}
 ```
 
-Fails: `bad_request` for a range or value it cannot read; a MyTag or category
-the Library no longer has is left out and said so.
+Fails: `bad_request` for a range, value or field it cannot read, and for a
+playlist name more than one playlist carries (the message lists each one's
+identifier and folder); a MyTag or category the Library no longer has is left
+out and said so.
 
 ### `wreckordbox tracks rate`
 
@@ -855,8 +909,10 @@ the DJ asked for those cues to go. Arguments: `<TRACK_ID> <CUE_ID>...`
 `--description` as on every edit. All of the cues named are removed or,
 when one is not a cue of that track, none (`cue_not_found`). Answers
 the cues `removed` (as they were), those `remaining`, and `run`. It is one step of the window's Undo
-history ("Remove cues"), and that is how it is taken back: `runs unwind`
-answers `cannot_reverse` for cue edits, so tell the DJ to press Undo. The
+history ("Remove cues"), and `runs unwind` of its Run puts the removed cues
+back as they were: position, colour, name, hot-cue slot and loop. A pad that
+another cue has taken since refuses the whole Unwind ("Hot Cue A has been set
+since"); a cue changed since is kept as `changed_since`. The
 window is told to read the track's cues again. There is no proposal kind
 for cues: a cue removal is not held for Review, and it is refused while
 "Assistants may only propose" is on.
@@ -985,6 +1041,16 @@ and result as `mytags assign`.
 
 The group for the playlist tree. Takes the Run options.
 
+**Naming a playlist.** Everywhere a command takes a playlist or a folder
+(`playlists ...`, `--parent`, `tracks query --playlist`,
+`intensity measure --playlist`, `mutants create|list --playlist`,
+`stick dry-run|load`, and the MCP tools that mirror them) give its
+identifier or its exact name. An identifier is tried first. A name more than
+one list carries is refused (`bad_request`) with the candidates:
+`2 playlists are named "Warm-up"; name one by its identifier: 900004
+(playlist in Gigs / Friday), 900009 (playlist at the top level)`. Answers and
+the Ledger always carry identifiers.
+
 ### `wreckordbox playlists tree`
 
 Reads folders, playlists and intelligent playlists (with their rule).
@@ -996,7 +1062,7 @@ Reads folders, playlists and intelligent playlists (with their rule).
 ### `wreckordbox playlists tracks`
 
 Reads a playlist's tracks in order (an intelligent playlist: what its rule
-admits now; a folder: every playlist in it). Arguments: `<ID>`, `--limit` (50).
+admits now; a folder: every playlist in it). Arguments: `<ID|NAME>`, `--limit` (50).
 
 ```json
 {"playlist": {"id": "900000", "name": "Playlist 0", "kind": "playlist"}, "total": 5,
@@ -1138,6 +1204,12 @@ off), which is recorded with the turn; the tool is marked as one a person
 should confirm (`destructiveHint`). Never call it to get past a
 `library_protected` refusal.
 
+What a `library_protected` refusal says depends on who is told. A change under
+an `agent:*` source, or joined to an agent's Run, is told: "Library Protection
+is on. Turning it off is the DJ's decision: ask him to turn it off in
+Preferences, then try again." Pass that on and stop. The DJ's own hand (the
+window, `--source dj`, or no source) is told how to turn it off.
+
 ### `wreckordbox assistants`
 
 The group for how AI assistants may interact with the Library. Takes `--source`
@@ -1220,8 +1292,8 @@ its place. Ask again in a moment.
 ### `wreckordbox stick dry-run`
 
 Reads the Library and the Stick and writes nothing: what loading these
-playlists would do. Arguments: `<STICK> <PLAYLIST_ID>...` (a folder stands for
-everything in it).
+playlists would do. Arguments: `<STICK> <PLAYLIST_ID>...` (identifiers or
+exact names; a folder stands for everything in it).
 
 ```sh
 wreckordbox --json stick dry-run /run/media/dj/SPARE 900000
@@ -1550,15 +1622,29 @@ values in the new Run. Use force only when the DJ explicitly asked for those
 conflicts to be replaced. Missing native rows cannot be forced.
 
 Supported native kinds: track fields, track MyTags with their comments, MyTag
-order, playlist entry order, and Sidecar-only DJ judgements. Facts and native DJ Fact effects retain their
+order, playlist entry order, a playlist saved from a Set plan
+(`set_plan_playlist`), a playlist made (`create_playlist`), tracks added to a
+playlist (`add_playlist_tracks`), cue edits (`cues`), and Sidecar-only DJ
+judgements. The three playlist kinds are compared as one value, the
+playlist's state (`playlist:ID`: whether it exists, and its entries in order):
+a replaced playlist gets back the order and contents it had, with the entries
+that stayed keeping their identifiers; a playlist made, or saved new from a
+Set plan, is deleted, with the tracks added to it in the same Run; a playlist
+whose entries changed since is kept as `changed_since` (`--force` puts back
+the earlier state all the same). A playlist made and a later `playlists
+reorder` of it are separate values: unwind the reorder's Run first. Cue rows
+come back column for column. Entries recorded before this version keep the
+`cannot_reverse` they were written with. Facts and native DJ Fact effects retain their
 original rows, sources and Runs when restored. Named-only edits, analysis/audio
 file writes, and other kinds lacking a supported durable inverse are reported
 as `cannot_reverse`; inspect these instead of claiming the whole Run was undone.
 Named-only history kinds include `delete_playlist`, `rename_playlist`,
 `move_playlist`, `replace_playlist`, `replace_playlist_contents`, `sort_playlists`,
-`remove_playlist_tracks`, `add_playlist_tracks`, `reorder_playlist`, `copy_playlist`,
-`cues`, `create_playlist`, `playlist_edit`, `relocate`, `list_removal`, and
-`window_grid`. `unrecorded`, `permanent`, and `unconfirmed` cannot be reversed
+`remove_playlist_tracks`, `reorder_playlist`, `copy_playlist`,
+`create_playlist` for a folder or an intelligent playlist, `playlist_edit`,
+`relocate`, `list_removal`, and `window_grid`. To put one of these back by hand:
+rename or move the playlist again, add the removed tracks again at their
+positions, or ask the DJ to press Undo or delete the copy or folder. `unrecorded`, `permanent`, and `unconfirmed` cannot be reversed
 either. Audio key-tag edits (`key_edit`) retain values but have no durable inverse.
 Other Sidecar writes without a supported inverse (including Decisions and Mutants)
 are also reported by kind; this command does not silently undo only their Facts.
@@ -1797,7 +1883,7 @@ inheriting it from the track again. Arguments: `[ID]` or `--entry`, `<EDIT>`.
 ### `wreckordbox mutants create`
 
 Changes the Sidecar: makes a Mutant of one playlist entry. Arguments:
-`[ENTRY_ID]` or `--playlist ID --position N`. Nothing audible changes until it
+`[ENTRY_ID]` or `--playlist ID|NAME --position N`. Nothing audible changes until it
 is edited. Answers `{"created_run", "mutant": {...}, "run"}`.
 
 ### `wreckordbox mutants show`
@@ -2065,7 +2151,18 @@ and `intensity calibration` counts it apart.
 Changes the Sidecar: measures tracks (`[TRACK_ID]...`, or `--playlist`,
 `--search`, `--genre`, `--location`, `--energy`, `--all`), skipping current
 Measurements unless `--force`. One Run. Reads audio: about half a second a
-track, a few tracks at once.
+track, a few tracks at once. `--source agent:NAME` says who asked: it is the
+source of that Run (left out, the Run is the measuring tool's own); the
+Measurements are the tool's either way.
+
+MCP: `change_intensity_measure` measures a bounded batch and answers its
+progress. Arguments: `ids` or `playlist` (identifier or exact name), `max`
+(tracks to measure in this call: 20, at most 50), `skip`, `force`. It answers
+`total`, `already_measured`, `measured`, `reused`, `failed`, `remaining`,
+`done`, a row per track measured (`id`, `title`, `status`, `intensity`,
+`error`) and, while `done` is false, `next` with the `skip` for the next call:
+call again with it until `done`. Tracks that failed are passed over by that
+`skip`, not tried again.
 
 A track whose stored Measurement is of an older method version is **waiting to
 be measured again**, and this command measures it again (no `--force` needed).
@@ -2087,6 +2184,11 @@ from.
 ### `wreckordbox intensity show`
 
 Reads a track's Intensity. Argument: `<TRACK_ID>`. Option: `--wait-ms N`.
+
+MCP `read_intensity` answers the short form by default: `intensity` (the
+track at its hardest), `mean`, `low`, `version`, `needs_remeasure`, `audio`,
+tempo and loudness, and how many `points` the curve has. Pass `curve: true`
+for the whole Measurement with its curve, as the CLI prints it.
 
 ```json
 {"track": {"id": "10001", "title": "..."}, "intensity": null, "previous": [], "audio": "checked",
@@ -2206,19 +2308,78 @@ keeps nothing and exits 1.
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.
 
-Build, edit and show print one row per track and the Running time. Use `--full` for every transition reason. CLI `--json` keeps the complete machine-readable plan. The corresponding MCP tools return a compact `summary` unless passed `full: true`.
+Build, edit and show print one row per track and the Running time. Use `--full` for every transition reason. CLI `--json` keeps the complete machine-readable plan. The MCP tools (`change_set_plan_build`, `change_set_plan_edit`, `change_set_plan_from_playlist`, `read_set_plan`, `read_playlist_set_view`) return a compact `summary` with `problems` and `pins` beside it unless passed `full: true`.
+
+Every plan, built, edited or read (`setplans.show`, `setplans.playlist`), carries two things to read before anything else:
+
+- `plan.problems`: `{"count": N, "sentences": [...]}`. Everything the DJ should look at, in plain sentences: each transition that breaks a hard limit (`4 → 5, "A" into "B": breaks the key limit (key.max_moves 2): 8A to 2A, tritone.`), a length the Recipe asked for and the set misses, a track outside its section's selection, a track that lacks what the Recipe needs, and each pin off its place. The window's header shows `count`; the text answer lists `sentences`; they are the same list. `plan.violations` is the same findings in the terse form older clients read.
+- `plan.pins`: one entry per `[[pin]]` of the Recipe with where it was asked and where it landed: `{"track", "title", "asked": "8:45 pm", "position": 21, "starts": "8:42 pm", "off_seconds": -178.0, "off": true, "sentence": "Pin \"Title\": asked 8:45 pm, starts 8:42 pm (3 min early)"}`. `off` is true, and the sentence is among the problems, when a clock pin starts more than a minute from its time, a position pin is not at its position, or the track is not in the plan. A build first tries the choices of other tracks that bring a clock pin within a minute; when the pool has none, it says so here instead of failing.
+
+The words a transition's `criteria[].reason` and `rough` use are defined in the set planning guide's [Words in answers](set-planning.md) (`wreckordbox guide --set-planning words`).
 
 ### `wreckordbox set-plan edit`
 
-Edit a draft by position (first is 1). Combine and repeat operations in the order they should happen. Each position refers to the result of the preceding operation. For example, `set-plan edit 2 --move 4 1 --swap 2 3 --remove 4 --insert 109 4 --replace 2 117 --reverse 2..4 --source agent:NAME`. Use `--resequence FROM..TO` to choose a new order inside the span while holding both endpoints. Preview with `--dry-run` or restore the previous edit with `--undo`. An applied edit records one Run. Its answer includes the scored order and any broken Recipe limits. The MCP tool `change_set_plan_edit` takes ordered `operations` with `op` and one-based positions.
+Changes the Sidecar, never the Library: edits a draft by position (first is 1), in one Run. Combine and repeat operations in the order they should happen; each position refers to the result of the preceding operation.
+
+```sh
+wreckordbox set-plan edit 2 --move 4 1 --swap 2 3 --remove 4 --insert 109 4 --replace 2 117 --reverse 2..4 --source agent:NAME
+wreckordbox set-plan edit 2 --resequence 22..27 --dry-run      # a better order of the same tracks
+wreckordbox set-plan edit 2 --refill 9:00pm..end --dry-run      # other tracks for the last half hour
+wreckordbox set-plan edit 2 --swap 5 6 --hold-pins              # and put pinned tracks back
+wreckordbox set-plan edit 2 --undo                              # take back the latest edit
+wreckordbox set-plan edit 2 --restore 31                        # go back to any revision
+```
+
+- `--resequence FROM..TO` chooses a new order of the tracks inside the span, holding both end tracks. It cannot bring in other tracks. When nothing is better it says so in one line (`Resequence 22..27 changed nothing: this is already the best order of these tracks under the Recipe.`) and keeps the order.
+- `--refill FROM..TO` fills every position of the span afresh from the draft's pool: the tracks in the span leave and other usable tracks of the pool come in, chosen and ordered as a build would (the Recipe's sections and hard limits applied, the transitions into and out of the span scored and checked, fewest problems first, then score). The tracks on either side of the span are held; a pinned track inside the span stays where it is; a track already elsewhere in the draft is never used. The answer names what left and what joined (`notes`, and `changes[] {op, from, to, left: [{id, title, position}], joined: [...]}`). The pool is the one the draft was built from (`pool` in the plan); a draft started from a playlist has only that playlist, so name a wider one: `--pool-all` (every track in the Library) or `--pool-playlist PLAYLIST`. When the pool has too few other usable tracks the edit is refused (`bad_request`) and says how many it has.
+- A span is `FROM..TO` in positions (`22..27`), or in clock times, since the DJ speaks in time: `9:00pm..end`, `21:00..end` (the wall clock, measured from the Recipe's `start_clock`), `1:55:00..end` (time into the set, always `H:MM:SS`), with `start` and `end` for the two ends of the draft. A time as the start of a span is the first track that starts at or after it; as the end, the last track that starts at or before it (each with a minute's grace).
+- `--hold-pins` puts pinned tracks back in their places after the operations, moving only the pinned tracks (a position pin to its position, a clock pin to the place where it starts nearest its time). It is off by default, because the DJ's edit wins: without it, an edit that moves a pinned track off its place keeps the edit and says so in `notes` and in the plan's problems (`Pin "Title": asked 8:45 pm, starts 8:41 pm (4 min early)`), with this flag as the fix. `--hold-pins` alone, with no operation, only puts the pins back.
+- `--dry-run` scores the whole edit and keeps nothing.
+- `--undo` takes back the latest edit and says which revision it undid (`undid: {revision, what}`). It is one step: a second `--undo` puts the edit back. To go back further, or to an earlier edit than the latest, use `set-plan history ID` and `--restore REVISION`.
+- `--restore REVISION` puts the draft back as that revision left it (a revision is the `run` an edit answered with). It is itself a new revision, so nothing is lost.
+
+An applied edit answers the scored plan with `run` (the new revision; send it back as `expected_run` to refuse a stale edit), `what` (one line, kept in the history), `notes` (plain lines for the DJ) and `changes`. A broken limit never refuses an edit: read `plan.problems`. Before a `--replace` or `--insert`, ask `set-plan suggest` which tracks fit.
+
+The MCP tool `change_set_plan_edit` takes ordered `operations` (`{"op": "refill", "span": "9:00pm..end"}`, `{"op": "resequence", "from": 22, "to": 27}`, `{"op": "replace", "position": 9, "track": "117"}`), or `undo`, or `restore`; and `hold_pins`, `pool` (a selection; `{}` is the whole Library), `dry_run`, `full`.
+
+### `wreckordbox set-plan suggest`
+
+Reads only: `set-plan suggest ID POSITION [--count 5]` answers the best other tracks for one position of a draft, best first, so a replacement is not made blind. The tracks come from the draft's pool (`--all` for every track in the Library, `--playlist PLAYLIST` for one playlist), leaving out those already in the draft and those that lack what the Recipe needs. Each is measured as the whole draft would be with it in the position:
+
+```json
+{"id": 5, "position": 9, "considered": 304,
+ "current": {"id": "112", "title": "...", "score": 1.41, "problem_count": 2, "...": "..."},
+ "suggestions": [
+  {"id": "117", "title": "...", "artist": "...", "bpm": 122.0, "key": "8A", "intensity": 0.52,
+   "score": 1.87, "plan_score": 93.6, "plan_score_change": 0.37,
+   "from_previous": {"track": "108", "title": "...", "score": 0.94, "reasons": ["key: 8A to 8A, same key", "tempo: 122.00 to 122.00 BPM, +0.0%"], "rough": [], "breaks": []},
+   "to_next": {"track": "121", "title": "...", "score": 0.93, "reasons": ["..."], "rough": [], "breaks": []},
+   "problem_count": 1, "new_problems": [], "cleared_problems": ["8 → 9, ..."], "fits": true}]}
+```
+
+`score` is the sum of its two transitions; `plan_score_change` what the whole draft gains or loses; `from_previous` and `to_next` the two transitions with their reasons and, in `breaks`, any hard limit they would break (`the key limit (key.max_moves 2)`); `new_problems` the problems the draft would gain (a broken limit, the section's selection, the length, a clock pin moved by a longer or shorter track) and `cleared_problems` the ones it would lose; `fits` is true when it adds none. Tracks that fit are listed before tracks that do not. Then apply the one chosen with `set-plan edit ID --replace POSITION TRACK_ID`. Fails with `set_plan_not_found`, or `bad_request` for a position outside the draft. The MCP tool is `read_set_plan_suggest` (`id`, `position`, `count`, `pool`).
+
+### `wreckordbox set-plan history`
+
+Reads a draft's revisions, newest first: its build, every edit, undo, restore and rename.
+
+```json
+{"id": 5, "name": "Saturday sunset", "revision": 34,
+ "revisions": [
+  {"revision": 34, "at": 1796204235936, "source": "agent:NAME", "operation": "edit", "what": "refill 22..27 (5 out, 5 in)", "tracks": 27, "score": 93.2, "current": true},
+  {"revision": 31, "at": 1796204200100, "source": "dj", "operation": "edit", "what": "swap 5 and 6", "tracks": 27, "score": 92.8, "current": false},
+  {"revision": 22, "at": 1796204100000, "source": "agent:NAME", "operation": "create", "what": "built a Set plan of 27 tracks, score 93.23", "tracks": 27, "score": 93.23, "current": false}]}
+```
+
+`revision` is the Run that made it; `set-plan edit ID --restore REVISION` goes back to the draft as that revision left it. The whole history is kept for as long as the draft is. When the DJ says "undo that swap" and it was not the latest edit, find it here and restore the revision before it, or make the opposite edit; `--undo` only ever takes back the latest. The MCP tool is `read_set_plan_history`.
 
 ### `wreckordbox set-plan from-playlist`
 
-`set-plan from-playlist PLAYLIST [--recipe FILE] [--name NAME] --source agent:NAME` keeps the playlist's exact order in a new Sidecar draft. Without a Recipe it scores key and tempo with default weights and draws no target. The MCP tool is `change_set_plan_from_playlist`.
+`set-plan from-playlist PLAYLIST [--recipe FILE] [--name NAME] --source agent:NAME` keeps the playlist's exact order in a new Sidecar draft. Without a Recipe it scores key and tempo with default weights and draws no target. The draft's pool is the playlist's own tracks, so `suggest` and `--refill` need a wider pool named. The MCP tool is `change_set_plan_from_playlist`.
 
 ### `wreckordbox set-plan to-playlist`
 
-`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, Recipe text and criteria, and the saved origin.
+`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `runs unwind` of the answer's `run` takes it back: a new playlist is deleted, a replaced one gets the order and contents it had. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, problems, Recipe text and criteria, and the saved origin.
 
 ### `wreckordbox set-plan rename`
 
@@ -2226,12 +2387,23 @@ Edit a draft by position (first is 1). Combine and repeat operations in the orde
 
 ### `wreckordbox set-plan delete`
 
-`wreckordbox set-plan delete ID --dry-run` previews the draft's name and track count. Omit `--dry-run` to remove it from the Sidecar. Pass `--source agent:NAME` to attribute the Run. Both commands refresh the window's Set plan list. MCP tools are `change_set_plan_rename` and `change_set_plan_delete`.
+`wreckordbox set-plan delete ID --dry-run` says what would be deleted and what stays behind; omit `--dry-run` to delete the draft from the Sidecar (`--source agent:NAME` attributes the Run). The Library is never changed. A playlist saved from the draft keeps the draft's Recipe, so its Set view still draws the Recipe's target; the answer says so and where:
+
+```json
+{"id": 3, "name": "Saturday sunset", "deleted": true, "tracks": 26, "run": 41,
+ "linked_playlists": [{"playlist_id": "1453978463", "name": "Saturday Sunset"}],
+ "message": "Deleted the draft \"Saturday sunset\" (Set plan 3, 26 tracks). The Library is not changed. Its Recipe stays on the playlist \"Saturday Sunset\" (1453978463), whose Set view still draws the Recipe's target: `wreckordbox set-plan unlink 1453978463` removes it."}
+```
+
+Rename and delete refresh the window's Set plan list. MCP tools are `change_set_plan_rename` and `change_set_plan_delete`.
+
+### `wreckordbox set-plan unlink`
+
+Changes the Sidecar, never the Library: `set-plan unlink PLAYLIST [--dry-run] --source agent:NAME` removes the Recipe a playlist remembers from the Set plan it was saved from. The playlist and its tracks are untouched; its Set view then scores key and tempo with default weights and draws no target, like any hand-built playlist. Works with Library Protection on. Fails with `bad_request` when the playlist has no Recipe. To link it again, save a draft over it (`set-plan to-playlist ID --replace PLAYLIST`). The MCP tool is `change_set_plan_unlink`.
 
 ### `wreckordbox set-plan list`
 
-Reads the kept Set plans, newest first. The JSON field `linked_playlists` pairs each saved
-playlist ID with its original draft ID. The link survives deletion of the draft.
+Reads the kept Set plans, newest first. The JSON field `linked_playlists` lists each playlist that remembers a Recipe: `{"playlist_id", "plan_id", "plan_exists", "plan_name"}`. The link survives deletion of the draft: `plan_exists` is then `false`, and `plan_id` no longer names a draft that `set-plan show` can read.
 
 ### `wreckordbox lyrics`
 
@@ -2798,9 +2970,10 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
 `read_cues`, `read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
-`read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
+`read_stems`, `read_intensity` (short by default; `curve: true` for the curve), `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_playlist_set_view`, `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
+`read_set_plan_suggest`, `read_set_plan_history`,
 `read_set_planning_guide` and `read_guide` (answered by the server itself, with no service).
 
 Changes to the Library: `change_set_plan_to_playlist`, `change_track_rating`, `change_prep_colour`, `change_cues_remove`,
@@ -2812,12 +2985,13 @@ Changes to the Library: `change_set_plan_to_playlist`, `change_track_rating`, `c
 `change_playlist_remove_tracks`, `change_playlist_reorder`, `change_project` (needs the `plan` of
 `read_projection_plan`).
 
-Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`,
+Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`, `change_set_plan_unlink`,
 `change_set_plan_rename`, `change_set_plan_from_playlist`, `change_run_start`, `change_run_finish`,
 `change_record_facts`, `change_decision_create`, `change_decision_answer`,
 `change_lookup_check` (takes `run` only: the check's Decider and the Facts'
 web source are the service's),
 `change_mutant_create`, `change_mutant_edit`, `change_mutant_remove`,
+`change_intensity_measure` (`intensity measure`, a batch of at most 50 a call),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_lyrics_fetch` (fetches from LRCLIB and records via `lyrics.set`; never returns lyric text),
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).

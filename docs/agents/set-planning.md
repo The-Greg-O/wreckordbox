@@ -486,6 +486,50 @@ low criterion in a good plan is the cost of keeping another; an
 unsatisfiable Recipe names the criterion in the way, the limits that alone
 block it, and the position where it stopped.
 
+### Words in answers
+
+Every word a transition's `reason` or `rough` note, or a plan's problem,
+can use. The key moves are named by direction on the Camelot wheel; their
+costs are in the moves table of section 1.
+
+<!-- table: words -->
+| Word | Meaning |
+|---|---|
+| same key | the two tracks are in one key; cost 0 |
+| +1, a fifth up | one step clockwise on the same ring (8A to 9A); cost 1 |
+| -1, a fifth down | one step anticlockwise on the same ring (8A to 7A); cost 1 |
+| relative major | the same number, minor to major (8A to 8B); cost 1 |
+| relative minor | the same number, major to minor (8B to 8A); cost 1 |
+| consonant diagonal | one step and a change of ring that keeps two triad tones (8A to 7B, 8B to 9A); cost 1.5 |
+| clashing diagonal | one step and a change of ring that keeps none (8A to 9B, 8B to 7A); cost 3 |
+| +2, energy boost | two steps clockwise, a whole tone up (8A to 10A); cost 2 |
+| -2, wind-down | two steps anticlockwise, a whole tone down (8A to 6A); cost 2 |
+| parallel major | the same root, minor to major (8A to 11B); cost 2 |
+| parallel minor | the same root, major to minor (8B to 5A); cost 2 |
+| +3 | three steps clockwise on the same ring; cost 3 |
+| -3 | three steps anticlockwise on the same ring; cost 3 |
+| +4 | four steps clockwise on the same ring; cost 4 |
+| -4 | four steps anticlockwise on the same ring; cost 4 |
+| +7, a semitone up | the same ring, a semitone up (8A to 3A); cost 5 |
+| -7, a semitone down | the same ring, a semitone down (8A to 1A); cost 5 |
+| tritone | six steps on the same ring (8A to 2A); cost 6 |
+| tritone ring flip | a change of ring with the roots a tritone apart (8A to 5B); cost 6 |
+| ring change | any other move that changes ring (minor to major or back) and is not one of the named ones above: two or more steps round the wheel plus the change, such as 8A to 10B. Cost: the shorter way round plus one, at most 6 |
+| with the shape | a +2 or -2 move where the Intensity shape rises or falls: half a move cheaper when it goes the shape's way |
+| against the shape | the same move going against the shape: half a move dearer |
+| heard as | without key lock (`key_lock = false`), the incoming key after the tempo change has shifted its pitch, with the semitones and the cents left over |
+| the Recipe wants variety | a same-key move marked down by `key.variety`, or a genre criterion with `mix = "vary"` |
+| the shape wants, the shape steps | the Intensity the Recipe's `shape` asks for at this position, and its change from the position before |
+| standing in for Intensity | under `missing = "energy"`, the DJ's Energy rating used as (Energy - 1) / 4 |
+| played at half time, played at double time | under `tempo.fold`, the incoming tempo counted at half or double |
+| belongs here, belongs from | a Situation the Recipe places at this position, or at another |
+| rough | a transition Set view flags for the DJ's attention, with why: a key move costing more than 2 (by its name above), a tempo change of 2.5% or more (or three quarters of `tempo.max_change`, if smaller), or an Intensity step of 0.18 or more (or three quarters of `intensity.max_step`). Rough is a note, not a broken limit: a rough transition can be inside every limit |
+| tempo -4.8% | the tempo change as the tempo criterion and `tempo.max_change` measure it: the larger tempo over the smaller, minus one, signed minus when the incoming track is slower. One figure everywhere: 152 to 120 BPM is -26.7% |
+| breaks | a hard limit of the Recipe is exceeded by this transition; it is one of the plan's problems |
+| problem | anything in `plan.problems`: a broken limit, a missed length, a track outside its section's selection or lacking what the Recipe needs, a pin off its place |
+| pin, asked, starts, early, late | where a `[[pin]]` was asked and where its track starts now; a clock pin more than a minute early or late is a problem |
+| left out | a pool track the Recipe could not use, with what it lacks |
+
 ### Example Recipes
 
 Save one to a file, check it, then build from a pool:
@@ -687,9 +731,11 @@ A `[[section]]` names a span by `from` and `to`. The start is inclusive. The end
 
 Set `length = "2:30:00"` instead of `tracks` to choose a count using real durations. The search accepts an order within half the final track's duration of the requested length. `overlap_seconds` defaults to 30 (range 0–180) and is capped at 45% of either neighbour. `start_clock = "19:00"` adds wall-clock labels to running times.
 
-Use a `[[pin]]` table with `track = "107"` and exactly one of `position = 3`, `at = 0.70`, or `clock = "1:38:00"`. A fractional position rounds to the nearest slot. A clock chooses the nearest track start on the actual Running time, with ties going to the later start. Clock placement needs known durations. The builder includes a named pin outside the selected pool and scores its neighbours as usual.
+Use a `[[pin]]` table with `track = "107"` and exactly one of `position = 3`, `at = 0.70`, or `clock = "1:38:00"`. A fractional position rounds to the nearest slot. A clock chooses the nearest track start on the actual Running time, with ties going to the later start; a build then tries the choices of other tracks that bring that start within a minute of the time, and the plan says where the pin landed (`asked 8:45 pm, starts 8:44 pm (40 s early)`), as a problem when it is more than a minute off. Clock placement needs known durations. The builder includes a named pin outside the selected pool and scores its neighbours as usual.
 
-Iterate with `set-plan edit ID --move 5 2 --reverse 3..6 --dry-run`. Positions refer to the order at that point in the command. The edited order keeps its transition scores even when you break a Recipe limit. Read `plan.violations` or the text answer. Apply without `--dry-run`, and restore the prior edit with `set-plan edit ID --undo`.
+Iterate with `set-plan edit ID --move 5 2 --reverse 3..6 --dry-run`. Positions refer to the order at that point in the command. The edited order keeps its transition scores even when you break a Recipe limit. Read `plan.problems` or the text answer. Apply without `--dry-run`, take back the latest edit with `set-plan edit ID --undo`, and go back to any earlier revision with `set-plan history ID` and `set-plan edit ID --restore REVISION`.
+
+To change tracks rather than their order: `set-plan suggest ID POSITION` ranks the pool's other tracks for one position with what each does to its two transitions and the Recipe's limits, and `set-plan edit ID --refill FROM..TO` fills a span afresh from the pool, where `--resequence FROM..TO` only reorders the tracks already there. A span may be clock times: `--refill 9:00pm..end`. A pin says where it was asked and where it landed (`plan.pins`); when an edit moves a pinned track off its time the answer says so, and `--hold-pins` puts it back.
 
 Use `set-plan rename ID NAME` to name a draft, and `set-plan delete ID --dry-run` to preview its removal. Omit `--dry-run` to delete it. Give `--source agent:NAME` when acting for an agent. Each change records its own Run in the Sidecar.
 

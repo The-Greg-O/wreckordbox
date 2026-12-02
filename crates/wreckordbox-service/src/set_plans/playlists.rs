@@ -23,6 +23,75 @@ pub(crate) fn origin(stems: &Stems, id: &str) -> Result<Option<Value>, ServiceEr
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Unlink {
+    playlist: String,
+    source: facts::SourceArg,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// The name of the playlist with this identifier, for an answer.
+pub(crate) fn name_of(library: &OpenLibrary, id: &str) -> Option<String> {
+    let index = library.index().ok()?;
+    let tree = index.playlists();
+    let at = (0..tree.len()).find(|&at| tree.ids.get(at).is_some_and(|i| i.to_string() == id))?;
+    Some(tree.name(at).to_owned())
+}
+
+/// `setplans.unlink`: the playlist forgets the Recipe it was saved with.
+/// A Sidecar change; the Library, and the playlist's tracks, are untouched.
+pub(crate) fn unlink(
+    stems: &Stems,
+    request: &Request,
+    read_order: impl FnOnce(&str) -> Result<(PlaylistOrder, Option<Value>), ServiceError>,
+) -> Result<Value, ServiceError> {
+    let args: Unlink = facts::arguments(request)?;
+    let source = facts::source(&args.source)?;
+    let ((id, name, _), from) = read_order(&args.playlist)?;
+    let Some(from) = from else {
+        return Err(bad(format!(
+            "the playlist {name:?} ({id}) has no Recipe to remove: it is not linked to a Set plan"
+        )));
+    };
+    let run = if args.dry_run {
+        None
+    } else {
+        Some(
+            stems
+                .sidecar()?
+                .set_playlist_origin(
+                    &id,
+                    &Value::Null,
+                    &from,
+                    &source,
+                    &format!("Removed the Recipe from playlist {id}"),
+                )
+                .map_err(|e| stems::sidecar_error(&e))?,
+        )
+    };
+    let plan = from["id"].as_i64();
+    let kept = match plan {
+        Some(plan) => changes::find(stems, plan).is_ok(),
+        None => false,
+    };
+    let result = json!({
+        "playlist": id, "name": name, "dry_run": args.dry_run, "run": run,
+        "unlinked": !args.dry_run,
+        "set_plan": {"id": plan, "name": from["name"], "kept": kept},
+        "message": format!(
+            "{} the Recipe from the playlist {name:?} ({id}): its Set view scores key and tempo with default weights and draws no target. The playlist's tracks are not changed{}.",
+            if args.dry_run { "Would remove" } else { "Removed" },
+            if kept { ", and the draft it was saved from is still kept" } else { "" }
+        ),
+    });
+    if !args.dry_run {
+        stems.publish(events::SET_PLAN_BUILT, result.clone());
+    }
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FromPlaylist {
     playlist: String,
     name: Option<String>,

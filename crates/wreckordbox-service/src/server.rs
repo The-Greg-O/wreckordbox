@@ -495,6 +495,18 @@ impl Shared {
             Ok(guard) => guard,
             Err(error) => return (Err(error), None),
         };
+        // A playlist named by its name is the playlist with that
+        // identifier, for every command that takes one.
+        if crate::playlist_ref::applies(&guarded) {
+            let named = self.with_library(|library| {
+                let index = library.index()?;
+                let lists = index.playlists();
+                crate::playlist_ref::canonical(&lists, &mut guarded)
+            });
+            if let Err(refused) = named.and_then(|done| done) {
+                return (Err(refused), None);
+            }
+        }
         let request = &guarded;
         // The host's commands never wait long on the audio disk (wbx-2ce).
         let _whose = crate::audio_check::host_scope(connection.is_none());
@@ -718,7 +730,7 @@ impl Shared {
                 })
             }
             crate::tracks::TRACKS_GET | crate::tracks::TRACKS_QUERY => {
-                self.with_library(|library| crate::tracks::answer(library, request))?
+                self.with_library(|library| crate::tracks::answer(library, &self.stems, request))?
             }
             crate::native_stems::commands::STEMS_WRITE => {
                 // To a Stick, not the Library: only the lookup takes it.
@@ -851,12 +863,26 @@ impl Shared {
                     &|query| self.with_library(|library| crate::set_plans::pool(library, query))?,
                 )
             }
+            crate::set_plans::commands::SETPLANS_UNLINK => {
+                crate::set_plans::playlists::unlink(&self.stems, request, |id| {
+                    self.with_library(|library| {
+                        crate::set_plans::playlists::read_order(library, &self.stems, id)
+                    })?
+                })
+            }
             plans if crate::set_plans::answers(plans) => {
                 // Only finding the pool takes the Library; a plan is kept
                 // in the Sidecar alone (wbx-39).
-                crate::set_plans::answer(&self.stems, request, &|wanted| {
-                    self.with_library(|library| crate::set_plans::pool(library, wanted))?
-                })
+                crate::set_plans::answer(
+                    &self.stems,
+                    request,
+                    &|wanted| self.with_library(|library| crate::set_plans::pool(library, wanted))?,
+                    &|id| {
+                        self.with_library(|library| crate::set_plans::playlists::name_of(library, id))
+                            .ok()
+                            .flatten()
+                    },
+                )
             }
             lookups if crate::lookups::answers(lookups) => {
                 // Describing reads the file's tags and no Fact: it must not

@@ -30,6 +30,9 @@ struct Args {
 struct Planned {
     report: Value,
     edit: LibraryEdit,
+    /// For each playlist whose save from a Set plan is taken back: its
+    /// identifier and the Recipe link (`previous_origin`) it had before.
+    links: Vec<(String, Value)>,
 }
 
 pub(crate) fn answer(
@@ -62,11 +65,41 @@ pub(crate) fn answer(
         }
         let mut report = planned.report;
         let edit = planned.edit;
+        let planned_links = planned.links;
         let ((), changed) = library.recorded_edit(Touched::Tracks,"Unwind Run",move |writer| {
             edit.check(writer,false)?;
             edit.apply(writer,false)?;
             Ok(((),edit))
         })?;
+        // The Recipe each playlist remembered before the save comes back
+        // with its tracks: a link change of its own in the Sidecar.
+        let mut links = Vec::new();
+        if !planned_links.is_empty() {
+            let source = match request.run.as_ref().and_then(|run| run.source.as_ref()) {
+                Some(given) => crate::facts::source(given)?,
+                None => wreckordbox_sidecar::Source::new(wreckordbox_sidecar::SourceKind::Dj, "dj"),
+            };
+            let sidecar = stems.sidecar()?;
+            for (playlist, origin) in &planned_links {
+                let now = sidecar
+                    .playlist_origin(playlist)
+                    .map_err(|e| ServiceError::new("service_failed", e.to_string()))?
+                    .unwrap_or(Value::Null);
+                if now != *origin {
+                    sidecar
+                        .set_playlist_origin(
+                            playlist,
+                            origin,
+                            &now,
+                            &source,
+                            &format!("Unwind Run {}: the Recipe of playlist {playlist}", args.id),
+                        )
+                        .map_err(|e| ServiceError::new("service_failed", e.to_string()))?;
+                }
+                links.push(json!({"playlist": playlist, "origin": origin}));
+            }
+        }
+        report["links_restored"] = json!(links);
         report["dry_run"] = json!(false);
         // The Ledger may have accepted the write into a spill. Never hide that.
         report["ledger_entry"] = json!(library.latest_ledger_entry());
@@ -103,6 +136,7 @@ fn plan(
     let mut reports = Vec::new();
     let mut reversed = Vec::new();
     let mut reversed_native = Vec::new();
+    let mut links = Vec::new();
     for entry in entries.into_iter().rev() {
         let mut report = json!({"id":entry.id,"store":entry.store,"kind":entry.kind,"status":"cannot_reverse","values":[],"reason":null});
         if sidecar.is_reversed(&entry).map_err(|e| sidecar_error(&e))? {
@@ -123,6 +157,7 @@ fn plan(
             continue;
         }
         let mut parts = raw.unwrap_or_default();
+        crate::unwind_library::hydrated(db, &mut parts)?;
         if entry.action == Action::Undo {
             for part in &mut parts {
                 std::mem::swap(&mut part.before, &mut part.after);
@@ -203,6 +238,11 @@ fn plan(
             if entry.fact.is_none() {
                 reversed_native.push(entry.id);
             }
+            links.extend(crate::unwind_library::link_before(
+                &entry.kind,
+                entry.action == Action::Undo,
+                entry.payload.as_ref(),
+            ));
             reversed.push(json!({"id":entry.id,"fact":entry.fact.is_some()}));
         }
         reports.push(report);
@@ -224,6 +264,7 @@ fn plan(
     Ok(Planned {
         report: json!({"original_run":args.id,"dry_run":true,"reversed":count,"entries":reports}),
         edit: LibraryEdit::Unwind(rbl_library::unwind::Unwind { edits, metadata }),
+        links,
     })
 }
 

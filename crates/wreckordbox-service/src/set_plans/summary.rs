@@ -51,9 +51,20 @@ pub fn compact(kept: &Value) -> String {
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(30),
     );
-    let mut out = format!(
-        "Set plan {} · {}\n#  Start  ID  Title  Artist  BPM  Key  Energy  Intensity",
-        kept["id"],
+    let mut out = String::new();
+    for note in kept["notes"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "{}", note.as_str().unwrap_or_default());
+    }
+    // A playlist read in Set view is headed as the playlist it is.
+    let (what, id) = if kept["playlist"].is_string() {
+        ("Playlist", &kept["playlist"])
+    } else {
+        ("Set plan", &kept["id"])
+    };
+    let _ = write!(
+        out,
+        "{what} {} · {}\n#  Start  ID  Title  Artist  BPM  Key  Energy  Intensity",
+        cell(id),
         cell(&kept["name"])
     );
     for (i, t) in tracks.iter().enumerate() {
@@ -75,20 +86,23 @@ pub fn compact(kept: &Value) -> String {
             )
         );
     }
-    let violations: Vec<_> = plan["violations"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let mut reported = std::collections::BTreeSet::new();
-    for t in transitions {
-        let mut rough: Vec<_> = t["rough"]
+    let texts = |value: &Value| -> Vec<String> {
+        value
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    // One list, the same the window counts: the plan's problems as plain
+    // sentences. A plan kept before it had them lists its violations.
+    let problems = if plan["problems"]["sentences"].is_array() {
+        texts(&plan["problems"]["sentences"])
+    } else {
+        texts(&plan["violations"])
+    };
+    for t in transitions {
+        let mut rough = texts(&t["rough"]);
         if rough.is_empty() && plan.get("running_seconds").is_none() {
             rough = t["criteria"]
                 .as_array()
@@ -98,22 +112,28 @@ pub fn compact(kept: &Value) -> String {
                     matches!(c["criterion"].as_str(), Some("key" | "tempo"))
                         && c["score"].as_f64().is_some_and(|s| s <= 0.0)
                 })
-                .filter_map(|c| c["reason"].as_str())
+                .filter_map(|c| c["reason"].as_str().map(str::to_owned))
                 .collect();
         }
-        let position = format!("Position {} ", t["to"]);
-        for &why in &violations {
-            if why.starts_with(&position) {
-                rough.push(why);
-                reported.insert(why);
-            }
-        }
         if !rough.is_empty() {
-            let _ = write!(out, "\n{}→{}  {}", t["from"], t["to"], rough.join(", "));
+            let _ = write!(out, "\n{}\u{2192}{}  rough: {}", t["from"], t["to"], rough.join(", "));
         }
     }
-    for why in violations.into_iter().filter(|why| !reported.contains(why)) {
-        let _ = write!(out, "\n{why}");
+    for pin in plan["pins"].as_array().into_iter().flatten() {
+        if pin["off"] != true {
+            let _ = write!(out, "\n{}", pin["sentence"].as_str().unwrap_or_default());
+        }
+    }
+    if !problems.is_empty() {
+        let _ = write!(
+            out,
+            "\n{} {}:",
+            problems.len(),
+            if problems.len() == 1 { "problem" } else { "problems" }
+        );
+        for sentence in &problems {
+            let _ = write!(out, "\n  {sentence}");
+        }
     }
     if let Some(v) = plan["intensity_version"].as_u64() {
         let _ = write!(out, "\nIntensity values are of method version {v}.");

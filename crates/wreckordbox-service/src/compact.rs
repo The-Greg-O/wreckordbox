@@ -36,12 +36,22 @@ pub fn rows(page: &mut Value, fields: &[String], full: bool) -> Result<(), Servi
         "empty_dimensions",
         "grid",
         "suggestions",
+        "intensity",
+        "memory_cues",
+        "hot_cues",
     ];
     for field in fields {
         if !CORE.contains(&field.as_str()) && !EXTRA.contains(&field.as_str()) {
             return Err(ServiceError::new(
                 "bad_request",
-                format!("unknown track field: {field}"),
+                format!(
+                    "unknown track field {field:?}; valid fields: {}",
+                    CORE.iter()
+                        .chain(EXTRA)
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             ));
         }
     }

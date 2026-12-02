@@ -20,6 +20,15 @@ pub fn read(
         .unwrap_or(false);
     // Validate fields even for an empty result.
     wreckordbox_service::compact::rows(&mut json!({}), &fields, full)?;
+    // Intensity is the Sidecar's, read only by the query.
+    if fields.iter().any(|field| field == "intensity")
+        && !matches!(tool.command, "tracks.list" | "tracks.query")
+    {
+        return Err(ServiceError::new(
+            "bad_request",
+            "the field intensity is answered by read_tracks_query (and read_tracks): name the playlist or the tracks there",
+        ));
+    }
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
     if limit == 0 || limit > 200 {
         return Err(ServiceError::new(
@@ -35,6 +44,12 @@ pub fn read(
     ) {
         if let Some(filter) = args.remove("filter") {
             args.insert("search".into(), filter);
+        }
+        // Intensity is read from the Sidecar only when it is asked for.
+        if matches!(tool.command, "tracks.list" | "tracks.query")
+            && fields.iter().any(|field| field == "intensity")
+        {
+            args.insert("with_intensity".into(), json!(true));
         }
         let command = if tool.command == "tracks.list" {
             "tracks.query"
@@ -246,13 +261,15 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
-    if tool.command == "setplans.to_playlist" {
+    // Saving a Set plan as a playlist is a Library edit `runs unwind` takes
+    // back: a replaced playlist gets the order and contents it had, a new
+    // one is deleted.
+    if tool.command == "setplans.to_playlist" && id.is_none() {
         result["unwind"] = Value::Null;
-        result["unwind_note"] = json!(if id.is_some() {
-            "Use Undo in the hosting window to reverse this playlist edit."
-        } else {
-            "Preview only."
-        });
+        result["unwind_note"] = json!(
+            "Preview only; nothing changed. Once saved, `runs unwind` of its Run takes it back: a replaced \
+             playlist gets the order and contents it had, a new playlist is deleted."
+        );
         return;
     }
     if matches!(tool.command, "setplans.from_playlist" | "setplans.build") && id.is_some() {
@@ -266,6 +283,11 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
         } else {
             Value::Null
         };
+        return;
+    }
+    if tool.command == "setplans.unlink" {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] = json!("To link the playlist again, save a draft over it (set-plan to-playlist --replace).");
         return;
     }
     if matches!(tool.command, "setplans.rename" | "setplans.delete") {

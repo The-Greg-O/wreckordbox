@@ -139,6 +139,11 @@ pub struct Measure {
     pub selection: Option<TrackSelection>,
     /// Measure again even where a current Measurement exists.
     pub force: bool,
+    /// Who asked: the source of the Run the measuring is recorded in (the
+    /// DJ needs no name). Left out, the Run is the measuring tool's own.
+    /// The Measurements themselves are always the tool's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::facts::SourceArg>,
 }
 
 /// What became of one track.
@@ -390,8 +395,13 @@ pub(crate) fn answer(
                     "name the tracks to measure, by identifier or by selection; an empty selection is the whole Library",
                 ));
             }
+            let asked_by = wanted
+                .source
+                .as_ref()
+                .map(crate::facts::source)
+                .transpose()?;
             let targets = lookup(&wanted)?;
-            serde_json::to_value(measure(stems, &targets, wanted.force)?)
+            serde_json::to_value(measure(stems, &targets, wanted.force, asked_by)?)
         }
         commands::INTENSITY_SHOW => {
             let track: stems::TrackId =
@@ -535,6 +545,8 @@ struct Measuring<'a> {
     sidecar: &'a Sidecar,
     claim: &'a Activity<'a>,
     source: Source,
+    /// Whose Run the measuring is: who asked, or the tool itself.
+    run_source: Source,
     force: bool,
     total: usize,
     description: String,
@@ -544,7 +556,12 @@ struct Measuring<'a> {
     decoded: AtomicUsize,
 }
 
-fn measure(stems: &Arc<Stems>, targets: &[Target], force: bool) -> Result<Measured, ServiceError> {
+fn measure(
+    stems: &Arc<Stems>,
+    targets: &[Target],
+    force: bool,
+    asked_by: Option<Source>,
+) -> Result<Measured, ServiceError> {
     crate::sidecar_stick::refuse_background_work(
         stems.library_dir(),
         stems.sidecar_dir(),
@@ -572,6 +589,7 @@ fn measure(stems: &Arc<Stems>, targets: &[Target], force: bool) -> Result<Measur
         sidecar: &sidecar,
         claim: &claim,
         source: Source::new(SourceKind::Tool, SOURCE_NAME),
+        run_source: asked_by.unwrap_or_else(|| Source::new(SourceKind::Tool, SOURCE_NAME)),
         force,
         total,
         description: match targets {
@@ -866,7 +884,7 @@ impl Measuring<'_> {
             } else {
                 let begun = self
                     .sidecar
-                    .begin_run(&self.source, &self.description)
+                    .begin_run(&self.run_source, &self.description)
                     .map_err(|e| sidecar_error(&e))?;
                 *run = Some(begun);
                 begun

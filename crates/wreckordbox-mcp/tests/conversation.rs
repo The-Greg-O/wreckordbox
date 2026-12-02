@@ -408,6 +408,12 @@ fn a_change_under_library_protection_is_refused_and_changes_nothing() {
     server.start();
     let error = refused(&server.call("change_track_rating", json!({"id": "10003", "rating": 5})));
     assert_eq!(error["code"], "library_protected", "{error}");
+    // An agent is told whose decision the switch is, never to turn it.
+    assert_eq!(
+        error["message"],
+        "Library Protection is on. Turning it off is the DJ's decision: ask him to turn it off in Preferences, then try again.",
+        "{error}"
+    );
     let error = refused(&server.call(
         "change_mytag_assign",
         json!({"id": fixture::MY_TAG_PEAK, "tracks": ["10003"]}),
@@ -744,19 +750,128 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let playlist = &structured(&saved)["playlist"];
     let view = server.call("read_playlist_set_view", json!({"playlist":playlist}));
     assert_eq!(structured(&view)["origin"]["id"], plan["id"]);
+    // The hint is a command that works: the Run's entry can be reversed.
+    let run = structured(&saved)["run_id"].clone();
+    assert_eq!(
+        structured(&saved)["unwind"],
+        format!("wreckordbox runs unwind {run}"),
+        "{saved}"
+    );
+    let way_back = server.call("read_run_unwind", json!({"id": run}));
+    assert_eq!(
+        structured(&way_back)["entries"][0]["status"],
+        "will_reverse",
+        "{way_back}"
+    );
+    assert!(
+        structured(&view)["plan"].is_null() && structured(&view)["summary"].is_string(),
+        "a playlist's Set view answers compactly unless asked in full"
+    );
+    assert_eq!(structured(&view)["problems"]["count"], 0);
+    // Every Set plan answer is compact by default, `full` on request.
     let from = server.call(
         "change_set_plan_from_playlist",
         json!({"playlist":playlist}),
     );
+    assert!(structured(&from)["plan"].is_null(), "{from}");
+    assert!(structured(&from)["summary"]
+        .as_str()
+        .unwrap()
+        .contains("Running time"));
+    let full = server.call(
+        "change_set_plan_from_playlist",
+        json!({"playlist":playlist, "full": true}),
+    );
     assert_eq!(
-        structured(&from)["plan"]["tracks"]
+        structured(&full)["plan"]["tracks"]
             .as_array()
             .unwrap()
             .len(),
         3
     );
+    let draft = structured(&from)["id"].clone();
+
+    // Iterating: what else could go here, do it, see the history, go back.
+    let ideas = structured(&server.call(
+        "read_set_plan_suggest",
+        json!({"id": plan["id"], "position": 2, "count": 3}),
+    ))
+    .clone();
+    assert_eq!(ideas["suggestions"][0]["id"], "10003", "{ideas}");
+    assert!(ideas["suggestions"][0]["to_next"]["reasons"].is_array());
+    let none = structured(&server.call(
+        "read_set_plan_suggest",
+        json!({"id": draft, "position": 2}),
+    ))
+    .clone();
+    assert!(none["note"].as_str().unwrap().contains("wider pool"), "{none}");
+    let wider = structured(&server.call(
+        "read_set_plan_suggest",
+        json!({"id": draft, "position": 2, "count": 2, "pool": {}}),
+    ))
+    .clone();
+    assert_eq!(wider["suggestions"].as_array().unwrap().len(), 2, "{wider}");
+    let refilled = structured(&server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"], "operations": [{"op": "refill", "span": "2..2"}]}),
+    ))
+    .clone();
+    assert!(refilled["plan"].is_null(), "{refilled}");
+    assert_eq!(refilled["changes"][0]["joined"][0]["id"], "10003");
+    assert!(
+        refilled["notes"][0].as_str().unwrap().starts_with("Refill 2..2: out "),
+        "{refilled}"
+    );
+    let same = structured(&server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"], "dry_run": true, "operations": [{"op": "resequence", "from": 1, "to": 3}, {"op": "resequence", "from": 1, "to": 3}]}),
+    ))
+    .clone();
+    assert!(
+        same["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n.as_str().unwrap().contains("changed nothing")),
+        "{same}"
+    );
+    let history =
+        structured(&server.call("read_set_plan_history", json!({"id": plan["id"]}))).clone();
+    // The build, the reverse and the rename above, and the refill.
+    assert_eq!(history["revisions"].as_array().unwrap().len(), 4, "{history}");
+    assert_eq!(history["revisions"][3]["operation"], "create");
+    assert_eq!(history["revisions"][0]["what"], "refill 2..2 (1 out, 1 in)");
+    assert_eq!(history["revisions"][0]["source"], "agent:test-agent");
+    let restored = structured(&server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"], "full": true, "restore": history["revisions"][3]["revision"]}),
+    ))
+    .clone();
+    assert_eq!(restored["plan"]["tracks"], plan["plan"]["tracks"]);
+
+    let preview = structured(&server.call(
+        "change_set_plan_delete",
+        json!({"id": plan["id"], "dry_run": true}),
+    ))
+    .clone();
+    assert_eq!(preview["linked_playlists"][0]["name"], "Apricot", "{preview}");
     let deleted = server.call("change_set_plan_delete", json!({"id": plan["id"]}));
     assert_eq!(structured(&deleted)["tracks"], 3);
+    assert!(structured(&deleted)["message"]
+        .as_str()
+        .unwrap()
+        .contains("Its Recipe stays on the playlist \"Apricot\""));
+    let listed = structured(&server.call("read_set_plans", json!({}))).clone();
+    assert_eq!(listed["linked_playlists"][0]["plan_exists"], false, "{listed}");
+    let unlinked = structured(&server.call(
+        "change_set_plan_unlink",
+        json!({"playlist": "Apricot"}),
+    ))
+    .clone();
+    assert_eq!(unlinked["unlinked"], true, "{unlinked}");
+    assert!(unlinked["unwind"].is_null());
+    let listed = structured(&server.call("read_set_plans", json!({}))).clone();
+    assert!(listed["linked_playlists"].as_array().unwrap().is_empty());
 
     // The DJ is never the source of an agent's plan.
     let refused = refused(&server.call(
@@ -1950,6 +2065,102 @@ fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
     let left = structured(&server.call("read_cues", json!({"track": track}))).clone();
     assert_eq!(left["cues"].as_array().unwrap().len(), 1, "{left}");
     assert_eq!(left["cues"][0]["kind"], "hot");
+
+    // The way back the answer names works, and the cue is as it was.
+    let run = removed["run_id"].clone();
+    assert_eq!(removed["unwind"], format!("wreckordbox runs unwind {run}"));
+    let back = structured(&server.call("change_run_unwind", json!({"id": run}))).clone();
+    assert_eq!(back["reversed"], 1, "{back}");
+    let again = structured(&server.call("read_cues", json!({"track": track}))).clone();
+    assert_eq!(again["cues"], listed["cues"]);
+}
+
+/// A change `runs unwind` cannot reverse says so before (the tool's
+/// description, a dry run) and after (no `unwind` command, a note with what
+/// a hand needs), and never names a command that would refuse.
+#[test]
+fn a_change_an_agent_cannot_undo_says_so_and_offers_no_unwind_command() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let tools = server.request("tools/list", json!({}));
+    let described = |name: &str| -> String {
+        tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("no tool {name}"))["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let made = structured(&server.call(
+        "change_playlist_create",
+        json!({"name": "Paper boats", "tracks": [fixture::track_id(1), fixture::track_id(2)]}),
+    ))
+    .clone();
+    let playlist = made["playlist"].clone();
+    // Making a playlist with its tracks can be unwound: the hint stays.
+    assert_eq!(
+        made["unwind"],
+        format!("wreckordbox runs unwind {}", made["run_id"]),
+        "{made}"
+    );
+    let folder =
+        structured(&server.call("change_playlist_create_folder", json!({"name": "Harbour"})))
+            .clone();
+    let changes = [
+        ("change_playlist_create_folder", folder.clone()),
+        (
+            "change_playlist_move",
+            structured(&server.call(
+                "change_playlist_move",
+                json!({"playlist": playlist, "parent": folder["playlist"]}),
+            ))
+            .clone(),
+        ),
+        (
+            "change_playlist_rename",
+            structured(&server.call(
+                "change_playlist_rename",
+                json!({"playlist": playlist, "name": "Paper ships"}),
+            ))
+            .clone(),
+        ),
+        (
+            "change_playlist_copy",
+            structured(&server.call(
+                "change_playlist_copy",
+                json!({"playlist": playlist, "name": "Paper kites"}),
+            ))
+            .clone(),
+        ),
+        (
+            "change_playlist_remove_tracks",
+            structured(&server.call(
+                "change_playlist_remove_tracks",
+                json!({"playlist": playlist, "tracks": [fixture::track_id(1)]}),
+            ))
+            .clone(),
+        ),
+    ];
+    for (tool, answer) in changes {
+        assert!(answer["unwind"].is_null(), "{tool}: {answer}");
+        let note = answer["unwind_note"].as_str().unwrap_or_default();
+        assert!(
+            note.starts_with("This cannot be undone by an agent") && note.contains("By hand"),
+            "{tool}: {answer}"
+        );
+        assert!(
+            described(tool).contains("This cannot be undone by an agent"),
+            "{tool}"
+        );
+        // And the Run really cannot be reversed.
+        let plan =
+            structured(&server.call("read_run_unwind", json!({"id": answer["run_id"]}))).clone();
+        assert_eq!(plan["reversed"], 0, "{tool}: {plan}");
+    }
 }
 
 /// Stands where the service's socket is, as a window that is going away:
@@ -2085,5 +2296,204 @@ fn no_read_answers_more_than_one_answers_worth_on_a_large_library() {
     assert!(
         over.is_empty(),
         "over one answer's worth: {over:?}\nall: {sizes:?}"
+    );
+}
+
+/// Generated audio, known by construction (the Intensity crate's own).
+#[path = "../../wreckordbox-intensity/tests/common/mod.rs"]
+mod signals;
+
+/// Adds a track with generated audio to the fixture Library, before any
+/// service starts, and answers its identifier.
+fn import_audio(sandbox: &Sandbox, name: &str, samples: &[f32]) -> String {
+    let path = sandbox.path("audio").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    signals::write_wav(&path, signals::RATE, 1, samples, false);
+    let mut writer =
+        rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+    writer.disable_automatic_backups();
+    writer.import_file(&path).unwrap()
+}
+
+#[test]
+fn intensity_is_measured_a_batch_at_a_time_and_found_through_the_track_query() {
+    let sandbox = Sandbox::new();
+    let hard = import_audio(&sandbox, "Glass Tide.wav", &signals::loud_busy(4.0));
+    let soft = import_audio(&sandbox, "Low Lantern.wav", &signals::quiet_sparse(4.0));
+    let between = import_audio(
+        &sandbox,
+        "Salt Road.wav",
+        &signals::loud_busy_at(4.0, 110.0, 0.4),
+    );
+    // A fixture track has no audio file: it cannot be measured.
+    let missing = fixture::track_id(3);
+    {
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        let playlist = writer.create_playlist("Dune Session", "root").unwrap();
+        writer
+            .add_tracks(
+                &playlist,
+                &[missing.clone(), hard.clone(), soft.clone(), between.clone()],
+            )
+            .unwrap();
+        writer.add_cue(&hard, 0, 1_000).unwrap();
+        writer.add_cue(&hard, 0, 2_000).unwrap();
+        writer.add_cue(&hard, 1, 3_000).unwrap();
+        writer.add_cue(&soft, 0, 1_000).unwrap();
+    }
+    let mut server = sandbox.server();
+    server.start();
+
+    // The first batch: two tracks tried, one cannot be measured.
+    let result = server.call(
+        "change_intensity_measure",
+        json!({"playlist": "Dune Session", "max": 2}),
+    );
+    let first = structured(&result).clone();
+    assert_eq!(first["total"], 4, "{first}");
+    assert_eq!(first["already_measured"], 0, "{first}");
+    assert_eq!(first["measured"], 1, "{first}");
+    assert_eq!(first["failed"], 1, "{first}");
+    assert_eq!(first["remaining"], 2, "{first}");
+    assert_eq!(first["done"], false, "{first}");
+    assert_eq!(first["next"], json!({"skip": 1}), "{first}");
+    assert_eq!(first["tracks"][0]["status"], "failed", "{first}");
+    assert!(first["tracks"][0]["error"].is_string(), "{first}");
+    assert!(first["tracks"][1]["intensity"].is_number(), "{first}");
+    // The Run is the agent's own; the Measurement is the tool's.
+    let run = first["run"].as_i64().unwrap();
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": run, "limit": 1}))
+        .unwrap();
+    assert_eq!(shown["run"]["source"]["kind"], "agent", "{shown}");
+
+    // The next batch passes over the track that failed, and finishes.
+    let result = server.call(
+        "change_intensity_measure",
+        json!({"playlist": "Dune Session", "max": 2, "skip": 1}),
+    );
+    let second = structured(&result).clone();
+    assert_eq!(second["already_measured"], 1, "{second}");
+    assert_eq!(second["measured"], 2, "{second}");
+    assert_eq!(second["remaining"], 0, "{second}");
+    assert_eq!(second["done"], true, "{second}");
+    assert!(second.get("next").is_none(), "{second}");
+
+    // Asked again, nothing is measured twice.
+    let result = server.call(
+        "change_intensity_measure",
+        json!({"ids": [hard, soft, between]}),
+    );
+    let again = structured(&result).clone();
+    assert_eq!(again["already_measured"], 3, "{again}");
+    assert_eq!(again["measured"], 0, "{again}");
+    assert_eq!(again["done"], true, "{again}");
+    assert!(again["run"].is_null(), "{again}");
+
+    // One track in a few numbers; the curve only when asked for.
+    let result = server.call("read_intensity", json!({"id": hard}));
+    let compact = structured(&result).clone();
+    assert_eq!(compact["measured"], true, "{compact}");
+    let hardest = compact["intensity"].as_f64().unwrap();
+    assert!(compact["mean"].as_f64().unwrap() <= hardest, "{compact}");
+    assert!(compact["low"].as_f64().unwrap() <= hardest, "{compact}");
+    assert_eq!(compact["version"], compact["method_version"], "{compact}");
+    assert!(compact["audio"].is_string(), "{compact}");
+    assert!(compact.to_string().len() < 1_000, "{compact}");
+    let result = server.call("read_intensity", json!({"id": hard, "curve": true}));
+    let whole = structured(&result).clone();
+    assert_eq!(
+        whole["intensity"]["value"]["summary"]["intensity"], compact["intensity"],
+        "{whole}"
+    );
+    assert!(
+        whole["intensity"]["value"]["curve"]["intensity"].is_array(),
+        "{whole}"
+    );
+    let result = server.call("read_intensity", json!({"id": missing, "wait_ms": 0}));
+    let none = structured(&result).clone();
+    assert_eq!(none["measured"], false, "{none}");
+    assert!(none["intensity"].is_null(), "{none}");
+
+    // The track query answers Intensity and the cue counts, and filters on them.
+    let result = server.call(
+        "read_tracks_query",
+        json!({"playlist": "Dune Session", "fields": ["intensity", "memory_cues", "hot_cues"]}),
+    );
+    let page = structured(&result).clone();
+    let row = |id: &str| {
+        page["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|track| track["id"] == id)
+            .unwrap_or_else(|| panic!("{id} in {page}"))
+            .clone()
+    };
+    assert_eq!(row(&hard)["intensity"], compact["intensity"], "{page}");
+    assert_eq!(row(&hard)["memory_cues"], 2, "{page}");
+    assert_eq!(row(&hard)["hot_cues"], 1, "{page}");
+    assert_eq!(row(&soft)["memory_cues"], 1, "{page}");
+    assert!(row(&missing)["intensity"].is_null(), "{page}");
+    assert!(row(&missing).get("intensity").is_some(), "{page}");
+    assert!(
+        row(&hard)["intensity"].as_f64() > row(&soft)["intensity"].as_f64(),
+        "{page}"
+    );
+    let ids = |arguments: Value| -> Vec<String> {
+        let mut server = sandbox.server();
+        server.start();
+        let result = server.call("read_tracks_query", arguments);
+        structured(&result)["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|track| track["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(json!({"memory_cues": "2.."})), vec![hard.clone()]);
+    assert_eq!(
+        ids(json!({"hot_cues": "1..", "limit": 200})),
+        vec![hard.clone()]
+    );
+    assert_eq!(
+        ids(json!({"playlist": "Dune Session", "intensity": "none"})),
+        vec![missing.clone()]
+    );
+    let threshold = (row(&hard)["intensity"].as_f64().unwrap()
+        + row(&soft)["intensity"].as_f64().unwrap())
+        / 2.0;
+    let above = ids(json!({"intensity": format!("{threshold:.3}..")}));
+    assert!(above.contains(&hard) && !above.contains(&soft), "{above:?}");
+    let below = ids(json!({"intensity": format!("..{threshold:.3}")}));
+    assert!(below.contains(&soft) && !below.contains(&hard), "{below:?}");
+}
+
+#[test]
+fn an_unknown_track_field_is_refused_with_the_valid_ones() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let error = refused(&server.call("read_tracks_query", json!({"fields": ["mytags"]})));
+    assert_eq!(error["code"], "bad_request", "{error}");
+    let message = error["message"].as_str().unwrap();
+    for field in ["my_tags", "intensity", "memory_cues", "hot_cues", "genre"] {
+        assert!(message.contains(field), "{message}");
+    }
+    // Intensity is the query's to answer: said, not silently left out.
+    let error = refused(&server.call(
+        "read_playlist_tracks",
+        json!({"id": "1", "fields": ["intensity"]}),
+    ));
+    assert_eq!(error["code"], "bad_request", "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("read_tracks_query"),
+        "{error}"
     );
 }

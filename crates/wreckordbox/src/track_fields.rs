@@ -30,6 +30,8 @@ pub const VALID_FIELDS: &[&str] = &[
     "analysed",
     "my_tags",
     "playlists",
+    "memory_cues",
+    "hot_cues",
 ];
 
 /// Validates every requested field name. An unknown or empty name fails with
@@ -157,6 +159,8 @@ fn single_label(field: &str) -> &'static str {
         "analysed" => "Analysed",
         "my_tags" => "MyTags",
         "playlists" => "Playlists",
+        "memory_cues" => "Memory cues",
+        "hot_cues" => "Hot cues",
         _ => "Field",
     }
 }
@@ -186,6 +190,8 @@ fn column_header(field: &str) -> &'static str {
         "analysed" => "ANALYSED",
         "my_tags" => "MYTAGS",
         "playlists" => "PLAYLISTS",
+        "memory_cues" => "MEMORY CUES",
+        "hot_cues" => "HOT CUES",
         _ => "FIELD",
     }
 }
@@ -253,6 +259,8 @@ fn cell_value(track: &TrackRecord, field: &str, single: bool) -> String {
                 .collect::<Vec<_>>()
                 .join(", "),
         ),
+        "memory_cues" => dash_or(track.memory_cues),
+        "hot_cues" => dash_or(track.hot_cues),
         _ => "-".to_owned(),
     }
 }

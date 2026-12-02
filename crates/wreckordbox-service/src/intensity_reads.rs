@@ -149,7 +149,7 @@ pub(crate) fn answer(
 
 /// Stored `(summary.intensity, method.version)` keyed by track ID, newest live
 /// non-stale Measurement per track.
-fn stored_map(stems: &Stems) -> Result<HashMap<String, (f64, u32)>, ServiceError> {
+pub(crate) fn stored_map(stems: &Stems) -> Result<HashMap<String, (f64, u32)>, ServiceError> {
     let facts =
         crate::mutant_reads::inspect(stems, |store| store.live_facts_of_kind(INTENSITY.name))?;
     let mut by_track: HashMap<String, (f64, u32)> = HashMap::new();

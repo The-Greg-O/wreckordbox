@@ -125,6 +125,19 @@ pub struct QueryArgs {
     /// order. A folder is every track beneath it.
     #[arg(long, value_name = "PLAYLIST")]
     playlist: Option<String>,
+    /// Only tracks with this many memory cues (memory loops included), or
+    /// a range: `2..` is two or more, `0` none.
+    #[arg(long, value_name = "COUNT")]
+    memory_cues: Option<String>,
+    /// Only tracks with this many hot cues, or a range.
+    #[arg(long, value_name = "COUNT")]
+    hot_cues: Option<String>,
+    /// Only tracks whose Intensity (0 to 1, the track at its hardest, by
+    /// the method version in use, as last recorded) is in this range:
+    /// `0.6..`, `..0.4`, `0.5..0.7`. `none` is every track with no current
+    /// Intensity (never measured, or waiting to be measured again).
+    #[arg(long, value_name = "LOW..HIGH")]
+    intensity: Option<String>,
     /// The most rows in a page.
     #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_PAGE_LIMIT)]
     limit: usize,
@@ -255,6 +268,10 @@ pub fn query(client: &mut Client, args: &QueryArgs, as_json: bool) -> Result<Str
         analysed: args.analysed.map(|answer| matches!(answer, YesNo::Yes)),
         my_tags: args.mytag.clone(),
         playlist: args.playlist.clone(),
+        memory_cues: args.memory_cues.clone(),
+        hot_cues: args.hot_cues.clone(),
+        intensity: args.intensity.clone(),
+        with_intensity: args.fields.iter().any(|field| field == "intensity"),
         limit: Some(args.limit),
         offset: args.offset,
     };
@@ -266,7 +283,13 @@ pub fn query(client: &mut Client, args: &QueryArgs, as_json: bool) -> Result<Str
             value.to_string()
         }
     } else {
-        let mut text = page_text(&page);
+        let extras =
+            args.memory_cues.is_some() || args.hot_cues.is_some() || args.intensity.is_some();
+        let mut text = if extras {
+            extras_text(&page)
+        } else {
+            page_text(&page)
+        };
         if !page.dropped.is_empty() {
             let _ = write!(
                 text,
@@ -345,6 +368,50 @@ fn record_text(track: &TrackRecord) -> String {
         .map(|(name, value)| format!("{name:<width$}  {value}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// [`page_text`] with the cue counts and Intensity beside each track: what
+/// a query that filters on them is asking about.
+fn extras_text(page: &TrackPage) -> String {
+    let plain = page_text(page);
+    if page.tracks.is_empty() {
+        return plain;
+    }
+    let mut rows = vec![[
+        "ID",
+        "TITLE",
+        "ARTIST",
+        "BPM",
+        "KEY",
+        "ENERGY",
+        "MEMORY CUES",
+        "HOT CUES",
+        "INTENSITY",
+    ]
+    .map(str::to_owned)];
+    rows.extend(page.tracks.iter().map(|track| {
+        [
+            track.id.clone(),
+            or_dash(&track.title),
+            or_dash(&track.artist),
+            bpm_text(track.bpm),
+            or_dash(&track.key),
+            dash_or(track.energy),
+            dash_or(track.memory_cues),
+            dash_or(track.hot_cues),
+            track
+                .intensity
+                .flatten()
+                .map_or_else(|| "-".to_owned(), |value| format!("{value:.2}")),
+        ]
+    }));
+    let mut text = table(&rows);
+    // The plain table's footer: which tracks of how many, and the next page.
+    for line in plain.lines().skip(page.tracks.len() + 1) {
+        text.push('\n');
+        text.push_str(line);
+    }
+    text
 }
 
 /// A page of tracks as a table, and which tracks of how many it holds.

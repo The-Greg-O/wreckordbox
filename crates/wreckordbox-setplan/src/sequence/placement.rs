@@ -73,8 +73,6 @@ pub(super) fn by_length(
     Err(why)
 }
 
-use crate::clock::Timeline;
-
 pub(super) fn pin_names(recipe: &Recipe) -> String {
     recipe
         .pin
@@ -211,46 +209,4 @@ pub(super) fn allows(
         }
     }
     true
-}
-
-pub(super) fn violations(recipe: &Recipe, tracks: &[Candidate], clock: &Timeline) -> Vec<String> {
-    recipe
-        .pin
-        .iter()
-        .filter_map(|p| {
-            let slot = p.slot(tracks.len()).or_else(|| {
-                let target = f64::from(p.seconds()?);
-                if target >= clock.total {
-                    return None;
-                }
-                clock
-                    .starts
-                    .iter()
-                    .enumerate()
-                    .min_by(|(i, a), (j, b)| {
-                        (**a - target)
-                            .abs()
-                            .total_cmp(&(**b - target).abs())
-                            .then(j.cmp(i))
-                    })
-                    .map(|(i, _)| i + 1)
-            });
-            if slot
-                .and_then(|n| n.checked_sub(1))
-                .and_then(|i| tracks.get(i))
-                .is_some_and(|t| t.id == p.track)
-            {
-                None
-            } else {
-                Some(format!(
-                    "pin {} needs {}",
-                    p.track,
-                    slot.map_or_else(
-                        || "a clock time inside the set".into(),
-                        |n| format!("position {n}")
-                    )
-                ))
-            }
-        })
-        .collect()
 }

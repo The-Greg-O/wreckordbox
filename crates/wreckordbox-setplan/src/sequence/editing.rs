@@ -1,5 +1,6 @@
 use super::{
-    day_number, lacks, left_out_message, Blocker, Candidate, Limits, Plan, Recipe, Scorer, BEAM,
+    day_number, lacks, left_out_message, pins, Blocker, Candidate, Criterion, Limits, Plan, Recipe,
+    Scorer, BEAM,
 };
 
 /// Scores an existing order, including the DJ's deliberate departures from the Recipe.
@@ -39,6 +40,7 @@ pub fn rescore_with_mixes(
         track.wall_clock = crate::clock::wall_time(recipe.start_clock.as_deref(), start);
     }
     plan.running_seconds = clock.total;
+    // Each finding twice: the terse violation, and the sentence for the DJ.
     if let Some(target) = recipe.length_seconds {
         if tracks.last().is_none_or(|last| {
             (plan.running_seconds - f64::from(target)).abs()
@@ -48,16 +50,25 @@ pub fn rescore_with_mixes(
                 "Recipe length is {target}s; draft runs for {}s",
                 plan.running_seconds
             ));
+            let off = plan.running_seconds - f64::from(target);
+            plan.problems.sentences.push(format!(
+                "The set runs {}; the Recipe asks for {} ({} {}).",
+                pins::length_words(plan.running_seconds),
+                pins::length_words(f64::from(target)),
+                pins::length_words(off),
+                if off < 0.0 { "short" } else { "long" }
+            ));
         }
     } else if recipe.tracks != tracks.len() {
-        plan.violations.push(format!(
+        let said = format!(
             "Recipe asks for {} tracks; the draft holds {}",
             recipe.tracks,
             tracks.len()
-        ));
+        );
+        plan.problems.sentences.push(format!("The {said}."));
+        plan.violations.push(said);
     }
-    plan.violations
-        .extend(super::placement::violations(recipe, tracks, &clock));
+    pins::note(&mut plan, recipe, &pool, &clock.starts);
     let limits = Limits::of(recipe);
     for (i, track) in tracks.iter().enumerate() {
         if let Some(s) = recipe
@@ -71,6 +82,12 @@ pub fn rescore_with_mixes(
                 track.id,
                 s.name
             ));
+            plan.problems.sentences.push(format!(
+                "Position {}, {:?}: not one of the tracks the section {:?} selects.",
+                i + 1,
+                track.title,
+                s.name
+            ));
         }
         let missing = lacks(recipe, track);
         if !missing.is_empty() {
@@ -78,6 +95,16 @@ pub fn rescore_with_mixes(
                 "Position {}: {}",
                 i + 1,
                 left_out_message(recipe, track, &missing)
+            ));
+            plan.problems.sentences.push(format!(
+                "Position {}, {:?}: has {}.",
+                i + 1,
+                track.title,
+                missing
+                    .iter()
+                    .map(|lack| lack.words())
+                    .collect::<Vec<_>>()
+                    .join(" and ")
             ));
         }
         let broken = if i > 0 {
@@ -94,8 +121,42 @@ pub fn rescore_with_mixes(
                 track.id,
                 scorer.name(limit)
             ));
+            let wanted = match limit {
+                Blocker::KeyMoves | Blocker::KeyDetune => Some(Criterion::Key),
+                Blocker::TempoChange => Some(Criterion::Tempo),
+                _ => None,
+            };
+            let detail = i
+                .checked_sub(1)
+                .and_then(|t| plan.transitions.get(t))
+                .and_then(|t| t.criteria.iter().find(|c| Some(c.criterion) == wanted))
+                .map(|c| format!(": {}", c.reason))
+                .or_else(|| {
+                    let before = tracks.get(i.checked_sub(1)?)?.intensity?;
+                    let here = track.intensity?;
+                    (limit == Blocker::IntensityStep)
+                        .then(|| format!(": Intensity {before:.2} to {here:.2}"))
+                })
+                .unwrap_or_default();
+            plan.problems.sentences.push(if i > 0 {
+                format!(
+                    "{} \u{2192} {}, {:?} into {:?}: breaks {}{detail}.",
+                    i,
+                    i + 1,
+                    tracks[i - 1].title,
+                    track.title,
+                    scorer.name(limit)
+                )
+            } else {
+                format!(
+                    "Position 1, {:?}: breaks {}.",
+                    track.title,
+                    scorer.name(limit)
+                )
+            });
         }
     }
+    plan.problems.count = plan.problems.sentences.len();
     plan
 }
 

@@ -25,7 +25,8 @@ pub struct DryRunArgs {
     /// Where the Stick is mounted (its root), as `stick list` shows it.
     #[arg(value_name = "STICK")]
     pub stick: PathBuf,
-    /// The playlists to load, by identifier (`playlists tree`); a folder
+    /// The playlists to load, by identifier (`playlists tree`) or exact
+    /// name; a folder
     /// stands for everything in it.
     #[arg(value_name = "PLAYLIST_ID", required = true)]
     pub playlists: Vec<String>,

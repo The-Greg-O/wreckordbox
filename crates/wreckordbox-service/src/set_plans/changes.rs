@@ -2,6 +2,7 @@ use super::{
     codes, commands, events, facts, inspect, json, service_codes, stems, Deserialize, Request,
     ServiceError, SetPlan, Stems, Store, Value,
 };
+use std::fmt::Write as _;
 use wreckordbox_sidecar::set_plans::PlanChange;
 
 #[derive(Deserialize)]
@@ -90,8 +91,31 @@ pub(super) fn complete_legacy_tracks(
     Ok(())
 }
 
-pub(super) fn change(stems: &Stems, request: &Request) -> Result<Value, ServiceError> {
-    let (id, name, source, dry_run) = if request.command == commands::SETPLANS_DELETE {
+/// The playlists that remember this draft's Recipe, with their names.
+fn linked_to(
+    stems: &Stems,
+    id: i64,
+    playlist_name: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<Value>, ServiceError> {
+    let linked = inspect(stems, |store| match store {
+        Store::Open(s) => s.linked_playlists(),
+        Store::Snapshot(s) => s.linked_playlists(),
+        Store::Absent => Ok(Vec::new()),
+    })?;
+    Ok(linked
+        .into_iter()
+        .filter(|link| link.plan_id == id)
+        .map(|link| json!({"name": playlist_name(&link.playlist_id), "playlist_id": link.playlist_id}))
+        .collect())
+}
+
+pub(super) fn change(
+    stems: &Stems,
+    request: &Request,
+    playlist_name: &dyn Fn(&str) -> Option<String>,
+) -> Result<Value, ServiceError> {
+    let deleting = request.command == commands::SETPLANS_DELETE;
+    let (id, name, source, dry_run) = if deleting {
         let args: Delete = facts::arguments(request)?;
         (args.id, None, args.source, args.dry_run)
     } else {
@@ -106,6 +130,11 @@ pub(super) fn change(stems: &Stems, request: &Request) -> Result<Value, ServiceE
     };
     let source = facts::source(&source)?;
     let before = find(stems, id)?;
+    let linked = if deleting {
+        linked_to(stems, id, playlist_name)?
+    } else {
+        Vec::new()
+    };
     let change = name
         .as_deref()
         .map_or(PlanChange::Delete, PlanChange::Rename);
@@ -119,11 +148,35 @@ pub(super) fn change(stems: &Stems, request: &Request) -> Result<Value, ServiceE
                 .map_err(|e| stems::sidecar_error(&e))?,
         )
     };
-    let result = json!({
-        "id": id, "name": name.as_ref().unwrap_or(&before.name), "previous_name": before.name,
-        "tracks": before.plan["tracks"].as_array().map_or(0,Vec::len),
+    let tracks = before.plan["tracks"].as_array().map_or(0, Vec::len);
+    let mut result = json!({
+        "id": id, "name": name.as_ref().unwrap_or(&before.name),
+        "tracks": tracks,
         "score": before.plan["score"], "dry_run": dry_run, "run": run
     });
+    if deleting {
+        // Said as a deletion, with what stays behind and where.
+        let mut message = format!(
+            "{} the draft {:?} (Set plan {id}, {tracks} tracks). The Library is not changed.",
+            if dry_run { "Would delete" } else { "Deleted" },
+            before.name
+        );
+        for link in &linked {
+            let playlist = link["playlist_id"].as_str().unwrap_or_default();
+            let name = link["name"]
+                .as_str()
+                .map_or_else(|| "saved from it".to_owned(), |n| format!("{n:?}"));
+            let _ = write!(
+                message,
+                " Its Recipe stays on the playlist {name} ({playlist}), whose Set view still draws the Recipe's target: `wreckordbox set-plan unlink {playlist}` removes it."
+            );
+        }
+        result["deleted"] = json!(!dry_run);
+        result["linked_playlists"] = json!(linked);
+        result["message"] = json!(message);
+    } else {
+        result["previous_name"] = json!(before.name);
+    }
     if !dry_run {
         stems.publish(events::SET_PLAN_BUILT, result.clone());
     }

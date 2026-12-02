@@ -28,6 +28,7 @@ mod guides;
 mod rpc;
 mod schema;
 pub mod tools;
+mod unwind_hint;
 mod whereabouts;
 
 pub use rpc::serve;

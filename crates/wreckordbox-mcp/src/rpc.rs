@@ -283,6 +283,9 @@ impl Session {
             let mut preview = json!({"dry_run": true, "affected_count": count,
                 "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
                 "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."});
+            if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
+                preview["unwind_note"] = json!(format!("Preview only; nothing changed. {note}"));
+            }
             // Every check a recording makes, and whether the DJ already
             // rejected a value (it would be recorded but never shown).
             if tool.command == "facts.record" {
@@ -328,16 +331,19 @@ impl Session {
                 json!({"generation":snapshot["generation"], "max":ceiling}),
             );
         }
-        let summarize = matches!(
-            tool.command,
-            "setplans.show" | "setplans.build" | "setplans.edit"
-        ) && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true);
+        if tool.name == "change_intensity_measure" {
+            return crate::tools::intensity::measure(&mut client, &args);
+        }
+        let curve = tool.name == "read_intensity"
+            && args.remove("curve").as_ref().and_then(Value::as_bool) == Some(true);
+        let summarize = crate::tools::set_plan::compact(tool.command, &mut args);
         let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
         }
         if tool.changes() {
             crate::guardrails::receipt(tool, &args, &mut result);
+            crate::unwind_hint::settle(&mut client, tool.command, &mut result);
             if let Some((count, _)) = affected {
                 result["affected_count"] = json!(count);
                 result["count_is_upper_bound"] = json!(matches!(
@@ -346,8 +352,9 @@ impl Session {
                 ));
             }
         }
-        if summarize {
-            crate::tools::set_plan::summarize(tool.command, &mut result);
+        crate::tools::set_plan::summarize_if(summarize, tool.command, &mut result);
+        if tool.name == "read_intensity" && !curve {
+            crate::tools::intensity::compact(&mut result);
         }
         Ok(result)
     }

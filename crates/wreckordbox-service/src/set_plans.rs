@@ -54,6 +54,12 @@ pub mod commands {
     pub const SETPLANS_EDIT: &str = "setplans.edit";
     pub const SETPLANS_RENAME: &str = "setplans.rename";
     pub const SETPLANS_DELETE: &str = "setplans.delete";
+    /// The best replacements for one position: `{"id", "position", "count"}`.
+    pub const SETPLANS_SUGGEST: &str = "setplans.suggest";
+    /// A draft's revisions, newest first: `{"id": N}`.
+    pub const SETPLANS_HISTORY: &str = "setplans.history";
+    /// A playlist forgets the Recipe it was saved with: `{"playlist", "source"}`.
+    pub const SETPLANS_UNLINK: &str = "setplans.unlink";
     /// Check a Recipe: `{"recipe": text}` → [`Checked`](super::Checked).
     pub const SETPLANS_CHECK: &str = "setplans.check";
     /// Build and keep a Set plan → [`Built`](super::Built).
@@ -166,6 +172,8 @@ pub(crate) fn answers(command: &str) -> bool {
         command,
         commands::SETPLANS_CHECK
             | commands::SETPLANS_EDIT
+            | commands::SETPLANS_SUGGEST
+            | commands::SETPLANS_HISTORY
             | commands::SETPLANS_DELETE
             | commands::SETPLANS_RENAME
             | commands::SETPLANS_BUILD
@@ -234,10 +242,15 @@ pub(crate) fn answer(
     stems: &Stems,
     request: &Request,
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
+    playlist_name: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Value, ServiceError> {
     let value = match request.command.as_str() {
         commands::SETPLANS_EDIT => editing::edit(stems, request, lookup),
-        commands::SETPLANS_DELETE | commands::SETPLANS_RENAME => changes::change(stems, request),
+        commands::SETPLANS_SUGGEST => editing::suggest(stems, request, lookup),
+        commands::SETPLANS_HISTORY => editing::history(stems, request),
+        commands::SETPLANS_DELETE | commands::SETPLANS_RENAME => {
+            changes::change(stems, request, playlist_name)
+        }
         commands::SETPLANS_CHECK => {
             let check: Check = facts::arguments(request)?;
             let answer = checked(stems, &check, lookup)?;
