@@ -27,6 +27,10 @@ CREATE TABLE set_plan (
 ) STRICT;
 ";
 
+mod revisions;
+pub use revisions::PlanChange;
+pub(crate) use revisions::REVISION_SCHEMA;
+
 /// A plan to keep.
 pub struct NewSetPlan<'a> {
     /// Who built it, and the Run's description.

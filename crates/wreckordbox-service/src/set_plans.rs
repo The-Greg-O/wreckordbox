@@ -45,7 +45,11 @@ use crate::protocol::{codes as service_codes, Request, ServiceError};
 use crate::stems::{self, Stems};
 use crate::tracks::TrackSelection;
 
+mod changes;
+
 pub mod commands {
+    pub const SETPLANS_RENAME: &str = "setplans.rename";
+    pub const SETPLANS_DELETE: &str = "setplans.delete";
     /// Check a Recipe: `{"recipe": text}` → [`Checked`](super::Checked).
     pub const SETPLANS_CHECK: &str = "setplans.check";
     /// Build and keep a Set plan → [`Built`](super::Built).
@@ -155,6 +159,8 @@ pub(crate) fn answers(command: &str) -> bool {
     matches!(
         command,
         commands::SETPLANS_CHECK
+            | commands::SETPLANS_DELETE
+            | commands::SETPLANS_RENAME
             | commands::SETPLANS_BUILD
             | commands::SETPLANS_SHOW
             | commands::SETPLANS_LIST
@@ -219,6 +225,7 @@ pub(crate) fn answer(
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
 ) -> Result<Value, ServiceError> {
     let value = match request.command.as_str() {
+        commands::SETPLANS_DELETE | commands::SETPLANS_RENAME => changes::change(stems, request),
         commands::SETPLANS_CHECK => {
             let check: Check = facts::arguments(request)?;
             to_value(&checked(stems, &check.recipe, check.stored))
@@ -229,20 +236,7 @@ pub(crate) fn answer(
         }
         commands::SETPLANS_SHOW => {
             let show: Show = facts::arguments(request)?;
-            let found = inspect(stems, |store| match store {
-                Store::Open(sidecar) => sidecar.set_plan(show.id),
-                Store::Snapshot(reader) => reader.set_plan(show.id),
-                Store::Absent => Ok(None),
-            })?;
-            match found {
-                Some(plan) => to_value(&plan),
-                None => {
-                    return Err(ServiceError::new(
-                        codes::SET_PLAN_NOT_FOUND,
-                        format!("there is no Set plan {}", show.id),
-                    ))
-                }
-            }
+            to_value(&changes::find(stems, show.id)?)
         }
         _ => {
             let plans = inspect(stems, |store| match store {

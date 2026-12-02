@@ -47,6 +47,8 @@ const RECORDS: &[&str] = &[
     "runs.unwind",
     "schema.convert",
     "setplans.build",
+    "setplans.delete",
+    "setplans.rename",
     "stems.separate",
 ];
 

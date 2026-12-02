@@ -691,6 +691,13 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let shown = structured(&server.call("read_set_plan", json!({"id": plan["id"]}))).clone();
     assert_eq!(shown["plan"], plan["plan"]);
 
+    let renamed = server.call("change_set_plan_rename", json!({"id": plan["id"], "name": "Dusk"}));
+    assert_eq!(structured(&renamed)["name"], "Dusk");
+    let preview = server.call("change_set_plan_delete", json!({"id": plan["id"], "dry_run": true}));
+    assert!(structured(&preview)["run_id"].is_null());
+    let deleted = server.call("change_set_plan_delete", json!({"id": plan["id"]}));
+    assert_eq!(structured(&deleted)["tracks"], 3);
+
     // The DJ is never the source of an agent's plan.
     let refused = refused(&server.call(
         "change_set_plan_build",

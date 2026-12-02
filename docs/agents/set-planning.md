@@ -641,6 +641,8 @@ Intensity per unit of `at`; step = slope / (tracks - 1)):
 The warm-up's steepest segment is 0.45 to 0.8, the peak hour's the
 breather from 0.3 to 0.5, the closing set's the last, from 0.9 to 1.
 
+Use `set-plan rename ID NAME` to name a draft, and `set-plan delete ID --dry-run` to preview its removal. Omit `--dry-run` to delete it. Give `--source agent:NAME` when acting for an agent. Each change records its own Run in the Sidecar.
+
 ## 5. What the sequencer handles, and its known limits
 
 Checked against `crates/wreckordbox-setplan` (`camelot.rs`, `sequence.rs`)

@@ -870,8 +870,8 @@ fn a_backup_whose_sidecar_schema_is_newer_than_this_build_reads_is_refused_befor
 /// a backup at each of them restores with this build.
 #[test]
 fn a_backup_whose_sidecar_schema_is_9_10_11_or_12_restores() {
-    assert_eq!(wreckordbox_sidecar::SCHEMA_VERSION, 12);
-    for version in [9, 10, 11, 12] {
+    assert_eq!(wreckordbox_sidecar::SCHEMA_VERSION, 13);
+    for version in [9, 10, 11, 12, 13] {
         // Each from its own fixture: a copy restamped at an earlier version
         // holds every later table, so it is restored but never reopened.
         let fixture = fixture();

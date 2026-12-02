@@ -813,3 +813,46 @@ fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_w
         .unwrap();
     assert_eq!(fresh["valid"], false, "{fresh}");
 }
+
+#[test]
+fn rename_and_preview_delete_then_remove_a_kept_plan() {
+    let sandbox = Sandbox::new();
+    let ids = keyed(&sandbox);
+    let file = recipe(&sandbox, "draft.toml", "version = 1\ntracks = 2\n[key]\n");
+    let kept = build(&sandbox, &file, &[&ids[0], &ids[1]]).json();
+    let id = kept["set_plan"]["id"].to_string();
+    let rename = ok(&sandbox, &["--json", "set-plan", "rename", &id, "Late lights", "--source", "agent:fixture"]);
+    assert_eq!(rename["name"], "Late lights");
+    let preview = ok(&sandbox, &["--json", "set-plan", "delete", &id, "--dry-run"]);
+    assert_eq!(preview["tracks"], 2);
+    assert!(preview["run"].is_null());
+    assert_eq!(ok(&sandbox, &["--json", "set-plan", "show", &id])["name"], "Late lights");
+    let removed = ok(&sandbox, &["--json", "set-plan", "delete", &id, "--source", "agent:fixture"]);
+    assert_eq!(removed["name"], "Late lights");
+    assert!(removed["run"].as_i64().unwrap() > rename["run"].as_i64().unwrap());
+    assert!(ok(&sandbox, &["--json", "set-plan", "list"])["set_plans"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn edit_operations_are_ordered_rescored_and_undoable() {
+    let sandbox = Sandbox::new();
+    let ids = keyed(&sandbox);
+    let file = recipe(&sandbox,"edit.toml","version = 1\ntracks = 3\n[key]\nmax_moves = 1\n");
+    let kept = build(&sandbox,&file,&[&ids[0],&ids[1],&ids[2]]).json();
+    let id = kept["set_plan"]["id"].to_string();
+    let before = &kept["set_plan"]["plan"];
+    let original: Vec<&str> = before["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    let mut args = vec!["--json","set-plan","edit",&id,"--reverse","1..3","--move","3","2","--swap","2","3","--remove","1","--insert",&ids[5],"2","--replace","3",&ids[4],"--resequence","1..3","--source","agent:fixture"];
+    args.push("--dry-run");
+    let preview = ok(&sandbox,&args);
+    assert_eq!(ok(&sandbox,&["--json","set-plan","show",&id])["plan"],*before);
+    args.pop();
+    let edit = ok(&sandbox,&args);
+    assert_eq!(edit["plan"],preview["plan"]);
+    let new: Vec<&str> = edit["plan"]["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(new,[original[1],ids[5].as_str(),ids[4].as_str()]);
+    assert!(edit["plan"]["violations"].to_string().contains("key.max_moves"));
+    assert_eq!(edit["plan"]["transitions"][0]["to_track"],ids[5]);
+    let undo = ok(&sandbox,&["--json","set-plan","edit",&id,"--undo"]);
+    assert_eq!(undo["plan"],*before);
+}

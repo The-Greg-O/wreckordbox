@@ -235,6 +235,11 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
+    if matches!(tool.command, "setplans.rename" | "setplans.delete") {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] = json!("The Set plan change is recorded in its own Run when applied.");
+        return;
+    }
     // A rebuild's Run records what was done, and none of it is reversible:
     // what puts the Library back is the backup taken first, which the DJ
     // restores (review 3.4). Never a command that would not work.

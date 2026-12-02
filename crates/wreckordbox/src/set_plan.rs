@@ -36,6 +36,21 @@ pub enum SetPlanCommands {
         #[arg(value_name = "SET_PLAN_ID")]
         id: i64,
     },
+    /// Remove a kept draft from the Sidecar.
+    Delete {
+        id: i64,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
+        source: SourceArg,
+    },
+    /// Give a kept draft a new name.
+    Rename {
+        id: i64,
+        name: String,
+        #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
+        source: SourceArg,
+    },
     /// List the kept Set plans, newest first.
     List,
     /// Print the set planning guide for agents: the musical basis of
@@ -180,6 +195,19 @@ pub fn run(
                 },
                 true,
             ))
+        }
+        SetPlanCommands::Delete { id, dry_run, source } => {
+            let result: serde_json::Value = client.call(commands::SETPLANS_DELETE, json!({ "id": id, "dry_run": dry_run, "source": source }))?;
+            let verb = if *dry_run { "Would delete" } else { "Deleted" };
+            Ok((if as_json { result.to_string() } else {
+                format!("{verb} Set plan {id} {} ({} tracks).", result["name"], result["tracks"])
+            }, true))
+        }
+        SetPlanCommands::Rename { id, name, source } => {
+            let result: serde_json::Value = client.call(commands::SETPLANS_RENAME, json!({ "id": id, "name": name, "source": source }))?;
+            Ok((if as_json { result.to_string() } else {
+                format!("Renamed Set plan {id} from {} to {name:?}.", result["previous_name"])
+            }, true))
         }
         SetPlanCommands::List => {
             let list: List = client.call(commands::SETPLANS_LIST, json!({}))?;

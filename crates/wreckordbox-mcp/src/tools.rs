@@ -1196,6 +1196,18 @@ pub fn catalogue() -> Vec<Tool> {
         json!({}),
     );
     b.add(
+        "change_set_plan_rename", "setplans.rename", Effect::Sidecar, Who::Starts,
+        "Rename a kept Set plan in its own Run (wreckordbox set-plan rename).",
+        vec![("id", integer("Set plan identifier.")), ("name", text("New draft name."))],
+        vec!["id", "name"], json!({}),
+    );
+    b.add(
+        "change_set_plan_delete", "setplans.delete", Effect::Sidecar, Who::Starts,
+        "Remove a kept Set plan in its own Run (wreckordbox set-plan delete).",
+        vec![("id", integer("Set plan identifier.")), ("dry_run", boolean("Preview what would be removed."))],
+        vec!["id"], json!({}),
+    );
+    b.add(
         "change_set_plan_build",
         "setplans.build",
         Effect::Sidecar,

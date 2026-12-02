@@ -1982,6 +1982,14 @@ keeps nothing and exits 1.
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.
 
+### `wreckordbox set-plan rename`
+
+`wreckordbox set-plan rename ID NAME --source agent:NAME` changes the draft's name. The Recipe stays as written.
+
+### `wreckordbox set-plan delete`
+
+`wreckordbox set-plan delete ID --dry-run` previews the draft's name and track count. Omit `--dry-run` to remove it from the Sidecar. Pass `--source agent:NAME` to attribute the Run. Both commands refresh the window's Set plan list. MCP tools are `change_set_plan_rename` and `change_set_plan_delete`.
+
 ### `wreckordbox set-plan list`
 
 Reads the kept Set plans, newest first.
