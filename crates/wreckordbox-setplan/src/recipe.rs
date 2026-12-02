@@ -249,8 +249,34 @@ impl Intensity {
 impl Recipe {
     /// Default scoring for an ordered playlist with no Recipe target.
     #[must_use]
-    pub fn draft(tracks:usize)->Self {
-        Self{name:String::new(),tracks,pin:Vec::new(),section:Vec::new(),length_seconds:None,overlap_seconds:30,start_clock:None,intensity:None,tempo:Some(Tempo {max_change:None,fold:false,min_bpm:None,max_bpm:None,weight:1.0}),key:Some(Key{max_moves:None,key_lock:true,max_detune:None,variety:0.0,weight:1.0}),situations:None,recency:None,genre:None}
+    pub fn draft(tracks: usize) -> Self {
+        Self {
+            name: String::new(),
+            tracks,
+            pin: Vec::new(),
+            section: Vec::new(),
+            length_seconds: None,
+            overlap_seconds: 30,
+            start_clock: None,
+            intensity: None,
+            tempo: Some(Tempo {
+                max_change: None,
+                fold: false,
+                min_bpm: None,
+                max_bpm: None,
+                weight: 1.0,
+            }),
+            key: Some(Key {
+                max_moves: None,
+                key_lock: true,
+                max_detune: None,
+                variety: 0.0,
+                weight: 1.0,
+            }),
+            situations: None,
+            recency: None,
+            genre: None,
+        }
     }
     /// Reads and checks a Recipe. Every mistake found is reported, sorted
     /// by line.
@@ -491,17 +517,28 @@ impl Check<'_> {
             Some(_) => {}
         }
         let length_seconds = raw.length.as_ref().and_then(|l| {
-            let seconds=placement::duration(l.get_ref()).filter(|n|*n>0);
-            if seconds.is_none() { self.at(l,"length must be a positive running time H:MM:SS".into()); }
-            if raw.tracks.is_some() { self.at(l,"give length or tracks, never both".into()); }
+            let seconds = placement::duration(l.get_ref()).filter(|n| *n > 0);
+            if seconds.is_none() {
+                self.at(l, "length must be a positive running time H:MM:SS".into());
+            }
+            if raw.tracks.is_some() {
+                self.at(l, "give length or tracks, never both".into());
+            }
             seconds
         });
-        let overlap_seconds=raw.overlap_seconds.as_ref().map_or(30,|s|{
-            if *s.get_ref()>180 {self.at(s,"overlap_seconds must be from 0 to 180".into());}
+        let overlap_seconds = raw.overlap_seconds.as_ref().map_or(30, |s| {
+            if *s.get_ref() > 180 {
+                self.at(s, "overlap_seconds must be from 0 to 180".into());
+            }
             *s.get_ref()
         });
-        let start_clock=raw.start_clock.map(|s|{
-            if crate::clock::wall_minutes(s.get_ref()).is_none() {self.at(&s,"start_clock needs a wall time HH:MM (00:00 to 23:59)".into());}
+        let start_clock = raw.start_clock.map(|s| {
+            if crate::clock::wall_minutes(s.get_ref()).is_none() {
+                self.at(
+                    &s,
+                    "start_clock needs a wall time HH:MM (00:00 to 23:59)".into(),
+                );
+            }
             s.into_inner()
         });
         let tracks = match &raw.tracks {
@@ -719,7 +756,7 @@ impl Check<'_> {
             None => None,
             Some(checked) => Some(checked?),
         };
-        let pin = self.pins(&raw.pin, tracks.filter(|n|*n>0));
+        let pin = self.pins(&raw.pin, tracks.filter(|n| *n > 0));
         Some(Recipe {
             pin,
             section: self.sections(raw.section),

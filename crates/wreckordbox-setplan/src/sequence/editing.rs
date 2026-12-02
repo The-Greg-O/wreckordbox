@@ -5,6 +5,17 @@ use super::{
 /// Scores an existing order, including the DJ's deliberate departures from the Recipe.
 #[must_use]
 pub fn rescore(recipe: &Recipe, tracks: &[Candidate], recency_as_of: Option<String>) -> Plan {
+    rescore_with_mixes(recipe, tracks, recency_as_of, &[])
+}
+
+/// Retains explicit mix points when the same two tracks still meet.
+#[must_use]
+pub fn rescore_with_mixes(
+    recipe: &Recipe,
+    tracks: &[Candidate],
+    recency_as_of: Option<String>,
+    previous: &[serde_json::Value],
+) -> Plan {
     let mut positioned = recipe.clone();
     positioned.tracks = tracks.len();
     let scorer = Scorer {
@@ -15,6 +26,19 @@ pub fn rescore(recipe: &Recipe, tracks: &[Candidate], recency_as_of: Option<Stri
     let pool: Vec<_> = tracks.iter().collect();
     let order: Vec<_> = (0..tracks.len()).collect();
     let mut plan = scorer.write(&order, &pool, pool.len(), Vec::new(), recency_as_of);
+    let mixes:Vec<_>=plan.transitions.iter_mut().map(|t|{
+        let saved=previous.iter().find(|old|old["from_track"]==t.from_track && old["to_track"]==t.to_track);
+        t.mix_out_seconds=saved.and_then(|s|s["mix_out_seconds"].as_f64());
+        t.mix_in_seconds=saved.and_then(|s|s["mix_in_seconds"].as_f64());
+        serde_json::json!({"mix_in_seconds":t.mix_in_seconds,"mix_out_seconds":t.mix_out_seconds})
+    }).collect();
+    let durations: Vec<_> = tracks.iter().map(|t| t.duration_seconds).collect();
+    let clock = crate::clock::timeline(&durations, &mixes, recipe.overlap_seconds);
+    for (track, &start) in plan.tracks.iter_mut().zip(&clock.starts) {
+        track.start_seconds = start;
+        track.wall_clock = crate::clock::wall_time(recipe.start_clock.as_deref(), start);
+    }
+    plan.running_seconds = clock.total;
     if let Some(target) = recipe.length_seconds {
         if tracks.last().is_none_or(|last| {
             (plan.running_seconds - f64::from(target)).abs()
@@ -33,11 +57,20 @@ pub fn rescore(recipe: &Recipe, tracks: &[Candidate], recency_as_of: Option<Stri
         ));
     }
     plan.violations
-        .extend(super::placement::violations(recipe, tracks));
+        .extend(super::placement::violations(recipe, tracks, &clock));
     let limits = Limits::of(recipe);
     for (i, track) in tracks.iter().enumerate() {
-        if let Some(s)=recipe.section.iter().find(|s|s.covers(positioned.at(i)) && !s.members.contains(&track.id)) {
-            plan.violations.push(format!("Position {} ({}): outside section {:?}",i+1,track.id,s.name));
+        if let Some(s) = recipe
+            .section
+            .iter()
+            .find(|s| s.covers(positioned.at(i)) && !s.members.contains(&track.id))
+        {
+            plan.violations.push(format!(
+                "Position {} ({}): outside section {:?}",
+                i + 1,
+                track.id,
+                s.name
+            ));
         }
         let missing = lacks(recipe, track);
         if !missing.is_empty() {
@@ -100,8 +133,18 @@ pub fn resequence(
                     continue;
                 }
                 let violations = scorer.broken(last, candidate, position, limits).len()
-                    + usize::from(recipe.section.iter().any(|s|s.covers(positioned.at(position)) && !s.members.contains(&candidate.id)))
-                    + recipe.pin.iter().filter(|p|p.slot(tracks.len()).is_some_and(|slot|(slot==position+1)!=(candidate.id==p.track))).count();
+                    + usize::from(recipe.section.iter().any(|s| {
+                        s.covers(positioned.at(position)) && !s.members.contains(&candidate.id)
+                    }))
+                    + recipe
+                        .pin
+                        .iter()
+                        .filter(|p| {
+                            p.slot(tracks.len()).is_some_and(|slot| {
+                                (slot == position + 1) != (candidate.id == p.track)
+                            })
+                        })
+                        .count();
                 let gain: f64 = scorer
                     .transition(last, candidate, position)
                     .iter()
@@ -120,10 +163,23 @@ pub fn resequence(
         next.truncate(BEAM);
         beam = next;
     }
+    // Clock pins and the requested length depend on the whole order. Compare the
+    // surviving spans against the original so an iteration can keep a better draft.
+    let baseline = rescore(recipe, tracks, as_of.map(str::to_owned));
+    let mut best = (baseline.violations.len(), baseline.score);
     let mut ids: Vec<_> = tracks.iter().map(|t| t.id.clone()).collect();
-    if let Some((_, _, best)) = beam.first() {
-        for (id, &i) in ids[start..=end].iter_mut().zip(best) {
-            id.clone_from(&tracks[i].id);
+    for (_, _, span) in beam {
+        let mut candidate = tracks.to_vec();
+        for (slot, &index) in candidate[start..=end].iter_mut().zip(&span) {
+            slot.clone_from(&tracks[index]);
+        }
+        let proposal = rescore(recipe, &candidate, as_of.map(str::to_owned));
+        let broken = proposal.violations.len();
+        if broken < best.0 || (broken == best.0 && proposal.score > best.1) {
+            best = (broken, proposal.score);
+            for (id, i) in ids[start..=end].iter_mut().zip(span) {
+                id.clone_from(&tracks[i].id);
+            }
         }
     }
     Ok(ids)

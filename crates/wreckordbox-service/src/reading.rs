@@ -249,7 +249,7 @@ pub struct ListedTrack {
 /// What `playlists.tracks` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistTracks {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_plan: Option<serde_json::Value>,
     pub playlist: PlaylistRef,
     /// In the playlist's order. An intelligent playlist's are what its rule

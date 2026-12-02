@@ -1,12 +1,11 @@
 //! Set plans (wbx-39): an ordered choice of tracks built from a Recipe,
 //! with the reason for each transition. Held here, never in the Library.
 //!
-//! One row per plan built, written once, with the Run that built it (made
+//! One row per draft, with the Run of its latest change (made
 //! and finished in the same transaction), the Recipe's text exactly as it
 //! was read, the pool asked for and the plan as the sequencer wrote it.
 //! The plan is kept as the sequencer's own bytes, so two builds from the
-//! same Recipe, pool and Facts hold the same text. Editing a plan (wbx-40)
-//! adds beside this; it does not rewrite a row.
+//! same Recipe, pool and Facts hold the same text. Edits update the same row and save its prior value in the Ledger.
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -102,7 +101,14 @@ impl Sidecar {
         )?;
         let id = tx.last_insert_rowid();
         let kept = set_plan_in(&tx, id)?;
-        revisions::revision(&tx,run,new.source,new.description,"create",&serde_json::json!({"id":id,"after":kept}))?;
+        revisions::revision(
+            &tx,
+            run,
+            new.source,
+            new.description,
+            "create",
+            &serde_json::json!({"id":id,"after":kept}),
+        )?;
         tx.commit()?;
         kept.ok_or_else(|| {
             crate::SidecarError::Invalid("the Set plan just kept is not there".to_owned())

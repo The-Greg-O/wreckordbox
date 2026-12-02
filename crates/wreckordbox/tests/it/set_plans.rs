@@ -749,7 +749,7 @@ fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_w
         ],
         "opening": [{"criterion": "intensity", "score": 0.99,
                      "reason": "Intensity 0.71 where the shape wants 0.70"}],
-        "transitions": [{"from": 1, "to": 2, "from_track": ids[0], "to_track": ids[1], "score": 0.97,
+        "transitions": [{"from": 1, "to": 2, "from_track": ids[0], "to_track": ids[1], "score": 0.97, "mix_out_seconds": 15, "mix_in_seconds": 4,
                          "criteria": [{"criterion": "intensity", "score": 0.97,
                                        "reason": "Intensity 0.86 where the shape wants 0.87, a step of +0.15"}]}],
         "score": 1.96,
@@ -778,6 +778,7 @@ fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_w
     let id = listed["set_plans"][0]["id"].to_string();
     // The stored values are shown as they were, not converted or dropped.
     let shown = ok(&sandbox, &["--json", "set-plan", "show", &id]);
+    assert_eq!(shown["plan"]["tracks"][1]["start_seconds"], 11.0);
     assert_eq!(shown["plan"]["tracks"][0]["intensity"], 0.71);
     assert_eq!(shown["plan"]["tracks"][1]["target_intensity"], 0.87);
     assert!(shown["plan"]["intensity_version"].is_null(), "{shown}");
@@ -793,6 +794,35 @@ fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_w
         "{}",
         text.stdout
     );
+
+    let retained = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--move",
+            "1",
+            "1",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(retained["plan"]["tracks"][1]["start_seconds"], 11.0);
+    let reversed = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--reverse",
+            "1..2",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(reversed["plan"]["tracks"][0]["intensity"], 0.86);
+    assert!(reversed["plan"]["intensity_version"].is_null());
 
     // Its Recipe is read as written when asked as a stored one (the window
     // does, to show the plan), and refused as one to build from.
@@ -821,80 +851,244 @@ fn rename_and_preview_delete_then_remove_a_kept_plan() {
     let file = recipe(&sandbox, "draft.toml", "version = 1\ntracks = 2\n[key]\n");
     let kept = build(&sandbox, &file, &[&ids[0], &ids[1]]).json();
     let id = kept["set_plan"]["id"].to_string();
-    let rename = ok(&sandbox, &["--json", "set-plan", "rename", &id, "Late lights", "--source", "agent:fixture"]);
+    let rename = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "rename",
+            &id,
+            "Late lights",
+            "--source",
+            "agent:fixture",
+        ],
+    );
     assert_eq!(rename["name"], "Late lights");
-    let preview = ok(&sandbox, &["--json", "set-plan", "delete", &id, "--dry-run"]);
+    let preview = ok(
+        &sandbox,
+        &["--json", "set-plan", "delete", &id, "--dry-run"],
+    );
     assert_eq!(preview["tracks"], 2);
     assert!(preview["run"].is_null());
-    assert_eq!(ok(&sandbox, &["--json", "set-plan", "show", &id])["name"], "Late lights");
-    let removed = ok(&sandbox, &["--json", "set-plan", "delete", &id, "--source", "agent:fixture"]);
+    assert_eq!(
+        ok(&sandbox, &["--json", "set-plan", "show", &id])["name"],
+        "Late lights"
+    );
+    let removed = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "delete",
+            &id,
+            "--source",
+            "agent:fixture",
+        ],
+    );
     assert_eq!(removed["name"], "Late lights");
     assert!(removed["run"].as_i64().unwrap() > rename["run"].as_i64().unwrap());
-    assert!(ok(&sandbox, &["--json", "set-plan", "list"])["set_plans"].as_array().unwrap().is_empty());
+    assert!(ok(&sandbox, &["--json", "set-plan", "list"])["set_plans"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
 fn edit_operations_are_ordered_rescored_and_undoable() {
     let sandbox = Sandbox::new();
     let ids = keyed(&sandbox);
-    let file = recipe(&sandbox,"edit.toml","version = 1\ntracks = 3\n[key]\nmax_moves = 1\n");
-    let kept = build(&sandbox,&file,&[&ids[0],&ids[1],&ids[2]]).json();
+    let file = recipe(
+        &sandbox,
+        "edit.toml",
+        "version = 1\ntracks = 3\n[key]\nmax_moves = 1\n",
+    );
+    let kept = build(&sandbox, &file, &[&ids[0], &ids[1], &ids[2]]).json();
     let id = kept["set_plan"]["id"].to_string();
     let before = &kept["set_plan"]["plan"];
-    let original: Vec<&str> = before["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-    let mut args = vec!["--json","set-plan","edit",&id,"--reverse","1..3","--move","3","2","--swap","2","3","--remove","1","--insert",&ids[5],"2","--replace","3",&ids[4],"--resequence","1..3","--source","agent:fixture"];
+    let original: Vec<&str> = before["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    let mut args = vec![
+        "--json",
+        "set-plan",
+        "edit",
+        &id,
+        "--reverse",
+        "1..3",
+        "--move",
+        "3",
+        "2",
+        "--swap",
+        "2",
+        "3",
+        "--remove",
+        "1",
+        "--insert",
+        &ids[5],
+        "2",
+        "--replace",
+        "3",
+        &ids[4],
+        "--resequence",
+        "1..3",
+        "--source",
+        "agent:fixture",
+    ];
     args.push("--dry-run");
-    let preview = ok(&sandbox,&args);
-    assert_eq!(ok(&sandbox,&["--json","set-plan","show",&id])["plan"],*before);
+    let preview = ok(&sandbox, &args);
+    assert_eq!(
+        ok(&sandbox, &["--json", "set-plan", "show", &id])["plan"],
+        *before
+    );
     args.pop();
-    let edit = ok(&sandbox,&args);
-    assert_eq!(edit["plan"],preview["plan"]);
-    let new: Vec<&str> = edit["plan"]["tracks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
-    assert_eq!(new,[original[1],ids[5].as_str(),ids[4].as_str()]);
-    assert!(edit["plan"]["violations"].to_string().contains("key.max_moves"));
-    assert_eq!(edit["plan"]["transitions"][0]["to_track"],ids[5]);
-    let undo = ok(&sandbox,&["--json","set-plan","edit",&id,"--undo"]);
-    assert_eq!(undo["plan"],*before);
+    let edit = ok(&sandbox, &args);
+    assert_eq!(edit["plan"], preview["plan"]);
+    let new: Vec<&str> = edit["plan"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(new, [original[1], ids[5].as_str(), ids[4].as_str()]);
+    assert!(edit["plan"]["violations"]
+        .to_string()
+        .contains("key.max_moves"));
+    assert_eq!(edit["plan"]["transitions"][0]["to_track"], ids[5]);
+    let undo = ok(&sandbox, &["--json", "set-plan", "edit", &id, "--undo"]);
+    assert_eq!(undo["plan"], *before);
+}
+
+#[test]
+fn a_clock_pin_outside_the_pool_meets_two_playlist_sections() {
+    let sandbox = Sandbox::new();
+    let first = sandbox.create_playlist("Brass", &[0, 1]);
+    let last = sandbox.create_playlist("Indigo", &[2, 3]);
+    let ids = (0..4).map(rbl_db::fixture::track_id).collect::<Vec<_>>();
+    let text=format!("version=1\nlength='0:18:30'\nstart_clock='19:00'\n[[pin]]\ntrack='{}'\nclock='0:09:00'\n[[section]]\nname='Opening'\nfrom=0.0\nto=0.5\nplaylist='{first}'\n[[section]]\nname='After sunset'\nfrom=0.5\nto=1.0\nplaylist='{last}'",ids[2]);
+    let file = recipe(&sandbox, "sunset.toml", &text);
+    let answer = build(&sandbox, &file, &[&ids[0], &ids[1], &ids[3]]).json();
+    let plan = &answer["set_plan"]["plan"];
+    assert_eq!(plan["tracks"][2]["id"], ids[2], "{answer}");
+    assert_eq!(plan["tracks"][2]["section"], "After sunset");
+    assert_eq!(plan["tracks"][2]["wall_clock"], "7:09 pm");
+    assert_eq!(plan["running_seconds"], 1110.0);
+    let id = answer["set_plan"]["id"].to_string();
+    let saved = ok(&sandbox, &["--json", "set-plan", "to-playlist", &id]);
+    let mut client = sandbox.client();
+    let view: Value = client
+        .call(
+            "setplans.playlist",
+            serde_json::json!({"playlist":saved["playlist"]}),
+        )
+        .unwrap();
+    assert_eq!(view["recipe"], text);
+    assert_eq!(view["criteria"]["section"][1]["name"], "After sunset");
+    assert_eq!(view["plan"]["tracks"], plan["tracks"]);
 }
 
 #[test]
 fn compact_answers_list_tracks_and_clocks_and_full_keeps_reasons() {
     let sandbox = Sandbox::new();
-    let file = recipe(&sandbox, "clock.toml","version = 1\ntracks = 30\n[tempo]\n");
-    let compact = sandbox.cli(&["set-plan","build",file.to_str().unwrap(),"--all"]);
-    assert!(compact.status.success(),"{}",compact.stderr);
-    assert!(compact.stdout.contains("Running time") && compact.stdout.contains("Artist") && compact.stdout.len()<4000,"{}",compact.stdout);
+    let file = recipe(
+        &sandbox,
+        "clock.toml",
+        "version = 1\ntracks = 30\n[tempo]\n",
+    );
+    let compact = sandbox.cli(&["set-plan", "build", file.to_str().unwrap(), "--all"]);
+    assert!(compact.status.success(), "{}", compact.stderr);
+    assert!(
+        compact.stdout.contains("Running time")
+            && compact.stdout.contains("Artist")
+            && compact.stdout.len() < 4000,
+        "{}",
+        compact.stdout
+    );
     assert!(!compact.stdout.contains("transition score"));
-    let full = sandbox.cli(&["set-plan","show","1","--full"]);
+    let full = sandbox.cli(&["set-plan", "show", "1", "--full"]);
     assert!(full.status.success() && full.stdout.contains("transition score"));
 }
 
 #[test]
 fn playlist_round_trip_preserves_order_provenance_and_protection() {
-    let sandbox=Sandbox::new();
-    let playlist=sandbox.create_playlist("Amber",[2,0,3].as_slice());
-    let draft=ok(&sandbox,&["--json","set-plan","from-playlist",&playlist,"--name","Afterlight","--source","agent:fixture"]);
-    let id=draft["id"].to_string();
-    let order:Vec<_>=draft["plan"]["tracks"].as_array().unwrap().iter().map(|t|t["id"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(order,[2,0,3].map(rbl_db::fixture::track_id));
-    ok(&sandbox,&["--json","protection","on"]);
-    let refused=sandbox.cli(&["--json","set-plan","to-playlist",&id]);
-    assert_eq!(refused.error_json()["error"]["code"],"library_protected");
-    ok(&sandbox,&["--json","protection","off"]);
-    let made=ok(&sandbox,&["--json","set-plan","to-playlist",&id,"--name","Satellites","--source","agent:fixture"]);
-    let other=made["playlist"].as_str().unwrap();
-    let shown=ok(&sandbox,&["--json","playlists","tracks",other]);
-    assert_eq!(shown["set_plan"]["id"],draft["id"]);
-    let mut client=wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location())).unwrap();
-    let view:Value=client.call("setplans.playlist",serde_json::json!({"playlist":other})).unwrap();
-    assert_eq!(view["plan"]["tracks"],draft["plan"]["tracks"]);
-    ok(&sandbox,&["--json","set-plan","edit",&id,"--remove","1","--insert",&order[2],"2"]);
-    let preview=ok(&sandbox,&["--json","set-plan","to-playlist",&id,"--replace",other,"--dry-run"]);
-    assert_eq!(preview["leaves"],serde_json::json!([order[0]]));
-    assert_eq!(preview["joins"],serde_json::json!([order[2]]));
-    let changed=ok(&sandbox,&["--json","set-plan","to-playlist",&id,"--replace",other]);
+    let sandbox = Sandbox::new();
+    let playlist = sandbox.create_playlist("Amber", [2, 0, 3].as_slice());
+    let draft = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "from-playlist",
+            &playlist,
+            "--name",
+            "Afterlight",
+            "--source",
+            "agent:fixture",
+        ],
+    );
+    let id = draft["id"].to_string();
+    let order: Vec<_> = draft["plan"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(order, [2, 0, 3].map(rbl_db::fixture::track_id));
+    ok(&sandbox, &["--json", "protection", "on"]);
+    let refused = sandbox.cli(&["--json", "set-plan", "to-playlist", &id]);
+    assert_eq!(refused.error_json()["error"]["code"], "library_protected");
+    ok(&sandbox, &["--json", "protection", "off"]);
+    let made = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "to-playlist",
+            &id,
+            "--name",
+            "Satellites",
+            "--source",
+            "agent:fixture",
+        ],
+    );
+    let other = made["playlist"].as_str().unwrap();
+    let shown = ok(&sandbox, &["--json", "playlists", "tracks", other]);
+    assert_eq!(shown["set_plan"]["id"], draft["id"]);
+    let mut client =
+        wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location()))
+            .unwrap();
+    let view: Value = client
+        .call("setplans.playlist", serde_json::json!({"playlist":other}))
+        .unwrap();
+    assert_eq!(view["plan"]["tracks"], draft["plan"]["tracks"]);
+    ok(
+        &sandbox,
+        &[
+            "--json", "set-plan", "edit", &id, "--remove", "1", "--insert", &order[2], "2",
+        ],
+    );
+    let preview = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "to-playlist",
+            &id,
+            "--replace",
+            other,
+            "--dry-run",
+        ],
+    );
+    assert_eq!(preview["leaves"], serde_json::json!([order[0]]));
+    assert_eq!(preview["joins"], serde_json::json!([order[2]]));
+    let changed = ok(
+        &sandbox,
+        &["--json", "set-plan", "to-playlist", &id, "--replace", other],
+    );
     assert!(changed["run"].is_object());
-    let changed=ok(&sandbox,&["--json","playlists","tracks",other]);
-    assert_eq!(changed["tracks"][1]["id"],order[2]);
-    assert_eq!(changed["tracks"][2]["id"],order[2]);
+    let changed = ok(&sandbox, &["--json", "playlists", "tracks", other]);
+    assert_eq!(changed["tracks"][1]["id"], order[2]);
+    assert_eq!(changed["tracks"][2]["id"], order[2]);
 }

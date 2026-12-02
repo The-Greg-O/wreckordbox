@@ -84,7 +84,8 @@ impl FactsSnapshot {
         let version: String = db
             .prepare_cached("SELECT value FROM meta WHERE key = 'schema_version'")?
             .query_row([], |row| row.get(0))?;
-        if version != SCHEMA_VERSION.to_string() {
+        // Schema 13 adds indexes only. Schema 12 has every column these reads use.
+        if version != SCHEMA_VERSION.to_string() && !(SCHEMA_VERSION == 13 && version == "12") {
             return Ok(Self::Unknown(format!(
                 "the Sidecar is at schema version {version}; this build reads {SCHEMA_VERSION} and only the service's own opening of it may change it"
             )));

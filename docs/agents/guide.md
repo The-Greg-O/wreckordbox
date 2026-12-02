@@ -1952,7 +1952,7 @@ Stops the measuring in progress; finished tracks are kept.
 
 The group for Recipes and Set plans. A Recipe is a TOML file of the DJ's
 criteria for a journey; a Set plan is the ordered result, kept in the
-Sidecar. Never changes the Library. Read `set-plan guide` before writing a
+Sidecar. Saving a draft as a playlist edits the Library. Read `set-plan guide` before writing a
 Recipe.
 
 ### `wreckordbox set-plan guide`
@@ -2163,8 +2163,7 @@ DJ the dry run's `reparented` and `unsettled` before converting for real.
 The group for Recipes and Set plans. A Recipe is a TOML file the DJ writes:
 how Intensity should move across the set, how far tempo and key may shift
 between neighbours, which Situations belong where, and weights for recency and
-genre mix. A Set plan is the ordered result, kept in the Sidecar; none of these
-commands changes the Library.
+genre mix. The Sidecar keeps the draft. `to-playlist` saves its order through the Library edit path. Use `tracks` or `length` to size a set, `start_clock` to label it, `[[pin]]` for a fixed track and `[[section]]` for a pool within a span. [Sunset Recipe and selectors](set-planning.md).
 
 ```toml
 version = 1

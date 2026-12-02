@@ -15,29 +15,63 @@ pub enum PlanChange<'a> {
     Edit(&'a Value),
 }
 
-pub(super) fn revision(tx:&rusqlite::Transaction,run:super::RunId,source:&Source,label:&str,operation:&str,payload:&Value)->Result<()>{
-    use crate::ledger::{self,Action,NewEntry,Store};
-    ledger::append_in(tx,&NewEntry {
-        id:None,run,store:Store::Sidecar,source,at:None,action:Action::Edit,kind:&format!("set_plan_{operation}"),label,
-        command:None,reverses:None,part_of:None,reversible:false,format:1,payload:Some(payload),
-    })?;
+pub(super) fn revision(
+    tx: &rusqlite::Transaction,
+    run: super::RunId,
+    source: &Source,
+    label: &str,
+    operation: &str,
+    payload: &Value,
+) -> Result<()> {
+    use crate::ledger::{self, Action, NewEntry, Store};
+    ledger::append_in(
+        tx,
+        &NewEntry {
+            id: None,
+            run,
+            store: Store::Sidecar,
+            source,
+            at: None,
+            action: Action::Edit,
+            kind: &format!("set_plan_{operation}"),
+            label,
+            command: None,
+            reverses: None,
+            part_of: None,
+            reversible: false,
+            format: 1,
+            payload: Some(payload),
+        },
+    )?;
     Ok(())
 }
 
-fn origin(db:&rusqlite::Connection,playlist:&str)->Result<Option<Value>> {
+fn origin(db: &rusqlite::Connection, playlist: &str) -> Result<Option<Value>> {
     let text:Option<Option<String>>=db.query_row(
         "SELECT json_extract(payload, CASE action WHEN 'undo' THEN '$.previous_origin' ELSE '$.origin' END)
          FROM ledger WHERE kind='set_plan_playlist' AND json_extract(payload,'$.playlist')=?1
          ORDER BY id DESC LIMIT 1",[playlist],|row|row.get(0)).optional()?;
-    text.flatten().map(|s|serde_json::from_str(&s).map_err(|e|crate::SidecarError::Invalid(e.to_string()))).transpose()
+    text.flatten()
+        .map(|s| serde_json::from_str(&s).map_err(|e| crate::SidecarError::Invalid(e.to_string())))
+        .transpose()
 }
 
 impl super::FactsReader {
+    /// The scored order before the most recent edit.
+    ///
+    /// # Errors
+    /// The snapshot could not be read.
+    pub fn previous_plan_order(&self, id: i64) -> Result<Option<Value>> {
+        previous(self.connection(), id)
+    }
+
     /// The Recipe associated with this playlist by its latest conversion or Undo.
     ///
     /// # Errors
     /// The snapshot could not be read.
-    pub fn playlist_origin(&self,playlist:&str)->Result<Option<Value>> {origin(self.connection(),playlist)}
+    pub fn playlist_origin(&self, playlist: &str) -> Result<Option<Value>> {
+        origin(self.connection(), playlist)
+    }
 }
 
 impl Sidecar {
@@ -45,22 +79,28 @@ impl Sidecar {
     ///
     /// # Errors
     /// The Ledger could not be read.
-    pub fn playlist_origin(&self,playlist:&str)->Result<Option<Value>> {origin(&self.db(),playlist)}
+    pub fn playlist_origin(&self, playlist: &str) -> Result<Option<Value>> {
+        origin(&self.db(), playlist)
+    }
 
     /// The previous scored order from the most recent edit, including one before a rename.
     ///
     /// # Errors
     /// The Sidecar could not be read.
     pub fn previous_plan_order(&self, id: i64) -> Result<Option<Value>> {
-        let text: Option<String> = self.db().query_row(
+        previous(&self.db(), id)
+    }
+}
+
+fn previous(db: &rusqlite::Connection, id: i64) -> Result<Option<Value>> {
+    let text: Option<String> = db.query_row(
             "SELECT json_extract(payload, '$.before.plan') FROM ledger WHERE json_extract(payload,'$.id')=?1 AND kind='set_plan_edit' ORDER BY id DESC LIMIT 1",
             [id], |r| r.get(0)).optional()?;
-        text.map(|s| {
-            serde_json::from_str(&s).map_err(|e| crate::SidecarError::Invalid(e.to_string()))
-        })
+    text.map(|s| serde_json::from_str(&s).map_err(|e| crate::SidecarError::Invalid(e.to_string())))
         .transpose()
-    }
+}
 
+impl Sidecar {
     /// Records a change and its previous value atomically. A stale read cannot overwrite another edit.
     ///
     /// # Errors
@@ -106,8 +146,15 @@ impl Sidecar {
                 "Set plan changed since it was read; read it again".into(),
             ));
         }
-        let after=super::set_plan_in(&tx,before.id)?;
-        revision(&tx,super::RunId(run),source,&description,operation,&serde_json::json!({"id":before.id,"before":before,"after":after}))?;
+        let after = super::set_plan_in(&tx, before.id)?;
+        revision(
+            &tx,
+            super::RunId(run),
+            source,
+            &description,
+            operation,
+            &serde_json::json!({"id":before.id,"before":before,"after":after}),
+        )?;
         tx.commit()?;
         Ok(run)
     }

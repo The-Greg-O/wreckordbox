@@ -1,4 +1,7 @@
-use super::{codes, commands, events, facts, inspect, json, service_codes, stems, Deserialize, Request, ServiceError, SetPlan, Stems, Store, Value};
+use super::{
+    codes, commands, events, facts, inspect, json, service_codes, stems, Deserialize, Request,
+    ServiceError, SetPlan, Stems, Store, Value,
+};
 use wreckordbox_sidecar::set_plans::PlanChange;
 
 #[derive(Deserialize)]
@@ -30,6 +33,61 @@ pub(super) fn find(stems: &Stems, id: i64) -> Result<SetPlan, ServiceError> {
             format!("there is no Set plan {id}"),
         )
     })
+}
+
+/// Older drafts only stored values used by their original scorer. Fill the
+/// new display columns from the Library without rewriting that snapshot.
+pub(super) fn complete_legacy_tracks(
+    kept: &mut SetPlan,
+    lookup: &dyn Fn(&super::Build) -> Result<Vec<super::PoolTrack>, ServiceError>,
+) -> Result<(), ServiceError> {
+    if kept.plan["running_seconds"].is_number() {
+        return Ok(());
+    }
+    let Some(tracks) = kept.plan["tracks"].as_array_mut() else {
+        return Ok(());
+    };
+    let mut durations = Vec::with_capacity(tracks.len());
+    for track in tracks {
+        let Some(id) = track["id"].as_str() else {
+            durations.push(0);
+            continue;
+        };
+        let query = super::Build {
+            ids: vec![id.into()],
+            recipe: String::new(),
+            recipe_file: None,
+            selection: None,
+            source: facts::SourceArg {
+                kind: facts::SourceKind::Tool,
+                name: "set-plan show".into(),
+            },
+        };
+        let row = match lookup(&query) {
+            Ok(rows) => rows.into_iter().next(),
+            Err(why) if why.code == service_codes::TRACK_NOT_FOUND => None,
+            Err(why) => return Err(why),
+        };
+        durations.push(row.as_ref().map_or(0, |r| r.duration_seconds));
+        if let Some(row) = row {
+            track["artist"] = json!(row.artist);
+            track["duration_seconds"] = json!(row.duration_seconds);
+            track["energy"] = json!(row.energy);
+        }
+    }
+    let clock = wreckordbox_setplan::clock::timeline(
+        &durations,
+        kept.plan["transitions"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice),
+        30,
+    );
+    kept.plan["running_seconds"] = json!(clock.total);
+    kept.plan["overlap_seconds"] = json!(30);
+    for (i, start) in clock.starts.iter().enumerate() {
+        kept.plan["tracks"][i]["start_seconds"] = json!(start);
+    }
+    Ok(())
 }
 
 pub(super) fn change(stems: &Stems, request: &Request) -> Result<Value, ServiceError> {

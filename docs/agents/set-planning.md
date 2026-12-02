@@ -378,6 +378,10 @@ line.
 | `version` | 1 | |
 | `name` | for the DJ | |
 | `tracks` | how many tracks the plan holds, 2 to 200. Choose either this or `length` | yes |
+| `length` | Requested Running time as H:MM:SS, within half the final track’s duration | yes |
+| `overlap_seconds`, `start_clock` | Assumed overlap (default 30 seconds) and optional 24-hour start label (HH:MM) | |
+| `[[pin]]` | Track ID with one of `position`, `at`, or running `clock` | yes |
+| `[[section]]` | Named `from`/`to` span with playlist, genre, My Tag or Energy selectors | yes |
 | `intensity.version` | the Intensity method version the section's numbers are written for: `3`. Required with the section; a Recipe without it, or with an older one, is refused with how to convert (section 3) | |
 | `intensity.shape` | the curve of section 3 | |
 | `intensity.max_step` | most Intensity change between neighbours, above 0, at most 1 | yes |

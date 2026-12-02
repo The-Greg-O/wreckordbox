@@ -1,4 +1,8 @@
-use super::{candidates, changes, codes, events, facts, json, read_recipe, sequence, service_codes, stems, to_value, BTreeMap, Build, Candidate, Deserialize, PoolTrack, Request, Serialize, ServiceError, Stems, Value};
+use super::{
+    candidates, changes, codes, events, facts, json, read_recipe, sequence, service_codes, stems,
+    to_value, BTreeMap, Build, Candidate, Deserialize, PoolTrack, Request, Serialize, ServiceError,
+    Stems, Value,
+};
 use wreckordbox_sidecar::set_plans::PlanChange;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -90,13 +94,14 @@ pub(super) fn edit(
     let source = facts::source(&args.source)?;
     let before = changes::find(stems, args.id)?;
     let plan = if args.undo {
-        stems
-            .sidecar()?
-            .previous_plan_order(args.id)
-            .map_err(|e| stems::sidecar_error(&e))?
-            .ok_or_else(|| invalid("this Set plan has no previous edit to undo"))?
+        super::inspect(stems, |store| match store {
+            super::Store::Open(s) => s.previous_plan_order(args.id),
+            super::Store::Snapshot(s) => s.previous_plan_order(args.id),
+            super::Store::Absent => Ok(None),
+        })?
+        .ok_or_else(|| invalid("this Set plan has no previous edit to undo"))?
     } else {
-        let mut recipe = read_recipe(stems, &before.recipe, before.recipe.is_empty()).map_err(|p| {
+        let mut recipe = read_recipe(stems, &before.recipe, true).map_err(|p| {
             ServiceError::new(
                 codes::RECIPE_INVALID,
                 p.iter()
@@ -117,39 +122,63 @@ pub(super) fn edit(
             })
             .collect::<Result<_, _>>()?;
         let as_of = before.plan["recency_as_of"].as_str();
-        let query=Build{ids:Vec::new(),recipe:before.recipe.clone(),recipe_file:None,source:args.source.clone(),selection:None};
-        super::resolve_sections(&mut recipe,&query,lookup)?;
-        let gather = |ids: &[String]| -> Result<Vec<Candidate>, ServiceError> {
-            let wanted = Build {
-                ids: ids.into(),
-                recipe: before.recipe.clone(),
-                recipe_file: None,
-                source: args.source.clone(),
-                selection: None,
-            };
-            let rows = lookup(&wanted)?;
-            let (found, _, _) = candidates(stems, &recipe, &rows)?;
-            let by_id: BTreeMap<_, _> = found.iter().map(|c| (c.id.as_str(), c)).collect();
-            ids.iter()
-                .map(|id| {
-                    by_id
-                        .get(id.as_str())
-                        .map(|c| (*c).clone())
-                        .ok_or_else(|| invalid(format!("track {id} unavailable")))
-                })
-                .collect()
+        let query = Build {
+            ids: Vec::new(),
+            recipe: before.recipe.clone(),
+            recipe_file: None,
+            source: args.source.clone(),
+            selection: None,
         };
+        super::resolve_sections(&mut recipe, &query, lookup)?;
+        let gather =
+            |ids: &[String]| -> Result<Vec<Candidate>, ServiceError> {
+                let wanted = Build {
+                    ids: ids.into(),
+                    recipe: before.recipe.clone(),
+                    recipe_file: None,
+                    source: args.source.clone(),
+                    selection: None,
+                };
+                let rows = lookup(&wanted)?;
+                let (mut found, _, _) = candidates(stems, &recipe, &rows)?;
+                if recipe.intensity.as_ref().is_some_and(|i| {
+                    i.version != Some(wreckordbox_setplan::recipe::INTENSITY_VERSION)
+                }) {
+                    for track in &mut found {
+                        track.intensity = before.plan["tracks"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|saved| saved["id"].as_str() == Some(&track.id))
+                            .and_then(|saved| saved["intensity"].as_f64());
+                    }
+                }
+                let by_id: BTreeMap<_, _> = found.iter().map(|c| (c.id.as_str(), c)).collect();
+                ids.iter()
+                    .map(|id| {
+                        by_id
+                            .get(id.as_str())
+                            .map(|c| (*c).clone())
+                            .ok_or_else(|| invalid(format!("track {id} unavailable")))
+                    })
+                    .collect()
+            };
         for op in &args.operations {
             apply(&mut ids, op, |ids, a, b| {
                 sequence::resequence(&recipe, &gather(ids)?, a, b, as_of).map_err(invalid)
             })?;
         }
-        let ordered=gather(&ids)?;
-        if before.recipe.is_empty() {recipe.tracks=ids.len();}
-        to_value(&sequence::rescore(
+        let ordered = gather(&ids)?;
+        if before.recipe.is_empty() {
+            recipe.tracks = ids.len();
+        }
+        to_value(&sequence::rescore_with_mixes(
             &recipe,
             &ordered,
             as_of.map(str::to_owned),
+            before.plan["transitions"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice),
         ))?
     };
     let run = if args.dry_run {

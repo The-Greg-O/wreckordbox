@@ -46,46 +46,64 @@ impl Pin {
     }
 }
 
-#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
-    pub name:String,
-    pub from:f64,
-    pub to:f64,
-    pub playlist:Option<String>,
-    pub genre:Option<String>,
+    pub name: String,
+    pub from: f64,
+    pub to: f64,
+    pub playlist: Option<String>,
+    pub genre: Option<String>,
     #[serde(default)]
-    pub my_tags:Vec<String>,
-    #[serde(default,deserialize_with="energy")]
-    pub energy:Option<String>,
+    pub my_tags: Vec<String>,
+    #[serde(default, deserialize_with = "energy")]
+    pub energy: Option<String>,
     /// The Library's track selector resolves the section before sequencing.
     #[serde(skip)]
-    pub members:std::collections::BTreeSet<String>,
+    pub members: std::collections::BTreeSet<String>,
 }
 
-fn energy<'de,D:serde::Deserializer<'de>>(input:D)->Result<Option<String>,D::Error>{
+fn energy<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Energy { Exact(u8),Range(String) }
-    let text=match Energy::deserialize(input)? {Energy::Exact(n) => n.to_string(),Energy::Range(s)=>s};
+    enum Energy {
+        Exact(u8),
+        Range(String),
+    }
+    let text = match Energy::deserialize(input)? {
+        Energy::Exact(n) => n.to_string(),
+        Energy::Range(s) => s,
+    };
     Ok(Some(text))
 }
 
 impl Section {
     #[must_use]
-    pub fn covers(&self,at:f64)->bool { at>=self.from && (at<self.to || self.to>=1.0) }
+    pub fn covers(&self, at: f64) -> bool {
+        at >= self.from && (at < self.to || self.to >= 1.0)
+    }
 }
 
 impl Check<'_> {
-    pub(super) fn sections(&mut self,raw:Vec<Spanned<Section>>)->Vec<Section> {
-        let mut sections:Vec<Section>=Vec::new();
+    pub(super) fn sections(&mut self, raw: Vec<Spanned<Section>>) -> Vec<Section> {
+        let mut sections: Vec<Section> = Vec::new();
         for item in raw {
-            let s=item.get_ref();
-            if s.name.trim().is_empty() || !(0.0..=1.0).contains(&s.from) || !(0.0..=1.0).contains(&s.to) || s.from>=s.to {
-                self.at(&item,"a section needs a name and a span 0 <= from < to <= 1".into());
+            let s = item.get_ref();
+            if s.name.trim().is_empty()
+                || !(0.0..=1.0).contains(&s.from)
+                || !(0.0..=1.0).contains(&s.to)
+                || s.from >= s.to
+            {
+                self.at(
+                    &item,
+                    "a section needs a name and a span 0 <= from < to <= 1".into(),
+                );
             }
-            if let Some(other)=sections.iter().find(|q|s.from<q.to && q.from<s.to) {
-                self.at(&item,format!("sections {:?} and {:?} overlap",other.name,s.name));
+            if let Some(other) = sections.iter().find(|q| s.from < q.to && q.from < s.to) {
+                self.at(
+                    &item,
+                    format!("sections {:?} and {:?} overlap", other.name, s.name),
+                );
             }
             sections.push(item.into_inner());
         }

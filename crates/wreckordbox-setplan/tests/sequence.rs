@@ -398,46 +398,91 @@ fn a_plan_says_which_intensity_version_its_numbers_are_of() {
 
 #[test]
 fn pins_hold_positions_and_the_nearest_running_clock() {
-    let pool:Vec<_>=(1..=7).map(|i|track(i,120.0,"8A",0.5)).collect();
+    let pool: Vec<_> = (1..=7).map(|i| track(i, 120.0, "8A", 0.5)).collect();
     let recipe=Recipe::parse("version=1\ntracks=5\n[[pin]]\ntrack='7'\nposition=1\n[[pin]]\ntrack='6'\nat=1.0\n[[pin]]\ntrack='5'\nclock='0:09:10'").unwrap();
-    let built=plan(&recipe,&pool).unwrap();
-    assert_eq!((&built.tracks[0].id,&built.tracks[2].id,&built.tracks[4].id),(&"7".into(),&"5".into(),&"6".into()));
-    let clash=Recipe::parse("version=1\ntracks=4\n[[pin]]\ntrack='7'\nat=1.0\n[[pin]]\ntrack='6'\nposition=4").unwrap_err();
-    assert!(clash.iter().any(|p|p.message.contains('6') && p.message.contains('7')));
+    let built = plan(&recipe, &pool).unwrap();
+    assert_eq!(
+        (
+            &built.tracks[0].id,
+            &built.tracks[2].id,
+            &built.tracks[4].id
+        ),
+        (&"7".into(), &"5".into(), &"6".into())
+    );
+    let clash = Recipe::parse(
+        "version=1\ntracks=4\n[[pin]]\ntrack='7'\nat=1.0\n[[pin]]\ntrack='6'\nposition=4",
+    )
+    .unwrap_err();
+    assert!(clash
+        .iter()
+        .any(|p| p.message.contains('6') && p.message.contains('7')));
     let impossible=Recipe::parse("version=1\ntracks=3\n[key]\nmax_moves=0\n[[pin]]\ntrack='1'\nposition=1\n[[pin]]\ntrack='2'\nposition=2").unwrap();
-    let mut blocked=pool;
-    blocked[1].key=Camelot::parse("6B");
-    let why=plan(&impossible,&blocked).unwrap_err().message;
-    assert!(why.contains("pin") && why.contains("key.max_moves"),"{why}");
+    let mut blocked = pool;
+    blocked[1].key = Camelot::parse("6B");
+    let why = plan(&impossible, &blocked).unwrap_err().message;
+    assert!(
+        why.contains("pin") && why.contains("key.max_moves"),
+        "{why}"
+    );
+}
+
+#[test]
+fn resequencing_holds_the_endpoints_and_improves_the_interior() {
+    let tracks: Vec<_> = [118., 120., 126., 122., 124., 128., 130.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, bpm)| track(i as u32, bpm, "8A", 0.5))
+        .collect();
+    let r = recipe("version=1\ntracks=7\n[tempo]\nmax_change=2");
+    let order = wreckordbox_setplan::sequence::resequence(&r, &tracks, 1, 5, None).unwrap();
+    assert_eq!(order, ["0", "1", "3", "4", "2", "5", "6"]);
 }
 
 #[test]
 fn length_uses_real_durations_and_overlap() {
-    let pool:Vec<_>=(1..=10).map(|i|track(i,120.0,"8A",0.5)).collect();
-    let r=recipe("version=1\nlength='0:22:00'\noverlap_seconds=45\nstart_clock='19:00'");
-    let built=plan(&r,&pool).unwrap();
-    assert_eq!(built.tracks.len(),5);
-    assert_eq!(built.running_seconds,1320.0);
-    assert_eq!(built.tracks[1].start_seconds,255.0);
-    assert_eq!(built.tracks[1].wall_clock.as_deref(),Some("7:04 pm"));
-    let impossible=recipe("version=1\nlength='2:30:00'");
-    assert!(plan(&impossible,&pool).unwrap_err().message.contains("length"));
-    let why=Recipe::parse("version=1\ntracks=3\nlength='0:15:00'").unwrap_err();
-    assert!(why.iter().any(|p|p.message.contains("tracks")&&p.message.contains("length")));
+    let pool: Vec<_> = (1..=10).map(|i| track(i, 120.0, "8A", 0.5)).collect();
+    let r = recipe("version=1\nlength='0:22:00'\noverlap_seconds=45\nstart_clock='19:00'");
+    let built = plan(&r, &pool).unwrap();
+    assert_eq!(built.tracks.len(), 5);
+    assert_eq!(built.running_seconds, 1320.0);
+    assert_eq!(built.tracks[1].start_seconds, 255.0);
+    assert_eq!(built.tracks[1].wall_clock.as_deref(), Some("7:04 pm"));
+    let impossible = recipe("version=1\nlength='2:30:00'");
+    assert!(plan(&impossible, &pool)
+        .unwrap_err()
+        .message
+        .contains("length"));
+    let why = Recipe::parse("version=1\ntracks=3\nlength='0:15:00'").unwrap_err();
+    assert!(why
+        .iter()
+        .any(|p| p.message.contains("tracks") && p.message.contains("length")));
 }
 
 #[test]
 fn sections_hold_members_at_each_position_and_report_shortages() {
     let text="version=1\ntracks=4\n[[section]]\nfrom=0.0\nto=0.5\nname='Opening'\nplaylist='Opener pool'\n[[section]]\nfrom=0.5\nto=1.0\nname='Closing'\nenergy='3..5'";
-    let mut r=recipe(text);
-    r.section[0].members=["3".into(),"4".into()].into_iter().collect();
-    r.section[1].members=["1".into(),"2".into()].into_iter().collect();
-    let pool:Vec<_>=(1..=5).map(|i|track(i,120.0,"8A",0.5)).collect();
-    let built=plan(&r,&pool).unwrap();
-    assert_eq!(built.tracks[0].id,"3");
-    assert_eq!(built.tracks[2].section.as_deref(),Some("Closing"));
+    let mut r = recipe(text);
+    r.section[0].members = ["3".into(), "4".into()].into_iter().collect();
+    r.section[1].members = ["1".into(), "2".into()].into_iter().collect();
+    let pool: Vec<_> = (1..=5).map(|i| track(i, 120.0, "8A", 0.5)).collect();
+    let built = plan(&r, &pool).unwrap();
+    assert_eq!(built.tracks[0].id, "3");
+    assert_eq!(built.tracks[2].section.as_deref(), Some("Closing"));
+    let mut shared = r.clone();
+    shared.section[1].members = shared.section[0].members.clone();
+    let why = plan(&shared, &pool).unwrap_err().message;
+    assert!(
+        why.contains("Closing") && why.contains("needs 2") && why.contains("has 0"),
+        "{why}"
+    );
     r.section[1].members.remove("2");
-    let why=plan(&r,&pool).unwrap_err().message;
-    assert!(why.contains("Closing") && why.contains("needs 2") && why.contains("has 1"),"{why}");
-    assert!(Recipe::parse(&text.replace("from=0.5","from=0.4")).unwrap_err().iter().any(|p|p.message.contains("overlap")));
+    let why = plan(&r, &pool).unwrap_err().message;
+    assert!(
+        why.contains("Closing") && why.contains("needs 2") && why.contains("has 1"),
+        "{why}"
+    );
+    assert!(Recipe::parse(&text.replace("from=0.5", "from=0.4"))
+        .unwrap_err()
+        .iter()
+        .any(|p| p.message.contains("overlap")));
 }

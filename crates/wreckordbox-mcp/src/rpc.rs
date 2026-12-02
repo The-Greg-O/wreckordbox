@@ -243,7 +243,7 @@ impl Session {
         };
         let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
         let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
-        if let Some((count, true)) = affected {
+        if let Some((count, true)) = affected.filter(|_| tool.command != "setplans.to_playlist") {
             return Ok(json!({"dry_run": true, "affected_count": count,
                 "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
                 "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."}));
@@ -279,8 +279,10 @@ impl Session {
                 json!({"generation":snapshot["generation"], "max":ceiling}),
             );
         }
-        let summarize = matches!(tool.command, "setplans.show" | "setplans.build" | "setplans.edit")
-            && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true);
+        let summarize = matches!(
+            tool.command,
+            "setplans.show" | "setplans.build" | "setplans.edit"
+        ) && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true);
         let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
@@ -296,13 +298,7 @@ impl Session {
             }
         }
         if summarize {
-            let kept = if tool.command == "setplans.build" { &mut result["set_plan"] } else { &mut result };
-            if kept["plan"].is_object() {
-                kept["summary"] = json!(wreckordbox_service::set_plans::summary::compact(kept));
-                if let Some(obj) = kept.as_object_mut() {
-                    for key in ["plan","pool","recipe","recipe_file"] { obj.remove(key); }
-                }
-            }
+            crate::tools::set_plan::summarize(tool.command, &mut result);
         }
         Ok(result)
     }

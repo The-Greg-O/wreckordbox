@@ -1176,25 +1176,56 @@ fn saving_a_draft_and_replacing_its_playlist_each_take_one_undo() {
     let _turn = turn();
     let h = hosted();
     let source = json!({"kind":"agent","name":"planner"});
-    let draft = h.service.call("setplans.from_playlist",json!({"playlist":h.playlist,"source":source})).unwrap();
-    let made = h.service.call("setplans.to_playlist",json!({"id":draft["id"],"name":"First light"})).unwrap();
+    let draft = h
+        .service
+        .call(
+            "setplans.from_playlist",
+            json!({"playlist":h.playlist,"source":source}),
+        )
+        .unwrap();
+    let made = h
+        .service
+        .call(
+            "setplans.to_playlist",
+            json!({"id":draft["id"],"name":"First light"}),
+        )
+        .unwrap();
     let dest = made["playlist"].as_str().unwrap();
     let entries = h.entries(dest);
-    let mutant=h.mutate(&entries[1],json!({"key_shift":1}));
-    h.service.call("setplans.edit",json!({"id":draft["id"],"operations":[{"op":"remove","position":2}],"source":source})).unwrap();
-    h.service.call("setplans.to_playlist",json!({"id":draft["id"],"replace":dest})).unwrap();
-    assert_eq!(h.entries(dest),[entries[0].clone(),entries[2].clone()]);
+    let mutant = h.mutate(&entries[1], json!({"key_shift":1}));
+    h.service
+        .call(
+            "setplans.edit",
+            json!({"id":draft["id"],"operations":[{"op":"remove","position":2}],"source":source}),
+        )
+        .unwrap();
+    h.service
+        .call(
+            "setplans.to_playlist",
+            json!({"id":draft["id"],"replace":dest}),
+        )
+        .unwrap();
+    assert_eq!(h.entries(dest), [entries[0].clone(), entries[2].clone()]);
     h.undo();
-    assert_eq!(h.entries(dest),entries);
-    assert!(h.live().iter().any(|(entry,_)|entry==&entries[1]));
-    assert_eq!(h.edits_of(mutant)["key_shift"],1);
+    assert_eq!(h.entries(dest), entries);
+    assert!(h.live().iter().any(|(entry, _)| entry == &entries[1]));
+    assert_eq!(h.edits_of(mutant)["key_shift"], 1);
     h.undo();
-    assert!(h.service.call("playlists.tracks",json!({"id":dest})).is_err());
+    assert!(h
+        .service
+        .call("playlists.tracks", json!({"id":dest}))
+        .is_err());
     h.redo();
-    assert_eq!(h.entries(dest),entries);
+    assert_eq!(h.entries(dest), entries);
     h.redo();
-    assert_eq!(h.entries(dest).len(),2);
-    let _=h.service.call("setplans.delete",json!({"id":draft["id"],"source":source})).unwrap();
-    let view=h.service.call("setplans.playlist",json!({"playlist":dest})).unwrap();
-    assert_eq!(view["origin"]["id"],draft["id"]);
+    assert_eq!(h.entries(dest).len(), 2);
+    let _ = h
+        .service
+        .call("setplans.delete", json!({"id":draft["id"],"source":source}))
+        .unwrap();
+    let view = h
+        .service
+        .call("setplans.playlist", json!({"playlist":dest}))
+        .unwrap();
+    assert_eq!(view["origin"]["id"], draft["id"]);
 }

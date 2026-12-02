@@ -177,8 +177,12 @@ impl LibraryEdit {
                     && comments.iter().all(rbl_db::write::TrackEdit::is_empty)
             }
             Self::MyTagOrder(edit) => edit.is_empty(),
-            Self::RenamePlaylist(_) | Self::MovePlaylist(_) | Self::ReplacePlaylist(_) | Self::CreatePlaylist(_)
-            | Self::CopyPlaylist(_) | Self::PlanPlaylist(_) => false,
+            Self::RenamePlaylist(_)
+            | Self::MovePlaylist(_)
+            | Self::ReplacePlaylist(_)
+            | Self::CreatePlaylist(_)
+            | Self::CopyPlaylist(_)
+            | Self::PlanPlaylist(_) => false,
             Self::SortPlaylists(edit) => edit.is_empty(),
             Self::Cues(edit) => edit.is_empty(),
             Self::PlaylistEdit(edit) => edit.is_empty(),

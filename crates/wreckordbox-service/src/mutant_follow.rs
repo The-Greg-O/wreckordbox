@@ -225,11 +225,26 @@ pub(crate) fn of_edit(
             }
         }
         LibraryEdit::PlanPlaylist(edit) => {
-            let (from,to)=if undo {(&edit.after,&edit.before)} else {(&edit.before,&edit.after)};
-            let from_ids:std::collections::BTreeSet<_>=from.iter().map(|m|&m.id).collect();
-            let to_ids:std::collections::BTreeSet<_>=to.iter().map(|m|&m.id).collect();
-            follow.left.extend(from_ids.difference(&to_ids).map(|id|(*id).clone()));
-            if step!=Step::Edit {returned(&mut follow,to_ids.difference(&from_ids).map(|id|(*id).clone()).collect(),&edit.playlist);}
+            let (from, to) = if undo {
+                (&edit.after, &edit.before)
+            } else {
+                (&edit.before, &edit.after)
+            };
+            let from_ids: std::collections::BTreeSet<_> = from.iter().map(|m| &m.id).collect();
+            let to_ids: std::collections::BTreeSet<_> = to.iter().map(|m| &m.id).collect();
+            follow
+                .left
+                .extend(from_ids.difference(&to_ids).map(|id| (*id).clone()));
+            if step != Step::Edit {
+                returned(
+                    &mut follow,
+                    to_ids
+                        .difference(&from_ids)
+                        .map(|id| (*id).clone())
+                        .collect(),
+                    &edit.playlist,
+                );
+            }
         }
         LibraryEdit::CopyPlaylist(copy) => {
             let (_, playlist, entries) = copy.parts();

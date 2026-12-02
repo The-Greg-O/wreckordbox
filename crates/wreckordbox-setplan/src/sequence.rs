@@ -48,7 +48,7 @@ pub const UNKNOWN: f64 = 0.5;
 
 mod editing;
 mod placement;
-pub use editing::{rescore, resequence};
+pub use editing::{rescore, rescore_with_mixes, resequence};
 
 /// How many partial orders are kept at each position.
 pub const BEAM: usize = 48;
@@ -103,7 +103,7 @@ pub struct Contribution {
 /// A track in its place in the plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
-    #[serde(default,skip_serializing_if="Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
     #[serde(default)]
     pub start_seconds: f64,
@@ -125,6 +125,9 @@ pub struct Placed {
     /// Camelot, `""` when the track has no key.
     pub key: String,
     pub intensity: Option<f64>,
+    /// Current measurement for a draft with no Intensity shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_intensity: Option<f64>,
     /// What the Recipe's shape wants here; `None` without a shape.
     pub target_intensity: Option<f64>,
     pub situations: Vec<String>,
@@ -139,6 +142,13 @@ pub struct Transition {
     pub to: usize,
     pub from_track: String,
     pub to_track: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix_out_seconds: Option<f64>,
+    /// Brief reasons to flag this hand-over in Set view.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rough: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix_in_seconds: Option<f64>,
     /// The sum of `criteria`.
     pub score: f64,
     pub criteria: Vec<Contribution>,
@@ -148,6 +158,7 @@ pub struct Transition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lack {
+    Duration,
     Intensity,
     Tempo,
     Key,
@@ -159,6 +170,7 @@ pub enum Lack {
 impl Lack {
     fn words(self) -> &'static str {
         match self {
+            Self::Duration => "no track duration for the set clock",
             Self::Intensity => "no Intensity",
             Self::Tempo => "no tempo",
             Self::Key => "no key",
@@ -176,7 +188,9 @@ pub struct LeftOut {
     pub message: String,
 }
 
-fn default_overlap() -> u32 { 30 }
+fn default_overlap() -> u32 {
+    30
+}
 
 /// A Set plan as the sequencer built it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,10 +277,18 @@ pub struct Unsatisfiable {
 /// the criterion in the way.
 pub fn plan(recipe: &Recipe, pool: &[Candidate]) -> Result<Plan, Box<Unsatisfiable>> {
     let result = if let Some(length) = recipe.length_seconds {
-        placement::by_length(recipe,pool,length)
-    } else { plan_with(recipe, pool, BEAM) };
+        placement::by_length(recipe, pool, length)
+    } else {
+        plan_with(recipe, pool, BEAM)
+    };
     result.map_err(|mut why| {
-        if !recipe.pin.is_empty() { why.message = format!("Cannot place pins {}. {}", placement::pin_names(recipe), why.message); }
+        if !recipe.pin.is_empty() {
+            why.message = format!(
+                "Cannot place pins {}. {}",
+                placement::pin_names(recipe),
+                why.message
+            );
+        }
         why
     })
 }
@@ -325,14 +347,14 @@ fn plan_with(
             left_out: left_out.clone(),
         })
     };
-    if let Some(pin) = recipe.pin.iter().find(|p| !usable.iter().any(|c|c.id == p.track)) {
-        let reason=left_out.iter().find(|c|c.id==pin.track).map_or("track is absent",|l|l.message.as_str());
-        return Err(unsatisfiable(Blocker::Placement,Vec::new(),format!("pin {} cannot be used: {reason}",pin.track),None,Vec::new()));
-    }
-    for section in &recipe.section {
-        let need=(0..recipe.tracks).filter(|&i|section.covers(recipe.at(i))).count();
-        let have=usable.iter().filter(|t|section.members.contains(&t.id)).count();
-        if need>have { return Err(unsatisfiable(Blocker::Placement,Vec::new(),format!("Section {:?} needs {need} tracks and has {have} usable matches in this pool",section.name),None,Vec::new())); }
+    if let Some(message) = placement::shortage(recipe, &usable, &left_out) {
+        return Err(unsatisfiable(
+            Blocker::Placement,
+            Vec::new(),
+            message,
+            None,
+            Vec::new(),
+        ));
     }
     if usable.len() < recipe.tracks {
         let mut counts: BTreeMap<Lack, usize> = BTreeMap::new();
@@ -475,6 +497,9 @@ fn left_out_message(recipe: &Recipe, candidate: &Candidate, lacks: &[Lack]) -> S
 
 fn lacks(recipe: &Recipe, c: &Candidate) -> Vec<Lack> {
     let mut lacks = Vec::new();
+    if placement::timed(recipe) && c.duration_seconds == 0 {
+        lacks.push(Lack::Duration);
+    }
     if recipe
         .intensity
         .as_ref()
@@ -634,6 +659,7 @@ struct Stopped {
 
 #[derive(Clone)]
 struct State {
+    start: u64,
     order: Vec<usize>,
     used: Vec<u64>,
     score: f64,
@@ -767,7 +793,7 @@ fn beam_search(
     let mut refused: BTreeMap<Blocker, usize> = BTreeMap::new();
     let mut beam: Vec<State> = Vec::new();
     for (index, candidate) in pool.iter().enumerate() {
-        if !placement::allows(scorer.recipe, pool, &[], index) {
+        if !placement::allows(scorer.recipe, pool, &[], index, 0, 0) {
             *refused.entry(Blocker::Placement).or_default() += 1;
             continue;
         }
@@ -781,7 +807,12 @@ fn beam_search(
             *refused.entry(Blocker::Situations).or_default() += 1;
             continue;
         }
+        if beam.len() >= 16 * width {
+            beam.sort_by(better);
+            beam.truncate(width);
+        }
         beam.push(State {
+            start: 0,
             order: vec![index],
             used,
             score: scorer
@@ -806,7 +837,14 @@ fn beam_search(
                 if is_used(&state.used, index) {
                     continue;
                 }
-                if !placement::allows(scorer.recipe, pool, &state.order, index) {
+                let start = placement::start(
+                    scorer.recipe,
+                    state.start,
+                    last.duration_seconds,
+                    candidate.duration_seconds,
+                );
+                if !placement::allows(scorer.recipe, pool, &state.order, index, state.start, start)
+                {
                     *refused.entry(Blocker::Placement).or_default() += 1;
                     continue;
                 }
@@ -833,12 +871,20 @@ fn beam_search(
                 let mut order = state.order.clone();
                 order.push(index);
                 let grown = State {
+                    start,
                     order,
                     used: used.clone(),
                     score: state.score + gained,
                 };
-                let clock_order = placement::timed(scorer.recipe).then(|| grown.order.clone());
-                match next.entry((index, used, clock_order)) {
+                let elapsed = placement::timed(scorer.recipe).then_some(start);
+                // A future extension can improve a discarded state. Until then
+                // it cannot enter the beam ahead of the better distinct states.
+                if next.len() >= 16 * width {
+                    let mut entries: Vec<_> = next.into_iter().collect();
+                    entries.select_nth_unstable_by(width, |(_, a), (_, b)| better(a, b));
+                    next = entries.into_iter().take(width).collect();
+                }
+                match next.entry((index, used, elapsed)) {
                     std::collections::btree_map::Entry::Vacant(slot) => {
                         slot.insert(grown);
                     }
@@ -883,23 +929,33 @@ fn complete_search(
         pool: &'s [&'s Candidate],
         limits: Limits,
         required: &'s Required,
-        dead: std::collections::BTreeSet<(usize, Vec<u64>)>,
+        dead: std::collections::BTreeSet<(usize, Vec<u64>, u64)>,
         checks: usize,
     }
     impl Walk<'_, '_> {
         /// `Some(true)` found (in `order`), `Some(false)` dead, `None` bounded.
-        fn extend(&mut self, order: &mut Vec<usize>, used: &mut Vec<u64>) -> Option<bool> {
+        fn extend(
+            &mut self,
+            order: &mut Vec<usize>,
+            used: &mut Vec<u64>,
+            previous: u64,
+        ) -> Option<bool> {
             let position = order.len();
             if position == self.scorer.recipe.tracks {
                 return Some(true);
             }
             let last = order.last().copied();
+            let elapsed = if placement::timed(self.scorer.recipe) {
+                previous
+            } else {
+                0
+            };
             if let Some(last) = last {
-                if !placement::timed(self.scorer.recipe) && self.dead.contains(&(last, used.clone())) {
+                if self.dead.contains(&(last, used.clone(), elapsed)) {
                     return Some(false);
                 }
             }
-            let mut next: Vec<(f64, usize)> = Vec::new();
+            let mut next: Vec<(f64, usize, u64)> = Vec::new();
             for (index, candidate) in self.pool.iter().enumerate() {
                 if is_used(used, index) {
                     continue;
@@ -908,7 +964,18 @@ fn complete_search(
                 if self.checks > COMPLETE_SEARCH_BOUND {
                     return None;
                 }
-                if !placement::allows(self.scorer.recipe, self.pool, order, index) { continue; }
+                let start = last.map_or(0, |i| {
+                    placement::start(
+                        self.scorer.recipe,
+                        previous,
+                        self.pool[i].duration_seconds,
+                        candidate.duration_seconds,
+                    )
+                });
+                if !placement::allows(self.scorer.recipe, self.pool, order, index, previous, start)
+                {
+                    continue;
+                }
                 let gained: f64 = match last {
                     None => {
                         if self.limits.situations && !self.scorer.required_here(candidate, 0) {
@@ -940,14 +1007,14 @@ fn complete_search(
                 let fillable = self.required.fillable(used, position + 1);
                 used[index / 64] &= !(1 << (index % 64));
                 if fillable {
-                    next.push((gained, index));
+                    next.push((gained, index, start));
                 }
             }
             next.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-            for (_, index) in next {
+            for (_, index, start) in next {
                 order.push(index);
                 mark(used, index);
-                match self.extend(order, used) {
+                match self.extend(order, used, start) {
                     Some(true) => return Some(true),
                     None => return None,
                     Some(false) => {}
@@ -955,8 +1022,8 @@ fn complete_search(
                 order.pop();
                 used[index / 64] &= !(1 << (index % 64));
             }
-            if let Some(last) = last.filter(|_| !placement::timed(self.scorer.recipe)) {
-                self.dead.insert((last, used.clone()));
+            if let Some(last) = last {
+                self.dead.insert((last, used.clone(), elapsed));
             }
             Some(false)
         }
@@ -971,7 +1038,7 @@ fn complete_search(
     };
     let mut order = Vec::new();
     let mut used = vec![0u64; pool.len().div_ceil(64)];
-    match walk.extend(&mut order, &mut used) {
+    match walk.extend(&mut order, &mut used, 0) {
         Some(true) => Complete::Found(order),
         Some(false) => Complete::None,
         None => Complete::Bounded,
@@ -994,7 +1061,10 @@ impl Scorer<'_> {
     fn name(&self, limit: Blocker) -> String {
         let r = self.recipe;
         match limit {
-            Blocker::Placement => format!("the required placement ({})", placement::pin_names(r)),
+            Blocker::Placement if !r.pin.is_empty() => {
+                format!("the required pins ({})", placement::pin_names(r))
+            }
+            Blocker::Placement => "the requested length or section placement".into(),
             Blocker::Tracks => "the number of tracks".to_owned(),
             Blocker::IntensityStep => format!(
                 "the Intensity step limit (intensity.max_step {})",
@@ -1074,6 +1144,42 @@ impl Scorer<'_> {
             cents: (semitones - whole) * 100.0,
             percent: (x / (y * factor) - 1.0) * 100.0,
         })
+    }
+
+    fn rough(&self, a: &Candidate, b: &Candidate) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if let Some((x, y)) = a.key.zip(b.key) {
+            let step = x.step_to(self.heard(a, b).map_or(y, |heard| heard.key));
+            if step.cost() > 2.0 {
+                reasons.push(step.name().to_owned());
+            }
+        }
+        if let Some((x, y)) = tempo(a).zip(tempo(b)) {
+            let (_, _, factor) = tempo_step(x, y, self.fold());
+            let change = (y * factor / x - 1.0) * 100.0;
+            let limit = self
+                .recipe
+                .tempo
+                .as_ref()
+                .and_then(|t| t.max_change)
+                .unwrap_or(4.0);
+            if change.abs() >= 2.5_f64.min(limit * 0.75) && change.abs() > 1e-9 {
+                reasons.push(format!("tempo {change:+.1}%"));
+            }
+        }
+        if let Some((x, y)) = a.intensity.zip(b.intensity) {
+            let step = y - x;
+            let limit = self
+                .recipe
+                .intensity
+                .as_ref()
+                .and_then(|i| i.max_step)
+                .unwrap_or(0.3);
+            if step.abs() >= 0.18_f64.min(limit * 0.75) && step.abs() > 1e-9 {
+                reasons.push(format!("Intensity {step:+.2}"));
+            }
+        }
+        reasons
     }
 
     /// The hard limits going from `a` to `b` at `position` would break.
@@ -1409,8 +1515,8 @@ impl Scorer<'_> {
         recency_as_of: Option<String>,
     ) -> Plan {
         let r = self.recipe;
-        let durations: Vec<_> = order.iter().map(|&i|pool[i].duration_seconds).collect();
-        let clock=crate::clock::timeline(&durations,&[],r.overlap_seconds);
+        let durations: Vec<_> = order.iter().map(|&i| pool[i].duration_seconds).collect();
+        let clock = crate::clock::timeline(&durations, &[], r.overlap_seconds);
         let tracks: Vec<Placed> = order
             .iter()
             .enumerate()
@@ -1418,9 +1524,16 @@ impl Scorer<'_> {
                 let c = pool[index];
                 let at = r.at(position);
                 Placed {
-                    section:r.section.iter().find(|s|s.covers(at)).map(|s|s.name.clone()),
-                    start_seconds:clock.starts[position],
-                    wall_clock:crate::clock::wall_time(r.start_clock.as_deref(),clock.starts[position]),
+                    section: r
+                        .section
+                        .iter()
+                        .find(|s| s.covers(at))
+                        .map(|s| s.name.clone()),
+                    start_seconds: clock.starts[position],
+                    wall_clock: crate::clock::wall_time(
+                        r.start_clock.as_deref(),
+                        clock.starts[position],
+                    ),
                     artist: c.artist.clone(),
                     duration_seconds: c.duration_seconds,
                     energy: c.energy,
@@ -1430,14 +1543,21 @@ impl Scorer<'_> {
                     at: round4(at),
                     bpm: tempo(c),
                     key: c.key.map(|k| k.to_string()).unwrap_or_default(),
-                    intensity: c.intensity,
+                    intensity: r.intensity.as_ref().and(c.intensity),
+                    measured_intensity: if r.intensity.is_none() {
+                        c.intensity
+                    } else {
+                        None
+                    },
                     target_intensity: r.intensity.as_ref().map(|i| round4(i.target(at))),
                     situations: c.situations.clone().unwrap_or_default(),
                     genres: c.genres.clone().unwrap_or_default(),
                 }
             })
             .collect();
-        let opening = order.first().map_or_else(Vec::new, |&index| self.at_position(pool[index], 0, None));
+        let opening = order
+            .first()
+            .map_or_else(Vec::new, |&index| self.at_position(pool[index], 0, None));
         let transitions: Vec<Transition> = order
             .windows(2)
             .enumerate()
@@ -1445,6 +1565,9 @@ impl Scorer<'_> {
                 let (a, b) = (pool[pair[0]], pool[pair[1]]);
                 let criteria = self.transition(a, b, i + 1);
                 Transition {
+                    rough: self.rough(a, b),
+                    mix_out_seconds: None,
+                    mix_in_seconds: None,
                     from: i + 1,
                     to: i + 2,
                     from_track: a.id.clone(),
@@ -1459,9 +1582,9 @@ impl Scorer<'_> {
                 + transitions.iter().map(|t| t.score).sum::<f64>(),
         );
         Plan {
-            running_seconds:clock.total,
-            overlap_seconds:r.overlap_seconds,
-            start_clock:r.start_clock.clone(),
+            running_seconds: clock.total,
+            overlap_seconds: r.overlap_seconds,
+            start_clock: r.start_clock.clone(),
             recipe: r.name.clone(),
             tracks,
             opening,

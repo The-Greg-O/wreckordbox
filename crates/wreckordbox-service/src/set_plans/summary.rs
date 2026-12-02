@@ -68,26 +68,52 @@ pub fn compact(kept: &Value) -> String {
             cell(&t["bpm"]),
             cell(&t["key"]),
             cell(&t["energy"]),
-            cell(&t["intensity"])
+            cell(
+                t["intensity"]
+                    .as_f64()
+                    .map_or(&t["measured_intensity"], |_| &t["intensity"])
+            )
         );
     }
+    let violations: Vec<_> = plan["violations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut reported = std::collections::BTreeSet::new();
     for t in transitions {
-        let rough: Vec<_> = t["criteria"]
+        let mut rough: Vec<_> = t["rough"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|c| {
-                matches!(c["criterion"].as_str(), Some("key" | "tempo"))
-                    && c["score"].as_f64().is_some_and(|s| s <= 0.0)
-            })
-            .filter_map(|c| c["reason"].as_str())
+            .filter_map(Value::as_str)
             .collect();
+        if rough.is_empty() && plan.get("running_seconds").is_none() {
+            rough = t["criteria"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| {
+                    matches!(c["criterion"].as_str(), Some("key" | "tempo"))
+                        && c["score"].as_f64().is_some_and(|s| s <= 0.0)
+                })
+                .filter_map(|c| c["reason"].as_str())
+                .collect();
+        }
+        let position = format!("Position {} ", t["to"]);
+        for &why in &violations {
+            if why.starts_with(&position) {
+                rough.push(why);
+                reported.insert(why);
+            }
+        }
         if !rough.is_empty() {
             let _ = write!(out, "\n{}→{}  {}", t["from"], t["to"], rough.join(", "));
         }
     }
-    for why in plan["violations"].as_array().into_iter().flatten() {
-        let _ = write!(out, "\n{}", cell(why));
+    for why in violations.into_iter().filter(|why| !reported.contains(why)) {
+        let _ = write!(out, "\n{why}");
     }
     if let Some(v) = plan["intensity_version"].as_u64() {
         let _ = write!(out, "\nIntensity values are of method version {v}.");
