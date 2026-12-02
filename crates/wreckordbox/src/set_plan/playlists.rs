@@ -77,3 +77,33 @@ pub(super) fn from(
         true,
     ))
 }
+
+#[derive(Args)]
+pub struct Unlink {
+    /// The playlist, by identifier or by name.
+    playlist: String,
+    /// Say what would be removed without removing it.
+    #[arg(long)]
+    dry_run: bool,
+    #[arg(long,default_value="dj",value_parser=crate::facts::parse_source)]
+    source: SourceArg,
+}
+
+pub(super) fn unlink(
+    client: &mut Client,
+    as_json: bool,
+    a: &Unlink,
+) -> Result<(String, bool), ServiceError> {
+    let answer: Value = client.call(
+        commands::SETPLANS_UNLINK,
+        json!({"playlist":a.playlist,"dry_run":a.dry_run,"source":a.source}),
+    )?;
+    Ok((
+        if as_json {
+            answer.to_string()
+        } else {
+            answer["message"].as_str().unwrap_or_default().to_owned()
+        },
+        true,
+    ))
+}

@@ -57,6 +57,7 @@ mod run_status;
 mod service_exit;
 mod set_plan_energy;
 mod set_plan_guide;
+mod set_plan_iterate;
 mod set_plans;
 mod sources;
 mod sidecar_on_stick;

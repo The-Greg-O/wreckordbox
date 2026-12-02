@@ -851,12 +851,26 @@ impl Shared {
                     &|query| self.with_library(|library| crate::set_plans::pool(library, query))?,
                 )
             }
+            crate::set_plans::commands::SETPLANS_UNLINK => {
+                crate::set_plans::playlists::unlink(&self.stems, request, |id| {
+                    self.with_library(|library| {
+                        crate::set_plans::playlists::read_order(library, &self.stems, id)
+                    })?
+                })
+            }
             plans if crate::set_plans::answers(plans) => {
                 // Only finding the pool takes the Library; a plan is kept
                 // in the Sidecar alone (wbx-39).
-                crate::set_plans::answer(&self.stems, request, &|wanted| {
-                    self.with_library(|library| crate::set_plans::pool(library, wanted))?
-                })
+                crate::set_plans::answer(
+                    &self.stems,
+                    request,
+                    &|wanted| self.with_library(|library| crate::set_plans::pool(library, wanted))?,
+                    &|id| {
+                        self.with_library(|library| crate::set_plans::playlists::name_of(library, id))
+                            .ok()
+                            .flatten()
+                    },
+                )
             }
             lookups if crate::lookups::answers(lookups) => {
                 // Describing reads the file's tags and no Fact: it must not

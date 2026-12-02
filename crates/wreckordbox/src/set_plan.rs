@@ -43,6 +43,19 @@ pub enum SetPlanCommands {
     },
     /// Edit a draft. Positions are one-based and operations run left to right.
     Edit(editing::EditArgs),
+    /// The best other tracks for one position of a draft, each with its
+    /// score and what it does to the two transitions and the Recipe's
+    /// limits. Reads only.
+    Suggest(editing::SuggestArgs),
+    /// List a draft's revisions, newest first: revision, when, source and
+    /// what changed. `set-plan edit ID --restore REVISION` goes back to one.
+    History {
+        #[arg(value_name = "SET_PLAN_ID")]
+        id: i64,
+    },
+    /// Remove the Recipe a playlist remembers from the Set plan it was
+    /// saved from. The playlist's tracks are not changed.
+    Unlink(playlists::Unlink),
     /// Save a draft to the Library as an ordinary playlist.
     ToPlaylist(playlists::Save),
     /// Start a Sidecar draft in a playlist's current order.
@@ -224,6 +237,9 @@ pub fn run(
         SetPlanCommands::ToPlaylist(args) => playlists::save(client, as_json, args),
         SetPlanCommands::FromPlaylist(args) => playlists::from(client, as_json, args),
         SetPlanCommands::Edit(args) => editing::run(client, as_json, args),
+        SetPlanCommands::Suggest(args) => editing::suggest(client, as_json, args),
+        SetPlanCommands::History { id } => editing::history(client, as_json, *id),
+        SetPlanCommands::Unlink(args) => playlists::unlink(client, as_json, args),
         SetPlanCommands::Delete {
             id,
             dry_run,
@@ -233,15 +249,11 @@ pub fn run(
                 commands::SETPLANS_DELETE,
                 json!({ "id": id, "dry_run": dry_run, "source": source }),
             )?;
-            let verb = if *dry_run { "Would delete" } else { "Deleted" };
             Ok((
                 if as_json {
                     result.to_string()
                 } else {
-                    format!(
-                        "{verb} Set plan {id} {} ({} tracks).",
-                        result["name"], result["tracks"]
-                    )
+                    result["message"].as_str().unwrap_or_default().to_owned()
                 },
                 true,
             ))

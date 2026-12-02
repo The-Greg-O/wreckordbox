@@ -28,7 +28,7 @@ CREATE TABLE set_plan (
 
 mod revisions;
 pub(crate) use revisions::REVISION_SCHEMA;
-pub use revisions::{LinkedPlaylist, PlanChange};
+pub use revisions::{LastEdit, LinkedPlaylist, PlanChange, PlanRevision};
 
 /// A plan to keep.
 pub struct NewSetPlan<'a> {
@@ -107,7 +107,7 @@ impl Sidecar {
             new.source,
             new.description,
             "create",
-            &serde_json::json!({"id":id,"after":kept}),
+            &serde_json::json!({"id":id,"after":kept,"what":new.outcome}),
         )?;
         tx.commit()?;
         kept.ok_or_else(|| {

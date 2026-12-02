@@ -56,6 +56,7 @@ pub(crate) const RECORDS: &[&str] = &[
     "setplans.delete",
     "setplans.edit",
     "setplans.rename",
+    "setplans.unlink",
     "stems.separate",
 ];
 
