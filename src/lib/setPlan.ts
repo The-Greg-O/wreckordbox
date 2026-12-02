@@ -184,7 +184,7 @@ export interface ResolvedProblems {
 
 /**
  * Normalize an optional `problems` field returned by the service on a plan.
- * Accepts `{ count, items: string[] }` (or defensively a bare `string[]`).
+ * Accepts the service's `{ count, sentences: string[] }`, `{ count, items }` (or defensively a bare `string[]`).
  */
 export function normalizeServiceProblems(raw: unknown): SetPlanProblems | null {
   if (!raw) return null;
@@ -195,10 +195,12 @@ export function normalizeServiceProblems(raw: unknown): SetPlanProblems | null {
     return { count: items.length, items };
   }
   if (typeof raw === "object") {
-    const obj = raw as { count?: unknown; items?: unknown };
+    const obj = raw as { count?: unknown; items?: unknown; sentences?: unknown };
     if (typeof obj.count === "number" && Number.isFinite(obj.count) && obj.count >= 0) {
-      const items = Array.isArray(obj.items)
-        ? obj.items.filter((s): s is string => typeof s === "string" && s.length > 0)
+      // The service names the list `sentences`.
+      const list = Array.isArray(obj.sentences) ? obj.sentences : obj.items;
+      const items = Array.isArray(list)
+        ? list.filter((s): s is string => typeof s === "string" && s.length > 0)
         : [];
       return { count: Math.max(Math.round(obj.count), items.length), items };
     }

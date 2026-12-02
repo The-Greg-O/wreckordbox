@@ -76,6 +76,10 @@ describe("Intensity method versions in a Set plan", () => {
 });
 
 describe("Set plan problems resolution", () => {
+  it("reads the service's own name for the list", () => {
+    expect(normalizeServiceProblems({ count: 2, sentences: ["a", "b"] })).toEqual({ count: 2, items: ["a", "b"] });
+  });
+
   it("prefers service-supplied problem counts and sentences over client-only transition counts", () => {
     const service = normalizeServiceProblems({
       count: 5,
