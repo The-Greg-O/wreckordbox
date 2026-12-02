@@ -8,7 +8,7 @@
 //! | Field | Same | Held for review | Rejected |
 //! |---|---|---|---|
 //! | title | the same | | different |
-//! | artists | the same names, in any order | some names shared, not all | no name shared |
+//! | artists | the same names, in any order (a catalogue's number after a name, "Name (2)", is not part of it) | some names shared, not all | no name shared |
 //! | mix name | the same; none and "Original Mix" are the same | different, or one side has none and the other is not the original | |
 //! | remaster | neither is one, or both are (of the same year when both say) | only one is, or of another year | |
 //! | duration | within the tolerance | outside it, or either side does not say | |
@@ -34,6 +34,11 @@ pub const DEFAULT_TOLERANCE_SECONDS: f64 = 3.0;
 /// as the rule-based Decider's normalised match is. The rules here are
 /// deterministic and will look over-sure wherever they are wrong.
 pub const CHECK_PROBABILITY: f64 = 0.9;
+
+/// The confidence of a Fact from a held candidate the agent asked to have
+/// proposed for Review: low on purpose, below any sensible Projection
+/// threshold, so only the DJ's acceptance writes it.
+pub const HELD_PROBABILITY: f64 = 0.4;
 
 /// What a check concludes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -353,9 +358,62 @@ fn compare_title(track: &str, candidate: &str) -> Finding {
     }
 }
 
+/// A name without the number a catalogue puts after it to tell two
+/// artists of one name apart ("Vane (2)" is "Vane"). Only a whole
+/// bracketed number at the very end is dropped.
+#[must_use]
+pub fn without_catalogue_number(name: &str) -> &str {
+    let trimmed = name.trim_end();
+    let Some(inside) = trimmed.strip_suffix(')') else {
+        return trimmed;
+    };
+    let Some((before, number)) = inside.rsplit_once('(') else {
+        return trimmed;
+    };
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) || before.trim().is_empty()
+    {
+        return trimmed;
+    }
+    before.trim_end()
+}
+
+/// A credit with each name's catalogue number dropped
+/// ([`without_catalogue_number`]); everything else as written.
+#[must_use]
+pub fn credit_without_catalogue_numbers(credit: &str) -> String {
+    let mut out = String::with_capacity(credit.len());
+    let mut rest = credit;
+    while let Some(open) = rest.find('(') {
+        let Some(close) = rest[open..].find(')') else {
+            break;
+        };
+        let inside = &rest[open + 1..open + close];
+        let after = &rest[open + close + 1..];
+        let ends_name = after.chars().next().is_none_or(|c| !c.is_alphanumeric());
+        let numbered = !inside.is_empty()
+            && inside.chars().all(|c| c.is_ascii_digit())
+            && !rest[..open].trim().is_empty()
+            && ends_name;
+        if numbered {
+            out.push_str(rest[..open].trim_end());
+        } else {
+            out.push_str(&rest[..=open + close]);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
 fn compare_artists(track: &str, candidate: &str) -> Finding {
-    let ours: Vec<String> = artists(track).iter().map(|a| normalise(a)).collect();
-    let theirs: Vec<String> = artists(candidate).iter().map(|a| normalise(a)).collect();
+    let names = |credit: &str| -> Vec<String> {
+        artists(credit)
+            .iter()
+            .map(|a| normalise(without_catalogue_number(a)))
+            .collect()
+    };
+    let ours = names(track);
+    let theirs = names(candidate);
     let shared = theirs.iter().filter(|name| ours.contains(name)).count();
     let mut sorted_ours = ours.clone();
     sorted_ours.sort();
@@ -595,6 +653,25 @@ mod tests {
             label: "LOWFIELD".to_owned(),
         };
         assert_eq!(verdict(&candidate), Verdict::Accepted);
+    }
+
+    #[test]
+    fn a_catalogues_number_after_an_artists_name_is_not_part_of_the_name() {
+        assert_eq!(without_catalogue_number("Vane (2)"), "Vane");
+        assert_eq!(without_catalogue_number("Vane (Live)"), "Vane (Live)");
+        assert_eq!(without_catalogue_number("(2)"), "(2)");
+        assert_eq!(
+            credit_without_catalogue_numbers("Vane (2) & Kessler (14) feat. Odd (Live)"),
+            "Vane & Kessler feat. Odd (Live)"
+        );
+        assert_eq!(
+            credit_without_catalogue_numbers("Unit (7)teen"),
+            "Unit (7)teen"
+        );
+        let found = compare_artists("Kessler & Vane", "Vane (2), Kessler");
+        assert_eq!(found.verdict, Verdict::Accepted, "{}", found.message);
+        // A number that is the name is still the name.
+        assert_eq!(compare_artists("Vane 2", "Vane").verdict, Verdict::Rejected);
     }
 
     #[test]

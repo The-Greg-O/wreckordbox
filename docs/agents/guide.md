@@ -15,6 +15,38 @@ against a fixture Library. A test (`crates/wreckordbox/tests/it/agent_guide.rs`)
 fails when the CLI has a command this guide has no section for, so if you add a
 command, add its section here.
 
+## What changed
+
+The guide has a version: `wreckordbox status` and the MCP tool `read_status`
+say which one this build carries, and `wreckordbox guide --since N` (MCP:
+`read_guide` with `since`) answers only the sections changed after version
+N. Remember the version you read; when `status` says a later one, ask for
+what changed since yours. Newest first:
+
+- **2** (2026-12-01): `status` says first which Library (by the window's
+  name for it), build, window, Library Protection and guide version. The new
+  `guide` command and the MCP tools `read_guide` and
+  `read_set_planning_guide` read the guides in pieces; every MCP read is cut
+  to about 20,000 characters unless asked (`full`, `skip`). A proposal that
+  went stale is marked in `review waiting` and listed by the new `facts
+  stale`; `facts record` warns when the DJ already rejected the value, and
+  `--dry-run` says so first. The new `cues list` and `cues remove` read
+  and remove a track's cues. `lookup check` ignores a catalogue's number
+  after an artist's name, and `--propose-held` records a held candidate
+  for Review at low confidence. A read that loses the service is asked
+  once more; `lyrics import-embedded` takes track ids as plain arguments;
+  `lyrics fetch` lists the tracks it did not reach in `not_reached`; a tag
+  term given without its parent is answered with the terms it may mean.
+  Sections: `status`, `guide`, `what-changed`,
+  `where-you-are-the-guides-and-long-answers`, `facts-record`,
+  `facts-record-many`, `facts-stale`, `review-waiting`, `cues`, `cues-list`,
+  `cues-remove`, `lookup-check`, `how-the-command-works`,
+  `lyrics-import-embedded`, `lyrics-fetch`.
+- **1** (2026-11-30): The guide as it stood before it had versions.
+  Sections: `rules-that-bind-you`.
+
+<!-- guide-content: ef91127442998fd6 -->
+
 ## Rules that bind you
 
 These come from the repository's `AGENTS.md` and from how the Library is
@@ -104,6 +136,16 @@ explicit request to turn Library Protection off, and takes a required
   Protection is on), `propose_only` ("Assistants may only propose" is on for
   `agent:*` sources: record a Fact for Review instead), and `write_refused`
   (another guard said no, such as rekordbox running; the message is the reason).
+- **A read that loses the service is asked once more.** The window hosts the
+  service, so a window that restarts takes it away for a moment. A reading
+  command (`status`, `tracks list`/`show`/`query`/`file-tags`, `mytags
+  list`/`show`/`tracks`, `playlists tree`/`tracks`, `history`, `cues list`,
+  `facts show`/`stale`/`kinds`/`standing`, `review waiting`/`rejected`,
+  `lyrics show`/`list`/`search`) and every MCP read tool waits 1.5 s
+  (`WRECKORDBOX_RETRY_WAIT_MS`) and asks again, once, before it fails with
+  `service_failed` ("lost the Library service ... asked again"). A command
+  that changes anything is never sent twice: when one fails this way, read
+  the state back before you repeat it.
 - **Reads never write.** No reading command changes the Library, the Sidecar
   or a Stick.
 - **What "changes the Library" means.** Ratings, colour labels, MyTags,
@@ -564,17 +606,82 @@ authoritative.
 ### `wreckordbox status`
 
 Reads: the service. Changes nothing (starts the service if none is running).
-Arguments: none.
+Arguments: none. **Run it first in every session, and say in your first
+answer, in one line, which Library and build you are working on.** Its
+first lines say where you are:
+
+```text
+Library: Your Library at /.../master.db (40 tracks)
+Build: 0.1.0, built 2026-12-01 (abc1234)
+Window: a window is open on this Library and hosts the service; the DJ sees every change at once.
+Library Protection: off.
+Guide: version 2 (`wreckordbox guide`; `wreckordbox guide --since N` for what changed).
+Library service is running (pid 1763103)
+Socket:  /run/user/1000/wreckordbox/03f4....sock
+```
+
+- **Library** is named as the window's status line names it: `Your Library`
+  (the rekordbox Library), `Copy of your Library` (a practice copy: a line
+  says nothing outside the copy is written), or `wreckordbox Library` (a copy
+  the DJ made their Library).
+- **Build** is this command's own: its version, its program file's date, and
+  the commit when the build was shipped with one.
+- **Window** says whether a window hosts the service. `no window is open on
+  this Library` while the DJ has a window open means you are on another
+  Library than the one the DJ is looking at: stop and say so.
+- **Guide** is the version of this guide built into the command (see
+  [What changed](#what-changed)).
+- A line starting `Warning:` follows when the service is another build than
+  this command, when a newer build is installed beside this one (the
+  folder's set-up points at an old build), or when the service is too old to
+  say where it is. Tell the DJ; do not work round it.
 
 ```sh
 wreckordbox --json status
 ```
 ```json
 {"running": true, "pid": 1763103, "version": "0.1.0", "protocol": 1,
- "library": {"path": "/.../master.db", "tracks": 40}, "socket": "/run/user/1000/wreckordbox/03f4....sock"}
+ "library": {"path": "/.../master.db", "tracks": 40, "name": "Your Library", "practice_copy": false},
+ "socket": "/run/user/1000/wreckordbox/03f4....sock",
+ "build": {"version": "0.1.0", "built": "2026-12-01", "commit": "abc1234", "program": "/.../wreckordbox"},
+ "service_build": {"version": "0.1.0", "built": "2026-12-01", "program": "/.../wreckordbox"},
+ "hosted_by_window": true, "library_protection": false, "guide_version": 2, "warnings": []}
 ```
 
-Fails: `library_missing`, `library_locked`, `library_damaged`, `service_failed`.
+`build.newer` (`{program, built}`) is there when a newer build is installed
+beside this one. Fails: `library_missing`, `library_locked`,
+`library_damaged`, `service_failed`.
+
+### `wreckordbox guide`
+
+Reads: this guide and the set planning guide, built into the command.
+Changes nothing; needs no service and no Library. Use it instead of opening
+the file: no answer is longer than about 20,000 characters unless you ask
+for more.
+
+```sh
+wreckordbox guide                         # the table of contents: `id: heading`, one line each
+wreckordbox guide tracks rate             # one section, by its id or its command's name
+wreckordbox guide --search "protection refused"   # the paragraphs with every word, with their sections
+wreckordbox guide --since 1               # what changed after version 1, and those sections
+wreckordbox guide --set-planning keys     # the same, over the set planning guide
+```
+
+- `SECTION`: an id from the table of contents (`tracks-rate`), or the
+  command's name (`tracks rate`). A name that matches no one section is
+  answered with the nearest ids (`bad_request`).
+- A section that is too long with its subsections (`command-reference`)
+  prints its own text and its subsections' ids; ask for those. `--full`
+  prints everything; `--offset N` goes on from where a cut answer stopped.
+- `--search TEXT`: every word must appear in the paragraph, in any case;
+  `--limit` (10) and `--offset` page through the matches.
+- `--since VERSION`: the entries of [What changed](#what-changed) after that
+  version and the text of the sections they name.
+- `--json`: `{guide, title, version, contents: [...], what_changed: [...]}`
+  for the contents; `{id, heading, markdown, subsections?, next_offset?}` for
+  a section; `{total, offset, next_offset, matches: [{section, heading, text}]}`
+  for a search; `{version, since, changes: [...], sections: [...], not_shown?}`
+  for `--since`.
 
 ### `wreckordbox tracks`
 
@@ -709,6 +816,55 @@ wreckordbox --json tracks remove 10039
 ```
 
 Fails: `track_not_found`, `library_protected`, `write_refused`.
+
+### `wreckordbox cues`
+
+A track's memory cues, hot cues and loops: `list` reads them, `remove`
+takes some away. Adding and moving cues is done in the window.
+
+### `wreckordbox cues list`
+
+Reads only. Argument: `<TRACK_ID>`. The track's cues in the player's order
+(by position), each with the `id` that `cues remove` takes, `kind`
+(`memory` or `hot`), the hot cue's `slot` letter, `position_ms`, `time`,
+and for a loop `loop_out_ms` and `active_loop`.
+
+```sh
+wreckordbox --json cues list 10001
+```
+```json
+{"track": "10001", "title": "Glass Harbour", "cues": [
+  {"id": "c41", "kind": "memory", "position_ms": 1000, "time": "0:01.00"},
+  {"id": "c42", "kind": "hot", "slot": "A", "position_ms": 17000, "time": "0:17.00"}]}
+```
+
+Fails: `track_not_found`.
+
+### `wreckordbox cues remove`
+
+**Changes the Library.** Removes the cues named from one track, only when
+the DJ asked for those cues to go. Arguments: `<TRACK_ID> <CUE_ID>...`
+(ids as `cues list` prints them), with `--run`, `--source` and
+`--description` as on every edit. All of the cues named are removed or,
+when one is not a cue of that track, none (`cue_not_found`). Answers
+the cues `removed` (as they were), those `remaining`, and `run`. It is one step of the window's Undo
+history ("Remove cues"), and that is how it is taken back: `runs unwind`
+answers `cannot_reverse` for cue edits, so tell the DJ to press Undo. The
+window is told to read the track's cues again. There is no proposal kind
+for cues: a cue removal is not held for Review, and it is refused while
+"Assistants may only propose" is on.
+
+```sh
+wreckordbox --json cues remove 10001 c41 --source agent:cue-tidier
+```
+```json
+{"track": "10001", "title": "Glass Harbour", "removed": [{"id": "c41", "kind": "memory", "position_ms": 1000, "time": "0:01.00"}],
+ "remaining": [{"id": "c42", "kind": "hot", "slot": "A", "position_ms": 17000, "time": "0:17.00"}],
+ "run": {"id": 21}}
+```
+
+Fails: `track_not_found`, `cue_not_found`, `library_protected`,
+`write_refused`.
 
 ### `wreckordbox mytags`
 
@@ -1239,7 +1395,29 @@ Fails: `invalid_source` (no source and no Run), an undeclared kind or a value
 of the wrong type (including overlapping `--add`/`--remove` terms or `--remove`
 with `--source dj`), `bad_request` (reason over 500 characters or control
 characters), `track_not_found`, a Tag schema with a mistake (every `facts.*`
-command is refused until it is fixed).
+command is refused until it is fixed). A term of a Tag schema dimension that
+is not one of its terms but is near some (given without its parent, as
+`melodic` for `house-melodic`; in another case; with a slip) is refused
+with them first: `genre has no "melodic"; did you mean house-melodic,
+techno-melodic? genre is one of: ...`. Record the one you meant; when two
+are offered, the track's other tags or the DJ decide which.
+
+**A value the DJ already rejected.** The DJ's rejection is of the suggestion
+(this track, field, value and source): the same value from the same source
+is recorded but never shown in Review again. The answer then carries
+`warnings`, and the text output a `Warning:` line:
+
+```json
+{"facts": [{"id": 9, ...}], "warnings": [{"fact": 9, "track": "10002", "kind": "energy", "value": 4,
+  "rejected_on": "2026-11-29", "rejection": 41,
+  "message": "previously rejected on 2026-11-29: recorded but not shown; propose a different value or ask the DJ"}]}
+```
+
+`--dry-run` records nothing: it makes every check a recording makes and
+answers `{"dry_run": true, "would_record": 1, "warnings": [...]}` (the
+message then reads `it would be recorded but not shown`). Use it before
+proposing again a value you proposed before. Do not get round a rejection
+with another source name: tell the DJ.
 
 ### `wreckordbox facts record-many`
 
@@ -1247,8 +1425,34 @@ Changes the Sidecar: many Facts in one Run, all or none. Reads one JSON object
 per line (or a JSON array) from standard input or `--file PATH`:
 `{"track": "10003", "kind": "genre", "value": {"add": ["downtempo"], "remove": ["progressive"]}, "confidence": 0.8, "reason": "Downtempo rather than Progressive"}`.
 `--source`, `--confidence`, `--reason`, `--run`, `--description` apply to every
-line that does not say them. Fails: `bad_request` ("there are no Facts to
-record") and the `facts record` errors, naming the line.
+line that does not say them. `--dry-run` and `warnings` as for
+[`facts record`](#wreckordbox-facts-record). Fails: `bad_request` ("there are
+no Facts to record") and the `facts record` errors, naming the line.
+
+### `wreckordbox facts stale`
+
+Reads the Facts that can no longer be accepted or projected as they stand.
+Changes nothing. Options: `--source SOURCE` (only that source's: pass your
+own, and measure those again without being asked), `--track ID` (repeat).
+
+```sh
+wreckordbox --json facts stale --source agent:claude
+```
+```json
+{"count": 1, "stale": [{"fact": 12, "track": "10004", "title": "Fixture Track 4", "field": "first_beat",
+  "source": {"kind": "agent", "name": "claude"}, "why": "grid changed since measured", "waiting": true,
+  "remedy": "measure again against the grid as it is now (`wreckordbox grid first-beat 10004`) and record the new value; it replaces this Fact"}]}
+```
+
+- `grid changed since measured`: a `first_beat` proposal measured against a
+  beat grid the DJ has since edited. It still waits in Review (`waiting`),
+  where accepting it is refused; `review waiting` marks it too.
+- `audio changed since measured`: a Measurement (a kind `facts kinds` lists
+  as a measurement) of audio the track no longer has. It is never projected
+  and is not offered in Review.
+- Energy, Prep colour, titles, artists, the Genre field and tags are
+  compared with the Library as it is at each listing, so they do not go
+  stale.
 
 ### `wreckordbox facts show`
 
@@ -1526,16 +1730,29 @@ answered by `tool:lookup-check`. Argument: `<TRACK_ID>`. Options:
 other name `version`, `duration` in seconds or `m:ss`, `label`,
 `release_date`, any declared kind such as `genre`), `--address` (where it was
 found), `--date YYYY-MM-DD` (when), `--tolerance SECONDS` (3), `--run`,
-`--dry-run`. Different title, or no artist in common: `rejected`. Another
+`--dry-run`, `--propose-held`. Different title, or no artist in common: `rejected`. Another
 mix, a remaster on one side only, a duration outside the tolerance, another
 release year or label: `held`. Titles are compared ignoring case,
 apostrophes and punctuation; a mix or remaster after a dash counts as one in
-brackets. An accepted candidate's fields (not `duration`) become Facts of
+brackets. A number a catalogue puts after an artist's name to tell two of
+one name apart ("Vane (2)") is not part of the name: it is ignored in the
+comparison and left out of the artist recorded. An accepted candidate's fields (not `duration`) become Facts of
 the kind of the same name (`mix_name` and `version` are the kind `version`)
 from `web:<address>`, in the check's Run, whose description carries the
 address and the date; fields whose kind is not declared are listed in
 `not_recorded`. A `mix_name` and a `version` that disagree are refused
 (`invalid_candidate`); a bad address or date is `invalid_lookup`.
+
+A held candidate makes no Fact unless you pass `--propose-held` (MCP:
+`propose_held`). Then its fields are recorded as an accepted candidate's
+are, but at confidence 0.4 and with the reason "held by lookup check: ..."
+that Review shows, and the answer has `"proposed_held": true`; the verdict
+and the Decision stay `held`. Use it when you judge the hold is only a
+missing detail (the source gives no duration) and the DJ should see the
+candidate; say so to the DJ. Never use it to get round a hold for another
+mix, master or release. Projection leaves them waiting (its default is to
+wait; a policy threshold above 0.4 also holds them), so only the DJ's
+acceptance writes them. Try it with `--dry-run` first.
 
 ```sh
 wreckordbox --json lookup check 10001 --candidate '{"artist":"Kessler","title":"Day Signal"}' --address https://shop.example.test/1 --date 2026-11-10
@@ -2031,8 +2248,9 @@ without a date, a bad date), `invalid_source`, `track_not_found`,
 Changes the Sidecar: reads the lyrics already in tracks' audio tags (ID3v2
 `SYLT` then `USLT` in MP3, AIFF and WAV; Vorbis `LYRICS` then `UNSYNCEDLYRICS`
 in FLAC and Ogg; MP4 `©lyr`) and records each as source `tool:file-tags`, all
-in one Run of `--source` (required unless `--run`). `--tracks ID...` (left out:
-every track), `--dry-run` (reads and reports, records nothing, needs no source).
+in one Run of `--source` (required unless `--run`). The tracks are plain
+arguments, `<TRACK_ID>...`, or `--tracks ID...`, or both (left out: every
+track). `--dry-run` (reads and reports, records nothing, needs no source).
 The audio files are only read. A file without lyrics is `none` and records
 nothing (it does not mean the track has none); a missing or unreadable file is
 `failed` with its `problem`. Refused, dry run included, for a Library hosted on
@@ -2059,6 +2277,13 @@ only `status` (`found`, `instrumental`, `not_found`, `ambiguous`, `skipped`,
 `fact` ID and `reason`. Never overwrites a DJ-supplied or embedded lyrics
 record unless `--replace` is given.
 
+A batch is not refused whole for one track. A track that is not in the
+Library, or that was not reached because the Library service was lost or
+recording stopped part-way, is listed in `not_reached` with its `reason`
+(and `stopped` says why the batch ended early); the text output ends with
+`N not reached: ID ... Ask for these again.` What was recorded before stays
+recorded: ask again for only the tracks in `not_reached`.
+
 ```sh
 wreckordbox --json lyrics fetch 10001 10002 --source agent:claude
 ```
@@ -2071,7 +2296,7 @@ wreckordbox --json lyrics fetch 10001 10002 --source agent:claude
              "synced": false, "line_count": 0}]}
 ```
 
-Fails: `track_not_found`, `invalid_source`, `run_finished`, `sidecar_on_stick`.
+Fails: `invalid_source`, `run_finished`, `sidecar_on_stick`.
 
 ### `wreckordbox lyrics list`
 
@@ -2294,6 +2519,13 @@ default `--json` keeps its full shape.
 {"count": 0, "waiting": [], "token": "7b7d.09612b07b5ecb5a5", "row_tokens": {}, "runs": [], "library_protected": true}
 ```
 
+`stale` (left out when empty) maps each listed Fact that can no longer be
+accepted as it stands to why, as `{"12": "grid changed since measured"}`:
+accepting it would be refused (`review_changed`). The text output adds a
+`stale:` line under the row, and `--compact` rows carry `stale` (null when
+not). Whoever proposed it measures again: see
+[`facts stale`](#wreckordbox-facts-stale).
+
 Show these to the DJ; their answer is theirs to give.
 
 The window can narrow this listing by field and minimum confidence, then
@@ -2496,6 +2728,33 @@ name (or `RBXPORT_OPTIONS`), `WRECKORDBOX_RUNTIME_DIR`,
   `source`: an agent's change never joins the DJ's Run, so it never inherits
   the DJ's attribution. Start a Run of your own with `change_run_start`.
 
+### Where you are, the guides, and long answers
+
+- **`read_status` first.** The server's `initialize` instructions start with
+  the same lines as `wreckordbox status` (see [`wreckordbox status`](#wreckordbox-status)):
+  the Library by the window's name for it and its path, the build, whether a
+  window hosts the service, Library Protection, the guide's version, and any
+  warning. `initialize` starts nothing, so with no service running it names
+  the Library this server's environment points at and says no window is open
+  on it. `read_status` answers the same text as `summary`, with the fields
+  of `status --json`. Say in your first answer, in one line, which Library
+  and build you are on; on a warning, or `no window is open` while the DJ
+  has one open, stop and say so.
+- **`read_guide`** answers this guide and **`read_set_planning_guide`** the
+  set planning guide, from the documents built into the server, with no
+  service: the table of contents with no arguments (and, for this guide, its
+  version and the latest entries of [What changed](#what-changed)); one
+  section with `section` (an id, or a command's name); the matching
+  paragraphs with `search` (`limit`, `offset`); and, for this guide, only
+  what changed after a version with `since`. `full` answers everything.
+- **No read answers more than about 20,000 characters unless you ask.** The
+  track reads page by `limit` (20, at most 200) and `offset` with compact
+  rows. Every other read tool takes `full` and `skip`: when its answer is
+  too long, its longest list is cut to fit and `truncated` says which list,
+  how many rows of how many are shown, and the `skip` that answers the next
+  ones (`next_skip`); `full: true` answers everything. A long text with no
+  list is cut and named in `truncated_text`.
+
 ### Tools
 
 Reads (each named after the CLI command it mirrors in its description):
@@ -2508,14 +2767,14 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_decisions`, `read_decision`, `read_lookup_description`,
 `read_lookup_fetch` (queries MusicBrainz, Discogs and AcoustID; records nothing),
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
-`read_review_waiting`, `read_review_rejected`, `read_projection_barriers`,
+`read_cues`, `read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
 `read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
-`read_set_planning_guide` (answered by the server itself, with no service).
+`read_set_planning_guide` and `read_guide` (answered by the server itself, with no service).
 
-Changes to the Library: `change_track_rating`, `change_prep_colour`,
+Changes to the Library: `change_track_rating`, `change_prep_colour`, `change_cues_remove`,
 `change_mytag_assign`, `change_mytag_unassign`, `change_mytag_create`,
 `change_mytag_rename`, `change_mytag_move`, `change_track_tags`,
 `change_playlist_create`, `change_playlist_create_folder`,

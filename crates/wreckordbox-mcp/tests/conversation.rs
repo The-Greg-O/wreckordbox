@@ -31,10 +31,14 @@ struct Sandbox {
 
 impl Sandbox {
     fn new() -> Self {
+        Self::with_shape(Shape::default())
+    }
+
+    fn with_shape(shape: Shape) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library");
         std::fs::create_dir_all(&library).unwrap();
-        let location = fixture::build(&library, Shape::default()).unwrap();
+        let location = fixture::build(&library, shape).unwrap();
         fixture::write_options_json(
             &dir.path().join("options.json"),
             location.master_db.to_str().unwrap(),
@@ -70,6 +74,11 @@ impl Sandbox {
 
     /// The MCP server, with the environment a test's `wreckordbox` gets.
     fn server(&self) -> Server {
+        self.server_with(&[])
+    }
+
+    /// The same, with more environment.
+    fn server_with(&self, env: &[(&str, &str)]) -> Server {
         let program = PathBuf::from(env!("CARGO_BIN_EXE_wreckordbox-mcp"));
         let cli = program.with_file_name("wreckordbox");
         assert!(
@@ -88,6 +97,7 @@ impl Sandbox {
             .env("WRECKORDBOX_RUNTIME_DIR", self.path("run"))
             .env("WRECKORDBOX_SIDECAR_DIR", self.path("sidecar"))
             .env("WRECKORDBOX_IDLE_EXIT_SECS", "5")
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -772,8 +782,23 @@ fn the_set_planning_guide_is_read_without_a_service() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/agents/set-planning.md"),
     )
     .unwrap();
-    assert_eq!(guide["markdown"], document);
-    assert_eq!(guide["sections"][0]["id"], "keys", "{}", guide["sections"]);
+    // The table of contents by default: the whole guide overflowed a client.
+    assert!(guide.get("markdown").is_none(), "{guide}");
+    assert_eq!(
+        guide["contents"][0], "keys: 1. Keys",
+        "{}",
+        guide["contents"]
+    );
+    assert!(guide.to_string().len() < 20_000);
+    let keys =
+        structured(&server.call("read_set_planning_guide", json!({"section": "keys"}))).clone();
+    assert!(
+        keys["markdown"].as_str().unwrap().starts_with("## 1. Keys"),
+        "{keys}"
+    );
+    assert!(document.contains(keys["markdown"].as_str().unwrap()));
+    let whole = structured(&server.call("read_set_planning_guide", json!({"full": true}))).clone();
+    assert_eq!(whole["markdown"], document);
     // Nothing was started for it: no service, no runtime folder.
     assert!(Client::connect(&server.socket).is_err());
     assert!(!sandbox.path("run").exists());
@@ -1594,11 +1619,414 @@ fn read_tracks_file_tags_is_compact_by_default_and_supports_raw() {
     assert!(compact["tracks"][0]["raw"].is_null(), "{compact}");
     assert_eq!(compact["tracks"][0]["summary"]["artwork"]["present"], true);
 
-    let full = structured(&server.call(
-        "read_tracks_file_tags",
-        json!({"ids": [id], "raw": true}),
-    ))
-    .clone();
+    let full = structured(&server.call("read_tracks_file_tags", json!({"ids": [id], "raw": true})))
+        .clone();
     assert!(full["tracks"][0]["raw"].is_array(), "{full}");
     assert!(!full["tracks"][0]["raw"].as_array().unwrap().is_empty());
+}
+
+// What an outside agent tripped over (n-agent-fit).
+
+#[test]
+fn the_instructions_say_first_which_library_and_build_and_start_nothing() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+
+    let answer = server.start();
+
+    let instructions = answer["result"]["instructions"].as_str().unwrap();
+    let lines: Vec<&str> = instructions.lines().collect();
+    assert!(
+        lines[0].starts_with("Library: Your Library at ")
+            && lines[0].contains(sandbox.location.master_db.to_str().unwrap()),
+        "{instructions}"
+    );
+    assert!(
+        lines[1].starts_with("Build: 0.1.0, built 2"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("no service is running for this Library"),
+        "{instructions}"
+    );
+    assert!(instructions.contains("Guide: version "), "{instructions}");
+    assert!(
+        instructions.contains("Call read_status first"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Never claim to be the DJ"),
+        "{instructions}"
+    );
+    // Saying where it is started nothing.
+    assert!(Client::connect(&server.socket).is_err());
+    assert!(!sandbox.path("run").exists());
+}
+
+#[test]
+fn the_instructions_of_a_server_on_a_running_service_say_what_the_service_says() {
+    let sandbox = Sandbox::new();
+    sandbox.protect(true);
+    std::fs::write(
+        sandbox
+            .location
+            .master_db
+            .with_file_name("wreckordbox-copy.json"),
+        r#"{"copied_from":"/elsewhere/master.db","copied_at":1}"#,
+    )
+    .unwrap();
+    let mut first = sandbox.server();
+    first.start();
+    let status = structured(&first.call("read_status", json!({}))).clone();
+
+    let mut second = sandbox.server();
+    let instructions = second.start()["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert!(
+        instructions.starts_with("Library: Copy of your Library at "),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("This is a practice copy"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Library Protection: on"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Window: no window is open on this Library"),
+        "{instructions}"
+    );
+    // `read_status` says the same, first.
+    let summary = status["summary"].as_str().unwrap();
+    assert!(
+        instructions.starts_with(summary),
+        "{summary}\n---\n{instructions}"
+    );
+    assert_eq!(status["library"]["name"], "Copy of your Library");
+    assert_eq!(status["library"]["practice_copy"], true);
+    assert_eq!(status["library"]["tracks"], 40);
+    assert_eq!(status["library_protection"], true);
+    assert_eq!(status["hosted_by_window"], false);
+    assert_eq!(status["build"]["version"], "0.1.0");
+    assert!(status["guide_version"].as_u64().unwrap() >= 2);
+    assert!(status["warnings"].is_array());
+}
+
+#[test]
+fn the_agent_guide_is_read_in_pieces_without_a_service() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+
+    let contents = structured(&server.call("read_guide", json!({}))).clone();
+    assert!(
+        contents.to_string().len() < 20_000,
+        "{}",
+        contents.to_string().len()
+    );
+    let version = contents["version"].as_u64().unwrap();
+    assert!(
+        contents["contents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "  tracks-rate"),
+        "{contents}"
+    );
+    assert_eq!(contents["what_changed"][0]["version"], version);
+
+    let section = structured(&server.call("read_guide", json!({"section": "tracks rate"}))).clone();
+    assert_eq!(section["id"], "tracks-rate");
+    assert!(section["markdown"]
+        .as_str()
+        .unwrap()
+        .starts_with("### `wreckordbox tracks rate`"));
+
+    let found = structured(&server.call(
+        "read_guide",
+        json!({"search": "library protection refused", "limit": 2}),
+    ))
+    .clone();
+    assert_eq!(found["matches"].as_array().unwrap().len(), 2);
+    assert!(found["next_offset"].as_u64().is_some(), "{found}");
+
+    let since = structured(&server.call("read_guide", json!({"since": version - 1}))).clone();
+    assert_eq!(since["changes"].as_array().unwrap().len(), 1);
+    assert!(!since["sections"].as_array().unwrap().is_empty());
+
+    let missing = refused(&server.call("read_guide", json!({"section": "zzzqqq"})));
+    assert_eq!(missing["code"], "bad_request");
+    assert!(Client::connect(&server.socket).is_err());
+}
+
+#[test]
+fn a_read_longer_than_one_answer_is_cut_and_says_how_to_go_on() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server_with(&[("WRECKORDBOX_MCP_ANSWER_CHARS", "200")]);
+    server.start();
+
+    let cut = structured(&server.call("read_playlists", json!({}))).clone();
+    let whole = structured(&server.call("read_playlists", json!({"full": true}))).clone();
+
+    assert!(whole.get("truncated").is_none(), "{whole}");
+    assert!(
+        whole.to_string().len() > 200,
+        "the fixture's playlists fit: {whole}"
+    );
+    let said = &cut["truncated"];
+    assert!(
+        said["shown"].as_u64().unwrap() < said["total"].as_u64().unwrap(),
+        "{cut}"
+    );
+    assert!(
+        cut["playlists"].as_array().unwrap().len() < whole["playlists"].as_array().unwrap().len()
+    );
+    let next = said["next_skip"].as_u64().unwrap();
+    let more = structured(&server.call("read_playlists", json!({"skip": next}))).clone();
+    assert_eq!(more["truncated"]["skipped"], next);
+    // Every read without pages of its own takes the two arguments.
+    let listed = server.request("tools/list", json!({}));
+    for tool in listed["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        if name.starts_with("read_") {
+            assert!(
+                tool["inputSchema"]["properties"].get("full").is_some(),
+                "{name} has no way to ask for everything"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_value_the_dj_rejected_is_warned_about_before_and_after_it_is_recorded_again() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let track = structured(&server.call("read_tracks", json!({"limit": 1})))["tracks"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let propose = |stars: u64, dry_run: bool| json!({"facts": [{"track": track, "kind": "energy", "value": stars}], "confidence": 0.6, "dry_run": dry_run});
+    let first = structured(&server.call("change_record_facts", propose(4, false))).clone();
+    assert!(first.get("warnings").is_none(), "{first}");
+    // The DJ rejects it (through another client: it is not a tool).
+    let fact = first["facts"][0]["id"].as_i64().unwrap();
+    let _: Value = sandbox
+        .client()
+        .call(
+            "review.reject",
+            json!({"facts": [fact], "source": {"kind": "dj"}}),
+        )
+        .unwrap();
+
+    let preview = structured(&server.call("change_record_facts", propose(4, true))).clone();
+    assert_eq!(preview["dry_run"], true);
+    let message = preview["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("previously rejected on 2")
+            && message.contains("it would be recorded but not shown"),
+        "{message}"
+    );
+    let other = structured(&server.call("change_record_facts", propose(3, true))).clone();
+    assert_eq!(other["warnings"].as_array().unwrap().len(), 0, "{other}");
+
+    let again = structured(&server.call("change_record_facts", propose(4, false))).clone();
+    assert_eq!(
+        again["warnings"][0]["fact"], again["facts"][0]["id"],
+        "{again}"
+    );
+    assert!(again["warnings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains(": recorded but not shown; propose a different value or ask the DJ"));
+
+    // Nothing of this agent's is stale; the tool answers a list.
+    let stale = structured(&server.call(
+        "read_facts_stale",
+        json!({"from": {"kind": "agent", "name": "test-agent"}}),
+    ))
+    .clone();
+    assert_eq!(stale["count"], 0, "{stale}");
+    let waiting = structured(&server.call("read_review_waiting", json!({}))).clone();
+    assert!(waiting.get("stale").is_none(), "{waiting}");
+}
+
+#[test]
+fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
+    let sandbox = Sandbox::new();
+    let track = fixture::track_id(0);
+    {
+        // The cues are in the Library before the service reads it.
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        writer.add_cue(&track, 0, 1_000).unwrap();
+        writer.add_cue(&track, 1, 9_000).unwrap();
+    }
+    let mut server = sandbox.server();
+    server.start();
+
+    let listed = structured(&server.call("read_cues", json!({"track": track}))).clone();
+    let cues = listed["cues"].as_array().unwrap();
+    assert_eq!(cues.len(), 2, "{listed}");
+    assert_eq!(cues[1]["kind"], "hot");
+    let memory = cues[0]["id"].as_str().unwrap().to_owned();
+
+    // A cue that is not this track's: refused, and nothing is removed.
+    let wrong = refused(&server.call(
+        "change_cues_remove",
+        json!({"track": track, "cues": [memory, "no-such-cue"]}),
+    ));
+    assert_eq!(wrong["code"], "cue_not_found", "{wrong}");
+
+    let removed = structured(&server.call(
+        "change_cues_remove",
+        json!({"track": track, "cues": [memory]}),
+    ))
+    .clone();
+    assert_eq!(removed["removed"].as_array().unwrap().len(), 1, "{removed}");
+    let left = structured(&server.call("read_cues", json!({"track": track}))).clone();
+    assert_eq!(left["cues"].as_array().unwrap().len(), 1, "{left}");
+    assert_eq!(left["cues"][0]["kind"], "hot");
+}
+
+/// Stands where the service's socket is, as a window that is going away:
+/// takes `connections` connections, reads each one's request and closes it
+/// without answering, then is gone. Answers the commands it was sent.
+fn a_service_that_goes_away(
+    sandbox: &Sandbox,
+    connections: usize,
+) -> std::thread::JoinHandle<Vec<String>> {
+    let socket = sandbox.config().socket_path(&sandbox.location);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        let mut taken = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while taken.len() < connections && std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    let mut line = String::new();
+                    let _ = BufReader::new(&stream).read_line(&mut line);
+                    let asked: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    taken.push(asked["command"].as_str().unwrap_or("").to_owned());
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        drop(listener);
+        let _ = std::fs::remove_file(&socket);
+        taken
+    })
+}
+
+#[test]
+fn a_read_that_loses_the_service_is_asked_once_more_and_a_change_is_not() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server_with(&[("WRECKORDBOX_RETRY_WAIT_MS", "300")]);
+    server.start();
+
+    // The window goes away under a read: the read waits, asks again, and
+    // is answered by the service that is there now.
+    let going = a_service_that_goes_away(&sandbox, 1);
+    let read = server.call("read_tracks", json!({"limit": 1}));
+    assert_eq!(going.join().unwrap().len(), 1);
+    assert_eq!(
+        structured(&read)["tracks"].as_array().unwrap().len(),
+        1,
+        "{read}"
+    );
+    let track = structured(&read)["tracks"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _: Value = sandbox.client().call("stop", json!({})).unwrap();
+    let socket = sandbox.config().socket_path(&sandbox.location);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while socket.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // A change is never sent twice: the service may have made it.
+    let going = a_service_that_goes_away(&sandbox, 2);
+    let change = refused(&server.call("change_track_rating", json!({"id": track, "rating": 4})));
+    assert_eq!(change["code"], "service_failed", "{change}");
+    assert!(
+        change["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("lost the Library service"),
+        "{change}"
+    );
+    drop(server);
+    // (The second connection is this test's server stopping the service.)
+    let sent = going.join().unwrap();
+    assert_eq!(
+        sent.iter()
+            .filter(|command| *command == "tracks.rate")
+            .count(),
+        1,
+        "{sent:?}"
+    );
+}
+
+/// The audit of ticket n-agent-fit: on a Library of 5,000 tracks, with a
+/// playlist of 1,000 and long histories, no read tool that can be called
+/// with what a listing gives answers more than about one answer's worth
+/// (20,000 characters and the note that says it was cut) unless asked.
+#[test]
+fn no_read_answers_more_than_one_answers_worth_on_a_large_library() {
+    let sandbox = Sandbox::with_shape(Shape {
+        tracks: 5_000,
+        playlists: 3,
+        tracks_per_playlist: 1_000,
+        history_sessions: 30,
+        ..Shape::default()
+    });
+    let mut server = sandbox.server();
+    server.start();
+    let listed = server.request("tools/list", json!({}));
+    let playlists = structured(&server.call("read_playlists", json!({}))).to_string();
+    let track = fixture::track_id(0);
+
+    let mut sizes: Vec<(usize, String)> = Vec::new();
+    for tool in listed["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        if !name.starts_with("read_") {
+            continue;
+        }
+        let required: Vec<&str> = tool["inputSchema"]["required"]
+            .as_array()
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        // What a listing gives: a track; anything else is left to the
+        // tools' own tests.
+        let arguments = match required.as_slice() {
+            [] => json!({}),
+            ["id"] if name.contains("track") || name == "read_stems" || name == "read_lyrics" => {
+                json!({"id": track})
+            }
+            ["track"] => json!({"track": track}),
+            _ => continue,
+        };
+        let answer = server.call(name, arguments);
+        let text = answer["content"][0]["text"].as_str().unwrap_or("").len();
+        sizes.push((text, name.to_owned()));
+    }
+    sizes.sort_unstable();
+    sizes.reverse();
+    assert!(playlists.len() > 100);
+    assert!(sizes.len() >= 20, "{sizes:?}");
+    let over: Vec<&(usize, String)> = sizes.iter().filter(|(chars, _)| *chars > 21_000).collect();
+    assert!(
+        over.is_empty(),
+        "over one answer's worth: {over:?}\nall: {sizes:?}"
+    );
 }

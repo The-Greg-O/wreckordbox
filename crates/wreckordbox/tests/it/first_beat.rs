@@ -800,3 +800,89 @@ fn grid_first_beat_prints_both_candidates_and_agreement_on_structured_track() {
     assert!(text.stdout.contains("memory cue"), "{}", text.stdout);
     assert!(text.stdout.contains("landmarks agree"), "{}", text.stdout);
 }
+
+// A proposal that went stale is marked, and its agent can list its own
+// (n-agent-fit).
+
+#[test]
+fn a_proposal_measured_against_an_edited_grid_is_marked_stale_and_listed_for_its_agent() {
+    let s = Sandbox::new();
+    let (track, relative) = setup_shifted_track(&s, "stale.wav", 3);
+    let measured = ok(&s, &["grid", "first-beat", &track]);
+    let stale_fact = record_first_beat(&s, &track, &measured["tracks"][0]["proposal"], "0.91");
+
+    // Nothing is stale while the grids are as measured.
+    let before = ok(&s, &["review", "waiting", "--field", "first_beat"]);
+    assert!(before.get("stale").is_none(), "{before}");
+    assert_eq!(ok(&s, &["facts", "stale"])["count"], 0);
+
+    // The DJ edits the first track's grid (here: every beat 40 ms later).
+    write_beat_grid(&s, &track, &relative, FIRST_GRID_BEAT_S + 0.040, 0);
+    s.cli(&["stop"]);
+
+    let listed = ok(&s, &["review", "waiting", "--field", "first_beat"]);
+    assert_eq!(
+        listed["stale"][stale_fact.to_string()],
+        "grid changed since measured",
+        "{listed}"
+    );
+    let compact = ok(&s, &["review", "waiting", "--field", "first_beat", "--compact"]);
+    assert_eq!(compact["waiting"][0]["stale"], "grid changed since measured", "{compact}");
+    let text = s.cli(&["review", "waiting", "--field", "first_beat"]);
+    assert!(
+        text.stdout
+            .contains("stale: grid changed since measured; accepting it would be refused"),
+        "{}",
+        text.stdout
+    );
+
+    // The agent lists its own, to measure again; another source has none.
+    let mine = ok(&s, &["facts", "stale", "--source", "agent:first-beat"]);
+    assert_eq!(mine["count"], 1, "{mine}");
+    assert_eq!(mine["stale"][0]["fact"], stale_fact);
+    assert_eq!(mine["stale"][0]["track"], track.as_str());
+    assert_eq!(mine["stale"][0]["field"], "first_beat");
+    assert_eq!(mine["stale"][0]["why"], "grid changed since measured");
+    assert_eq!(mine["stale"][0]["waiting"], true);
+    assert!(mine["stale"][0]["remedy"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("grid first-beat {track}")));
+    assert_eq!(ok(&s, &["facts", "stale", "--source", "agent:someone-else"])["count"], 0);
+    let said = s.cli(&["facts", "stale"]);
+    assert!(said.stdout.starts_with("1 stale Fact(s):"), "{}", said.stdout);
+
+    // With the grid as it was measured again, it is no longer stale.
+    write_beat_grid(&s, &track, &relative, FIRST_GRID_BEAT_S, 0);
+    s.cli(&["stop"]);
+    assert_eq!(ok(&s, &["facts", "stale"])["count"], 0);
+    let back = ok(&s, &["review", "waiting", "--field", "first_beat", "--compact"]);
+    assert_eq!(back["waiting"][0]["stale"], Value::Null, "{back}");
+}
+
+#[test]
+fn a_first_beat_the_dj_rejected_is_warned_about_when_proposed_again() {
+    let s = Sandbox::new();
+    let (track, _relative) = setup_shifted_track(&s, "again.wav", 3);
+    let measured = ok(&s, &["grid", "first-beat", &track]);
+    let proposal = measured["tracks"][0]["proposal"].clone();
+    let fact_id = record_first_beat(&s, &track, &proposal, "0.91");
+    ok(&s, &["review", "reject", &fact_id.to_string(), "--source", "dj"]);
+
+    let value = proposal.to_string();
+    let record = ["facts", "record", &track, "first_beat", &value, "--source", "agent:first-beat", "--confidence", "0.91"];
+    let mut dry = record.to_vec();
+    dry.push("--dry-run");
+    let preview = ok(&s, &dry);
+    assert_eq!(preview["dry_run"], true);
+    assert!(preview["warnings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("previously rejected on 2"), "{preview}");
+    let recorded = ok(&s, &record);
+    assert_eq!(recorded["warnings"][0]["fact"], recorded["facts"][0]["id"], "{recorded}");
+    assert!(ok(&s, &["review", "waiting", "--field", "first_beat"])["waiting"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}

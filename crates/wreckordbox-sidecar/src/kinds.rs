@@ -325,6 +325,16 @@ impl Declaration {
             ));
         }
         if !self.choices.is_empty() && !self.choices.iter().any(|choice| choice == text) {
+            // A term given without its parent, in another case or with a
+            // slip: say which terms it may have meant before the whole list.
+            let near = crate::nearest::nearest(text, &self.choices);
+            if !near.is_empty() {
+                return Err(format!(
+                    "{name} has no \"{text}\"; did you mean {}? {name} is one of: {}",
+                    near.join(", "),
+                    self.choices.join(", ")
+                ));
+            }
             return Err(format!(
                 "{name} is one of: {}; not \"{text}\"",
                 self.choices.join(", ")

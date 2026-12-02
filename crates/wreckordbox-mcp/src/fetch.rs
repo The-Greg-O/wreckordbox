@@ -99,6 +99,20 @@ struct LyricsFetchReport {
     skipped: usize,
     failed: usize,
     tracks: Vec<FetchedLyricsTrack>,
+    /// The tracks nothing was fetched or recorded for, and why: not in the
+    /// Library, or the batch stopped before them. Ask for these again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    not_reached: Vec<NotReached>,
+    /// Why the batch stopped before its end, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped: Option<String>,
+}
+
+/// A track of the batch that was not reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct NotReached {
+    track: String,
+    reason: String,
 }
 
 enum PendingRecord {
@@ -258,14 +272,43 @@ pub fn lyrics_fetch(
     }
 
     let mut targets: Vec<(TrackDescription, TrackLyrics)> = Vec::with_capacity(unique_ids.len());
-    for id in &unique_ids {
-        let described: TrackDescription = client.call(
-            lookup_commands::LOOKUP_DESCRIBE,
-            json!(DescribeTrack { id: id.clone() }),
-        )?;
-        let existing: TrackLyrics =
-            client.call(lyrics_commands::LYRICS_SHOW, json!({ "id": id }))?;
-        targets.push((described, existing));
+    // A batch says what became of every track: one that is not in the
+    // Library, or that the service was lost before, is named as not
+    // reached instead of failing the whole batch with nothing said.
+    let mut not_reached: Vec<NotReached> = Vec::new();
+    let mut stopped: Option<String> = None;
+    for (at, id) in unique_ids.iter().enumerate() {
+        let read = client
+            .call::<TrackDescription>(
+                lookup_commands::LOOKUP_DESCRIBE,
+                json!(DescribeTrack { id: id.clone() }),
+            )
+            .and_then(|described| {
+                let existing: TrackLyrics =
+                    client.call(lyrics_commands::LYRICS_SHOW, json!({ "id": id }))?;
+                Ok((described, existing))
+            });
+        match read {
+            Ok(target) => targets.push(target),
+            Err(error) if wreckordbox_service::retry::lost(&error) => {
+                for id in &unique_ids[at..] {
+                    not_reached.push(NotReached {
+                        track: id.clone(),
+                        reason: "the Library service was lost before this track was read"
+                            .to_owned(),
+                    });
+                }
+                stopped = Some(error.message);
+                break;
+            }
+            Err(error) if error.code == wreckordbox_service::codes::TRACK_NOT_FOUND => {
+                not_reached.push(NotReached {
+                    track: id.clone(),
+                    reason: error.message,
+                });
+            }
+            Err(error) => return Err(error),
+        }
     }
 
     let lookup_client =
@@ -459,13 +502,36 @@ pub fn lyrics_fetch(
         };
 
         let mut recorded_count = 0usize;
-        for item in pending {
+        let mut left = pending.into_iter();
+        while let Some(item) = left.next() {
             let (track_idx, set_args) = build_set_args(item, run_id, source);
-            let recorded: LyricsRecorded =
-                client.call(lyrics_commands::LYRICS_SET, Value::Object(set_args))?;
-            rows[track_idx].fact = Some(recorded.fact.id);
-            run_record = Some(recorded.run);
-            recorded_count += 1;
+            match client
+                .call::<LyricsRecorded>(lyrics_commands::LYRICS_SET, Value::Object(set_args))
+            {
+                Ok(recorded) => {
+                    rows[track_idx].fact = Some(recorded.fact.id);
+                    run_record = Some(recorded.run);
+                    recorded_count += 1;
+                }
+                Err(error) => {
+                    // What was recorded stays; this track and those after
+                    // it are named as found and not recorded.
+                    let mut unrecorded = vec![track_idx];
+                    unrecorded.extend(
+                        left.by_ref()
+                            .map(|item| build_set_args(item, run_id, source).0),
+                    );
+                    for at in unrecorded {
+                        not_reached.push(NotReached {
+                            track: rows[at].track.clone(),
+                            reason: "found, and not recorded: recording stopped before this track"
+                                .to_owned(),
+                        });
+                    }
+                    stopped = Some(error.to_string());
+                    break;
+                }
+            }
         }
 
         if created_run {
@@ -477,9 +543,13 @@ pub fn lyrics_fetch(
                     "tracks"
                 }
             );
-            let finished: Run =
-                client.call("runs.finish", json!({ "id": run_id, "outcome": outcome }))?;
-            run_record = Some(finished);
+            match client.call::<Run>("runs.finish", json!({ "id": run_id, "outcome": outcome })) {
+                Ok(finished) => run_record = Some(finished),
+                // A batch that stopped part-way still reports; its Run is
+                // left for `runs finish`.
+                Err(_) if stopped.is_some() => {}
+                Err(error) => return Err(error),
+            }
         }
     }
 
@@ -494,6 +564,8 @@ pub fn lyrics_fetch(
         skipped: count(FetchStatus::Skipped),
         failed: count(FetchStatus::Failed),
         tracks: rows,
+        not_reached,
+        stopped,
     };
     serde_json::to_value(report).map_err(|e| ServiceError::new("service_failed", e.to_string()))
 }
@@ -542,6 +614,7 @@ fn dry_check(
         tolerance_seconds: tolerance,
         run: None,
         dry_run: true,
+        propose_held: false,
     };
     match client.call::<CandidateChecked>(lookup_commands::LOOKUP_CHECK, json!(args)) {
         Ok(checked) => (Some(checked), None),

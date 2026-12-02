@@ -7,10 +7,13 @@
 mod assistants;
 mod backup;
 mod barriers;
+mod cues;
 mod decisions;
+mod fact_warnings;
 mod facts;
 mod file_tags;
 mod grid;
+mod guide;
 mod intake;
 mod intensity;
 mod intensity_reads;
@@ -25,11 +28,13 @@ mod playlist_edits;
 mod playlist_making;
 mod project;
 mod project_mytags;
+mod retry;
 mod set_plan;
 mod set_plan_guide;
 mod sources;
 mod spills;
 mod unwind;
+mod whereabouts;
 use playlist_edits as edits;
 mod protection;
 mod reading;
@@ -268,6 +273,18 @@ enum Commands {
         #[command(subcommand)]
         command: sources::SourcesCommands,
     },
+    /// List a track's memory cues, hot cues and loops, and remove some of
+    /// them.
+    Cues {
+        #[command(flatten)]
+        run: ledger::RunOptions,
+        #[command(subcommand)]
+        command: cues::CueCommands,
+    },
+    /// Read the guides for an agent in pieces: the table of contents, one
+    /// section, the paragraphs matching a search, or what changed since a
+    /// version. Needs no service and no Library.
+    Guide(guide::GuideArgs),
     /// Stop the Library service running by itself, if one is. The window's
     /// service stops only when the window closes.
     Stop,
@@ -352,7 +369,14 @@ enum TrackCommands {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(&cli) {
+    // A read that loses the service (the window restarting) is asked once
+    // more; a command that may change something never is.
+    let outcome = if retry::reads_only(&cli.command) {
+        wreckordbox_service::retry::once(|| run(&cli))
+    } else {
+        run(&cli)
+    };
+    match outcome {
         Ok(code) => code,
         Err(error) => {
             let mut stderr = std::io::stderr();
@@ -383,6 +407,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         print(&set_plan_guide::render(cli.json));
         return Ok(ExitCode::SUCCESS);
     }
+    if let Commands::Guide(args) = &cli.command {
+        print(&guide::render(args, cli.json)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     // Lookup sources live in the per-user configuration file: no service and
     // no Library needed.
     if let Commands::Sources { command } = &cli.command {
@@ -400,6 +428,11 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     | Commands::Playlists { run, .. } = &cli.command
     {
         ledger::begin(run, cli.json);
+    }
+    if let Commands::Cues { run, command } = &cli.command {
+        if command.edits() {
+            ledger::begin(run, cli.json);
+        }
     }
     // Turning Library Protection is recorded with its source; reading it
     // takes no Run.
@@ -430,12 +463,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     }
     match &cli.command {
         Commands::Status => {
-            let status = connect(&config)?.status()?;
-            if cli.json {
-                print(&json!(status).to_string());
-            } else {
-                print(&status_text(&status));
-            }
+            print(&whereabouts::status(&mut connect(&config)?, cli.json)?);
         }
         Commands::Tracks {
             command:
@@ -597,6 +625,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         Commands::Intensity { command } => {
             print(&intensity::run(&mut connect(&config)?, cli.json, command)?);
         }
+        Commands::Cues { command, .. } => {
+            print(&cues::run(&mut connect(&config)?, cli.json, command)?);
+        }
         Commands::Grid { command } => {
             print(&grid::run(&mut connect(&config)?, cli.json, command)?);
         }
@@ -641,7 +672,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             }
             service.wait();
         }
-        Commands::Sources { .. } => {}
+        Commands::Sources { .. } | Commands::Guide(_) => {}
     }
     Ok(ExitCode::SUCCESS)
 }

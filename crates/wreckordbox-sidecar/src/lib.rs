@@ -45,6 +45,7 @@ mod fact_runs;
 mod facts_snapshot;
 mod fingerprint;
 mod kinds;
+pub mod nearest;
 pub mod ledger;
 pub mod lookups;
 pub mod lyrics;

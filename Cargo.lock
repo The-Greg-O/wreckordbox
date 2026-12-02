@@ -7511,6 +7511,7 @@ dependencies = [
  "serde_json",
  "socket2",
  "tempfile",
+ "wreckordbox-guide",
  "wreckordbox-lookup",
  "wreckordbox-render",
  "wreckordbox-service",
@@ -7528,6 +7529,13 @@ dependencies = [
  "libc",
  "rustix",
  "tempfile",
+]
+
+[[package]]
+name = "wreckordbox-guide"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -7565,6 +7573,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wreckordbox-guide",
  "wreckordbox-lookup",
  "wreckordbox-service",
  "wreckordbox-setplan",

@@ -533,6 +533,16 @@ impl Shared {
                 Ok(json!({"generation":library.generation(), "total":library.track_count()?}))
             })?,
             commands::STATUS => to_value(&self.status()?),
+            crate::whereabouts::COMMAND => {
+                let tracks = self.with_library(OpenLibrary::track_count)??;
+                let protection = self.with_library(OpenLibrary::protection)?;
+                to_value(&crate::whereabouts::Whereabouts::of(
+                    &self.master_db,
+                    tracks,
+                    self.hosted,
+                    protection.protect_library,
+                ))
+            }
             commands::SUBSCRIBE => {
                 let Some(connection) = connection else {
                     return Err(ServiceError::new(
@@ -755,9 +765,29 @@ impl Shared {
                 let _facts = crate::review::exclude(&self.stems);
                 // The Sidecar's, not the Library's: the Library is only
                 // read, to find the track.
-                crate::facts::answer(&self.stems, request, &|id| {
+                let mut answer = crate::facts::answer(&self.stems, request, &|id| {
                     self.with_library(|library| crate::stems::parent(library, id))?
-                })
+                })?;
+                // A value the DJ already rejected from this source is
+                // recorded but never shown: say so.
+                if request.command == crate::facts::commands::FACTS_RECORD {
+                    self.with_library(|library| {
+                        crate::fact_warnings::annotate(library, &self.stems, &mut answer);
+                    })?;
+                }
+                Ok(answer)
+            }
+            cues if crate::cues::answers(cues) => {
+                self.with_library(|library| crate::cues::answer(library, &self.stems, request))?
+            }
+            warnings if crate::fact_warnings::answers(warnings) => {
+                // Before the Library, as Review takes them.
+                let _facts = crate::review::exclude(&self.stems);
+                self.with_library(|library| {
+                    crate::fact_warnings::answer(library, &self.stems, request, &|id| {
+                        crate::stems::parent(library, id)
+                    })
+                })?
             }
             lyrics if crate::lyrics::answers(lyrics) => {
                 let _facts = crate::review::exclude(&self.stems);

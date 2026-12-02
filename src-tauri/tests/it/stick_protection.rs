@@ -1930,6 +1930,11 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // Audio file tags (h-file-tags): read only, from an offline copy or the
     // original through bounded probes; nothing is written anywhere.
     "tracks.file_tags",
+    // Cues (n-agent-fit): a read of the index, and a Library edit through
+    // the core, whose write guard refuses a Library on a protected Stick.
+    "cues.list", "cues.remove",
+    // What an agent is told about its own proposals: reads only.
+    "facts.preview", "facts.stale",
     "status", "subscribe", "stop",
 ];
 

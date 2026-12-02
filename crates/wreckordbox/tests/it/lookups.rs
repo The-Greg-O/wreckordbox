@@ -723,3 +723,95 @@ fn a_candidate_whose_mix_name_and_version_disagree_is_refused_and_records_nothin
     );
     assert_eq!(changed(&before, &everything(&s)), Vec::<PathBuf>::new());
 }
+
+#[test]
+fn a_shops_numbered_artist_is_the_same_artist() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+
+    // A catalogue that tells two artists of one name apart with "(2)".
+    let mut numbered = listing();
+    numbered["artist"] = json!("Vane (2), Kessler");
+    let checked = check(&s, &id, &numbered, &["--dry-run"]);
+
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    let artist = checked["proposed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["kind"] == "artist")
+        .expect("the artist would be recorded");
+    assert_eq!(
+        artist["value"], "Vane, Kessler",
+        "the number is the catalogue's, not the artist's name"
+    );
+}
+
+#[test]
+fn a_held_candidate_is_proposed_for_review_only_when_asked_with_low_confidence_and_its_reason() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    let mut no_duration = listing();
+    no_duration.as_object_mut().unwrap().remove("duration");
+
+    // Asked for on a dry run: says what would wait, records nothing.
+    let dry = check(&s, &id, &no_duration, &["--propose-held", "--dry-run"]);
+    assert_eq!(dry["verdict"], "held", "{dry}");
+    assert_eq!(dry["proposed_held"], true, "{dry}");
+    assert!(!dry["proposed"].as_array().unwrap().is_empty(), "{dry}");
+    assert_eq!(dry["facts"], json!([]));
+
+    let held = check(&s, &id, &no_duration, &["--propose-held"]);
+    assert_eq!(held["verdict"], "held", "{held}");
+    assert_eq!(
+        held["decision"]["answers"][0]["choice"], "held",
+        "the check itself is still a hold"
+    );
+    let facts = held["facts"].as_array().unwrap();
+    assert!(!facts.is_empty(), "{held}");
+    for fact in facts {
+        assert_eq!(fact["source"]["kind"], "web", "{fact}");
+        assert_eq!(fact["confidence"], 0.4, "{fact}");
+        let reason = fact["reason"].as_str().unwrap();
+        assert!(
+            reason.starts_with("held by lookup check: ")
+                && reason.contains("the candidate gives no duration"),
+            "{reason}"
+        );
+    }
+    let said = sandbox_text(&s, &id, &no_duration);
+    assert!(
+        said.contains("Held for review") && said.contains("Recorded for Review, at confidence 0.4"),
+        "{said}"
+    );
+
+    // They wait in Review with the reason, like any proposal.
+    let waiting = ok(&s, &["review", "waiting"]).to_string();
+    assert!(waiting.contains("held by lookup check: "), "{waiting}");
+
+    // A rejected candidate is never proposed, asked or not.
+    let mut other = listing();
+    other["title"] = json!("Day Signal");
+    let rejected = check(&s, &id, &other, &["--propose-held"]);
+    assert_eq!(rejected["verdict"], "rejected");
+    assert_eq!(rejected["facts"], json!([]));
+}
+
+fn sandbox_text(sandbox: &Sandbox, id: &str, candidate: &Value) -> String {
+    let candidate = candidate.to_string();
+    text(
+        sandbox,
+        &[
+            "lookup",
+            "check",
+            id,
+            "--candidate",
+            &candidate,
+            "--address",
+            ADDRESS,
+            "--date",
+            LOOKED_UP,
+            "--propose-held",
+        ],
+    )
+}

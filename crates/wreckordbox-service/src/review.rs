@@ -196,6 +196,11 @@ pub struct Waiting {
     /// (`rows`) that an unrelated arrival does not refuse.
     #[serde(default)]
     pub row_tokens: std::collections::BTreeMap<i64, String>,
+    /// The listed Facts that can no longer be accepted as they stand, each
+    /// with why (`grid changed since measured`): accepting one is refused.
+    /// Whoever proposed it measures again ([`crate::fact_warnings`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub stale: std::collections::BTreeMap<i64, String>,
 }
 
 /// The answer of `review.accept` and `review.reject`.
@@ -409,6 +414,7 @@ fn waiting(library: &OpenLibrary, stems: &Stems, asked: &Selection) -> Result<Va
         token: token_of(asked, &waiting),
         runs: crate::review_runs::of(stems, &waiting)?,
         row_tokens: waiting.iter().map(|h| (h.fact, row_token(h))).collect(),
+        stale: crate::fact_warnings::of_rows(&waiting),
         waiting,
         library_protected,
     }))
@@ -445,6 +451,15 @@ fn held(
     rows.extend(crate::review_tags::waiting(library, stems, tracks)?);
     rows.extend(crate::review_first_beat::waiting(library, stems, tracks)?);
     Ok((rows, report.library_protected, watermark))
+}
+
+/// Everything waiting for the DJ on `tracks` (every track when empty).
+pub(crate) fn waiting_rows(
+    library: &OpenLibrary,
+    stems: &Stems,
+    tracks: &[String],
+) -> Result<Vec<Held>, ServiceError> {
+    Ok(held(library, stems, tracks)?.0)
 }
 
 /// Only the filter of a selection.
@@ -1367,7 +1382,7 @@ fn reject(
 }
 
 /// Every suggestion standing rejected, read without making a Sidecar.
-fn standing_rejections(stems: &Stems) -> Result<Vec<Rejected>, ServiceError> {
+pub(crate) fn standing_rejections(stems: &Stems) -> Result<Vec<Rejected>, ServiceError> {
     stems
         .with_sidecar_wait(|open| -> Result<_, String> {
             let text = |e: wreckordbox_sidecar::SidecarError| e.to_string();
