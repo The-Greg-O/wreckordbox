@@ -4,13 +4,14 @@ import type { TreeNode } from "@/ipc/types";
 import type { PlaylistViewMode } from "@/lib/playlistSetView";
 import type { SetPlan } from "@/lib/setPlan";
 import { runSetPlanChange } from "@/lib/setPlanChange";
+import { ancestorFolderIds, writeLastSaveFolder } from "@/lib/setPlanTreeHelpers";
 import type { PlanDraft } from "./SetPlanView";
 import { SavePlanPlaylistDialog } from "./SavePlanPlaylistDialog";
 
 /**
  * Coordinates Set plan mutations from the Tree and from playlist Set view:
  * Rename, Delete (with confirmation), Save as playlist… (dialog + Library
- * Protection + open in Set view), and Plan from this playlist.
+ * Protection + open in Set view), Open saved playlist, and Plan from playlist.
  */
 export function useSetPlanTreeActions({
   tree,
@@ -25,6 +26,7 @@ export function useSetPlanTreeActions({
   refreshPlans,
   setSelectedNode,
   setPlaylistMode,
+  onRevealFolders,
 }: {
   tree: readonly TreeNode[];
   readOnly: boolean;
@@ -38,6 +40,7 @@ export function useSetPlanTreeActions({
   refreshPlans: () => Promise<void>;
   setSelectedNode: (node: TreeNode) => void;
   setPlaylistMode: (playlistId: string, mode: PlaylistViewMode) => void;
+  onRevealFolders?: ((folderIds: readonly string[]) => void) | undefined;
 }) {
   const [saveDialog, setSaveDialog] = useState<{ id: number; name: string } | null>(null);
   const [saveBusy, setSaveBusy] = useState(false);
@@ -45,15 +48,30 @@ export function useSetPlanTreeActions({
   // Playlist newly created by `setplans.to_playlist`: open it in Set view once it lands in `tree`.
   const [pendingOpenPlaylist, setPendingOpenPlaylist] = useState<string | null>(null);
 
+  const openPlaylistNode = useCallback((node: TreeNode) => {
+    const ancestors = ancestorFolderIds(tree, node.id);
+    if (ancestors.length > 0) onRevealFolders?.(ancestors);
+    selectPlan(null);
+    setPlaylistMode(node.id, "set");
+    setSelectedNode(node);
+  }, [tree, onRevealFolders, selectPlan, setPlaylistMode, setSelectedNode]);
+
+  const onOpenSavedPlaylist = useCallback((playlistId: string) => {
+    const node = tree.find(n => n.id === playlistId && n.kind === "playlist");
+    if (!node) {
+      refuse("The saved playlist is no longer in the Library.");
+      return;
+    }
+    openPlaylistNode(node);
+  }, [tree, openPlaylistNode, refuse]);
+
   useEffect(() => {
     if (!pendingOpenPlaylist) return;
     const node = tree.find(n => n.id === pendingOpenPlaylist && n.kind === "playlist");
     if (!node) return;
     setPendingOpenPlaylist(null);
-    selectPlan(null);
-    setPlaylistMode(node.id, "set");
-    setSelectedNode(node);
-  }, [pendingOpenPlaylist, tree, selectPlan, setPlaylistMode, setSelectedNode]);
+    openPlaylistNode(node);
+  }, [pendingOpenPlaylist, tree, openPlaylistNode]);
 
   const onRenameSetPlan = useCallback((id: number, name: string) => {
     void (async () => {
@@ -125,14 +143,14 @@ export function useSetPlanTreeActions({
           return;
         }
         const createdId = res.value.playlist;
+        writeLastSaveFolder(folder);
         setSaveDialog(null);
         await refreshPlans();
         if (createdId) {
           setPlaylistMode(createdId, "set");
           const existing = tree.find(n => n.id === createdId && n.kind === "playlist");
           if (existing) {
-            selectPlan(null);
-            setSelectedNode(existing);
+            openPlaylistNode(existing);
           } else {
             setPendingOpenPlaylist(createdId);
           }
@@ -142,7 +160,7 @@ export function useSetPlanTreeActions({
         setSaveBusy(false);
       }
     })();
-  }, [saveDialog, readOnly, explainEditLock, refreshPlans, setPlaylistMode, tree, selectPlan, setSelectedNode, refuse, notify]);
+  }, [saveDialog, readOnly, explainEditLock, refreshPlans, setPlaylistMode, tree, openPlaylistNode, refuse, notify]);
 
   const onPlanFromPlaylist = useCallback((playlistId: string, playlistName: string) => {
     void (async () => {
@@ -181,6 +199,7 @@ export function useSetPlanTreeActions({
     onRenameSetPlan,
     onDeleteSetPlan,
     onSaveSetPlanAsPlaylist,
+    onOpenSavedPlaylist,
     onPlanFromPlaylist,
     dialog,
   };

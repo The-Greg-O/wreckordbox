@@ -133,6 +133,39 @@ export function formatClockLong(seconds: number): string {
   return `${r}s`;
 }
 
+/** Parse an `HH:MM` (00:00–23:59) start clock into minutes since midnight, matching `clock.rs::wall_minutes`. */
+export function parseStartClock(startClock: string | null | undefined): number | null {
+  if (!startClock) return null;
+  const match = /^(\d{2}):(\d{2})$/.exec(startClock.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 23 || m > 59) return null;
+  return h * 60 + m;
+}
+
+/** Format elapsed seconds offset from a `start_clock` as `"7:00 pm"`, matching `clock.rs::wall_time`. */
+export function formatWallClock(startClock: string | null | undefined, elapsedSeconds: number): string | null {
+  const baseMinutes = parseStartClock(startClock);
+  if (baseMinutes === null) return null;
+  const elapsedMin = Math.floor(Math.max(0, elapsedSeconds) / 60);
+  const totalMinutes = (baseMinutes + elapsedMin) % 1440;
+  const h24 = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  const h12 = (h24 + 11) % 12 + 1;
+  return `${h12}:${String(m).padStart(2, "0")} ${h24 < 12 ? "am" : "pm"}`;
+}
+
+/**
+ * Strip a trailing `(Extended Mix)` or `(Original Mix)` from lane labels so
+ * short track blocks show the real title before truncating. Full titles stay
+ * in tooltips and the order list.
+ */
+export function laneTrackLabel(title: string): string {
+  const stripped = title.replace(/\s*\((?:Extended|Original)\s+Mix\)\s*$/i, "").trim();
+  return stripped.length > 0 ? stripped : title;
+}
+
 export function classifyKeyMove(from: string, to: string): KeyMoveInfo {
   const move = keyMove(from, to);
   if (move.cost === null) {
@@ -177,18 +210,26 @@ export function transitionSeverity(
   return "ok";
 }
 
+export interface ComputeTimelineOptions {
+  /** Prefer per-track `start_seconds` returned by the service so the window and service clocks can never disagree. */
+  useServiceStarts?: boolean;
+}
+
 /**
  * Honest running-time layout on one shared clock.
  *
- * Where a stored transition carries `mix_out_seconds` or `mix_in_seconds` for
- * the adjacent pair, those anchor the hand-over directly; every other
- * transition uses the DJ's assumed overlap (capped at 45% of the shorter
- * neighbour so short tracks never invert).
+ * When `options.useServiceStarts` is true and every track carries finite,
+ * non-decreasing `start_seconds`, those figures anchor each track directly.
+ * Otherwise, where a stored transition carries `mix_out_seconds` or
+ * `mix_in_seconds` for the adjacent pair, those anchor the hand-over directly;
+ * every other transition uses the DJ's assumed overlap (capped at 45% of the
+ * shorter neighbour so short tracks never invert).
  */
 export function computeTimeline(
   tracks: readonly PlanTrack[],
   storedTransitions: readonly PlanTransition[],
   overlapSeconds: number,
+  options?: ComputeTimelineOptions,
 ): PlanTimeline {
   const n = tracks.length;
   if (n === 0) {
@@ -206,31 +247,37 @@ export function computeTimeline(
   const transitions: TimelineTransition[] = [];
   let anyExplicitMix = false;
 
-  trackStarts[0] = 0;
-  trackEnds[0] = durations[0]!;
+  const canUseServiceStarts = Boolean(options?.useServiceStarts)
+    && tracks.every((t, idx) =>
+      typeof t.start_seconds === "number"
+      && Number.isFinite(t.start_seconds)
+      && t.start_seconds >= 0
+      && (idx === 0 || t.start_seconds >= tracks[idx - 1]!.start_seconds!),
+    );
 
-  for (let i = 0; i < n - 1; i++) {
-    const a = tracks[i]!;
-    const b = tracks[i + 1]!;
-    const durA = durations[i]!;
-    const durB = durations[i + 1]!;
-    const original = storedTransitions.find(t => t.from_track === a.id && t.to_track === b.id);
-    const hasExplicit = original?.mix_out_seconds != null || original?.mix_in_seconds != null;
-    const prevSeam = i > 0 ? transitions[i - 1]!.seamTime : 0;
-
-    if (hasExplicit) {
-      anyExplicitMix = true;
-      const defaultMixOut = Math.max(0, durA - Math.min(assumed, Math.floor(durA * 0.45)));
-      const mixOut = original?.mix_out_seconds != null ? clamp(original.mix_out_seconds, 0, durA) : defaultMixOut;
-      const mixIn = original?.mix_in_seconds != null ? clamp(original.mix_in_seconds, 0, durB) : 0;
-      const rawSeam = trackStarts[i]! + mixOut;
-      const seamTime = Math.max(prevSeam + Math.min(1, durA), rawSeam);
-      const nextStart = seamTime - mixIn;
-      trackStarts[i + 1] = nextStart;
-      trackEnds[i + 1] = nextStart + durB;
-      const overlapStart = Math.max(trackStarts[i]!, Math.min(seamTime, nextStart));
+  if (canUseServiceStarts) {
+    for (let i = 0; i < n; i++) {
+      const start = tracks[i]!.start_seconds!;
+      trackStarts[i] = start;
+      trackEnds[i] = start + durations[i]!;
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const a = tracks[i]!;
+      const b = tracks[i + 1]!;
+      const durA = durations[i]!;
+      const durB = durations[i + 1]!;
+      const original = storedTransitions.find(t => t.from_track === a.id && t.to_track === b.id);
+      const hasExplicit = original?.mix_out_seconds != null || original?.mix_in_seconds != null;
+      if (hasExplicit) anyExplicitMix = true;
+      const prevSeam = i > 0 ? transitions[i - 1]!.seamTime : 0;
+      const overlapStart = Math.max(trackStarts[i]!, trackStarts[i + 1]!);
       const overlapEnd = Math.min(trackEnds[i]!, trackEnds[i + 1]!);
       const overlapDur = Math.max(0, overlapEnd - overlapStart);
+      const defaultMixOut = Math.max(0, durA - overlapDur);
+      const mixOut = original?.mix_out_seconds != null ? clamp(original.mix_out_seconds, 0, durA) : defaultMixOut;
+      const mixIn = original?.mix_in_seconds != null ? clamp(original.mix_in_seconds, 0, durB) : 0;
+      const rawSeam = hasExplicit ? trackStarts[i]! + mixOut : overlapStart + overlapDur / 2;
+      const seamTime = Math.max(prevSeam + Math.min(1, durA), rawSeam);
       transitions.push({
         index: i,
         fromIndex: i,
@@ -241,28 +288,69 @@ export function computeTimeline(
         overlapSeconds: overlapDur,
         mixOut,
         mixIn,
-        hasExplicitMix: true,
+        hasExplicitMix: hasExplicit,
         original,
       });
-    } else {
-      const ov = Math.min(assumed, Math.floor(durA * 0.45), Math.floor(durB * 0.45));
-      const nextStart = trackEnds[i]! - ov;
-      const seamTime = Math.max(prevSeam + Math.min(1, durA), nextStart + ov / 2);
-      trackStarts[i + 1] = nextStart;
-      trackEnds[i + 1] = nextStart + durB;
-      transitions.push({
-        index: i,
-        fromIndex: i,
-        toIndex: i + 1,
-        seamTime,
-        overlapStart: nextStart,
-        overlapEnd: trackEnds[i]!,
-        overlapSeconds: ov,
-        mixOut: Math.max(0, durA - ov),
-        mixIn: 0,
-        hasExplicitMix: false,
-        original,
-      });
+    }
+  } else {
+    trackStarts[0] = 0;
+    trackEnds[0] = durations[0]!;
+
+    for (let i = 0; i < n - 1; i++) {
+      const a = tracks[i]!;
+      const b = tracks[i + 1]!;
+      const durA = durations[i]!;
+      const durB = durations[i + 1]!;
+      const original = storedTransitions.find(t => t.from_track === a.id && t.to_track === b.id);
+      const hasExplicit = original?.mix_out_seconds != null || original?.mix_in_seconds != null;
+      const prevSeam = i > 0 ? transitions[i - 1]!.seamTime : 0;
+
+      if (hasExplicit) {
+        anyExplicitMix = true;
+        const defaultMixOut = Math.max(0, durA - Math.min(assumed, Math.floor(durA * 0.45)));
+        const mixOut = original?.mix_out_seconds != null ? clamp(original.mix_out_seconds, 0, durA) : defaultMixOut;
+        const mixIn = original?.mix_in_seconds != null ? clamp(original.mix_in_seconds, 0, durB) : 0;
+        const rawSeam = trackStarts[i]! + mixOut;
+        const seamTime = Math.max(prevSeam + Math.min(1, durA), rawSeam);
+        const nextStart = seamTime - mixIn;
+        trackStarts[i + 1] = nextStart;
+        trackEnds[i + 1] = nextStart + durB;
+        const overlapStart = Math.max(trackStarts[i]!, Math.min(seamTime, nextStart));
+        const overlapEnd = Math.min(trackEnds[i]!, trackEnds[i + 1]!);
+        const overlapDur = Math.max(0, overlapEnd - overlapStart);
+        transitions.push({
+          index: i,
+          fromIndex: i,
+          toIndex: i + 1,
+          seamTime,
+          overlapStart,
+          overlapEnd,
+          overlapSeconds: overlapDur,
+          mixOut,
+          mixIn,
+          hasExplicitMix: true,
+          original,
+        });
+      } else {
+        const ov = Math.min(assumed, Math.floor(durA * 0.45), Math.floor(durB * 0.45));
+        const nextStart = trackEnds[i]! - ov;
+        const seamTime = Math.max(prevSeam + Math.min(1, durA), nextStart + ov / 2);
+        trackStarts[i + 1] = nextStart;
+        trackEnds[i + 1] = nextStart + durB;
+        transitions.push({
+          index: i,
+          fromIndex: i,
+          toIndex: i + 1,
+          seamTime,
+          overlapStart: nextStart,
+          overlapEnd: trackEnds[i]!,
+          overlapSeconds: ov,
+          mixOut: Math.max(0, durA - ov),
+          mixIn: 0,
+          hasExplicitMix: false,
+          original,
+        });
+      }
     }
   }
 
@@ -360,9 +448,15 @@ export function xToTime(x: number, viewport: LanesViewport, plotLeft: number, pl
 
 const MAJOR_INTERVALS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600] as const;
 
-export function clockTicks(viewportStart: number, viewportEnd: number, plotWidth: number): ClockTick[] {
+export function clockTicks(
+  viewportStart: number,
+  viewportEnd: number,
+  plotWidth: number,
+  startClock?: string | null,
+): ClockTick[] {
+  const hasWall = parseStartClock(startClock) !== null;
   const span = Math.max(1, viewportEnd - viewportStart);
-  const targetMajorCount = Math.max(3, Math.floor(Math.max(100, plotWidth) / 88));
+  const targetMajorCount = Math.max(3, Math.floor(Math.max(100, plotWidth) / (hasWall ? 104 : 88)));
   const rawStep = span / targetMajorCount;
   const majorStep = MAJOR_INTERVALS.find(step => step >= rawStep) ?? MAJOR_INTERVALS[MAJOR_INTERVALS.length - 1]!;
   const minorStep = majorStep >= 600 ? majorStep / 2 : majorStep >= 60 ? majorStep / 2 : majorStep;
@@ -372,7 +466,8 @@ export function clockTicks(viewportStart: number, viewportEnd: number, plotWidth
   for (let t = first; t <= viewportEnd + 1e-6; t += minorStep) {
     const rounded = Math.round(t);
     const major = rounded % majorStep === 0;
-    ticks.push({ time: rounded, major, label: major ? formatClock(rounded) : "" });
+    const label = major ? (hasWall ? (formatWallClock(startClock, rounded) ?? formatClock(rounded)) : formatClock(rounded)) : "";
+    ticks.push({ time: rounded, major, label });
   }
   return ticks;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyMove, moveTrack, movedCount, transition, trackProblems, journey, olderVersionNotice, planIntensityVersion, remeasureNotice, summaryMeaning, summaryName, type PlanTrack, type SetPlan } from "./setPlan";
+import { keyMove, moveTrack, movedCount, normalizeServiceProblems, resolvePlanProblems, transition, trackProblems, journey, olderVersionNotice, planIntensityVersion, remeasureNotice, summaryMeaning, summaryName, type PlanTrack, type SetPlan } from "./setPlan";
 const track = (id: string, key = "8A", bpm = 124, intensity = 0.5): PlanTrack => ({ id, title: id, key, bpm, intensity, target_intensity: 0.5, situations: [], genres: [], position: 1, at: 0 });
 describe("Set plan what-if", () => {
   it("moves without losing tracks and counts changed positions; reset returns to zero", () => {
@@ -66,11 +66,49 @@ describe("Intensity method versions in a Set plan", () => {
     expect(olderVersionNotice(3, 3)).toBeNull();
     expect(olderVersionNotice(2, null)).toBeNull();
   });
-  it("counts the tracks waiting to be re-measured", () => {
+  it("counts the tracks waiting to be re-measured without naming a CLI command", () => {
     const waiting = (id: string): PlanTrack => ({ ...track(id), needsRemeasure: true, measurementVersion: 2 });
     expect(remeasureNotice([track("a"), track("b")], 3)).toBeNull();
-    expect(remeasureNotice([waiting("a"), track("b"), waiting("c"), waiting("d")], 3)).toBe("3 tracks waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
-    expect(remeasureNotice([waiting("a"), track("b")], 3)).toBe("1 track waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
-    expect(remeasureNotice([{ ...track("a"), needsRemeasure: true }], null)).toBe("1 track waiting to be re-measured: wreckordbox intensity measure");
+    expect(remeasureNotice([waiting("a"), track("b"), waiting("c"), waiting("d")], 3)).toBe("3 tracks waiting to be re-measured (Intensity version 2 → 3)");
+    expect(remeasureNotice([waiting("a"), track("b")], 3)).toBe("1 track waiting to be re-measured (Intensity version 2 → 3)");
+    expect(remeasureNotice([{ ...track("a"), needsRemeasure: true }], null)).toBe("1 track waiting to be re-measured");
+  });
+});
+
+describe("Set plan problems resolution", () => {
+  it("prefers service-supplied problem counts and sentences over client-only transition counts", () => {
+    const service = normalizeServiceProblems({
+      count: 5,
+      items: [
+        "Transition 2→3: key move exceeds 2",
+        "Recipe length is 9000s; draft runs for 8657s",
+        "Pin needs position 21",
+        "Position 9: outside section",
+        "Transition 5→6: key move exceeds 2",
+      ],
+    });
+    const checks = [{ broken: ["key move exceeds 2"] }, { broken: [] }];
+    const resolved = resolvePlanProblems(service, checks, { key: { max_moves: 2 } }, true);
+    expect(resolved).toEqual({
+      count: 5,
+      items: service!.items,
+      fromService: true,
+    });
+  });
+
+  it("falls back to transition checks when service omits problems or plan has local moves", () => {
+    const service = normalizeServiceProblems({ count: 5, items: ["length problem"] });
+    const checks = [{ broken: ["key move exceeds 2"] }, { broken: [] }, { broken: ["tempo stretch exceeds 4%"] }];
+    expect(resolvePlanProblems(null, checks, { key: { max_moves: 2 } }, true)).toEqual({
+      count: 2,
+      items: ["Transition 1→2: key move exceeds 2", "Transition 3→4: tempo stretch exceeds 4%"],
+      fromService: false,
+    });
+    expect(resolvePlanProblems(service, checks, { key: { max_moves: 2 } }, false)).toEqual({
+      count: 2,
+      items: ["Transition 1→2: key move exceeds 2", "Transition 3→4: tempo stretch exceeds 4%"],
+      fromService: false,
+    });
+    expect(resolvePlanProblems(null, checks, null, true)).toEqual({ count: 0, items: [], fromService: false });
   });
 });

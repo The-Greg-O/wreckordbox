@@ -12,11 +12,14 @@ import {
   fitViewport,
   formatClock,
   formatClockLong,
+  formatWallClock,
   defaultScaleMode,
   intensityRange,
+  laneTrackLabel,
   nearestTransitionAtX,
   nextPlanTrack,
   panBy,
+  parseStartClock,
   planTracksFromRows,
   prevPlanTrack,
   revealRange,
@@ -126,6 +129,28 @@ describe("computeTimeline", () => {
     expect(tl.hasExplicitMix).toBe(true);
   });
 
+  it("prefers service-supplied start_seconds when useServiceStarts is enabled", () => {
+    const tracks = [
+      track("a", { duration: 344, start_seconds: 0 }),
+      track("b", { duration: 310, start_seconds: 292 }),
+      track("c", { duration: 300, start_seconds: 550 }),
+    ];
+    const tl = computeTimeline(tracks, [], 30, { useServiceStarts: true });
+    expect(tl.slots[0]!.trackStart).toBe(0);
+    expect(tl.slots[1]!.trackStart).toBe(292);
+    expect(tl.slots[2]!.trackStart).toBe(550);
+    expect(tl.transitions[0]!.overlapSeconds).toBe(52);
+    expect(tl.totalSec).toBe(850);
+  });
+
+  it("matches service start_seconds with plan overlap rather than shifting by half the overlap", () => {
+    // 5:44 (344s) track with 30s overlap -> track 2 starts at 314s (5:14), NOT 329s (5:29).
+    const tracks = [track("a", { duration: 344 }), track("b", { duration: 300 })];
+    const tl = computeTimeline(tracks, [], 30);
+    expect(tl.slots[1]!.trackStart).toBe(314);
+    expect(formatClock(tl.slots[1]!.trackStart)).toBe("5:14");
+  });
+
   it("estimates unknown durations honestly from known mean or 300s", () => {
     const tl = computeTimeline([track("a", { duration: 120 }), track("b", { duration: 240 }), track("c", { duration: undefined })], [], 0);
     expect(tl.estimated).toBe(true);
@@ -138,6 +163,34 @@ describe("computeTimeline", () => {
     const tl = computeTimeline([track("a", { duration: 200 }), track("b", { duration: 200 })], [], 0);
     expect(tl.totalSec).toBe(400);
     expect(tl.transitions[0]!.seamTime).toBe(200);
+  });
+});
+
+describe("wall-clock and lane labels", () => {
+  it("parses HH:MM start_clock and formats wall-clock times matching clock.rs", () => {
+    expect(parseStartClock("19:00")).toBe(1140);
+    expect(parseStartClock("00:00")).toBe(0);
+    expect(parseStartClock("24:00")).toBeNull();
+    expect(parseStartClock("7:00 pm")).toBeNull();
+    expect(formatWallClock("19:00", 0)).toBe("7:00 pm");
+    expect(formatWallClock("19:00", 255)).toBe("7:04 pm");
+    expect(formatWallClock("19:00", 8760)).toBe("9:26 pm");
+    expect(formatWallClock("23:30", 3600)).toBe("12:30 am");
+  });
+
+  it("labels clockTicks with wall-clock times when start_clock is given", () => {
+    const ticks = clockTicks(0, 3600, 960, "19:00");
+    const majors = ticks.filter(t => t.major);
+    expect(majors[0]?.label).toBe("7:00 pm");
+    expect(majors.some(t => t.label === "7:30 pm" || t.label === "7:10 pm")).toBe(true);
+  });
+
+  it("strips trailing (Extended Mix) and (Original Mix) from lane labels only", () => {
+    expect(laneTrackLabel("Arc Lamp (Extended Mix)")).toBe("Arc Lamp");
+    expect(laneTrackLabel("Ember Row (Original Mix)")).toBe("Ember Row");
+    expect(laneTrackLabel("Quiet Engine (extended mix) ")).toBe("Quiet Engine");
+    expect(laneTrackLabel("Cold Start (After Hours Remix)")).toBe("Cold Start (After Hours Remix)");
+    expect(laneTrackLabel("(Original Mix)")).toBe("(Original Mix)");
   });
 });
 

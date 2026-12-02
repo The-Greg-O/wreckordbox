@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import { errorMessage } from "@/lib/errorMessage";
-import { moveTrack, type PlanTrack, type Recipe, type SetPlan } from "@/lib/setPlan";
+import { moveTrack, normalizeServiceProblems, type PlanTrack, type Recipe, type SetPlan } from "@/lib/setPlan";
+import { measureIntensityTracks } from "@/lib/setPlanChange";
 import { planTracksFromRows } from "@/lib/setPlanLanes";
 import { PlaylistViewSwitch } from "./PlaylistViewSwitch";
 import { SetViewBody } from "./SetViewBody";
@@ -59,6 +60,8 @@ export function PlaylistSetView({
   const [measurements, setMeasurements] = useState<Map<string, MeasuredCacheEntry>>(() => new Map());
   const [methodVersion, setMethodVersion] = useState<number>(3);
   const [view, setView] = useState<PlaylistSetData | null>(null);
+  const [measuring, setMeasuring] = useState<{ done: number; total: number } | null>(null);
+  const [measureUnavailable, setMeasureUnavailable] = useState<string | null>(null);
   const requestedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -160,6 +163,56 @@ export function PlaylistSetView({
     });
   }, [orderedRows, measurements, view]);
 
+  const handleMeasure = useCallback((trackIds: string[]) => {
+    if (!trackIds.length || measuring) return;
+    setMeasureUnavailable(null);
+    void (async () => {
+      try {
+        const backend = await getBackend();
+        const res = await measureIntensityTracks(backend, trackIds, {
+          onProgress: setMeasuring,
+          onBatchDone: async batchIds => {
+            if (!orderedRows) return;
+            const rowById = new Map(orderedRows.map(r => [r.id, r]));
+            const updates: [string, PlanTrack][] = [];
+            for (const tid of batchIds) {
+              const row = rowById.get(tid);
+              if (!row) continue;
+              const base = planTracksFromRows([row])[0]!;
+              const done = await measured(backend, base, row, planVersion);
+              updates.push([tid, done]);
+            }
+            if (!updates.length) return;
+            setMeasurements(prev => {
+              const next = new Map(prev);
+              for (const [tid, done] of updates) {
+                const entry: MeasuredCacheEntry = {};
+                if (done.measuredSummary !== undefined) entry.measuredSummary = done.measuredSummary;
+                if (done.curve !== undefined) entry.curve = done.curve;
+                if (done.curveOffset !== undefined) entry.curveOffset = done.curveOffset;
+                if (done.curveStep !== undefined) entry.curveStep = done.curveStep;
+                if (done.unchecked !== undefined) entry.unchecked = done.unchecked;
+                if (done.otherVersion !== undefined) entry.otherVersion = done.otherVersion;
+                if (done.measurementVersion !== undefined) entry.measurementVersion = done.measurementVersion;
+                if (done.needsRemeasure !== undefined) entry.needsRemeasure = done.needsRemeasure;
+                next.set(tid, entry);
+              }
+              return next;
+            });
+          },
+        });
+        if (!res.ok) {
+          if (res.unsupported) setMeasureUnavailable("Intensity measurement is not available in this build.");
+          else setError(`Could not measure Intensity: ${res.message}`);
+        }
+      } catch (e) {
+        setError(`Could not measure Intensity: ${errorMessage(e)}`);
+      } finally {
+        setMeasuring(null);
+      }
+    })();
+  }, [measuring, orderedRows, planVersion]);
+
   const handleMove = useCallback((from: number, to: number) => {
     if (readOnly) {
       onEditBlocked?.();
@@ -210,6 +263,9 @@ export function PlaylistSetView({
       tracks={tracks}
       recipe={view?.recipe ? view.criteria : null}
       storedTransitions={view?.plan.transitions ?? []}
+      planOverlapSeconds={view?.plan.overlap_seconds ?? view?.criteria.overlap_seconds ?? null}
+      startClock={view?.plan.start_clock ?? view?.criteria.start_clock ?? null}
+      serviceProblems={normalizeServiceProblems(view?.plan.problems)}
       intensityVersion={planVersion ?? methodVersion}
       selectedTrackId={selectedId}
       onSelectTrackId={setSelectedId}
@@ -220,6 +276,9 @@ export function PlaylistSetView({
       notices={notices}
       emptyText="This playlist contains no tracks."
       onPlaybackError={setError}
+      onMeasureIntensity={handleMeasure}
+      measuringIntensity={measuring}
+      measureUnavailable={measureUnavailable}
     />
   );
 }

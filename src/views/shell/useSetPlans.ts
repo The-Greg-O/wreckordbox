@@ -52,7 +52,14 @@ export function useSetPlans(enabled: boolean) {
   }, [enabled, refresh]);
   const plannedPlaylistIds = useMemo(() => new Set(serviceLinked.map(p => p.playlist_id)), [serviceLinked]);
   const savedPlanIds = useMemo(() => new Set(serviceLinked.map(p => p.plan_id)), [serviceLinked]);
-  return { plans, error: enabled ? error : null, selected, select, refresh, plannedPlaylistIds, savedPlanIds };
+  const savedPlaylistByPlanId = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const entry of serviceLinked) {
+      if (!map.has(entry.plan_id)) map.set(entry.plan_id, entry.playlist_id);
+    }
+    return map;
+  }, [serviceLinked]);
+  return { plans, error: enabled ? error : null, selected, select, refresh, plannedPlaylistIds, savedPlanIds, savedPlaylistByPlanId };
 }
 
 interface IntensityShown {
@@ -146,4 +153,83 @@ export async function readSetPlan(id: number): Promise<SetPlanData> {
     for (const answer of answers) { tracks.push(answer.track); methodVersion ??= answer.methodVersion; }
   }
   return { stored, recipe: checked.recipe, tracks, pool, methodVersion };
+}
+
+/**
+ * Fast incremental refresh for an already-open Set plan after an external edit:
+ * calls `setplans.show` directly, reuses the parsed Recipe when unchanged, and
+ * reuses already-loaded rows and Intensity curves so the view redraws in one
+ * roundtrip instead of re-reading every track's curve.
+ */
+export async function refreshSetPlan(
+  id: number,
+  held: SetPlanData,
+  heldTracks: readonly PlanTrack[],
+): Promise<SetPlanData | null> {
+  const backend = await getBackend();
+  const stored = await backend.setPlanRead("setplans.show", { id }) as SetPlan;
+  const sameRun = stored.run !== undefined && stored.run === held.stored.run;
+  const sameName = stored.name === held.stored.name;
+  const sameOrder = stored.plan.tracks.length === held.stored.plan.tracks.length
+    && stored.plan.tracks.every((t, i) => t.id === held.stored.plan.tracks[i]?.id);
+  const sameProblems = JSON.stringify(stored.plan.problems ?? stored.problems ?? null)
+    === JSON.stringify(held.stored.plan.problems ?? held.stored.problems ?? null);
+  if (sameRun && sameName && sameOrder && sameProblems) return null;
+
+  let recipe = held.recipe;
+  if (stored.recipe !== held.stored.recipe) {
+    const checked = await backend.setPlanRead("setplans.check", { recipe: stored.recipe, stored: true }) as {
+      valid: boolean; recipe: Recipe; problems: { message: string }[];
+    };
+    if (!checked.valid) throw new Error(`Recipe cannot be checked: ${checked.problems.map(p => p.message).join("; ")}`);
+    recipe = checked.recipe;
+  }
+
+  const poolById = new Map(held.pool.map(r => [r.id, r]));
+  const neededIds = [...new Set([...stored.pool, ...stored.plan.tracks.map(t => t.id)])];
+  const missingRowIds = neededIds.filter(tid => !poolById.has(tid));
+  if (missingRowIds.length > 0) {
+    const fetchedRows = await backend.setPlanRows(missingRowIds);
+    for (const r of fetchedRows) poolById.set(r.id, r);
+  }
+  const pool = neededIds.flatMap(tid => {
+    const r = poolById.get(tid);
+    return r ? [r] : [];
+  });
+
+  const planVersion = planIntensityVersion(stored);
+  const prevVersion = planIntensityVersion(held.stored);
+  const prevById = new Map(heldTracks.map(t => [t.id, t]));
+  const toFetch: { index: number; track: PlanTrack; row: RowDto | undefined }[] = [];
+  const tracks: PlanTrack[] = stored.plan.tracks.map((t, index) => {
+    const prev = prevById.get(t.id);
+    const row = poolById.get(t.id) ?? prev?.row;
+    if (prev && prevVersion === planVersion && !prev.unchecked && (prev.curve?.length || prev.otherVersion || prev.measuredSummary !== undefined)) {
+      return {
+        ...prev,
+        ...t,
+        ...(row ? { row, duration: row.durationSec } : {}),
+        ...(prev.measuredSummary !== undefined ? { measuredSummary: prev.measuredSummary } : {}),
+        ...(prev.curve !== undefined ? { curve: prev.curve } : {}),
+        ...(prev.curveOffset !== undefined ? { curveOffset: prev.curveOffset } : {}),
+        ...(prev.curveStep !== undefined ? { curveStep: prev.curveStep } : {}),
+        ...(prev.otherVersion !== undefined ? { otherVersion: prev.otherVersion } : {}),
+        ...(prev.measurementVersion !== undefined ? { measurementVersion: prev.measurementVersion } : {}),
+        ...(prev.needsRemeasure !== undefined ? { needsRemeasure: prev.needsRemeasure } : {}),
+      };
+    }
+    toFetch.push({ index, track: t, row });
+    return { ...t, ...(row ? { row, duration: row.durationSec } : {}) };
+  });
+
+  let methodVersion = held.methodVersion;
+  for (let i = 0; i < toFetch.length; i += 4) {
+    const batch = toFetch.slice(i, i + 4);
+    const answers = await Promise.all(batch.map(item => ask(backend, item.track, item.row, planVersion)));
+    for (let j = 0; j < batch.length; j++) {
+      tracks[batch[j]!.index] = answers[j]!.track;
+      methodVersion ??= answers[j]!.methodVersion;
+    }
+  }
+  return { stored, recipe, tracks, pool, methodVersion };
 }

@@ -156,6 +156,8 @@
 
 .status {
   grid-area: status;
+  position: relative;
+  z-index: 2;
   min-width: 0;
   background: var(--c-top);
 }

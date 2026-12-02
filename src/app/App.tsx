@@ -126,6 +126,7 @@ import { EMPTY_FILTER, toSpecFilter, type FilterState } from "@/lib/trackFilter"
 import type { AnalysisResult, DeviceFormat, DeviceImportMissing, DevicePlaylistEdit, DevicePlaylistImportPlan, FilterValues, LinkPeerSeen, LinkStatus, ListTotals, RelocateSearch, SaveFilterRequest, SmartRule, StickWriteOperation, TrackLookups, UnanalysedTracks } from "@/ipc/types";
 import { statusBarListText } from "@/lib/format";
 import { StatusLine } from "@/views/shell/StatusLine";
+import { useAgentEditTrace } from "@/views/shell/useAgentEditTrace";
 import { autoRelocated, missingAmong, relocateSteps, relocateTracks } from "@/lib/relocate";
 import { useTooltip } from "@/store/usePreferences";
 import { useTranslation } from "@/i18n";
@@ -759,10 +760,14 @@ function AppBody() {
    * the library is open read-only" arrive the same way and are not the same
    * kind of news.
    */
-  const [note, setNote] = useState<{ text: string; failed: boolean; busy?: boolean } | null>(null);
+  const [note, setNote] = useState<{ text: string; failed: boolean; busy?: boolean; undoable?: boolean } | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const report = useCallback((text: string) => setNote({ text, failed: false }), []);
   const refuse = useCallback((text: string) => setNote({ text, failed: true }), []);
+  const reportAgentEdit = useCallback((text: string, undoable: boolean) => {
+    setNote({ text, failed: false, ...(undoable ? { undoable: true } : {}) });
+  }, []);
+  useAgentEditTrace({ enabled: shellOn && libraryOpen, onTrace: reportAgentEdit });
   useEffect(() => {
     if (analysis.recordingError) refuse(analysis.recordingError);
   }, [analysis.recordingError, refuse]);
@@ -2531,7 +2536,7 @@ function AppBody() {
     // Preferences" must not vanish under the pointer (round 3 of the user tests).
     if (note.failed && note.text === refusal(true)) return;
     // A message that says how to undo stays long enough to be read and used.
-    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : /undoes it\.$/.test(note.text) ? 12000 : 4000);
+    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : (note.undoable || /undoes it\.$/.test(note.text)) ? 12000 : 4000);
     return () => {
       clearTimeout(timer);
     };
@@ -3801,6 +3806,13 @@ function AppBody() {
         <span className={styles.appName}>wreckordbox</span>
       </div>
   );
+  const playlistSetView = usePlaylistSetView({
+    active: shellOn && shellView === "library" && setPlans.selected === null,
+    selectedNode,
+    plannedPlaylistIds: setPlans.plannedPlaylistIds,
+    platform,
+  });
+  const inSetView = shellOn && shellView === "library" && (setPlans.selected !== null || (playlistSetView.inSetView && selectedNode !== null));
   const deckA = (
           <Player
             track={playerTrack}
@@ -3816,6 +3828,7 @@ function AppBody() {
             large={shellOn && shellView === "intake"}
             // The Wave is the Library's and Review's (DJ, 2026-11-28: a proposal is judged by ear, with the Wave in view).
             libraryDrawer={shellOn && (shellView === "library" || shellView === "review")}
+            setView={inSetView}
             dragging={draggedTracks !== null}
             onDropTrack={loadDroppedInto.a}
             onLoadSelected={loadSelectedInto.a}
@@ -3940,12 +3953,6 @@ function AppBody() {
     if (message !== null) setNote({ text: message, failed: true });
     else if (before !== null) setNote((current) => (current?.text === before ? null : current));
   }, []);
-  const playlistSetView = usePlaylistSetView({
-    active: shellOn && shellView === "library" && setPlans.selected === null,
-    selectedNode,
-    plannedPlaylistIds: setPlans.plannedPlaylistIds,
-    platform,
-  });
   // The Library view's second list (wbx-59): its state, keys and edits.
   const targetList = useTargetList({
     active: shellOn && shellView === "library" && setPlans.selected === null && !playlistSetView.inSetView, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
@@ -3987,6 +3994,9 @@ function AppBody() {
     setPlaying("a", true);
   }, [openInDeckA]);
   const notifyStatus = useCallback((text: string) => setNote({ text, failed: false }), []);
+  const revealTreeFolders = useCallback((folderIds: readonly string[]) => {
+    setTreeExpansion(current => folderIds.reduce((acc, folderId) => setShellFolderOpen(acc, folderId, true), current));
+  }, []);
   const setPlanActions = useSetPlanTreeActions({
     tree,
     readOnly,
@@ -4000,15 +4010,26 @@ function AppBody() {
     refreshPlans: setPlans.refresh,
     setSelectedNode,
     setPlaylistMode: playlistSetView.setPlaylistMode,
+    onRevealFolders: revealTreeFolders,
   });
   const shellTreeActions = useMemo(() => ({
     ...subTree,
     onRenameSetPlan: setPlanActions.onRenameSetPlan,
     onDeleteSetPlan: setPlanActions.onDeleteSetPlan,
     onSaveSetPlanAsPlaylist: setPlanActions.onSaveSetPlanAsPlaylist,
-  }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist]);
+    onOpenSavedPlaylist: setPlanActions.onOpenSavedPlaylist,
+  }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist, setPlanActions.onOpenSavedPlaylist]);
   const shellTree = useShellTree({
-    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, saved: setPlans.savedPlanIds.has(p.id), count: p.tracks })),
+    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => {
+      const savedPlaylistId = setPlans.savedPlaylistByPlanId.get(p.id);
+      return {
+        id: `set-plan:${p.id}`,
+        name: p.name,
+        saved: setPlans.savedPlanIds.has(p.id),
+        ...(savedPlaylistId ? { savedPlaylistId } : {}),
+        count: p.tracks,
+      };
+    }),
     selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || (setPlans.error ? "error" : "empty")}`, onSelectPlan: openPlan,
     plannedPlaylistIds: setPlans.plannedPlaylistIds,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,
@@ -4283,7 +4304,7 @@ function AppBody() {
           ? () => openPreferences("libraryProtection") : undefined}
         onOpenLibraryCopy={() => openPreferences("libraryCopy")}
         onDismissError={!playerError && !loadError && note?.failed ? () => setNote(null) : undefined}
-        onUndo={note !== null && !note.failed && /undoes it\.$/.test(note.text) ? () => { runMenu("undo"); } : undefined}
+        onUndo={note !== null && !note.failed && (note.undoable || /undoes it\.$/.test(note.text)) ? () => { runMenu("undo"); } : undefined}
         onCancelAnalysis={analysis.running ? analysis.cancel : undefined}
         analysisFailures={analysis.state.failed.length}
         sticks={devices.flatMap((device) => {

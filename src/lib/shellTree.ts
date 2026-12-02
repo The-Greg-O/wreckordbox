@@ -57,6 +57,8 @@ export interface ShellTreeRow {
   /** A playlist created from a Set plan: shows a small mark and opens in Set view by default. */
   fromPlan?: true;
   saved?: boolean;
+  /** The Library playlist id this draft Set plan was saved as, when linked. */
+  savedPlaylistId?: string;
   /** A Stick's row: Stick Protection, once known (wbx-45.11). */
   protection?: "protected" | "unlocked";
 }
@@ -64,6 +66,7 @@ export interface ShellTreeRow {
 /** A Set plan as the tree lists it. */
 export interface ShellSetPlan {
   saved?: boolean;
+  savedPlaylistId?: string;
   id: string;
   name: string;
   count?: number;
@@ -244,6 +247,7 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
         out.push({
           id: plan.id, kind: "setPlan", name: plan.name, depth: 1,
           ...(plan.saved ? { saved: true } : {}),
+          ...(plan.savedPlaylistId ? { savedPlaylistId: plan.savedPlaylistId } : {}),
           ...(plan.count !== undefined ? { count: plan.count } : {}),
         });
       }
@@ -257,8 +261,23 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
     lists.push(node);
     if (node.depth < top) top = node.depth;
   }
+  // Top-level playlists created from a Set plan sit directly under the Set plans
+  // group rather than buried at the bottom below every folder.
+  let orderedLists = lists;
+  if (plannedPlaylistIds && plannedPlaylistIds.size > 0 && Number.isFinite(top)) {
+    const promoted: TreeNode[] = [];
+    const rest: TreeNode[] = [];
+    for (const node of lists) {
+      if (node.depth === top && node.kind === "playlist" && plannedPlaylistIds.has(node.id)) {
+        promoted.push(node);
+      } else {
+        rest.push(node);
+      }
+    }
+    if (promoted.length > 0) orderedLists = [...promoted, ...rest];
+  }
   nested(
-    out, lists, top, collapsed,
+    out, orderedLists, top, collapsed,
     (node) => (node.kind === "folder" ? "folder" : node.kind === "smartPlaylist" ? "smartPlaylist" : "playlist"),
     (node) => node.kind === "folder",
     plannedPlaylistIds,

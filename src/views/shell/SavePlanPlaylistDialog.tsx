@@ -1,28 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { TreeNode } from "@/ipc/types";
+import { defaultSaveFolder, folderOptions, readLastSaveFolder } from "@/lib/setPlanTreeHelpers";
 import styles from "./SavePlanPlaylistDialog.module.css";
-
-interface FolderOption {
-  id: string;
-  label: string;
-}
-
-function folderOptions(tree: readonly TreeNode[]): FolderOption[] {
-  const out: FolderOption[] = [];
-  const stack: { depth: number; name: string }[] = [];
-  for (const node of tree) {
-    if (node.kind !== "folder") continue;
-    while (stack.length > 0 && stack[stack.length - 1]!.depth >= node.depth) stack.pop();
-    const label = [...stack.map(s => s.name), node.name].join(" / ");
-    out.push({ id: node.id, label });
-    stack.push({ depth: node.depth, name: node.name });
-  }
-  return out;
-}
 
 export function SavePlanPlaylistDialog({
   initialName,
   tree,
+  lastFolderId,
   busy = false,
   error = null,
   onSave,
@@ -30,16 +14,19 @@ export function SavePlanPlaylistDialog({
 }: {
   initialName: string;
   tree: readonly TreeNode[];
+  lastFolderId?: string | null | undefined;
   busy?: boolean;
   error?: string | null;
   onSave: (name: string, folder: string | null) => void;
   onCancel: () => void;
 }) {
   const titleId = useId();
-  const [name, setName] = useState(initialName);
-  const [folder, setFolder] = useState<string>("");
-  const inputRef = useRef<HTMLInputElement>(null);
   const folders = useMemo(() => folderOptions(tree), [tree]);
+  const [name, setName] = useState(initialName);
+  const [folder, setFolder] = useState<string>(() =>
+    defaultSaveFolder(folders, lastFolderId !== undefined ? lastFolderId : readLastSaveFolder()),
+  );
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();

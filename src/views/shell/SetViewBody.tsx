@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AudioLines, CircleHelp, ListOrdered, SkipBack, SkipForward, Undo2 } from "lucide-react";
+import { AudioLines, CircleHelp, ListOrdered, RotateCcw, SkipBack, SkipForward, Undo2 } from "lucide-react";
 import { useCommands } from "@/store/useCommands";
 import { usePreferencesContext } from "@/store/usePreferences";
 import { playedToEnd } from "@/lib/continuousPlay";
@@ -9,12 +9,14 @@ import { deckControls } from "@/lib/scripting";
 import { getBackend } from "@/ipc/client";
 import type { DeckTick, RowDto } from "@/ipc/types";
 import {
+  resolvePlanProblems,
   signed,
   time,
   transition,
   type PlanTrack,
   type PlanTransition,
   type Recipe,
+  type SetPlanProblems,
 } from "@/lib/setPlan";
 import {
   auditionPlan,
@@ -26,7 +28,9 @@ import {
   fitViewport,
   formatClock,
   formatClockLong,
+  formatWallClock,
   nextPlanTrack,
+  parseStartClock,
   prevPlanTrack,
   revealRange,
   setTimeForDeckPosition,
@@ -52,6 +56,9 @@ export interface SetViewBodyProps {
   tracks: readonly PlanTrack[];
   recipe: Recipe | null;
   storedTransitions: readonly PlanTransition[];
+  planOverlapSeconds?: number | null | undefined;
+  startClock?: string | null | undefined;
+  serviceProblems?: SetPlanProblems | null | undefined;
   intensityVersion: number;
   selectedTrackId: string | null;
   onSelectTrackId: (id: string | null) => void;
@@ -72,6 +79,9 @@ export interface SetViewBodyProps {
   notices?: ReactNode;
   emptyText?: string;
   onPlaybackError?: (message: string) => void;
+  onMeasureIntensity?: ((trackIds: string[]) => void) | undefined;
+  measuringIntensity?: { done: number; total: number } | null | undefined;
+  measureUnavailable?: string | null | undefined;
 }
 
 export function SetViewBody({
@@ -82,6 +92,9 @@ export function SetViewBody({
   tracks,
   recipe,
   storedTransitions,
+  planOverlapSeconds = null,
+  startClock = null,
+  serviceProblems = null,
   intensityVersion,
   selectedTrackId,
   onSelectTrackId,
@@ -102,9 +115,20 @@ export function SetViewBody({
   notices,
   emptyText = "No tracks.",
   onPlaybackError,
+  onMeasureIntensity,
+  measuringIntensity = null,
+  measureUnavailable = null,
 }: SetViewBodyProps) {
   const { preferences, update: updatePreferences } = usePreferencesContext();
-  const overlapSeconds = preferences.view.setPlanOverlapSeconds;
+  const planOverlap = planOverlapSeconds != null && Number.isFinite(planOverlapSeconds)
+    ? clampOverlap(planOverlapSeconds)
+    : null;
+  const [whatIfOverlap, setWhatIfOverlap] = useState<number | null>(null);
+  const overlapSeconds = planOverlap !== null
+    ? (whatIfOverlap ?? planOverlap)
+    : preferences.view.setPlanOverlapSeconds;
+  const overlapDiffers = planOverlap !== null && whatIfOverlap !== null && whatIfOverlap !== planOverlap;
+  const effectiveStartClock = parseStartClock(startClock) !== null ? startClock : null;
 
   const [selectedTransition, setSelectedTransition] = useState<number | null>(null);
   const [chosenScale, setScaleMode] = useState<IntensityScaleMode | null>(null);
@@ -112,6 +136,25 @@ export function SetViewBody({
   const [playInOrder, setPlayInOrder] = useState(true);
   const [deckPlaying, setDeckPlaying] = useState(false);
   const [audition, setAudition] = useState<AuditionSpec | null>(null);
+  const [problemsOpen, setProblemsOpen] = useState(false);
+  const problemsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!problemsOpen) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      if (problemsRef.current?.contains(event.target as Node | null)) return;
+      setProblemsOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setProblemsOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [problemsOpen]);
 
   const list = useRef<HTMLDivElement>(null);
   const dragged = useRef<number | null>(null);
@@ -150,16 +193,21 @@ export function SetViewBody({
     return () => { playheadListeners.current.delete(listener); };
   }, []);
 
+  const useServiceStarts = !overlapDiffers && moved === 0;
   const timeline = useMemo(
-    () => computeTimeline(tracks, storedTransitions, overlapSeconds),
-    [tracks, storedTransitions, overlapSeconds],
+    () => computeTimeline(tracks, storedTransitions, overlapSeconds, { useServiceStarts }),
+    [tracks, storedTransitions, overlapSeconds, useServiceStarts],
   );
   const effectiveRecipe = useMemo<Recipe>(() => recipe ?? {}, [recipe]);
   const checks = useMemo(
     () => tracks.slice(1).map((t, i) => transition(tracks[i]!, t, effectiveRecipe, i + 1, tracks.length)),
     [tracks, effectiveRecipe],
   );
-  const broken = recipe ? checks.filter(c => c.broken.length > 0).length : 0;
+  const resolvedProblems = useMemo(
+    () => resolvePlanProblems(serviceProblems, checks, recipe, moved === 0),
+    [serviceProblems, checks, recipe, moved],
+  );
+  const broken = resolvedProblems.count;
   const selected = tracks.find(t => t.id === selectedTrackId);
   const selectedAt = tracks.findIndex(t => t.id === selectedTrackId);
 
@@ -416,8 +464,13 @@ export function SetViewBody({
   }, [loadedTrackId, timeline, emitPlayhead, showPlayhead]);
 
   const setOverlap = useCallback((seconds: number) => {
-    updatePreferences("view", { setPlanOverlapSeconds: clampOverlap(seconds) });
-  }, [updatePreferences]);
+    const clamped = clampOverlap(seconds);
+    if (planOverlap !== null) {
+      setWhatIfOverlap(clamped === planOverlap ? null : clamped);
+    } else {
+      updatePreferences("view", { setPlanOverlapSeconds: clamped });
+    }
+  }, [planOverlap, updatePreferences]);
 
   const zoomAnchor = useCallback(() => {
     if (selectedAt >= 0 && timeline.slots[selectedAt]) {
@@ -583,7 +636,20 @@ export function SetViewBody({
             }
           }}
         >
-          <span className={styles.clock} title={[track.wall_clock, track.section].filter(Boolean).join(" · ") || undefined}>{slot ? formatClock(slot.slotStart) : "—"}</span>
+          {(() => {
+            const startSec = slot ? slot.trackStart : null;
+            const runningLabel = startSec !== null ? formatClock(startSec) : "—";
+            const wallLabel = effectiveStartClock && startSec !== null
+              ? ((useServiceStarts && track.wall_clock) || formatWallClock(effectiveStartClock, startSec))
+              : null;
+            const primaryClock = wallLabel ?? runningLabel;
+            const clockTip = wallLabel
+              ? [`Running time ${runningLabel}`, track.section].filter(Boolean).join(" · ")
+              : [track.wall_clock, track.section].filter(Boolean).join(" · ") || undefined;
+            return (
+              <span className={styles.clock} data-clock-cell="" title={clockTip}>{primaryClock}</span>
+            );
+          })()}
           <span className={styles.number}>
             {isPlayingTrack ? "▶" : String(i + 1).padStart(2, "0")}
           </span>
@@ -665,9 +731,35 @@ export function SetViewBody({
           </span>
           <div className={styles.summary} role="status" data-empty={!hasStatus || undefined}>
             {broken > 0 ? (
-              <strong data-broken="true">
-                ⚠ {broken} {broken === 1 ? "transition breaks" : "transitions break"} the Recipe
-              </strong>
+              <div className={styles.problemsWrap} ref={problemsRef}>
+                <button
+                  type="button"
+                  className={styles.problemsBtn}
+                  data-testid="set-plan-problems-btn"
+                  data-broken="true"
+                  aria-expanded={problemsOpen}
+                  title={resolvedProblems.items.length > 0 ? resolvedProblems.items.join("\n") : undefined}
+                  onClick={() => setProblemsOpen(open => !open)}
+                >
+                  ⚠ {resolvedProblems.fromService
+                    ? `${broken} ${broken === 1 ? "problem" : "problems"}`
+                    : `${broken} ${broken === 1 ? "transition breaks" : "transitions break"} the Recipe`}
+                </button>
+                {problemsOpen && resolvedProblems.items.length > 0 ? (
+                  <div
+                    className={styles.problemsPopover}
+                    role="region"
+                    aria-label="Set plan problems"
+                    data-testid="set-plan-problems-popover"
+                  >
+                    <ul>
+                      {resolvedProblems.items.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             {moved > 0 ? <span>{moved} moved</span> : null}
             {unsavedNote ? <span data-unsaved="true">{unsavedNote}</span> : null}
@@ -680,10 +772,30 @@ export function SetViewBody({
         </div>
 
         <div className={styles.headerRight}>
-          <div className={styles.overlapCtrl} role="group" aria-label="Assumed overlap per transition" title="Assumed overlap per transition ([ / ])">
+          <div
+            className={styles.overlapCtrl}
+            data-what-if={overlapDiffers || undefined}
+            role="group"
+            aria-label="Assumed overlap per transition"
+            title={overlapDiffers && planOverlap !== null
+              ? `What-if overlap (plan uses ${planOverlap}s; [ / ])`
+              : "Assumed overlap per transition ([ / ])"}
+          >
             <button type="button" className={styles.stepBtn} aria-label="Decrease overlap" onClick={() => setOverlap(overlapSeconds - 5)}>−</button>
             <span className={styles.overlapVal} data-testid="overlap-value">{overlapSeconds}s</span>
             <button type="button" className={styles.stepBtn} aria-label="Increase overlap" onClick={() => setOverlap(overlapSeconds + 5)}>+</button>
+            {overlapDiffers && planOverlap !== null ? (
+              <button
+                type="button"
+                className={styles.overlapResetBtn}
+                data-testid="overlap-reset-btn"
+                aria-label={`Return to plan overlap (${planOverlap}s)`}
+                title={`Differs from plan (${planOverlap}s) — click to return`}
+                onClick={() => setWhatIfOverlap(null)}
+              >
+                <RotateCcw size={10} aria-hidden="true" /> {planOverlap}s
+              </button>
+            ) : null}
           </div>
 
           <div className={styles.controlGroup} role="group" aria-label="Set plan playback">
@@ -765,6 +877,7 @@ export function SetViewBody({
         tracks={tracks}
         recipe={recipe}
         timeline={timeline}
+        startClock={effectiveStartClock}
         checks={checks}
         selectedTrackId={selectedTrackId}
         selectedTransition={selectedTransition}
@@ -781,6 +894,9 @@ export function SetViewBody({
         onSelectTransition={chooseTransition}
         onPlayTrack={(track, startSeconds) => { void load(track, startSeconds); }}
         onSeekTrack={seekTrack}
+        onMeasureMissing={onMeasureIntensity}
+        measuringIntensity={measuringIntensity}
+        measureUnavailable={measureUnavailable}
       />
 
       {/* Quiet order action bar */}
@@ -822,7 +938,7 @@ export function SetViewBody({
 
       {swapPanel}
 
-      <div className={styles.columns} aria-hidden="true">
+      <div className={styles.columns} data-wall-clock={effectiveStartClock ? "true" : undefined} aria-hidden="true">
         <span>CLOCK</span>
         <span className={styles.colRight}>#</span>
         <span>TRACK / ARTIST</span>
@@ -833,7 +949,7 @@ export function SetViewBody({
         <span />
       </div>
 
-      <div className={styles.list} ref={list} role="list" aria-label="Set plan order">
+      <div className={styles.list} data-wall-clock={effectiveStartClock ? "true" : undefined} ref={list} role="list" aria-label="Set plan order">
         {virtualize ? (
           <div style={{ height: rowVirtualizer.getTotalSize(), position: "relative", width: "100%" }}>
             {rowVirtualizer.getVirtualItems().map(vItem => {

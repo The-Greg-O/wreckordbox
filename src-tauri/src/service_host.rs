@@ -74,8 +74,8 @@ pub trait FrontEnd: Send + Sync + 'static {
     /// `facts.record`, a tag set from Intake): what follows the Sidecar
     /// reads again (wbx-65).
     fn sidecar_changed(&self, _track: &str, _kind: &str) {}
-    /// A Set plan was built by a client.
-    fn set_plan_built(&self) {}
+    /// A Set plan was built or changed by a client; carries the service event payload.
+    fn set_plan_built(&self, _data: serde_json::Value) {}
     /// A Stick load moved on (`stick_load_progress`, wbx-72).
     fn stick_load_progress(&self, _progress: serde_json::Value) {}
     /// A track's beat grid changed through the hosted service (e.g. Review first-beat accept).
@@ -189,7 +189,7 @@ impl AppState {
                         let field = |name: &str| event.data.get(name).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
                         front.sidecar_changed(&field("track_id"), &field("kind"));
                     } else if event.event == wreckordbox_service::set_plans::events::SET_PLAN_BUILT {
-                        front.set_plan_built();
+                        front.set_plan_built(event.data);
                     } else if event.event
                         == wreckordbox_service::stick_load::events::STICK_LOAD_PROGRESS
                     {
@@ -332,8 +332,8 @@ impl<R: tauri::Runtime> FrontEnd for Interface<R> {
         let _ = tauri::Emitter::emit(&self.0, SIDECAR_CHANGED, serde_json::json!({ "trackId": track, "kind": kind }));
     }
 
-    fn set_plan_built(&self) {
-        let _ = tauri::Emitter::emit(&self.0, "set-plan:built", ());
+    fn set_plan_built(&self, data: serde_json::Value) {
+        let _ = tauri::Emitter::emit(&self.0, "set-plan:built", data);
     }
 
     fn stick_load_progress(&self, progress: serde_json::Value) {

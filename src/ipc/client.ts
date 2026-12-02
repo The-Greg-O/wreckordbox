@@ -17,7 +17,7 @@ import type {
   LinkStatus, MissingExportFile, MissingTrack, MissingTracks, PreviewState, UnanalysedTracks, ReferenceStickSettings, RelocateReport, RowDto, ScriptRequest, Tick,
   TreeNode, ViewHandle,
   PlaylistEntry, SelectionDetails, TrackDetails, TrackLookups, RelatedPlaylist, StickOutline,
-  OfflineQueued, OfflineStatus,
+  OfflineQueued, OfflineStatus, SetPlanBuiltEvent,
 } from "./types";
 import { tauriInvoke } from "./invoke";
 import { importRecordingWarning } from "./importRecording";
@@ -708,7 +708,9 @@ async function realBackend(): Promise<Backend> {
       })),
     setPlanRead: (command, args) => invoke("set_plan_read", { command, args }),
     setPlanChange: (command, args) => invoke("set_plan_change", { command, args }),
-    onSetPlanBuilt: (listener) => subscribe("set-plan:built", () => listener()),
+    onSetPlanBuilt: (listener) => subscribe<SetPlanBuiltEvent | null | undefined>("set-plan:built", (payload) => {
+      listener(payload && typeof payload === "object" ? payload : undefined);
+    }),
     setPlanRows: (ids) => invoke<RowDto[]>("set_plan_rows", { ids }),
     reviewWaiting: async () => fromServiceListing(await invoke<unknown>("review_waiting")),
     reviewAccept: async (rows, skipChanged = false) => outcomeOf(await invoke<unknown>("review_accept", { rows, skipChanged })),

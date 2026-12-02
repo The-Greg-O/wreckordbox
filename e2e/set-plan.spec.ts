@@ -75,8 +75,10 @@ test("quiet view drops noisy chrome while keeping controls, lanes, and playback 
   await rows(page).nth(1).press(" ");
   await expect(playerRegion.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 
-  // Missing Intensity curve stays honest, unrated Energy stays empty, mix points show.
-  await expect(view(page)).toContainText("wreckordbox intensity measure");
+  // Missing Intensity curve stays honest (no CLI command), unrated Energy stays empty, mix points show.
+  await expect(view(page)).toContainText("1 not measured");
+  await expect(view(page)).not.toContainText("wreckordbox intensity measure");
+  await expect(view(page).getByTestId("measure-intensity-btn")).toBeVisible();
   await expect(view(page).locator('[data-plan-trans][title*="Mix out 4:"]')).not.toHaveCount(0);
   await expect(view(page).locator("[data-plan-trans]").first()).toHaveText("Aud.");
   await expect(view(page).locator("[data-energy-empty]")).not.toHaveCount(0);
@@ -398,13 +400,14 @@ test("a plan built under Intensity version 2 says so, keeps its values, and coun
   await open(page, "setPlanOldVersion=1", "graphite", "Saturday · late room");
   await expect(rows(page)).toHaveCount(18);
   await expect(view(page).getByTestId("set-plan-version-notice")).toHaveText("Built with Intensity version 2. The Library is now measured by version 3, whose scale differs, so this plan shows the values it was built with. Build it again from a Recipe marked version = 3.");
-  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toHaveText("12 tracks waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toContainText("12 tracks waiting to be re-measured (Intensity version 2 → 3)");
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).not.toContainText("wreckordbox intensity measure");
   await expect(view(page).getByTestId("intensity-scale-toggle")).toHaveAttribute("data-scale-mode", "stretched");
   await expect(view(page).locator('[data-summary="mean"]')).toHaveCount(1);
   // Selecting track 0 (already re-measured at v3) shows its "as built" mean in telemetry.
   await rows(page).nth(0).click();
   await expect(view(page).getByTestId("lanes-telemetry")).toContainText(/mean 0\.\d\d as built/);
-  await expect(view(page)).not.toContainText("unmeasured");
+  await expect(view(page)).not.toContainText("not measured");
   // Selecting track 1 (still at v2) does not say "as built".
   await rows(page).nth(1).click();
   await expect(view(page).getByTestId("lanes-telemetry")).not.toContainText("as built");
@@ -413,6 +416,7 @@ test("a plan built under Intensity version 2 says so, keeps its values, and coun
   await page.getByRole("treeitem", { name: "Friday · slow burn", exact: true }).click();
   await expect(rows(page)).toHaveCount(12);
   await expect(view(page).getByTestId("set-plan-version-notice")).toHaveCount(0);
-  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toHaveText("2 tracks waiting to be re-measured (Intensity version 2 → 3): wreckordbox intensity measure");
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).toContainText("2 tracks waiting to be re-measured (Intensity version 2 → 3)");
+  await expect(view(page).getByTestId("set-plan-remeasure-notice")).not.toContainText("wreckordbox intensity measure");
   await expect(view(page).getByTestId("intensity-scale-toggle")).toHaveAttribute("data-scale-mode", "full");
 });

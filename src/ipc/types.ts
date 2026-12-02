@@ -436,7 +436,15 @@ export type SetPlanChangeCommand =
   | "setplans.delete"
   | "setplans.rename"
   | "setplans.to_playlist"
-  | "setplans.from_playlist";
+  | "setplans.from_playlist"
+  | "intensity.measure";
+
+export interface SetPlanBuiltEvent {
+  id?: number | undefined;
+  run?: number | undefined;
+  name?: string | undefined;
+  tracks?: number | undefined;
+}
 
 export interface Backend {
   /** Offline copies of tracks whose originals are on a cloud mount. */
@@ -447,9 +455,9 @@ export interface Backend {
   /** Session-only escape hatch, available only when the native process opted in. */
   disableReadOnly(): Promise<void>;
   rememberScreenAssets(ids: string[], waveformKind: WaveformKind): Promise<void>;
-  setPlanRead(command: "setplans.playlist" | "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing", args: Record<string, unknown>): Promise<unknown>;
+  setPlanRead(command: "setplans.playlist" | "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing" | "runs.list", args: Record<string, unknown>): Promise<unknown>;
   setPlanChange?(command: SetPlanChangeCommand, args: Record<string, unknown>): Promise<unknown>;
-  onSetPlanBuilt(listener: () => void): () => void;
+  onSetPlanBuilt(listener: (event?: SetPlanBuiltEvent) => void): () => void;
   setPlanRows(ids: string[]): Promise<RowDto[]>;
   playlistTree(): Promise<TreeNode[]>;
   /** A plain playlist's entries in its order, each with its own identity (wbx-59); none for anything else. */
