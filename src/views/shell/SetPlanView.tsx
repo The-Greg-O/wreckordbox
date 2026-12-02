@@ -277,15 +277,19 @@ export function SetPlanView({
       setAudition(null);
     }
     if (startSeconds !== undefined) {
-      pendingJumpRef.current = { id: track.id, sec: startSeconds, until: performance.now() + 3000 };
-      showPlayhead({ track }, startSeconds, timelineRef.current);
+      // Long enough for a file that opens slowly (a network folder); a failed load ends it below.
+      pendingJumpRef.current = { id: track.id, sec: startSeconds, until: performance.now() + 30_000 };
+      // Drawn directly: asking showPlayhead would read this as the deck having arrived and end the hold.
+      const target = timelineRef.current.slots.find(slot => slot.track.id === track.id);
+      if (target) emitPlayhead(setTimeForDeckPosition(target, startSeconds, timelineRef.current.totalSec));
     }
     try {
       await onLoad(track.row, startSeconds);
     } catch (e) {
+      if (pendingJumpRef.current?.id === track.id) pendingJumpRef.current = null;
       setError(`Could not play ${track.title}: ${errorMessage(e)}`);
     }
-  }, [onLoad, showPlayhead]);
+  }, [onLoad, emitPlayhead]);
 
   const loadRef = useRef(load);
   loadRef.current = load;

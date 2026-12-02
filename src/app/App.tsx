@@ -3957,6 +3957,15 @@ function AppBody() {
   const playPlanTrack = useCallback(async (row: RowDto, startSeconds?: number) => {
     if (deckControls("a")?.track() !== row.id) {
       if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
+      if (startSeconds !== undefined) {
+        // Ask for the place while the track is still opening: the deck keeps a
+        // seek made before it is loaded and opens there, so neither the heads
+        // nor the audio pass through the track's start on the way.
+        for (let frame = 0; frame < 90 && deckControls("a")?.track() !== row.id; frame += 1) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        deckControls("a")?.seek?.(startSeconds);
+      }
       await whenLoaded("a", row.id);
     }
     if (startSeconds !== undefined) {
