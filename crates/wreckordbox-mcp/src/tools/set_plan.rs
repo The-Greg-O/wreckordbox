@@ -129,6 +129,26 @@ pub(crate) fn preview_count(
         .ok_or_else(|| ServiceError::new("service_failed", "Playlist preview has no track count"))
 }
 
+/// [`summarize`], when [`compact`] said so.
+pub(crate) fn summarize_if(wanted: bool, command: &str, result: &mut Value) {
+    if wanted {
+        summarize(command, result);
+    }
+}
+
+/// Whether the answer of `command` is to be [`summarize`]d: a Set plan
+/// answer, unless the caller passed `full: true` (taken out of `args`).
+pub(crate) fn compact(command: &str, args: &mut serde_json::Map<String, Value>) -> bool {
+    matches!(
+        command,
+        "setplans.show"
+            | "setplans.build"
+            | "setplans.edit"
+            | "setplans.from_playlist"
+            | "setplans.playlist"
+    ) && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true)
+}
+
 pub(crate) fn summarize(command: &str, result: &mut Value) {
     let kept = if command == "setplans.build" {
         &mut result["set_plan"]

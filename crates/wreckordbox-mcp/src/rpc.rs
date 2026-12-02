@@ -336,14 +336,7 @@ impl Session {
         }
         let curve = tool.name == "read_intensity"
             && args.remove("curve").as_ref().and_then(Value::as_bool) == Some(true);
-        let summarize = matches!(
-            tool.command,
-            "setplans.show"
-                | "setplans.build"
-                | "setplans.edit"
-                | "setplans.from_playlist"
-                | "setplans.playlist"
-        ) && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true);
+        let summarize = crate::tools::set_plan::compact(tool.command, &mut args);
         let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
@@ -359,9 +352,7 @@ impl Session {
                 ));
             }
         }
-        if summarize {
-            crate::tools::set_plan::summarize(tool.command, &mut result);
-        }
+        crate::tools::set_plan::summarize_if(summarize, tool.command, &mut result);
         if tool.name == "read_intensity" && !curve {
             crate::tools::intensity::compact(&mut result);
         }
