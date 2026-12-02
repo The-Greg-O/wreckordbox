@@ -190,7 +190,9 @@ export function SetPlanView({
         const backend = await getBackend();
         const result = await saveSetPlanOrder(backend, id, base.data, nextTracks, undoSlot === null);
         const latest = drafts.get(id);
-        if (!latest || latest.data !== base.data) return;
+        // Only an answer to the order still on screen is applied: the DJ may
+        // have reset or moved again while the save was on its way.
+        if (!latest || latest.data !== base.data || latest.tracks !== nextTracks) return;
         if (result.kind === "saved") {
           update({
             ...latest,
@@ -235,9 +237,9 @@ export function SetPlanView({
   }, [draft, update, commitOrder, busy]);
 
   const handleReset = useCallback(() => {
-    if (!draft) return;
+    if (!draft || busy) return;
     update({ ...draft, tracks: draft.data.tracks, undoTracks: tracks, unsavedLocal: false });
-  }, [draft, tracks, update]);
+  }, [draft, tracks, update, busy]);
 
   const replace = async (row: RowDto) => {
     if (!draft || selectedAt < 0) return;
@@ -428,7 +430,7 @@ export function SetPlanView({
       uncheckedCount={unchecked.length}
       canUndo={Boolean(draft.undoTracks)}
       onUndo={handleUndo}
-      canReset={moved > 0}
+      canReset={moved > 0 && !busy}
       onReset={handleReset}
       onToggleSwap={() => { setSwap(s => !s); setFilter(""); }}
       swapPanel={swapPanel}

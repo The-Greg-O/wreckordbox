@@ -77,7 +77,9 @@ pub(crate) fn answer(
         if !planned_links.is_empty() {
             let source = match request.run.as_ref().and_then(|run| run.source.as_ref()) {
                 Some(given) => crate::facts::source(given)?,
-                None => wreckordbox_sidecar::Source::new(wreckordbox_sidecar::SourceKind::Dj, "dj"),
+                // Never the DJ by default: an unwind with no source
+                // given is the tool's, as its Run is.
+                None => wreckordbox_sidecar::Source::new(wreckordbox_sidecar::SourceKind::Tool, "wreckordbox"),
             };
             let sidecar = stems.sidecar()?;
             for (playlist, origin) in &planned_links {

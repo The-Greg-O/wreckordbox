@@ -320,14 +320,24 @@ pub fn hold_pins(recipe: &Recipe, tracks: &[Candidate]) -> Vec<String> {
             Some((track, slot))
         })
         .collect();
+    // One pass: every position pin takes its place (the first pin named
+    // keeps a place two pins ask for), and the other tracks fill the holes
+    // in the order they had. Moving pins one at a time would shift a pin
+    // already placed.
+    let mut placed: Vec<Option<usize>> = vec![None; order.len()];
+    let mut taken: Vec<usize> = Vec::new();
     for &(track, slot) in &slots {
-        if let Some(at) = order.iter().position(|&i| i == track) {
-            if at != slot {
-                order.remove(at);
-                order.insert(slot, track);
-            }
+        if placed[slot].is_none() && !taken.contains(&track) {
+            placed[slot] = Some(track);
+            taken.push(track);
         }
     }
+    let mut rest = order.iter().copied().filter(|i| !taken.contains(i));
+    order = placed
+        .into_iter()
+        .map(|held| held.or_else(|| rest.next()))
+        .collect::<Option<Vec<usize>>>()
+        .unwrap_or(order);
     let in_slots = |order: &[usize]| {
         slots
             .iter()

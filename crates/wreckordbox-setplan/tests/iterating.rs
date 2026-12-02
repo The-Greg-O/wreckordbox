@@ -325,3 +325,18 @@ fn refill_of_a_timed_recipe_fits_the_end_with_fewer_longer_tracks() {
     let fixed = refill_span(&timed, &draft, &pool, 3..=5, None, &[], None).unwrap();
     assert_eq!(fixed.joined.len(), fixed.left.len());
 }
+
+#[test]
+fn hold_pins_puts_every_position_pin_in_its_place_whatever_order_they_are_named_in() {
+    let pool = timed_pool();
+    let order: Vec<Candidate> = pool[..4].to_vec();
+    let id = |n: usize| order[n].id.clone();
+    for (first, second) in [((3, 2), (0, 3)), ((0, 3), (3, 2))] {
+        let recipe = recipe(&format!(
+            "version = 1\ntracks = 4\n[tempo]\n[[pin]]\ntrack = '{}'\nposition = {}\n[[pin]]\ntrack = '{}'\nposition = {}\n",
+            id(first.0), first.1, id(second.0), second.1
+        ));
+        let held = hold_pins(&recipe, &order);
+        assert_eq!(held, vec![id(1), id(3), id(0), id(2)]);
+    }
+}
