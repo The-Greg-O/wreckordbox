@@ -29,6 +29,8 @@ export type ShellTreeRowKind =
   | "empty"
   | "allTracks" | "intake" | "problems"
   | "folder" | "playlist" | "smartPlaylist"
+  /** Collapsible "Set plans" group at the top of the Playlists section. */
+  | "setPlansGroup"
   | "setPlan"
   /** A mounted Stick: its group's heading, and the way into the Stick view. */
   | "stick"
@@ -49,14 +51,16 @@ export interface ShellTreeRow {
   node?: TreeNode;
   /** The queue this row opens in the Intake view. */
   queue?: IntakeQueue;
-  /** A folder: it can be closed and opened. */
+  /** A folder or collapsible group: it can be closed and opened. */
   branch?: true;
   open?: boolean;
+  /** A playlist created from a Set plan: shows a small mark and opens in Set view by default. */
+  fromPlan?: true;
   /** A Stick's row: Stick Protection, once known (wbx-45.11). */
   protection?: "protected" | "unlocked";
 }
 
-/** A Set plan as the tree lists it. Nothing produces these yet (ticket #76). */
+/** A Set plan as the tree lists it. */
 export interface ShellSetPlan {
   id: string;
   name: string;
@@ -74,6 +78,7 @@ export interface ShellStick {
 
 export const SHELL_TREE_INTAKE_ID = "shell:intake";
 export const SHELL_TREE_PROBLEMS_ID = "shell:problems";
+export const SHELL_TREE_SET_PLANS_ID = "shell:setPlans";
 
 /** The row id of a queue, for showing it selected. */
 export function shellTreeQueueId(queue: IntakeQueue): string {
@@ -95,6 +100,7 @@ function nested(
   collapsed: ReadonlySet<string>,
   kindOf: (node: TreeNode) => ShellTreeRowKind,
   isFolder: (node: TreeNode) => boolean,
+  plannedPlaylistIds?: ReadonlySet<string>,
 ): void {
   // The depth of the closed folder being skipped under, if any.
   let closedAt: number | null = null;
@@ -105,14 +111,16 @@ function nested(
     }
     const folder = isFolder(node);
     const open = !collapsed.has(node.id);
+    const kind = kindOf(node);
     out.push({
       id: node.id,
-      kind: kindOf(node),
+      kind,
       name: node.name,
       depth: Math.max(0, node.depth - base),
       node,
       ...(node.childCount !== undefined && !folder ? { count: node.childCount } : {}),
       ...(folder ? { branch: true as const, open } : {}),
+      ...(kind === "playlist" && plannedPlaylistIds?.has(node.id) ? { fromPlan: true as const } : {}),
     });
     if (folder && !open) closedAt = node.depth;
   }
@@ -201,13 +209,15 @@ function stickRows(out: ShellTreeRow[], stick: ShellStick, collapsed: ReadonlySe
  * Folders are open unless their id is in `collapsed`: the open and closed
  * state the Library's nodes carry is the old tree's and is not read.
  */
-export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed = new Set(), queueCounts }: {
+export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed = new Set(), queueCounts, plannedPlaylistIds }: {
   library: readonly TreeNode[];
   /** What waits in Intake and Problems (wbx-62); `null` for a count not known. */
   queueCounts?: { intake: number | null; problems: number | null } | null | undefined;
   sticks?: readonly ShellStick[];
   setPlans?: readonly ShellSetPlan[];
   collapsed?: ReadonlySet<string>;
+  /** Playlists that came from a Set plan: shown with a small mark in the Tree. */
+  plannedPlaylistIds?: ReadonlySet<string> | undefined;
 }): ShellTreeRow[] {
   const out: ShellTreeRow[] = [heading("library", "Library")];
 
@@ -224,6 +234,19 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
   out.push({ id: SHELL_TREE_PROBLEMS_ID, kind: "problems", name: "Problems", depth: 0, queue: "problems", ...(problemsCount !== null ? { count: problemsCount } : {}) });
 
   out.push(heading("playlists", "Playlists"));
+  if (setPlans.length > 0) {
+    const open = !collapsed.has(SHELL_TREE_SET_PLANS_ID);
+    out.push({ id: SHELL_TREE_SET_PLANS_ID, kind: "setPlansGroup", name: "Set plans", depth: 0, branch: true, open });
+    if (open) {
+      for (const plan of setPlans) {
+        out.push({
+          id: plan.id, kind: "setPlan", name: plan.name, depth: 1,
+          ...(plan.count !== undefined ? { count: plan.count } : {}),
+        });
+      }
+    }
+  }
+
   const lists: TreeNode[] = [];
   let top = Number.POSITIVE_INFINITY;
   for (const node of library) {
@@ -235,16 +258,8 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
     out, lists, top, collapsed,
     (node) => (node.kind === "folder" ? "folder" : node.kind === "smartPlaylist" ? "smartPlaylist" : "playlist"),
     (node) => node.kind === "folder",
+    plannedPlaylistIds,
   );
-
-  out.push(heading("setPlans", "Set plans"));
-  if (setPlans.length === 0) out.push({ id: "set-plan:empty", kind: "setPlan", name: "No Set plans yet", depth: 0 });
-  for (const plan of setPlans) {
-    out.push({
-      id: plan.id, kind: "setPlan", name: plan.name, depth: 0,
-      ...(plan.count !== undefined ? { count: plan.count } : {}),
-    });
-  }
 
   for (const stick of sticks) stickRows(out, stick, collapsed);
   return out;

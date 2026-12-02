@@ -92,6 +92,22 @@ describe("shellRowMenu", () => {
     // The Stick row itself cannot say which library a new playlist is for.
     expect(shellRowMenu(row(rows, "USB", "stick"), [split])).toMatchObject({ kind: "eject" });
   });
+
+  it("gives a Set plan row its draft context menu and inline rename, excluding error rows", () => {
+    const withPlans = shellTreeRows({
+      library,
+      setPlans: [
+        { id: "set-plan:7", name: "Draft Set", count: 12 },
+        { id: "set-plan:error", name: "Set plans unavailable" },
+      ],
+    });
+    const draftRow = row(withPlans, "Draft Set", "setPlan");
+    const errRow = row(withPlans, "Set plans unavailable", "setPlan");
+    expect(shellRowMenu(draftRow, [])).toMatchObject({ kind: "setPlan", id: 7 });
+    expect(shellRowRenamable(draftRow)).toBe(true);
+    expect(shellRowMenu(errRow, [])).toBeNull();
+    expect(shellRowRenamable(errRow)).toBe(false);
+  });
 });
 
 describe("playlistsMenu", () => {

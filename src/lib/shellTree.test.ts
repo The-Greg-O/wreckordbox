@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TreeNode } from "@/ipc/types";
 import { deviceNodeId } from "./deviceLibrary";
-import { shellTreeRows, shellViewForRow, type ShellStick, type ShellTreeRow } from "./shellTree";
+import { SHELL_TREE_SET_PLANS_ID, shellTreeRows, shellViewForRow, type ShellStick, type ShellTreeRow } from "./shellTree";
 
 /** A Library tree as the backend sends it: flat, with a depth per node. */
 const LIBRARY: TreeNode[] = [
@@ -36,7 +36,7 @@ const line = (row: ShellTreeRow) =>
   `${row.kind} ${row.depth} ${row.name}${row.count === undefined ? "" : ` ${row.count}`}`;
 
 describe("the shell's tree", () => {
-  it("lists the Library's All Tracks, Intake and Problems, then every playlist at any depth, then Set plans", () => {
+  it("lists the Library's All Tracks, Intake and Problems, then every playlist at any depth, hiding Set plans when empty", () => {
     expect(shellTreeRows({ library: LIBRARY }).map(line)).toEqual([
       "heading 0 Library",
       "allTracks 0 All Tracks 412",
@@ -50,8 +50,6 @@ describe("the shell's tree", () => {
       "playlist 3 Bottom 3",
       "smartPlaylist 1 Fresh 128s",
       "playlist 0 Loose 0",
-      "heading 0 Set plans",
-      "setPlan 0 No Set plans yet",
     ]);
   });
 
@@ -83,9 +81,38 @@ describe("the shell's tree", () => {
     expect(shellTreeRows({ library: LIBRARY }).find((row) => row.kind === "intake")?.count).toBeUndefined();
   });
 
-  it("lists Set plans once there are some", () => {
-    const rows = shellTreeRows({ library: LIBRARY, setPlans: [{ id: "plan-1", name: "Friday peak hour", count: 16 }] });
-    expect(rows.slice(-2).map(line)).toEqual(["heading 0 Set plans", "setPlan 0 Friday peak hour 16"]);
+  it("places Set plans as a collapsible group at the top of Playlists and hides its children when collapsed", () => {
+    const openRows = shellTreeRows({
+      library: LIBRARY,
+      setPlans: [{ id: "set-plan:1", name: "Friday peak hour", count: 16 }],
+    });
+    const playlistsIdx = openRows.findIndex(r => r.id === "shell:heading:playlists");
+    expect(openRows.slice(playlistsIdx, playlistsIdx + 4).map(line)).toEqual([
+      "heading 0 Playlists",
+      "setPlansGroup 0 Set plans",
+      "setPlan 1 Friday peak hour 16",
+      "folder 0 CURRENT",
+    ]);
+    expect(openRows[playlistsIdx + 1]).toMatchObject({ id: SHELL_TREE_SET_PLANS_ID, branch: true, open: true });
+
+    const closedRows = shellTreeRows({
+      library: LIBRARY,
+      setPlans: [{ id: "set-plan:1", name: "Friday peak hour", count: 16 }],
+      collapsed: new Set([SHELL_TREE_SET_PLANS_ID]),
+    });
+    expect(closedRows.slice(playlistsIdx, playlistsIdx + 3).map(line)).toEqual([
+      "heading 0 Playlists",
+      "setPlansGroup 0 Set plans",
+      "folder 0 CURRENT",
+    ]);
+    expect(closedRows[playlistsIdx + 1]).toMatchObject({ id: SHELL_TREE_SET_PLANS_ID, branch: true, open: false });
+  });
+
+  it("marks playlists created from a Set plan with fromPlan", () => {
+    const rows = shellTreeRows({ library: LIBRARY, plannedPlaylistIds: new Set(["p1"]) });
+    expect(rows.find(r => r.id === "p1")?.fromPlan).toBe(true);
+    expect(rows.find(r => r.id === "p2")?.fromPlan).toBeUndefined();
+    expect(rows.find(r => r.id === "s1")?.fromPlan).toBeUndefined();
   });
 
   it("lists a mounted Stick with its playlists once when both of its libraries hold the same ones", () => {

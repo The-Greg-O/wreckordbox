@@ -30,6 +30,7 @@ export interface PlanDraft {
 
 export function SetPlanView({
   id,
+  planName,
   active,
   listingError,
   onRetry,
@@ -38,6 +39,7 @@ export function SetPlanView({
   loadedTrackId = null,
 }: {
   id: number;
+  planName?: string | undefined;
   active: boolean;
   listingError: string | null;
   onRetry: () => Promise<void>;
@@ -286,7 +288,7 @@ export function SetPlanView({
 
   return (
     <SetViewBody
-      title={draft.data.stored.name}
+      title={planName ?? draft.data.stored.name}
       titleTooltip={`Recipe: ${recipeFile}`}
       tracks={tracks}
       recipe={draft.data.recipe}

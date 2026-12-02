@@ -60,6 +60,8 @@ export interface ShellTreeProps {
   queueCounts?: { intake: number | null; problems: number | null } | null | undefined;
   /** The second list's target playlist, marked in orange (wbx-59). */
   targetId?: string | null;
+  /** Playlists created from a Set plan: shown with a small mark. */
+  plannedPlaylistIds?: ReadonlySet<string> | undefined;
 }
 
 /** No actions: a tree that only opens rows. */
@@ -106,7 +108,7 @@ function groupRows(rows: readonly ShellTreeRow[], t: (text: string) => string): 
 
 /** The queues, the libraries' names and the empty lines are the shell's own words; everything else is a name. */
 function rowName(row: ShellTreeRow, t: (text: string) => string): string {
-  return row.kind === "intake" || row.kind === "problems" || row.kind === "empty" || row.kind === "stickLibrary"
+  return row.kind === "intake" || row.kind === "problems" || row.kind === "empty" || row.kind === "stickLibrary" || row.kind === "setPlansGroup"
     ? t(row.name)
     : row.name;
 }
@@ -129,15 +131,15 @@ function readSizes(element: HTMLElement | null): TreeSizes {
 
 export function ShellTree({
   library, sticks, setPlans = NO_SET_PLANS, selectedId, onOpen, queueCounts, actions = NO_ACTIONS, selectedNode = null,
-  collapsed: keptCollapsed, onFolderOpen, stickRefusal, targetId = null,
+  collapsed: keptCollapsed, onFolderOpen, stickRefusal, targetId = null, plannedPlaylistIds,
 }: ShellTreeProps) {
   const t = useTranslation();
   const [ownCollapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = keptCollapsed ?? ownCollapsed;
   const act = useShellTreeActions({ actions, library, sticks, selectedNode, stickRefusal });
   const treeRows = useMemo(
-    () => shellTreeRows({ library, sticks, setPlans, collapsed, queueCounts }),
-    [library, sticks, setPlans, collapsed, queueCounts],
+    () => shellTreeRows({ library, sticks, setPlans, collapsed, queueCounts, plannedPlaylistIds }),
+    [library, sticks, setPlans, collapsed, queueCounts, plannedPlaylistIds],
   );
   const groups = useMemo(() => groupRows(treeRows, t), [treeRows, t]);
   const root = useRef<HTMLDivElement>(null);
@@ -230,7 +232,8 @@ export function ShellTree({
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Enter" || event.key === " ") {
-      onOpen(row);
+      if (row.kind === "setPlansGroup") toggle(row.id, !row.open);
+      else onOpen(row);
     } else {
       const target = keyTarget(treeRows, row.id, event.key, isStop);
       if (target === null) return;
@@ -285,7 +288,10 @@ export function ShellTree({
         className={row.kind === "stick" ? styles.stick : styles.row}
         style={{ "--depth": Math.min(row.depth, MAX_INDENT) } as CSSProperties}
         {...act.row(row)}
-        onClick={() => { onOpen(row); }}
+        onClick={() => {
+          if (row.kind === "setPlansGroup") toggle(row.id, !row.open);
+          else onOpen(row);
+        }}
         onFocus={() => { setFocusedId(row.id); }}
         onKeyDown={(event) => { onKeyDown(event, row); }}
       >
@@ -305,6 +311,8 @@ export function ShellTree({
         ) : null}
         {row.kind === "stick" ? <span className={styles.stickLabel} aria-hidden>{t("Stick")} ·</span> : null}
         {row.kind === "smartPlaylist" ? <SmartGlyph title={t("Intelligent playlist: its tracks follow a rule")} /> : null}
+        {row.kind === "setPlan" && row.id !== "set-plan:error" ? <DraftGlyph title={t("Draft Set plan (not a playlist yet)")} /> : null}
+        {row.kind === "playlist" && row.fromPlan ? <FromPlanGlyph title={t("Created from a Set plan — opens in Set view")} /> : null}
         {act.rename(row, name) ?? <span className={styles.name} data-name>{name}</span>}
         {row.count !== undefined ? <span className={styles.count} aria-hidden>{row.count}</span> : null}
         {row.protection === undefined ? null : (
@@ -384,6 +392,28 @@ function SmartGlyph({ title }: { title: string }) {
     <span className={styles.smart} data-smart-glyph="" title={title}>
       <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
         <path d="M1.5 2h9L7 6.2v3.3L5 10.5V6.2z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/** A dashed ring before a draft Set plan's name: work in progress, held in the Sidecar. */
+function DraftGlyph({ title }: { title: string }) {
+  return (
+    <span className={styles.draftMark} data-draft-mark="" title={title}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.2 1.8" />
+      </svg>
+    </span>
+  );
+}
+
+/** A small arc beside a playlist created from a Set plan: opens in Set view by default. */
+function FromPlanGlyph({ title }: { title: string }) {
+  return (
+    <span className={styles.fromPlanMark} data-from-plan="" title={title}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <path d="M1.5 9C3.5 3.5 8.5 3.5 10.5 9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
       </svg>
     </span>
   );

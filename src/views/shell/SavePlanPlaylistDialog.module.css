@@ -1,0 +1,98 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: color-mix(in srgb, var(--role-ground) 68%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.dialog {
+  width: min(380px, 100%);
+  background: var(--role-panel);
+  border: 1px solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  padding: 14px 16px;
+  color: var(--role-text);
+  font-family: var(--f-shell);
+  font-size: var(--f-size-shell);
+}
+
+.title {
+  margin: 0 0 12px;
+  font-size: var(--f-size-shell-title);
+  color: var(--role-text-bright);
+  font-weight: 700;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--f-size-shell-status);
+  color: var(--role-text-dim);
+}
+
+.field input,
+.field select {
+  background: var(--role-ground);
+  border: 1px solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  color: var(--role-text-bright);
+  padding: 5px 8px;
+  font: inherit;
+}
+
+.field input:focus-visible,
+.field select:focus-visible {
+  outline: 2px solid var(--role-accent);
+  outline-offset: -1px;
+}
+
+.error {
+  margin: 0;
+  color: var(--c-energy-5);
+  font-size: var(--f-size-shell-status);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.actions button {
+  padding: 4px 10px;
+  border-radius: var(--s-shell-radius);
+  border: 1px solid var(--role-border);
+  background: var(--role-ground);
+  color: var(--role-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.actions button:hover:not(:disabled) {
+  border-color: var(--role-accent);
+  color: var(--role-text-bright);
+}
+
+.actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.actions .primary {
+  background: var(--role-selection);
+  border-color: var(--role-accent);
+  color: var(--role-text-bright);
+  font-weight: 600;
+}

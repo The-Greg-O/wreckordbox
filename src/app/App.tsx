@@ -84,6 +84,7 @@ import { useSetPlans } from "@/views/shell/useSetPlans";
 import type { PlanDraft } from "@/views/shell/SetPlanView";
 import { PlaylistViewSwitch } from "@/views/shell/PlaylistViewSwitch";
 import { usePlaylistSetView } from "@/views/shell/usePlaylistSetView";
+import { useSetPlanTreeActions } from "@/views/shell/useSetPlanTreeActions";
 import { getAssistant } from "@/ipc/assistant";
 import { chosenTerminal, readiness as assistantReadiness, starterPrompt } from "@/lib/assistant";
 import { PlaylistSetOnDemand, SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand, TagsOnDemand } from "@/views/shell/shellOnDemand";
@@ -3939,11 +3940,10 @@ function AppBody() {
     if (message !== null) setNote({ text: message, failed: true });
     else if (before !== null) setNote((current) => (current?.text === before ? null : current));
   }, []);
-  const plannedPlaylistIds = useMemo(() => new Set<string>(), []);
   const playlistSetView = usePlaylistSetView({
     active: shellOn && shellView === "library" && setPlans.selected === null,
     selectedNode,
-    plannedPlaylistIds,
+    plannedPlaylistIds: setPlans.plannedPlaylistIds,
     platform,
   });
   // The Library view's second list (wbx-59): its state, keys and edits.
@@ -3986,13 +3986,36 @@ function AppBody() {
     }
     setPlaying("a", true);
   }, [openInDeckA]);
+  const notifyStatus = useCallback((text: string) => setNote({ text, failed: false }), []);
+  const setPlanActions = useSetPlanTreeActions({
+    tree,
+    readOnly,
+    explainEditLock,
+    confirmDelete: confirmRemoval,
+    refuse,
+    notify: notifyStatus,
+    drafts: planDrafts.current,
+    selectedPlanId: setPlans.selected,
+    selectPlan,
+    refreshPlans: setPlans.refresh,
+    recordLinkedPlaylist: setPlans.recordLinkedPlaylist,
+    setSelectedNode,
+    setPlaylistMode: playlistSetView.setPlaylistMode,
+  });
+  const shellTreeActions = useMemo(() => ({
+    ...subTree,
+    onRenameSetPlan: setPlanActions.onRenameSetPlan,
+    onDeleteSetPlan: setPlanActions.onDeleteSetPlan,
+    onSaveSetPlanAsPlaylist: setPlanActions.onSaveSetPlanAsPlaylist,
+  }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist]);
   const shellTree = useShellTree({
     setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, count: p.tracks })),
     selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || (setPlans.error ? "error" : "empty")}`, onSelectPlan: openPlan,
+    plannedPlaylistIds: setPlans.plannedPlaylistIds,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,
     view: shellView, onViewChange: changeShellView, queueCounts: intakeCounts, targetId: targetList.targetId,
     // The old tree's handlers (wbx-45.4); a Stick's own tracks may go on its playlists, as in the main tree.
-    actions: subTree, fromStick: draggedTracks !== null, expansion: treeExpansion, onExpansionChange: setTreeExpansion,
+    actions: shellTreeActions, fromStick: draggedTracks !== null, expansion: treeExpansion, onExpansionChange: setTreeExpansion,
     stickGate, confirmDelete: confirmRemoval,
   });
   // The open list's folders and name, its heading at half width (wbx-45.21).
@@ -4216,6 +4239,7 @@ function AppBody() {
         />
       ) : null}
 
+      {setPlanActions.dialog}
       </Suspense>
   );
   const linkStrip = (
@@ -4318,12 +4342,23 @@ function AppBody() {
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
           library={setPlans.selected !== null ? (
-            <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} loadedTrackId={playerTrack?.id ?? null} onLoad={playPlanTrack} />
+            <SetPlanOnDemand.View
+              key={setPlans.selected}
+              active={shellView === "library"}
+              id={setPlans.selected}
+              planName={setPlans.plans.find(p => p.id === setPlans.selected)?.name}
+              listingError={setPlans.error}
+              onRetry={setPlans.refresh}
+              drafts={planDrafts.current}
+              loadedTrackId={playerTrack?.id ?? null}
+              onLoad={playPlanTrack}
+            />
           ) : playlistSetView.inSetView && selectedNode ? (
             <PlaylistSetOnDemand.View
               key={selectedNode.id}
               playlistId={selectedNode.id}
               playlistName={selectedNode.name}
+              linkedRecipeText={setPlans.linkedRecipes.get(selectedNode.id)}
               active={shellView === "library"}
               readOnly={readOnly}
               loadedTrackId={playerTrack?.id ?? null}
@@ -4331,6 +4366,7 @@ function AppBody() {
               onReorder={reorderPlaylist}
               onEditBlocked={readOnly ? explainEditLock : undefined}
               onSwitchToList={() => playlistSetView.setCurrentMode("list")}
+              onPlanFromPlaylist={() => setPlanActions.onPlanFromPlaylist(selectedNode.id, selectedNode.name)}
             />
           ) : (
             <div className={styles.shellLibrary}>

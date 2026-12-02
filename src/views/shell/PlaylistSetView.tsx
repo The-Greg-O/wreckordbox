@@ -30,6 +30,7 @@ export function PlaylistSetView({
   readOnly,
   loadedTrackId = null,
   recipe = null,
+  linkedRecipeText,
   onLoad,
   onReorder,
   onEditBlocked,
@@ -42,6 +43,7 @@ export function PlaylistSetView({
   readOnly: boolean;
   loadedTrackId?: string | null;
   recipe?: Recipe | null;
+  linkedRecipeText?: string | undefined;
   onLoad: (row: RowDto, startSeconds?: number) => Promise<void>;
   onReorder: (playlistId: string, trackIds: readonly string[]) => void;
   onEditBlocked?: (() => void) | undefined;
@@ -54,7 +56,21 @@ export function PlaylistSetView({
   const [optimisticOrder, setOptimisticOrder] = useState<readonly string[] | null>(null);
   const [measurements, setMeasurements] = useState<Map<string, MeasuredCacheEntry>>(() => new Map());
   const [methodVersion, setMethodVersion] = useState<number>(3);
+  const [parsedRecipe, setParsedRecipe] = useState<Recipe | null>(null);
   const requestedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!linkedRecipeText) { setParsedRecipe(null); return; }
+    let live = true;
+    void getBackend()
+      .then(backend => backend.setPlanRead("setplans.check", { recipe: linkedRecipeText, stored: true }))
+      .then(res => {
+        const checked = res as { valid?: boolean; recipe?: Recipe };
+        if (live && checked.valid && checked.recipe) setParsedRecipe(checked.recipe);
+      })
+      .catch(() => { if (live) setParsedRecipe(null); });
+    return () => { live = false; };
+  }, [linkedRecipeText]);
 
   // Reset per-playlist UI state when switching playlists.
   useEffect(() => {
@@ -199,7 +215,7 @@ export function PlaylistSetView({
         </button>
       ) : undefined}
       tracks={tracks}
-      recipe={recipe}
+      recipe={recipe ?? parsedRecipe}
       storedTransitions={[]}
       intensityVersion={methodVersion}
       selectedTrackId={selectedId}
