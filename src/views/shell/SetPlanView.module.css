@@ -799,8 +799,8 @@
 .row[data-in-hand] {
   z-index: 60;
   pointer-events: none;
-  background: var(--role-panel);
+  background: color-mix(in srgb, var(--role-panel) 55%, transparent);
   outline: 1px solid var(--role-hairline);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.45);
-  opacity: 0.95;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
+  opacity: 0.7;
 }

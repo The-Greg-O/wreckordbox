@@ -92,11 +92,10 @@ export interface SetViewBodyProps {
 }
 
 /** A drag picture of nothing: the row in hand is drawn by the list itself. */
-const EMPTY_DRAG_IMAGE: HTMLImageElement | HTMLCanvasElement = (() => {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1;
-  canvas.height = 1;
-  return canvas;
+const EMPTY_DRAG_IMAGE: HTMLImageElement = (() => {
+  const image = new Image();
+  image.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  return image;
 })();
 
 export function SetViewBody({
@@ -194,34 +193,41 @@ export function SetViewBody({
   }, []);
   useEffect(() => putDownRow, [putDownRow]);
   const pickUpRow = (e: React.DragEvent<HTMLElement>) => {
-    putDownRow();
     const row = e.currentTarget;
     const box = row.getBoundingClientRect();
     // The engine's own drag picture is drawn larger than the row on some
     // displays, so it is replaced by nothing and the copy is ours.
     e.dataTransfer.setDragImage(EMPTY_DRAG_IMAGE, 0, 0);
-    const node = row.cloneNode(true) as HTMLElement;
-    node.removeAttribute("data-plan-row");
-    node.removeAttribute("data-drop");
-    node.removeAttribute("data-dragging");
-    node.setAttribute("data-in-hand", "");
-    node.setAttribute("aria-hidden", "true");
     const grab = e.clientY - box.top;
-    Object.assign(node.style, {
-      position: "fixed",
-      transform: "none",
-      left: `${box.left}px`,
-      top: `${box.top}px`,
-      width: `${box.width}px`,
-      height: `${box.height}px`,
-    });
-    document.body.appendChild(node);
-    const follow = (ev: DragEvent) => {
-      if (ev.clientX === 0 && ev.clientY === 0) return;
-      node.style.top = `${ev.clientY - grab}px`;
+    // Changing the page inside the drag's first event makes the engine drop
+    // the drag, so the copy is made a moment later.
+    const begin = () => {
+      if (dragged.current === null) return;
+      const node = row.cloneNode(true) as HTMLElement;
+      node.removeAttribute("data-plan-row");
+      node.removeAttribute("data-drop");
+      node.removeAttribute("data-dragging");
+      node.removeAttribute("draggable");
+      node.setAttribute("data-in-hand", "");
+      node.setAttribute("aria-hidden", "true");
+      Object.assign(node.style, {
+        position: "fixed",
+        transform: "none",
+        left: `${box.left}px`,
+        top: `${box.top}px`,
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+      });
+      document.body.appendChild(node);
+      const follow = (ev: DragEvent) => {
+        if (ev.clientX === 0 && ev.clientY === 0) return;
+        node.style.top = `${ev.clientY - grab}px`;
+      };
+      document.addEventListener("dragover", follow, true);
+      inHand.current = { node, follow };
+      setDraggingIndex(dragged.current);
     };
-    document.addEventListener("dragover", follow, true);
-    inHand.current = { node, follow };
+    window.setTimeout(begin, 0);
   };
   const [columnPrefs, setColumnPrefs] = useState<SetViewColumnPrefs>(loadSetViewColumns);
   const [columnMenu, setColumnMenu] = useState<{ x: number; y: number } | null>(null);
@@ -725,7 +731,6 @@ export function SetViewBody({
             e.dataTransfer.setData("application/x-wreckordbox-plan", String(i));
             e.dataTransfer.effectAllowed = "move";
             pickUpRow(e);
-            setDraggingIndex(i);
           }}
           onDragOver={e => {
             if (dragged.current === null) return;
