@@ -1,5 +1,5 @@
-import { planTracksFromRows } from "@/lib/setPlanLanes";
-import type { Backend, RowDto } from "./types";
+import { computeTimeline, formatWallClock, planTracksFromRows } from "@/lib/setPlanLanes";
+import type { Backend, RowDto, SetPlanBuiltEvent } from "./types";
 import { recipeTarget } from "@/lib/setPlanJourney";
 import type { Recipe, SetPlan } from "@/lib/setPlan";
 
@@ -46,7 +46,7 @@ export function createMockSetPlan(
   playlistHooks?: MockSetPlanPlaylistHooks,
 ): Pick<Backend, "setPlanRead" | "setPlanChange" | "setPlanRows" | "onSetPlanBuilt"> {
   const names = [
-    "Low Sun", "Fernlight", "Open Field", "Saltwater Choir", "Ember Row", "Arc Lamp",
+    "Low Sun", "Fernlight", "Open Field", "Saltwater Choir", "Ember Row (Original Mix)", "Arc Lamp (Extended Mix)",
     "Cold Start", "Undertow", "Glass Harbour", "Signal Fire", "Quiet Engine", "First Light",
     "Tidal Memory", "Distant Rooms",
   ];
@@ -82,6 +82,8 @@ export function createMockSetPlan(
     ? [{ at: 0, intensity: 0.3 }, { at: 0.5, intensity: 0.85 }, { at: 1, intensity: 0.3 }]
     : [{ at: 0, intensity: 0.25 }, { at: 0.8, intensity: 0.88 }, { at: 1, intensity: 0.4 }];
   const recipe1: Recipe = {
+    overlap_seconds: 45,
+    start_clock: "19:00",
     intensity: { version: 3, max_step: 0.3, missing: "energy", shape },
     tempo: { max_change: 4 },
     key: { max_moves: 2, key_lock: true },
@@ -117,6 +119,8 @@ export function createMockSetPlan(
     recipe: `version = 1
 name = "Friday · slow burn"
 tracks = ${count}
+overlap_seconds = 45
+start_clock = "19:00"
 [intensity]
 version = 3
 missing = "energy"
@@ -143,6 +147,18 @@ max_moves = 2`,
       })),
       transitions: [],
       intensity_version: 3,
+      overlap_seconds: 45,
+      start_clock: "19:00",
+      problems: {
+        count: 5,
+        items: [
+          "Transition 6→7: key move exceeds 2 (9A → 11A)",
+          "Transition 10→11: tempo stretch exceeds 4% (-4.6%)",
+          "Recipe length is 1h 00m; draft runs for 56m 45s",
+          "Pin for Cold Start requested 7:30 pm; placed at 7:26 pm",
+          "Position 9: outside section \"Peak room\"",
+        ],
+      },
     },
   };
   stored1.plan.transitions = stored1.plan.tracks.slice(1).map((b, i) => ({
@@ -159,6 +175,16 @@ max_moves = 2`,
     }],
     ...(fixture && !crowded && i % 3 !== 0 ? { mix_out_seconds: rows[i]!.durationSec - 32, mix_in_seconds: 16 } : {}),
   }));
+  // Populate exact service-style `start_seconds` and `wall_clock` matching `clock.rs`.
+  {
+    const withDurations = stored1.plan.tracks.map((t, i) => ({ ...t, duration: rows[i]?.durationSec ?? 300 }));
+    const tl = computeTimeline(withDurations, stored1.plan.transitions, stored1.plan.overlap_seconds ?? 30);
+    stored1.plan.tracks.forEach((t, i) => {
+      const start = tl.slots[i]?.trackStart ?? 0;
+      t.start_seconds = start;
+      t.wall_clock = formatWallClock(stored1.plan.start_clock, start);
+    });
+  }
 
   // Second Set plan ("Saturday · late room"): unrated Energy tracks, a key
   // clash, a tempo jump, explicit mix points and an unchecked track — all with
@@ -273,8 +299,15 @@ max_moves = 2`,
   const previousPlans = new Map<number, SetPlan["plan"]>();
   let run = 2;
   const linkedPlaylists = new Map<string, Pick<SetPlan, "id" | "name" | "recipe" | "run">>();
-  const builtListeners = new Set<() => void>();
-  const notifyBuilt = () => { for (const fn of builtListeners) fn(); };
+  const builtListeners = new Set<(event?: SetPlanBuiltEvent) => void>();
+  const notifyBuilt = (event?: SetPlanBuiltEvent) => { for (const fn of builtListeners) fn(event); };
+  const measuredOverrides = new Map<string, ReturnType<typeof measurement>>();
+  const mockRuns: {
+    id: number;
+    source: { kind: string; name: string };
+    description: string;
+    counts: { store: string; kind: string; count: number }[];
+  }[] = [];
 
   // `?setPlanUnchecked`: every third track of plan 1 is not yet compared with
   // its audio file for its first two asks, as on a slow disk. In plan 2,
@@ -285,12 +318,87 @@ max_moves = 2`,
   const clonePlan = (plan: SetPlan): SetPlan => ({
     ...plan,
     pool: [...plan.pool],
+    ...(plan.problems ? { problems: { count: plan.problems.count, items: [...plan.problems.items] } } : {}),
     plan: {
       ...plan.plan,
+      ...(plan.plan.problems ? { problems: { count: plan.plan.problems.count, items: [...plan.plan.problems.items] } } : {}),
       tracks: plan.plan.tracks.map(t => ({ ...t, situations: [...t.situations], genres: [...t.genres] })),
       transitions: plan.plan.transitions.map(tr => ({ ...tr, criteria: tr.criteria.map(c => ({ ...c })) })),
     },
   });
+
+  const applyOrderEdit = (id: number, order: string[]): SetPlan => {
+    const existing = plans.get(id);
+    if (!existing) throw new Error("Set plan not found");
+    previousPlans.set(id, existing.plan);
+    const byId = new Map(existing.plan.tracks.map(t => [t.id, t]));
+    const nextTracks = order.map((trackId, i) => {
+      const prev = byId.get(trackId);
+      if (prev) return { ...prev, position: i + 1, at: i / Math.max(1, order.length - 1) };
+      const row = lateRowById.get(trackId) ?? all.find(r => r.id === trackId);
+      return {
+        id: trackId,
+        title: row?.title ?? trackId,
+        position: i + 1,
+        at: i / Math.max(1, order.length - 1),
+        key: row?.key ?? "",
+        bpm: row && row.bpmX100 > 0 ? row.bpmX100 / 100 : null,
+        intensity: null,
+        target_intensity: null,
+        situations: [],
+        genres: row?.genre ? [row.genre] : [],
+      };
+    });
+    const oldTransitions = existing.plan.transitions;
+    const nextTransitions = nextTracks.slice(1).map((b, i) => {
+      const a = nextTracks[i]!;
+      const kept = oldTransitions.find(tr => tr.from_track === a.id && tr.to_track === b.id);
+      return kept ?? { from_track: a.id, to_track: b.id, criteria: [] };
+    });
+    const overlap = existing.plan.overlap_seconds ?? 30;
+    const withDur = nextTracks.map(t => {
+      const row = lateRowById.get(t.id) ?? all.find(r => r.id === t.id);
+      return { ...t, duration: row?.durationSec ?? 300 };
+    });
+    const tl = computeTimeline(withDur, nextTransitions, overlap);
+    nextTracks.forEach((t, i) => {
+      const start = tl.slots[i]?.trackStart ?? 0;
+      t.start_seconds = start;
+      t.wall_clock = formatWallClock(existing.plan.start_clock, start);
+    });
+    const updated: SetPlan = {
+      ...existing, run: ++run,
+      pool: [...new Set([...existing.pool, ...order])],
+      plan: { ...existing.plan, tracks: nextTracks, transitions: nextTransitions },
+    };
+    plans.set(id, updated);
+    notifyBuilt({ id: updated.id, name: updated.name, run: updated.run, tracks: nextTracks.length });
+    return updated;
+  };
+
+  if (typeof window !== "undefined") {
+    const hooks = window as unknown as {
+      __mockExternalSetPlanEdit?: (id: number, order: string[]) => void;
+      __mockPushAgentRun?: (entry: {
+        id?: number;
+        source?: { kind: string; name: string };
+        description: string;
+        counts?: { store: string; kind: string; count: number }[];
+      }) => void;
+    };
+    hooks.__mockExternalSetPlanEdit = (id, order) => {
+      applyOrderEdit(id, order);
+    };
+    hooks.__mockPushAgentRun = (entry) => {
+      const nextId = entry.id ?? (mockRuns.length > 0 ? mockRuns[0]!.id + 1 : 100);
+      mockRuns.unshift({
+        id: nextId,
+        source: entry.source ?? { kind: "agent", name: "assistant" },
+        description: entry.description,
+        counts: entry.counts ?? [{ store: "library", kind: "cues", count: 1 }],
+      });
+    };
+  }
 
   return {
     onSetPlanBuilt: (listener) => {
@@ -308,6 +416,21 @@ max_moves = 2`,
       if (flags.has("setPlanNoChanges") || (command === "setplans.edit" && flags.has("setPlanNoEdit"))) {
         throw Object.assign(new Error(`unknown command: ${command}`), { detail: "unknown_command" });
       }
+      if (command === "intensity.measure") {
+        if (flags.has("setPlanNoMeasure")) {
+          throw Object.assign(new Error(`unknown command: ${command}`), { detail: "unknown_command" });
+        }
+        const rawIds = Array.isArray(args.ids) ? args.ids : Array.isArray(args.tracks) ? args.tracks : [];
+        const ids = rawIds.filter((v): v is string => typeof v === "string");
+        const tracksOut = ids.map((tid, idx) => {
+          const row = lateRowById.get(tid) ?? all.find(r => r.id === tid);
+          const curve = makeCurve(row?.durationSec || 260, 0.45 + ((idx * 13) % 35) / 100, idx + 1, true);
+          const m = measurement(curve, 3);
+          measuredOverrides.set(tid, m);
+          return { track: { id: tid }, status: "measured", summary: m.summary };
+        });
+        return { tracks: tracksOut };
+      }
       if (command === "setplans.edit") {
         const id = Number(args.id);
         const existing = plans.get(id);
@@ -319,45 +442,13 @@ max_moves = 2`,
           previousPlans.set(id, existing.plan);
           const updated = { ...existing, run: ++run, plan: before };
           plans.set(id, updated);
-          notifyBuilt();
+          notifyBuilt({ id: updated.id, name: updated.name, run: updated.run, tracks: before.tracks.length });
           return { ...clonePlan(updated), dry_run: false };
         }
         if (!Array.isArray(args.order) || !args.order.every((t): t is string => typeof t === "string")) {
           throw new Error("Give the complete track order");
         }
-        const order = args.order;
-        previousPlans.set(id, existing.plan);
-        const byId = new Map(existing.plan.tracks.map(t => [t.id, t]));
-        const nextTracks = order.map((trackId, i) => {
-          const prev = byId.get(trackId);
-          if (prev) return { ...prev, position: i + 1, at: i / Math.max(1, order.length - 1) };
-          const row = lateRowById.get(trackId) ?? all.find(r => r.id === trackId);
-          return {
-            id: trackId,
-            title: row?.title ?? trackId,
-            position: i + 1,
-            at: i / Math.max(1, order.length - 1),
-            key: row?.key ?? "",
-            bpm: row && row.bpmX100 > 0 ? row.bpmX100 / 100 : null,
-            intensity: null,
-            target_intensity: null,
-            situations: [],
-            genres: row?.genre ? [row.genre] : [],
-          };
-        });
-        const oldTransitions = existing.plan.transitions;
-        const nextTransitions = nextTracks.slice(1).map((b, i) => {
-          const a = nextTracks[i]!;
-          const kept = oldTransitions.find(tr => tr.from_track === a.id && tr.to_track === b.id);
-          return kept ?? { from_track: a.id, to_track: b.id, criteria: [] };
-        });
-        const updated: SetPlan = {
-          ...existing, run: ++run,
-          pool: [...new Set([...existing.pool, ...order])],
-          plan: { ...existing.plan, tracks: nextTracks, transitions: nextTransitions },
-        };
-        plans.set(id, updated);
-        notifyBuilt();
+        const updated = applyOrderEdit(id, args.order);
         return { ...clonePlan(updated), dry_run: false };
       }
       if (command === "setplans.rename") {
@@ -368,7 +459,7 @@ max_moves = 2`,
         if (!existing) throw new Error("Set plan not found");
         const updated: SetPlan = { ...existing, name, run: ++run };
         plans.set(id, updated);
-        notifyBuilt();
+        notifyBuilt({ id: updated.id, name: updated.name, run: updated.run, tracks: existing.plan.tracks.length });
         return { id, name, previous_name: existing.name, tracks: existing.plan.tracks.length, run: updated.run, dry_run: false };
       }
       if (command === "setplans.delete") {
@@ -376,7 +467,7 @@ max_moves = 2`,
         const existing = plans.get(id);
         if (!existing) throw new Error("Set plan not found");
         plans.delete(id);
-        notifyBuilt();
+        notifyBuilt({ id });
         previousPlans.delete(id);
         return { id, name: existing.name, previous_name: existing.name, tracks: existing.plan.tracks.length, run: ++run, dry_run: false };
       }
@@ -396,7 +487,7 @@ max_moves = 2`,
           id, name: existing.name, recipe: existing.recipe,
           ...(existing.run !== undefined ? { run: existing.run } : {}),
         });
-        notifyBuilt();
+        notifyBuilt({ id: existing.id, name: existing.name, run: existing.run, tracks: joins.length });
         return { playlist: created.id, name: created.name, id, draft_run: existing.run,
           tracks: joins.length, affected_count: new Set(joins).size, joins, leaves: [], dry_run: false };
       }
@@ -440,7 +531,7 @@ max_moves = 2`,
           },
         };
         plans.set(id, created);
-        notifyBuilt();
+        notifyBuilt({ id: created.id, name: created.name, run: created.run, tracks: createdTracks.length });
         return clonePlan(created);
       }
       throw Object.assign(new Error(`unknown command: ${String(command)}`), { detail: "unknown_command" });
@@ -448,6 +539,10 @@ max_moves = 2`,
     setPlanRead: async (command, args) => {
       await Promise.resolve();
       const flags = flagsOf();
+      if (command === "runs.list") {
+        const limit = typeof args.limit === "number" ? args.limit : 10;
+        return { runs: mockRuns.slice(0, limit), total: mockRuns.length, offset: 0, limit, next_offset: null };
+      }
       if (flags.has("setPlanError")) throw new Error("Set plans could not be read: service unavailable");
       if (command === "setplans.list") {
         if (flags.has("setPlanEmpty")) return { set_plans: [], linked_playlists: [] };
@@ -491,6 +586,16 @@ max_moves = 2`,
       }
       if (command === "facts.standing") return { standing: null };
       const id = typeof args.id === "string" ? args.id : "";
+      const override = measuredOverrides.get(id);
+      if (override) {
+        return {
+          intensity: { stale: false, superseded: false, value: override },
+          previous: [],
+          audio: "checked",
+          method_version: 3,
+          needs_remeasure: false,
+        };
+      }
       const at2 = lateRows.findIndex(r => r.id === id);
       if (at2 >= 0) {
         const times = (asked2.get(at2) ?? 0) + 1;

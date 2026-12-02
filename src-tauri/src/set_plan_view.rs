@@ -15,6 +15,7 @@ pub fn read(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
             | "setplans.check"
             | "intensity.show"
             | "facts.standing"
+            | "runs.list"
     ) {
         return Err(AppError::new(ErrorKind::Internal, "Not a Set plan read"));
     }
@@ -24,7 +25,7 @@ pub fn read(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
         .map_err(|e| AppError::new(ErrorKind::Internal, e.message).with_detail(e.code))
 }
 
-pub fn change(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
+pub fn change(state: &AppState, command: &str, mut args: Value) -> AppResult<Value> {
     if !matches!(
         command,
         "setplans.edit"
@@ -32,8 +33,19 @@ pub fn change(state: &AppState, command: &str, args: Value) -> AppResult<Value> 
             | "setplans.rename"
             | "setplans.to_playlist"
             | "setplans.from_playlist"
+            | "intensity.measure"
     ) {
         return Err(AppError::new(ErrorKind::Internal, "Not a Set plan change"));
+    }
+    if command == "intensity.measure" {
+        if let Some(map) = args.as_object_mut() {
+            if !map.contains_key("ids") {
+                if let Some(tracks) = map.remove("tracks") {
+                    map.insert("ids".to_owned(), tracks);
+                }
+            }
+            map.remove("source");
+        }
     }
     state
         .with_service(|service| service.call(command, args))

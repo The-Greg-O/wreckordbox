@@ -708,7 +708,9 @@ async function realBackend(): Promise<Backend> {
       })),
     setPlanRead: (command, args) => invoke("set_plan_read", { command, args }),
     setPlanChange: (command, args) => invoke("set_plan_change", { command, args }),
-    onSetPlanBuilt: (listener) => subscribe("set-plan:built", () => listener()),
+    onSetPlanBuilt: (listener) => subscribe("set-plan:built", (payload) => {
+      listener(payload && typeof payload === "object" ? payload as { id?: number; run?: number; name?: string; tracks?: number } : undefined);
+    }),
     setPlanRows: (ids) => invoke<RowDto[]>("set_plan_rows", { ids }),
     reviewWaiting: async () => fromServiceListing(await invoke<unknown>("review_waiting")),
     reviewAccept: async (rows, skipChanged = false) => outcomeOf(await invoke<unknown>("review_accept", { rows, skipChanged })),

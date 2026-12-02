@@ -2,6 +2,8 @@ import type { RowDto } from "@/ipc/types";
 import { toCamelot, transposeKey } from "./camelot";
 
 export interface Recipe {
+  overlap_seconds?: number;
+  start_clock?: string | null;
   /** `version` is the Intensity method version the Recipe is marked with, as written (absent on an unmarked, version 2 Recipe). */
   intensity?: { max_step?: number; shape?: { at: number; intensity: number }[]; missing?: string; version?: number | null };
   tempo?: { max_change?: number; fold?: boolean; min_bpm?: number; max_bpm?: number };
@@ -9,6 +11,7 @@ export interface Recipe {
   situations?: { place: { situation: string; from: number; to: number; require: boolean }[] };
 }
 export interface PlanTrack {
+  start_seconds?: number;
   wall_clock?: string | null; section?: string;
   id: string; title: string; position: number; at: number; bpm: number | null; key: string;
   intensity: number | null; target_intensity: number | null; situations: string[]; genres: string[];
@@ -33,11 +36,24 @@ export interface PlanTransition {
   from_track: string; to_track: string; criteria: { criterion: string; reason: string; score: number }[];
   mix_out_seconds?: number; mix_in_seconds?: number;
 }
+export interface SetPlanProblems {
+  count: number;
+  items: string[];
+}
 export interface SetPlan {
   run?: number;
   id: number; name: string; recipe: string; recipe_file: string | null; pool: string[];
+  /** Service-supplied Recipe problems (transitions, length, pins, sections). */
+  problems?: SetPlanProblems | null;
   /** `intensity_version`: the method version of the plan's Intensity values; absent or null on a plan built under version 2. */
-  plan: { tracks: PlanTrack[]; transitions: PlanTransition[]; intensity_version?: number | null };
+  plan: {
+    tracks: PlanTrack[];
+    transitions: PlanTransition[];
+    intensity_version?: number | null;
+    overlap_seconds?: number;
+    start_clock?: string | null;
+    problems?: SetPlanProblems | null;
+  };
 }
 export interface SetPlanListing { run?: number; id: number; name: string; tracks: number }
 export interface SetPlanData {
@@ -77,7 +93,7 @@ export function remeasureNotice(tracks: readonly PlanTrack[], methodVersion: num
   if (!waiting.length) return null;
   const from = [...new Set(waiting.flatMap(t => t.measurementVersion === undefined ? [] : [t.measurementVersion]))].sort((a, b) => a - b).join(", ");
   const versions = from && methodVersion !== null ? `${from} → ${methodVersion}` : from || (methodVersion ?? "");
-  return `${waiting.length} ${waiting.length === 1 ? "track" : "tracks"} waiting to be re-measured${versions === "" ? "" : ` (Intensity version ${versions})`}: wreckordbox intensity measure`;
+  return `${waiting.length} ${waiting.length === 1 ? "track" : "tracks"} waiting to be re-measured${versions === "" ? "" : ` (Intensity version ${versions})`}`;
 }
 
 export function moveTrack<T>(tracks: readonly T[], from: number, to: number): T[] {
@@ -155,3 +171,65 @@ export function journey(tracks: readonly PlanTrack[]) {
 }
 export const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 export const signed = (n: number, digits = 1) => `${n > 0 ? "+" : ""}${n.toFixed(digits)}`;
+
+export interface ResolvedProblems {
+  count: number;
+  items: string[];
+  fromService: boolean;
+}
+
+/**
+ * Normalize an optional `problems` field returned by the service on a plan.
+ * Accepts `{ count, items: string[] }` (or defensively a bare `string[]`).
+ */
+export function normalizeServiceProblems(raw: unknown): SetPlanProblems | null {
+  if (!raw) return null;
+  if (Array.isArray(raw)) {
+    const items = raw
+      .map(entry => (typeof entry === "string" ? entry : (entry && typeof entry === "object" && typeof (entry as { message?: unknown }).message === "string" ? (entry as { message: string }).message : null)))
+      .filter((s): s is string => Boolean(s));
+    return { count: items.length, items };
+  }
+  if (typeof raw === "object") {
+    const obj = raw as { count?: unknown; items?: unknown };
+    if (typeof obj.count === "number" && Number.isFinite(obj.count) && obj.count >= 0) {
+      const items = Array.isArray(obj.items)
+        ? obj.items.filter((s): s is string => typeof s === "string" && s.length > 0)
+        : [];
+      return { count: Math.max(Math.round(obj.count), items.length), items };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve the problem count and sentences shown in the Set view header.
+ * Prefers the service's own `problems` field when available and the plan has
+ * not diverged locally; falls back to client-side broken transition checks
+ * for older services or local what-if reorders.
+ */
+export function resolvePlanProblems(
+  serviceProblems: SetPlanProblems | null | undefined,
+  checks: readonly { broken: readonly string[] }[],
+  recipe: Recipe | null,
+  preferService: boolean,
+): ResolvedProblems {
+  if (preferService && serviceProblems) {
+    return {
+      count: serviceProblems.count,
+      items: serviceProblems.items,
+      fromService: true,
+    };
+  }
+  if (!recipe) return { count: 0, items: [], fromService: false };
+  const items: string[] = [];
+  let count = 0;
+  for (let i = 0; i < checks.length; i++) {
+    const broken = checks[i]!.broken;
+    if (broken.length > 0) {
+      count += 1;
+      items.push(`Transition ${i + 1}→${i + 2}: ${broken.join("; ")}`);
+    }
+  }
+  return { count, items, fromService: false };
+}

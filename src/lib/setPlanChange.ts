@@ -114,7 +114,8 @@ export async function runSetPlanChange<T = unknown>(
     return { ok: false, unsupported: true, message: NOT_AVAILABLE_MESSAGE };
   }
   try {
-    const value = await backend.setPlanChange(command, command === "setplans.to_playlist"
+    const omitSource = command === "setplans.to_playlist" || command === "intensity.measure";
+    const value = await backend.setPlanChange(command, omitSource
       ? args : { ...args, source: { kind: "dj", name: "dj" } }) as T;
     return { ok: true, value };
   } catch (err) {
@@ -123,4 +124,37 @@ export async function runSetPlanChange<T = unknown>(
     }
     return { ok: false, unsupported: false, message: errorMessage(err) };
   }
+}
+
+/**
+ * Measure Intensity for the named tracks in small batches so the view can
+ * report progress and redraw curves as soon as they finish.
+ */
+export async function measureIntensityTracks(
+  backend: Pick<Backend, "setPlanChange">,
+  trackIds: readonly string[],
+  options?: {
+    force?: boolean;
+    batchSize?: number;
+    onProgress?: (progress: { done: number; total: number }) => void;
+    onBatchDone?: (batchIds: readonly string[]) => Promise<void> | void;
+  },
+): Promise<SetPlanChangeResult<void>> {
+  const unique = [...new Set(trackIds)];
+  if (unique.length === 0) return { ok: true, value: undefined };
+  const batchSize = Math.max(1, options?.batchSize ?? 4);
+  let done = 0;
+  options?.onProgress?.({ done: 0, total: unique.length });
+  for (let i = 0; i < unique.length; i += batchSize) {
+    const batch = unique.slice(i, i + batchSize);
+    const res = await runSetPlanChange(backend, "intensity.measure", {
+      ids: batch,
+      ...(options?.force ? { force: true } : {}),
+    });
+    if (!res.ok) return res;
+    done += batch.length;
+    await options?.onBatchDone?.(batch);
+    options?.onProgress?.({ done, total: unique.length });
+  }
+  return { ok: true, value: undefined };
 }

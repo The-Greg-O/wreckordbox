@@ -117,6 +117,26 @@
   padding: 1px 4px;
 }
 
+.overlapCtrl[data-what-if="true"] {
+  border-color: var(--c-energy-4);
+}
+
+.overlapCtrl[data-what-if="true"] .overlapVal {
+  color: var(--c-energy-4);
+}
+
+.view .overlapResetBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  margin-left: 2px;
+  font-size: 10px;
+  line-height: 1.2;
+  border-color: var(--c-energy-4);
+  color: var(--c-energy-4);
+}
+
 .ctrlLabel {
   font-size: 9.5px;
   letter-spacing: var(--f-tracking-shell-label);
@@ -165,6 +185,48 @@
 
 .summary strong[data-broken="true"] {
   color: var(--c-energy-5);
+}
+
+.problemsWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.view .problemsBtn {
+  padding: 1px 6px;
+  border-color: color-mix(in srgb, var(--c-energy-5) 55%, var(--role-border));
+  background: color-mix(in srgb, var(--c-energy-5) 12%, var(--role-panel));
+  color: var(--c-energy-5);
+  font-weight: 600;
+}
+
+.problemsPopover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 260px;
+  max-width: min(440px, 80vw);
+  padding: 8px 10px;
+  background: var(--role-panel);
+  border: 1px solid var(--role-border);
+  border-radius: var(--s-shell-radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+  color: var(--role-text);
+  font-size: var(--f-size-shell-status);
+}
+
+.problemsPopover ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.problemsPopover li {
+  line-height: 1.35;
 }
 
 .summary span {
@@ -284,6 +346,11 @@
   padding: 0 12px;
 }
 
+.columns[data-wall-clock="true"],
+.list[data-wall-clock="true"] .row {
+  grid-template-columns: 64px 26px minmax(140px, 1fr) 50px 44px 62px 40px 28px;
+}
+
 .columns {
   color: var(--role-text-dim);
   min-height: var(--s-shell-heading-h);
@@ -305,6 +372,8 @@
   overflow-x: hidden;
   flex: 1 1 auto;
   min-height: 90px;
+  padding-bottom: var(--s-shell-space-4);
+  scroll-padding-bottom: var(--s-shell-space-4);
 }
 
 .row {

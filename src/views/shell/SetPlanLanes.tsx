@@ -11,9 +11,12 @@ import {
   deckPositionForSetTime,
   downsampleTrackCurve,
   formatClock,
+  formatWallClock,
   intensityRange,
+  laneTrackLabel,
   nearestTransitionAtX,
   panBy,
+  parseStartClock,
   sampleIntensityAt,
   timeToX,
   trackEnergy,
@@ -41,6 +44,7 @@ export interface SetPlanLanesProps {
   tracks: readonly PlanTrack[];
   recipe: Recipe | null;
   timeline: PlanTimeline;
+  startClock?: string | null | undefined;
   checks: readonly TransitionCheck[];
   selectedTrackId: string | null;
   selectedTransition: number | null;
@@ -60,6 +64,9 @@ export interface SetPlanLanesProps {
   onSelectTransition: (transitionIndex: number) => void;
   onPlayTrack: (track: PlanTrack, startSeconds?: number) => void;
   onSeekTrack: (track: PlanTrack, localSeconds: number) => void;
+  onMeasureMissing?: ((trackIds: string[]) => void) | undefined;
+  measuringIntensity?: { done: number; total: number } | null | undefined;
+  measureUnavailable?: string | null | undefined;
 }
 
 interface PlacedBox {
@@ -92,6 +99,7 @@ export function SetPlanLanes({
   tracks,
   recipe,
   timeline,
+  startClock = null,
   checks,
   selectedTrackId,
   selectedTransition,
@@ -108,6 +116,9 @@ export function SetPlanLanes({
   onSelectTransition,
   onPlayTrack,
   onSeekTrack,
+  onMeasureMissing,
+  measuringIntensity = null,
+  measureUnavailable = null,
 }: SetPlanLanesProps) {
   const uid = useId().replace(/:/g, "");
   const { preferences, update } = usePreferencesContext();
@@ -222,9 +233,14 @@ export function SetPlanLanes({
     [tracks, targets, scaleMode],
   );
   const bpmScale = useMemo(() => bpmRange(tracks), [tracks]);
+  const hasWallClock = parseStartClock(startClock) !== null;
+  const formatPrimaryTime = useCallback(
+    (seconds: number) => (hasWallClock ? (formatWallClock(startClock, seconds) ?? formatClock(seconds)) : formatClock(seconds)),
+    [hasWallClock, startClock],
+  );
   const ticks = useMemo(
-    () => clockTicks(viewport.start, viewport.end, innerW),
-    [viewport.start, viewport.end, innerW],
+    () => clockTicks(viewport.start, viewport.end, innerW, startClock),
+    [viewport.start, viewport.end, innerW, startClock],
   );
 
   const selectedIdx = tracks.findIndex(t => t.id === selectedTrackId);
@@ -537,9 +553,9 @@ export function SetPlanLanes({
       crosshairClockRef.current.style.display = "block";
       const clampedX = Math.max(PAD_L + 22, Math.min(rect.width - 28, x));
       crosshairClockRef.current.style.left = `${clampedX.toFixed(1)}px`;
-      crosshairClockRef.current.textContent = formatClock(t);
+      crosshairClockRef.current.textContent = formatPrimaryTime(t);
     }
-  }, [toT]);
+  }, [toT, formatPrimaryTime]);
 
   const hideCrosshair = useCallback(() => {
     setHoverTime(null);
@@ -666,7 +682,7 @@ export function SetPlanLanes({
     : selectedIdx;
   const activeSlot = activeIdx >= 0 ? timeline.slots[activeIdx] : undefined;
   const activeTrack = activeSlot?.track;
-  const activeClock = hoverTime !== null ? hoverTime : (activeSlot?.slotStart ?? 0);
+  const activeClock = hoverTime !== null ? hoverTime : (activeSlot?.trackStart ?? 0);
   const activeLocal = activeSlot ? deckPositionForSetTime(activeSlot, activeClock) : 0;
   const liveInt = activeSlot
     ? (hoverTime !== null ? sampleIntensityAt(activeSlot, hoverTime) : null) ?? activeTrack?.measuredSummary ?? activeTrack?.intensity ?? null
@@ -677,7 +693,11 @@ export function SetPlanLanes({
   const activeCamelot = activeTrack ? camelotParts(activeTrack.key) : null;
 
   // A track measured by another method version than the plan's has no curve here, but it is not unmeasured.
-  const missingCurveCount = tracks.reduce((n, t) => n + Number(!t.curve?.length && !t.otherVersion), 0);
+  const missingCurveIds = useMemo(
+    () => tracks.filter(t => !t.curve?.length && !t.otherVersion).map(t => t.id),
+    [tracks],
+  );
+  const missingCurveCount = missingCurveIds.length;
   // The per-track summary by its true name: the mean under version 2, the track at its hardest under version 3.
   const summaryLabel = (track: PlanTrack | undefined) => track?.measuredSummary != null
     ? `${summaryName(intensityVersion)} ${track.measuredSummary.toFixed(2)}`
@@ -723,8 +743,8 @@ export function SetPlanLanes({
       <div className={styles.telemetry} data-testid="lanes-telemetry" data-empty={!hasActive || undefined}>
         {hasActive && activeTrack && activeSlot ? (
           <>
-            <span className={styles.telemItem}>
-              <span className={styles.telemVal}>{formatClock(activeClock)}</span>
+            <span className={styles.telemItem} title={hasWallClock ? `Running time ${formatClock(activeClock)}` : undefined}>
+              <span className={styles.telemVal}>{formatPrimaryTime(activeClock)}</span>
               <span className={styles.telemSub}>({formatClock(activeLocal)}/{formatClock(activeSlot.duration)})</span>
             </span>
             <span className={styles.telemTrack} title={`${activeTrack.title}${activeTrack.row?.artist ? ` — ${activeTrack.row.artist}` : ""}`}>
@@ -848,7 +868,7 @@ export function SetPlanLanes({
                 return (
                   <g key={t.time}>
                     <line x1={x} y1={t.major ? 11 : 13} x2={x} y2={16} className={t.major ? styles.tickMajor : styles.tickMinor} />
-                    {t.major && plotWidth - x > 44 ? (
+                    {t.major && plotWidth - x > (hasWallClock ? 64 : 44) ? (
                       <text x={x === PAD_L ? x + 2 : x} y={10} textAnchor={x <= PAD_L + 4 ? "start" : "middle"} className={styles.tickLabel}>
                         {t.label}
                       </text>
@@ -862,7 +882,7 @@ export function SetPlanLanes({
                   <g>
                     <line x1={ex} y1={9} x2={ex} y2={rulerHeight} className={styles.endClockLine} />
                     <text x={ex - 3} y={10} textAnchor="end" className={styles.endClockLabel}>
-                      {formatClock(totalSec)}
+                      {formatPrimaryTime(totalSec)}
                     </text>
                   </g>
                 );
@@ -914,7 +934,11 @@ export function SetPlanLanes({
                 const isPlaying = slot.index === playingIdx;
                 const cls = isSel ? styles.trackBlockSel : (slot.index % 2 === 0 ? styles.trackBlockEven : styles.trackBlockOdd);
                 const numStr = String(slot.index + 1);
-                const maxChars = Math.floor((bw - 8) / 5.4);
+                const maxChars = Math.floor((bw - 6) / 5.2);
+                const laneLabel = laneTrackLabel(slot.track.title);
+                const startClockLabel = hasWallClock
+                  ? `${formatPrimaryTime(slot.trackStart)} (${formatClock(slot.trackStart)})`
+                  : formatClock(slot.trackStart);
                 return (
                   <g
                     key={slot.track.id}
@@ -923,7 +947,7 @@ export function SetPlanLanes({
                     data-playing={isPlaying || undefined}
                     aria-label={`Lane ${slot.index + 1}: ${slot.track.title}`}
                   >
-                    <title>{`${slot.index + 1}. ${slot.track.title}${slot.track.row?.artist ? ` — ${slot.track.row.artist}` : ""} · ${formatClock(slot.slotStart)}`}</title>
+                    <title>{`${slot.index + 1}. ${slot.track.title}${slot.track.row?.artist ? ` — ${slot.track.row.artist}` : ""} · ${startClockLabel}`}</title>
                     <rect x={x1} y={1} width={bw} height={tracksHeight - 2} className={`${cls}${isPlaying && !isSel ? ` ${styles.trackBlockPlay}` : ""}`} />
                     {isSel ? <rect x={x1} y={1} width={bw} height={2} fill="var(--role-accent)" /> : null}
                     {isPlaying ? <circle cx={Math.min(x2 - 4, x1 + bw - 5)} cy={6.5} r={2.5} className={styles.trackPlayDot} /> : null}
@@ -931,7 +955,7 @@ export function SetPlanLanes({
                       <>
                         <text x={x1 + 3.5} y={11} className={isSel ? styles.trackNumSel : styles.trackNum}>{numStr}</text>
                         <text x={x1 + 3.5} y={tracksHeight - 6} className={isSel ? styles.trackTitleSel : styles.trackTitle}>
-                          {ellipsize(slot.track.title, maxChars)}
+                          {ellipsize(laneLabel, maxChars)}
                         </text>
                       </>
                     ) : bw >= 13 ? (
@@ -1291,8 +1315,24 @@ export function SetPlanLanes({
 
       {/* Show missing-Intensity notice only when tracks are missing curves */}
       {missingCurveCount > 0 ? (
-        <div className={styles.foot} title="Dashed placeholder · run wreckordbox intensity measure">
-          <span>{missingCurveCount} unmeasured · <code>wreckordbox intensity measure</code></span>
+        <div className={styles.foot} data-testid="lanes-unmeasured-foot">
+          <span>
+            {measuringIntensity
+              ? `Measuring Intensity (${measuringIntensity.done}/${measuringIntensity.total})…`
+              : `${missingCurveCount} not measured`}
+          </span>
+          {onMeasureMissing ? (
+            <button
+              type="button"
+              className={styles.measureBtn}
+              data-testid="measure-intensity-btn"
+              disabled={Boolean(measuringIntensity)}
+              onClick={() => onMeasureMissing(missingCurveIds)}
+            >
+              {measuringIntensity ? "Measuring…" : "Measure"}
+            </button>
+          ) : null}
+          {measureUnavailable ? <span className={styles.measureNote}>{measureUnavailable}</span> : null}
         </div>
       ) : null}
 

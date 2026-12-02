@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import {
   movedCount,
   moveTrack,
+  normalizeServiceProblems,
   olderVersionNotice,
   planIntensityVersion,
   remeasureNotice,
@@ -13,9 +14,9 @@ import {
   type PlanTrack,
   type SetPlanData,
 } from "@/lib/setPlan";
-import { saveSetPlanOrder } from "@/lib/setPlanChange";
+import { measureIntensityTracks, saveSetPlanOrder } from "@/lib/setPlanChange";
 import { SetViewBody } from "./SetViewBody";
-import { measured, readSetPlan, recheck, withSettled } from "./useSetPlans";
+import { measured, readSetPlan, recheck, refreshSetPlan, withSettled } from "./useSetPlans";
 import styles from "./SetPlanView.module.css";
 
 const NO_TRACKS: PlanTrack[] = [];
@@ -55,10 +56,46 @@ export function SetPlanView({
   const [swap, setSwap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
+  const [measuring, setMeasuring] = useState<{ done: number; total: number } | null>(null);
+  const [measureUnavailable, setMeasureUnavailable] = useState<string | null>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const refreshingRef = useRef(false);
+
+  const applyExternalRefresh = useCallback(async () => {
+    if (!id || busyRef.current || refreshingRef.current) return;
+    const held = drafts.get(id);
+    if (!held) return;
+    refreshingRef.current = true;
+    try {
+      const updated = await refreshSetPlan(id, held.data, held.tracks);
+      if (!updated) return;
+      const latest = drafts.get(id);
+      const keepSelected = latest?.selected && updated.tracks.some(t => t.id === latest.selected)
+        ? latest.selected
+        : null;
+      const next: PlanDraft = {
+        data: updated,
+        tracks: updated.tracks,
+        selected: keepSelected,
+      };
+      drafts.set(id, next);
+      setDraft(next);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [id, drafts]);
 
   useEffect(() => {
     const held = drafts.get(id);
-    if (!id || busy || (held && (planRun ?? 0) <= (held.data.stored.run ?? 0))) return;
+    if (!id || busy) return;
+    if (held && (planRun ?? 0) <= (held.data.stored.run ?? 0)) return;
+    if (held) {
+      void applyExternalRefresh();
+      return;
+    }
     let live = true;
     setError(null);
     void readSetPlan(id).then(data => {
@@ -68,7 +105,24 @@ export function SetPlanView({
       setDraft(next);
     }).catch(e => { if (live) setError(errorMessage(e)); });
     return () => { live = false; };
-  }, [id, drafts, attempt, planRun, busy]);
+  }, [id, drafts, attempt, planRun, busy, applyExternalRefresh]);
+
+  // Listen directly to service set-plan events so external edits redraw right away,
+  // preserving selection, scroll position, and zoom without waiting for setplans.list.
+  useEffect(() => {
+    if (!id) return undefined;
+    let live = true;
+    let stop: (() => void) | undefined;
+    void getBackend().then(backend => {
+      if (!live) return;
+      stop = backend.onSetPlanBuilt(event => {
+        if (!live || busyRef.current) return;
+        if (event?.id !== undefined && event.id !== id) return;
+        void applyExternalRefresh();
+      });
+    }).catch(() => undefined);
+    return () => { live = false; stop?.(); };
+  }, [id, applyExternalRefresh]);
 
   const tracks = draft?.tracks ?? NO_TRACKS;
   const ownVersion = draft ? planIntensityVersion(draft.data.stored) : null;
@@ -235,15 +289,61 @@ export function SetPlanView({
     }
   };
 
+  const handleMeasure = useCallback((trackIds: string[], force = false) => {
+    if (!trackIds.length || measuring) return;
+    setMeasureUnavailable(null);
+    void (async () => {
+      try {
+        const backend = await getBackend();
+        const res = await measureIntensityTracks(backend, trackIds, {
+          force,
+          onProgress: setMeasuring,
+          onBatchDone: async batchIds => {
+            const held = drafts.get(id);
+            if (!held) return;
+            const settled = new Map<string, PlanTrack>();
+            const ver = planIntensityVersion(held.data.stored) ?? held.data.methodVersion ?? 3;
+            for (const tid of batchIds) {
+              const target = held.tracks.find(t => t.id === tid);
+              if (!target) continue;
+              const now = await recheck(backend, target, ver);
+              settled.set(tid, now);
+            }
+            const latest = drafts.get(id);
+            if (!latest || !settled.size) return;
+            const next: PlanDraft = {
+              ...latest,
+              data: { ...latest.data, tracks: withSettled(latest.data.tracks, settled) },
+              tracks: withSettled(latest.tracks, settled),
+            };
+            drafts.set(id, next);
+            setDraft(next);
+          },
+        });
+        if (!res.ok) {
+          if (res.unsupported) setMeasureUnavailable("Intensity measurement is not available in this build.");
+          else setError(`Could not measure Intensity: ${res.message}`);
+        }
+      } catch (e) {
+        setError(`Could not measure Intensity: ${errorMessage(e)}`);
+      } finally {
+        setMeasuring(null);
+      }
+    })();
+  }, [drafts, id, measuring]);
+
   if (!id) {
     return (
       <section className={styles.empty}>
         <h2>Set plans</h2>
-        <p>{listingError ?? "No Set plans yet."}</p>
-        {listingError ? <button onClick={() => { void onRetry(); }}>Retry</button> : null}
-        <p>Build a Set plan from a Recipe to see its journey here.</p>
-        <code>wreckordbox set-plan build RECIPE --all</code>
-        <p>Recipes are edited as files.</p>
+        {listingError ? (
+          <>
+            <p>{listingError}</p>
+            <button onClick={() => { void onRetry(); }}>Retry</button>
+          </>
+        ) : (
+          <p>Ask your assistant to build a set, or open a playlist and switch to Set.</p>
+        )}
       </section>
     );
   }
@@ -258,7 +358,11 @@ export function SetPlanView({
   const opening = tracks[0] ? trackProblems(tracks[0], draft.data.recipe, 0, tracks.length) : [];
   const versionNotice = olderVersionNotice(ownVersion, draft.data.methodVersion);
   const waitingNotice = remeasureNotice(tracks, draft.data.methodVersion);
+  const waitingIds = tracks.filter(t => t.needsRemeasure).map(t => t.id);
   const recipeFile = draft.data.stored.recipe_file?.split(/[\\/]/).at(-1) ?? "Stored Recipe";
+  const planOverlapSeconds = draft.data.stored.plan.overlap_seconds ?? draft.data.recipe.overlap_seconds ?? null;
+  const startClock = draft.data.stored.plan.start_clock ?? draft.data.recipe.start_clock ?? null;
+  const serviceProblems = normalizeServiceProblems(draft.data.stored.plan.problems ?? draft.data.stored.problems);
 
   const candidates = draft.data.pool.filter(
     r => r.id !== selected?.id && `${r.title} ${r.artist}`.toLowerCase().includes(filter.toLowerCase()),
@@ -267,7 +371,18 @@ export function SetPlanView({
   const notices = (
     <>
       {versionNotice ? <p className={styles.notice} data-testid="set-plan-version-notice">{versionNotice}</p> : null}
-      {waitingNotice ? <p className={styles.notice} data-testid="set-plan-remeasure-notice">{waitingNotice}</p> : null}
+      {waitingNotice ? (
+        <p className={styles.notice} data-testid="set-plan-remeasure-notice">
+          {waitingNotice}{" "}
+          <button
+            type="button"
+            disabled={Boolean(measuring)}
+            onClick={() => handleMeasure(waitingIds, true)}
+          >
+            {measuring ? `Measuring (${measuring.done}/${measuring.total})…` : "Measure"}
+          </button>
+        </p>
+      ) : null}
       {opening.length ? <p className={styles.notice}>⚠ Opening track: {opening.join("; ")}</p> : null}
       {error ? <p className={styles.notice} role="alert">{error} <button type="button" onClick={() => setError(null)}>Dismiss</button></p> : null}
     </>
@@ -299,6 +414,9 @@ export function SetPlanView({
       tracks={tracks}
       recipe={draft.data.recipe}
       storedTransitions={draft.data.stored.plan.transitions}
+      planOverlapSeconds={planOverlapSeconds}
+      startClock={startClock}
+      serviceProblems={serviceProblems}
       intensityVersion={intensityVersion}
       selectedTrackId={draft.selected}
       onSelectTrackId={nextId => update({ ...draft, selected: nextId })}
@@ -319,6 +437,9 @@ export function SetPlanView({
       notices={notices}
       emptyText="This Set plan contains no tracks."
       onPlaybackError={setError}
+      onMeasureIntensity={ids => handleMeasure(ids, false)}
+      measuringIntensity={measuring}
+      measureUnavailable={measureUnavailable}
     />
   );
 }
