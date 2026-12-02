@@ -324,7 +324,9 @@ pub(crate) fn of_edit(
 }
 
 fn plan_playlist(follow: &mut Follow, step: Step, edit: &rbl_library::plan_playlist::Edit) {
-    let (from, to) = if (step == Step::Undo) != edit.removes {
+    // A removal runs the other way round.
+    let back = (step == Step::Undo) != edit.removes;
+    let (from, to) = if back {
         (&edit.after, &edit.before)
     } else {
         (&edit.before, &edit.after)

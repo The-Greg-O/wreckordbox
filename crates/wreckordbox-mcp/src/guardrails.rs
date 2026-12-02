@@ -246,13 +246,15 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
-    if tool.command == "setplans.to_playlist" {
+    // Saving a Set plan as a playlist is a Library edit `runs unwind` takes
+    // back: a replaced playlist gets the order and contents it had, a new
+    // one is deleted.
+    if tool.command == "setplans.to_playlist" && id.is_none() {
         result["unwind"] = Value::Null;
-        result["unwind_note"] = json!(if id.is_some() {
-            "Use Undo in the hosting window to reverse this playlist edit."
-        } else {
-            "Preview only."
-        });
+        result["unwind_note"] = json!(
+            "Preview only; nothing changed. Once saved, `runs unwind` of its Run takes it back: a replaced \
+             playlist gets the order and contents it had, a new playlist is deleted."
+        );
         return;
     }
     if matches!(tool.command, "setplans.from_playlist" | "setplans.build") && id.is_some() {

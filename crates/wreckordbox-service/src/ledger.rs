@@ -537,7 +537,7 @@ pub mod stored {
                     rbl_library::judgements::Judgements { changes },
                 ))
             }
-            _ => crate::unwind_library::restore(kind, payload).flatten(),
+            _ => crate::unwind_library::restore(kind, payload),
         }
     }
 

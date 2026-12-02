@@ -181,7 +181,11 @@ impl Edit {
     /// The step from one state of a playlist to another, for an Unwind:
     /// `None` is "not there". Both `None` is nothing to do.
     #[must_use]
-    pub fn between(playlist: &str, from: Option<Vec<Member>>, to: Option<Vec<Member>>) -> Option<Self> {
+    pub fn between(
+        playlist: &str,
+        from: Option<Vec<Member>>,
+        to: Option<Vec<Member>>,
+    ) -> Option<Self> {
         let (created, removes, before, after) = match (from, to) {
             (Some(from), Some(to)) => (false, false, from, to),
             (Some(from), None) => (true, true, Vec::new(), from),
@@ -232,7 +236,9 @@ impl Edit {
                 return Err(conflict());
             };
             // Undo expects it there, a step forward expects it taken away.
-            if deleted == undo || (!self.name.is_empty() && (name != self.name || parent != self.parent)) {
+            if deleted == undo
+                || (!self.name.is_empty() && (name != self.name || parent != self.parent))
+            {
                 return Err(conflict());
             }
             if !undo {

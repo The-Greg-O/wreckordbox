@@ -137,10 +137,7 @@ fn plan(
             continue;
         }
         let mut parts = raw.unwrap_or_default();
-        for part in &mut parts {
-            crate::unwind_library::hydrate(db, part)
-                .map_err(|e| ServiceError::new("service_failed", e.to_string()))?;
-        }
+        crate::unwind_library::hydrated(db, &mut parts)?;
         if entry.action == Action::Undo {
             for part in &mut parts {
                 std::mem::swap(&mut part.before, &mut part.after);
@@ -221,20 +218,11 @@ fn plan(
             if entry.fact.is_none() {
                 reversed_native.push(entry.id);
             }
-            if entry.kind == "set_plan_playlist" {
-                if let Some(payload) = &entry.payload {
-                    // An entry that was itself an Undo left `origin` standing.
-                    let back = if entry.action == Action::Undo {
-                        "origin"
-                    } else {
-                        "previous_origin"
-                    };
-                    links.push((
-                        payload["playlist"].as_str().unwrap_or_default().to_owned(),
-                        payload[back].clone(),
-                    ));
-                }
-            }
+            links.extend(crate::unwind_library::link_before(
+                &entry.kind,
+                entry.action == Action::Undo,
+                entry.payload.as_ref(),
+            ));
             reversed.push(json!({"id":entry.id,"fact":entry.fact.is_some()}));
         }
         reports.push(report);

@@ -134,8 +134,8 @@ pub(crate) fn current(db: &Connection, part: &Part) -> Result<Option<Value>, DbE
 }
 
 pub(crate) fn edit(part: &Part) -> Option<LibraryEdit> {
-    if let Some(ours) = crate::unwind_library::edit(part) {
-        return ours;
+    if crate::unwind_library::is_ours(part) {
+        return crate::unwind_library::edit(part);
     }
     let mut shape = part.shape.clone();
     shape["before"] = part.before.clone();

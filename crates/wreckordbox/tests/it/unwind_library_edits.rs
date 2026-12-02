@@ -66,7 +66,9 @@ fn a_replaced_playlist_gets_its_order_and_contents_back() {
     let fourth = rbl_db::fixture::track_id(4);
     ok(
         &s,
-        &["set-plan", "edit", &id, "--remove", "1", "--insert", &fourth, "1", "--swap", "2", "3"],
+        &[
+            "set-plan", "edit", &id, "--remove", "1", "--insert", &fourth, "1", "--swap", "2", "3",
+        ],
     );
     let saved = ok(
         &s,
@@ -112,7 +114,10 @@ fn a_replaced_playlist_changed_since_is_kept_unless_forced() {
     let before = entries(&s, &playlist);
     let id = draft_of(&s, &playlist);
     ok(&s, &["set-plan", "edit", &id, "--swap", "1", "3"]);
-    let saved = ok(&s, &["set-plan", "to-playlist", &id, "--replace", &playlist]);
+    let saved = ok(
+        &s,
+        &["set-plan", "to-playlist", &id, "--replace", &playlist],
+    );
     let run = run_of(&saved);
     let fifth = rbl_db::fixture::track_id(5);
     ok(&s, &["playlists", "add", &playlist, &fifth]);
@@ -201,7 +206,10 @@ fn a_made_playlist_filled_since_is_kept() {
     let s = Sandbox::new();
     let made = ok(&s, &["playlists", "create", "Night ferry"]);
     let playlist = made["playlist"].as_str().unwrap().to_owned();
-    ok(&s, &["playlists", "add", &playlist, &rbl_db::fixture::track_id(1)]);
+    ok(
+        &s,
+        &["playlists", "add", &playlist, &rbl_db::fixture::track_id(1)],
+    );
     let kept = ok(&s, &["runs", "unwind", &run_of(&made)]);
     assert_eq!(kept["reversed"], 0, "{kept}");
     assert_eq!(kept["entries"][0]["status"], "changed_since");
@@ -226,10 +234,24 @@ fn removed_cues_come_back_with_their_positions_and_slots() {
         .collect();
     let removed = ok(
         &s,
-        &["cues", "remove", &track, &ids[0], &ids[2], "--source", "agent:fixture"],
+        &[
+            "cues",
+            "remove",
+            &track,
+            &ids[0],
+            &ids[2],
+            "--source",
+            "agent:fixture",
+        ],
     );
     let run = run_of(&removed);
-    assert_eq!(ok(&s, &["cues", "list", &track])["cues"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(&s, &["cues", "list", &track])["cues"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     let plan = ok(&s, &["runs", "unwind", &run, "--dry-run"]);
     assert_eq!(plan["entries"][0]["status"], "will_reverse", "{plan}");
@@ -239,7 +261,13 @@ fn removed_cues_come_back_with_their_positions_and_slots() {
 
     // Unwinding the Unwind removes them again.
     ok(&s, &["runs", "unwind", &run_of(&applied)]);
-    assert_eq!(ok(&s, &["cues", "list", &track])["cues"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(&s, &["cues", "list", &track])["cues"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -266,5 +294,11 @@ fn a_hot_cue_slot_taken_since_refuses_the_whole_unwind() {
         "{}",
         refused.stderr
     );
-    assert_eq!(ok(&s, &["cues", "list", &track])["cues"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        ok(&s, &["cues", "list", &track])["cues"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }

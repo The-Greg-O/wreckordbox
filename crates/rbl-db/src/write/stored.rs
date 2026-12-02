@@ -291,9 +291,15 @@ impl super::PlaylistCreation {
 
 impl PlaylistTrackAddition {
     /// The playlist's live membership rows with their `TrackNo`, in order,
-    /// before the add and after it.
+    /// before the add.
     #[must_use]
-    pub fn order(&self) -> (&[(String, i64)], &[(String, i64)]) {
-        (&self.before, &self.after)
+    pub fn order_before(&self) -> &[(String, i64)] {
+        &self.before
+    }
+
+    /// The same after the add.
+    #[must_use]
+    pub fn order_after(&self) -> &[(String, i64)] {
+        &self.after
     }
 }

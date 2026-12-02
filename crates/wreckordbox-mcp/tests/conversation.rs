@@ -744,6 +744,19 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let playlist = &structured(&saved)["playlist"];
     let view = server.call("read_playlist_set_view", json!({"playlist":playlist}));
     assert_eq!(structured(&view)["origin"]["id"], plan["id"]);
+    // The hint is a command that works: the Run's entry can be reversed.
+    let run = structured(&saved)["run_id"].clone();
+    assert_eq!(
+        structured(&saved)["unwind"],
+        format!("wreckordbox runs unwind {run}"),
+        "{saved}"
+    );
+    let way_back = server.call("read_run_unwind", json!({"id": run}));
+    assert_eq!(
+        structured(&way_back)["entries"][0]["status"],
+        "will_reverse",
+        "{way_back}"
+    );
     let from = server.call(
         "change_set_plan_from_playlist",
         json!({"playlist":playlist}),
@@ -1950,6 +1963,102 @@ fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
     let left = structured(&server.call("read_cues", json!({"track": track}))).clone();
     assert_eq!(left["cues"].as_array().unwrap().len(), 1, "{left}");
     assert_eq!(left["cues"][0]["kind"], "hot");
+
+    // The way back the answer names works, and the cue is as it was.
+    let run = removed["run_id"].clone();
+    assert_eq!(removed["unwind"], format!("wreckordbox runs unwind {run}"));
+    let back = structured(&server.call("change_run_unwind", json!({"id": run}))).clone();
+    assert_eq!(back["reversed"], 1, "{back}");
+    let again = structured(&server.call("read_cues", json!({"track": track}))).clone();
+    assert_eq!(again["cues"], listed["cues"]);
+}
+
+/// A change `runs unwind` cannot reverse says so before (the tool's
+/// description, a dry run) and after (no `unwind` command, a note with what
+/// a hand needs), and never names a command that would refuse.
+#[test]
+fn a_change_an_agent_cannot_undo_says_so_and_offers_no_unwind_command() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let tools = server.request("tools/list", json!({}));
+    let described = |name: &str| -> String {
+        tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("no tool {name}"))["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let made = structured(&server.call(
+        "change_playlist_create",
+        json!({"name": "Paper boats", "tracks": [fixture::track_id(1), fixture::track_id(2)]}),
+    ))
+    .clone();
+    let playlist = made["playlist"].clone();
+    // Making a playlist with its tracks can be unwound: the hint stays.
+    assert_eq!(
+        made["unwind"],
+        format!("wreckordbox runs unwind {}", made["run_id"]),
+        "{made}"
+    );
+    let folder =
+        structured(&server.call("change_playlist_create_folder", json!({"name": "Harbour"})))
+            .clone();
+    let changes = [
+        ("change_playlist_create_folder", folder.clone()),
+        (
+            "change_playlist_move",
+            structured(&server.call(
+                "change_playlist_move",
+                json!({"playlist": playlist, "parent": folder["playlist"]}),
+            ))
+            .clone(),
+        ),
+        (
+            "change_playlist_rename",
+            structured(&server.call(
+                "change_playlist_rename",
+                json!({"playlist": playlist, "name": "Paper ships"}),
+            ))
+            .clone(),
+        ),
+        (
+            "change_playlist_copy",
+            structured(&server.call(
+                "change_playlist_copy",
+                json!({"playlist": playlist, "name": "Paper kites"}),
+            ))
+            .clone(),
+        ),
+        (
+            "change_playlist_remove_tracks",
+            structured(&server.call(
+                "change_playlist_remove_tracks",
+                json!({"playlist": playlist, "tracks": [fixture::track_id(1)]}),
+            ))
+            .clone(),
+        ),
+    ];
+    for (tool, answer) in changes {
+        assert!(answer["unwind"].is_null(), "{tool}: {answer}");
+        let note = answer["unwind_note"].as_str().unwrap_or_default();
+        assert!(
+            note.starts_with("This cannot be undone by an agent") && note.contains("By hand"),
+            "{tool}: {answer}"
+        );
+        assert!(
+            described(tool).contains("This cannot be undone by an agent"),
+            "{tool}"
+        );
+        // And the Run really cannot be reversed.
+        let plan =
+            structured(&server.call("read_run_unwind", json!({"id": answer["run_id"]}))).clone();
+        assert_eq!(plan["reversed"], 0, "{tool}: {plan}");
+    }
 }
 
 /// Stands where the service's socket is, as a window that is going away:

@@ -53,12 +53,11 @@ pub(crate) fn store(edit: &LibraryEdit) -> Option<Value> {
         }
         LibraryEdit::CreatePlaylist(creation) => {
             let parts = creation.parts();
-            (parts.attribute == 0).then(
-                || json!({"playlist": parts.id, "name": parts.name, "parent": parts.parent}),
-            )
+            (parts.attribute == 0)
+                .then(|| json!({"playlist": parts.id, "name": parts.name, "parent": parts.parent}))
         }
         LibraryEdit::AddPlaylistTracks { addition, .. } => {
-            let (before, after) = addition.order();
+            let (before, after) = (addition.order_before(), addition.order_after());
             let run = |run: &[(String, i64)]| -> Vec<Value> {
                 run.iter()
                     .map(|(entry, number)| json!({"entry": entry, "number": number}))
@@ -143,8 +142,8 @@ fn states(kind: &str, payload: &Value) -> Option<(String, Value, Value)> {
 /// The history's edit a stored payload stands for, or `None` when the kind
 /// is not this module's or the payload is not of its shape. A playlist made
 /// or added to comes back as the same step on its state.
-pub(crate) fn restore(kind: &str, payload: &Value) -> Option<Option<LibraryEdit>> {
-    Some(match kind {
+pub(crate) fn restore(kind: &str, payload: &Value) -> Option<LibraryEdit> {
+    match kind {
         "cues" => cue_revision(payload).map(LibraryEdit::Cues),
         "set_plan_playlist" => serde_json::from_value::<Edit>(payload.clone())
             .ok()
@@ -152,35 +151,37 @@ pub(crate) fn restore(kind: &str, payload: &Value) -> Option<Option<LibraryEdit>
         "create_playlist" | "add_playlist_tracks" => states(kind, payload)
             .and_then(|(playlist, before, after)| step(&playlist, &before, &after))
             .map(LibraryEdit::PlanPlaylist),
-        _ => return None,
-    })
-}
-
-fn members(state: &Value) -> Option<Option<Vec<Member>>> {
-    if state.get("exists")?.as_bool()? {
-        let list = state
-            .get("members")?
-            .as_array()?
-            .iter()
-            .map(|m| {
-                Some(Member::new(
-                    m.get("id")?.as_str()?.to_owned(),
-                    m.get("track")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    m.get("number").and_then(Value::as_i64),
-                ))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Some(list))
-    } else {
-        Some(None)
+        _ => None,
     }
 }
 
+/// A playlist's entries, or `None` when the state says it is not there.
+fn members(state: &Value) -> Option<Vec<Member>> {
+    state["members"]
+        .as_array()?
+        .iter()
+        .map(|m| {
+            Some(Member::new(
+                m.get("id")?.as_str()?.to_owned(),
+                m.get("track")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                m.get("number").and_then(Value::as_i64),
+            ))
+        })
+        .collect()
+}
+
 fn step(playlist: &str, from: &Value, to: &Value) -> Option<Edit> {
-    Edit::between(playlist, members(from)?, members(to)?)
+    let state = |state: &Value| -> Option<Option<Vec<Member>>> {
+        if state.get("exists")?.as_bool()? {
+            members(state).map(Some)
+        } else {
+            Some(None)
+        }
+    };
+    Edit::between(playlist, state(from)?, state(to)?)
 }
 
 /// The values an Unwind compares for a payload of this module's kinds.
@@ -213,7 +214,7 @@ pub(crate) fn parts(kind: &str, payload: &Value) -> Option<Vec<Part>> {
 }
 
 /// Fills in the track of each entry a payload named by its row alone.
-pub(crate) fn hydrate(db: &Connection, part: &mut Part) -> Result<(), DbError> {
+fn hydrate(db: &Connection, part: &mut Part) -> Result<(), DbError> {
     if part.kind != PLAYLIST {
         return Ok(());
     }
@@ -274,10 +275,7 @@ fn playlist_now(db: &Connection, playlist: &str) -> Result<Option<Value>, DbErro
 }
 
 fn cue_now(db: &Connection, cue: &str) -> Result<Option<Value>, DbError> {
-    let sql = format!(
-        "SELECT {} FROM djmdCue WHERE ID=?1",
-        CUE_COLUMNS.join(", ")
-    );
+    let sql = format!("SELECT {} FROM djmdCue WHERE ID=?1", CUE_COLUMNS.join(", "));
     Ok(db
         .query_row(&sql, [cue], |r| {
             let mut row = Map::new();
@@ -292,23 +290,51 @@ fn cue_now(db: &Connection, cue: &str) -> Result<Option<Value>, DbError> {
         .optional()?)
 }
 
+/// Whether a value is one of this module's.
+pub(crate) fn is_ours(part: &Part) -> bool {
+    matches!(part.kind.as_str(), PLAYLIST | CUE)
+}
+
 /// The edit that takes one of this module's values from `before` (what the
 /// Library holds) to `after` (what the Unwind puts back).
-pub(crate) fn edit(part: &Part) -> Option<Option<LibraryEdit>> {
+pub(crate) fn edit(part: &Part) -> Option<LibraryEdit> {
     match part.kind.as_str() {
-        PLAYLIST => Some(
-            step(part.shape["playlist"].as_str()?, &part.before, &part.after)
-                .map(LibraryEdit::PlanPlaylist),
-        ),
-        CUE => Some(
-            cue_revision(&json!({
-                "track": part.shape["track"],
-                "cues": [{"id": part.shape["id"], "before": part.before, "after": part.after}],
-            }))
-            .map(LibraryEdit::Cues),
-        ),
+        PLAYLIST => step(part.shape["playlist"].as_str()?, &part.before, &part.after)
+            .map(LibraryEdit::PlanPlaylist),
+        CUE => cue_revision(&json!({
+            "track": part.shape["track"],
+            "cues": [{"id": part.shape["id"], "before": part.before, "after": part.after}],
+        }))
+        .map(LibraryEdit::Cues),
         _ => None,
     }
+}
+
+/// The playlist whose Recipe link a reversed `set_plan_playlist` entry
+/// leaves to put back, and the link it had before that entry.
+pub(crate) fn link_before(
+    kind: &str,
+    undone: bool,
+    payload: Option<&Value>,
+) -> Option<(String, Value)> {
+    let payload = payload.filter(|_| kind == "set_plan_playlist")?;
+    // An entry that was itself an Undo left `origin` standing.
+    let back = if undone { "origin" } else { "previous_origin" };
+    Some((
+        payload["playlist"].as_str()?.to_owned(),
+        payload[back].clone(),
+    ))
+}
+
+/// [`hydrate`] for every value of an entry.
+pub(crate) fn hydrated(
+    db: &Connection,
+    parts: &mut [Part],
+) -> Result<(), crate::protocol::ServiceError> {
+    parts.iter_mut().try_for_each(|part| {
+        hydrate(db, part)
+            .map_err(|e| crate::protocol::ServiceError::new("service_failed", e.to_string()))
+    })
 }
 
 /// A payload's values for a person to read (`runs show`): what a hand
