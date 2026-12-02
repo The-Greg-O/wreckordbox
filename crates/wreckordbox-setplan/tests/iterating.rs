@@ -8,7 +8,7 @@
     clippy::panic
 )]
 use wreckordbox_setplan::sequence::{
-    hold_pins, plan, refill, rescore, resequence, suggest, Candidate,
+    hold_pins, plan, refill, refill_span, rescore, resequence, suggest, Candidate,
 };
 use wreckordbox_setplan::{Camelot, Recipe};
 
@@ -322,4 +322,6 @@ fn refill_of_a_timed_recipe_fits_the_end_with_fewer_longer_tracks() {
     assert_eq!(filled.left, ["4", "5", "6"]);
     assert_eq!(filled.joined.len(), 2);
     assert_eq!(filled.order[..3], ids(&draft)[..3]);
+    let fixed = refill_span(&timed, &draft, &pool, 3..=5, None, &[], None).unwrap();
+    assert_eq!(fixed.joined.len(), fixed.left.len());
 }

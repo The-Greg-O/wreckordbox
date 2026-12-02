@@ -54,7 +54,7 @@ fn draft_with(
 ) -> (String, Vec<String>, Value) {
     for i in 0..10 {
         let key = if clash == Some(i) { "2A" } else { "8A" };
-        sandbox.describe_track(i, &format!("Lantern {i}"), "Fixture Artist", key, 3);
+        sandbox.describe_track(i, &format!("Lantern {i}\u{a0}"), "Fixture Artist", key, 3);
     }
     let ids: Vec<String> = (0..10).map(rbl_db::fixture::track_id).collect();
     let file = recipe(

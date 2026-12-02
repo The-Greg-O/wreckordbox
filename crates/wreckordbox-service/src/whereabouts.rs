@@ -269,6 +269,17 @@ pub fn today() -> String {
 /// version of the agent guide built into it.
 #[must_use]
 pub fn text(at: &Whereabouts, client: &Build, guide: u32) -> String {
+    text_with_guide_hint(
+        at,
+        client,
+        guide,
+        "`wreckordbox guide`; `wreckordbox guide --since N` for what changed",
+    )
+}
+
+/// Render the status with a guide hint in the calling client's syntax.
+#[must_use]
+pub fn text_with_guide_hint(at: &Whereabouts, client: &Build, guide: u32, hint: &str) -> String {
     let tracks = at.library.tracks;
     let mut lines = vec![
         format!(
@@ -304,9 +315,7 @@ pub fn text(at: &Whereabouts, client: &Build, guide: u32) -> String {
     } else {
         "Library Protection: off.".to_owned()
     });
-    lines.push(format!(
-        "Guide: version {guide} (`wreckordbox guide`; `wreckordbox guide --since N` for what changed)."
-    ));
+    lines.push(format!("Guide: version {guide} ({hint})."));
     lines.extend(warnings(Some(at), client));
     lines.join("\n")
 }

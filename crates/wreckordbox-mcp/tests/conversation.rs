@@ -1915,6 +1915,7 @@ fn the_instructions_of_a_server_on_a_running_service_say_what_the_service_says()
     );
     // `read_status` says the same, first.
     let summary = status["summary"].as_str().unwrap();
+    assert!(summary.contains("read_guide") && !summary.contains("wreckordbox guide"));
     assert!(
         instructions.starts_with(summary),
         "{summary}\n---\n{instructions}"

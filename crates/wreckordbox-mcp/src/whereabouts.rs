@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use wreckordbox_service::whereabouts::{self, Build, Whereabouts};
 use wreckordbox_service::{Client, Config, ServiceError};
 
+const GUIDE_HINT: &str = "`read_guide {}`; pass `since` for what changed";
+
 /// Said when the service is a build from before it could say where it is.
 const OLD_SERVICE: &str = "Warning: the service that has the Library open is an older build than this \
      MCP server and cannot say which Library it is by name, whether a window hosts it, or its build. \
@@ -43,7 +45,7 @@ pub fn read_status(client: &mut Client) -> Result<Value, ServiceError> {
         "socket": status.socket,
     });
     if let Some(at) = &at {
-        answer["summary"] = json!(whereabouts::text(at, &build, guide));
+        answer["summary"] = json!(whereabouts::text_with_guide_hint(at, &build, guide, GUIDE_HINT));
         answer["library"]["name"] = json!(at.library.name);
         answer["library"]["practice_copy"] = json!(at.library.practice_copy);
         answer["service_build"] = json!(at.service);
@@ -77,7 +79,7 @@ pub fn at_start() -> String {
         ask(&mut client).ok().flatten()
     });
     let mut text = if let Some(at) = &running {
-        whereabouts::text(at, &build, guide)
+        whereabouts::text_with_guide_hint(at, &build, guide, GUIDE_HINT)
     } else {
         not_running(&build, guide)
     };
@@ -119,7 +121,7 @@ fn not_running(build: &Build, guide: u32) -> String {
          has a window open, it is on another Library: stop and say so."
                 .to_owned()
         },
-        format!("Guide: version {guide} (`read_guide`; `since` for what changed)."),
+        format!("Guide: version {guide} ({GUIDE_HINT})."),
     ];
     lines.extend(whereabouts::warnings(None, build));
     lines.join("\n")

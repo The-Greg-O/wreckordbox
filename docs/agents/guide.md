@@ -79,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: e154e70f53b61645 -->
+<!-- guide-content: 6f276204ca74b3c3 -->
 
 ## Rules that bind you
 
@@ -714,7 +714,7 @@ for more.
 wreckordbox guide                         # the table of contents: `id: heading`, one line each
 wreckordbox guide tracks rate             # one section, by its id or its command's name
 wreckordbox guide --search "protection refused"   # the paragraphs with every word, with their sections
-wreckordbox guide --since 1               # what changed after version 1, and those sections
+wreckordbox guide --since 1               # change notes after version 1 and the section names
 wreckordbox guide --set-planning keys     # the same, over the set planning guide
 ```
 
@@ -727,11 +727,12 @@ wreckordbox guide --set-planning keys     # the same, over the set planning guid
 - `--search TEXT`: every word must appear in the paragraph, in any case;
   `--limit` (10) and `--offset` page through the matches.
 - `--since VERSION`: the entries of [What changed](#what-changed) after that
-  version and the text of the sections they name.
+  version and the names of the sections they cover. Add `--full` for their
+  text, or ask for one section by name.
 - `--json`: `{guide, title, version, contents: [...], what_changed: [...]}`
   for the contents; `{id, heading, markdown, subsections?, next_offset?}` for
   a section; `{total, offset, next_offset, matches: [{section, heading, text}]}`
-  for a search; `{version, since, changes: [...], sections: [...], not_shown?}`
+  for a search; `{version, since, changes: [...], sections: [{id, heading, markdown?}]}`
   for `--since`.
 
 ### `wreckordbox tracks`
