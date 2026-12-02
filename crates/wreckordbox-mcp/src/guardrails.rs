@@ -235,6 +235,10 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
+    if tool.command == "setplans.edit" {
+        result["unwind"] = if id.is_some() { json!(format!("wreckordbox set-plan edit {} --undo", args["id"])) } else { Value::Null };
+        return;
+    }
     if matches!(tool.command, "setplans.rename" | "setplans.delete") {
         result["unwind"] = Value::Null;
         result["unwind_note"] = json!("The Set plan change is recorded in its own Run when applied.");

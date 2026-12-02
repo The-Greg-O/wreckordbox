@@ -1982,6 +1982,10 @@ keeps nothing and exits 1.
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.
 
+### `wreckordbox set-plan edit`
+
+Edit a draft by position (first is 1). Combine and repeat operations in the order they should happen. Each position refers to the result of the preceding operation. For example, `set-plan edit 2 --move 4 1 --swap 2 3 --remove 4 --insert 109 4 --replace 2 117 --reverse 2..4 --source agent:NAME`. Use `--resequence FROM..TO` to choose a new order inside the span while holding both endpoints. Preview with `--dry-run` or restore the previous edit with `--undo`. An applied edit records one Run. Its answer includes the scored order and any broken Recipe limits. The MCP tool `change_set_plan_edit` takes ordered `operations` with `op` and one-based positions.
+
 ### `wreckordbox set-plan rename`
 
 `wreckordbox set-plan rename ID NAME --source agent:NAME` changes the draft's name. The Recipe stays as written.

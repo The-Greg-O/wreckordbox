@@ -1196,6 +1196,17 @@ pub fn catalogue() -> Vec<Tool> {
         json!({}),
     );
     b.add(
+        "change_set_plan_edit", "setplans.edit", Effect::Sidecar, Who::Starts,
+        "Edit a draft in order. Positions are one-based, spans inclusive. Re-sequencing holds both endpoints (wreckordbox set-plan edit).",
+        vec![("id", integer("Set plan identifier.")), ("undo",boolean("Restore the previous scored order.")),
+             ("dry_run",boolean("Score the edit without keeping it.")), ("operations",json!({"type":"array","items":{"type":"object","properties":{
+                "op":{"enum":["move","swap","remove","insert","replace","reverse","resequence"]},
+                "from":{"type":"integer","minimum":1},"to":{"type":"integer","minimum":1},
+                "position":{"type":"integer","minimum":1},"track":{"type":"string"}
+             },"required":["op"],"additionalProperties":false},"description":"move/swap/reverse/resequence use from,to. remove uses position. insert/replace use position,track."}))],
+        vec!["id"],json!({}),
+    );
+    b.add(
         "change_set_plan_rename", "setplans.rename", Effect::Sidecar, Who::Starts,
         "Rename a kept Set plan in its own Run (wreckordbox set-plan rename).",
         vec![("id", integer("Set plan identifier.")), ("name", text("New draft name."))],

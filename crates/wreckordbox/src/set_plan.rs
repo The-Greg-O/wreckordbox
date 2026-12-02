@@ -11,6 +11,8 @@ use wreckordbox_service::set_plans::{commands, Build, Built, Check, Checked, Lis
 use wreckordbox_service::tracks::TrackSelection;
 use wreckordbox_service::{codes, Client, ServiceError};
 
+mod editing;
+
 #[derive(Subcommand)]
 pub enum SetPlanCommands {
     /// Check a Recipe file, naming each mistake and its line. Fails when
@@ -36,6 +38,8 @@ pub enum SetPlanCommands {
         #[arg(value_name = "SET_PLAN_ID")]
         id: i64,
     },
+    /// Edit a draft. Positions are one-based and operations run left to right.
+    Edit(editing::EditArgs),
     /// Remove a kept draft from the Sidecar.
     Delete {
         id: i64,
@@ -196,6 +200,7 @@ pub fn run(
                 true,
             ))
         }
+        SetPlanCommands::Edit(args) => editing::run(client, as_json, args),
         SetPlanCommands::Delete { id, dry_run, source } => {
             let result: serde_json::Value = client.call(commands::SETPLANS_DELETE, json!({ "id": id, "dry_run": dry_run, "source": source }))?;
             let verb = if *dry_run { "Would delete" } else { "Deleted" };

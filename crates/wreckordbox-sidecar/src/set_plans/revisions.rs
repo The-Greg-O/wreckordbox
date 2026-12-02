@@ -1,4 +1,5 @@
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
+use serde_json::Value;
 
 use super::{now, Result, SetPlan, Sidecar, Source};
 
@@ -12,12 +13,28 @@ CREATE TABLE IF NOT EXISTS set_plan_revision (
 CREATE INDEX IF NOT EXISTS set_plan_revision_plan ON set_plan_revision(plan_id, run_id);
 ";
 
+#[derive(Clone, Copy)]
 pub enum PlanChange<'a> {
     Rename(&'a str),
     Delete,
+    Edit(&'a Value),
 }
 
 impl Sidecar {
+    /// The previous scored order from the most recent edit, including one before a rename.
+    ///
+    /// # Errors
+    /// The Sidecar could not be read.
+    pub fn previous_plan_order(&self, id: i64) -> Result<Option<Value>> {
+        let text: Option<String> = self.db().query_row(
+            "SELECT json_extract(before_json, '$.plan') FROM set_plan_revision WHERE plan_id=?1 AND operation='edit' ORDER BY run_id DESC LIMIT 1",
+            [id], |r| r.get(0)).optional()?;
+        text.map(|s| {
+            serde_json::from_str(&s).map_err(|e| crate::SidecarError::Invalid(e.to_string()))
+        })
+        .transpose()
+    }
+
     /// Records a change and its previous value atomically. A stale read cannot overwrite another edit.
     ///
     /// # Errors
@@ -34,6 +51,7 @@ impl Sidecar {
             PlanChange::Rename(name) => {
                 ("rename", format!("Renamed {:?} to {name:?}", before.name))
             }
+            PlanChange::Edit(_) => ("edit", format!("Edited {:?}", before.name)),
             PlanChange::Delete => ("delete", format!("Deleted {:?}", before.name)),
         };
         let description = format!("{outcome} (Set plan {})", before.id);
@@ -47,6 +65,10 @@ impl Sidecar {
             PlanChange::Rename(name) => tx.execute(
                 "UPDATE set_plan SET name=?1, run_id=?2 WHERE id=?3 AND run_id=?4",
                 params![name, run, before.id, before.run],
+            )?,
+            PlanChange::Edit(plan) => tx.execute(
+                "UPDATE set_plan SET plan=?1,run_id=?2 WHERE id=?3 AND run_id=?4",
+                params![plan.to_string(), run, before.id, before.run],
             )?,
             PlanChange::Delete => tx.execute(
                 "DELETE FROM set_plan WHERE id=?1 AND run_id=?2",

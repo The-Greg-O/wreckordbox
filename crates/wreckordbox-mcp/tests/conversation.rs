@@ -691,6 +691,8 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let shown = structured(&server.call("read_set_plan", json!({"id": plan["id"]}))).clone();
     assert_eq!(shown["plan"], plan["plan"]);
 
+    let edited = server.call("change_set_plan_edit", json!({"id": plan["id"],"operations":[{"op":"reverse","from":1,"to":3}]}));
+    assert_eq!(structured(&edited)["plan"]["tracks"][0]["id"],plan["plan"]["tracks"][2]["id"]);
     let renamed = server.call("change_set_plan_rename", json!({"id": plan["id"], "name": "Dusk"}));
     assert_eq!(structured(&renamed)["name"], "Dusk");
     let preview = server.call("change_set_plan_delete", json!({"id": plan["id"], "dry_run": true}));

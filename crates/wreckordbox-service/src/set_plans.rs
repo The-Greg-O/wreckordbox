@@ -46,8 +46,10 @@ use crate::stems::{self, Stems};
 use crate::tracks::TrackSelection;
 
 mod changes;
+pub mod editing;
 
 pub mod commands {
+    pub const SETPLANS_EDIT: &str = "setplans.edit";
     pub const SETPLANS_RENAME: &str = "setplans.rename";
     pub const SETPLANS_DELETE: &str = "setplans.delete";
     /// Check a Recipe: `{"recipe": text}` → [`Checked`](super::Checked).
@@ -159,6 +161,7 @@ pub(crate) fn answers(command: &str) -> bool {
     matches!(
         command,
         commands::SETPLANS_CHECK
+            | commands::SETPLANS_EDIT
             | commands::SETPLANS_DELETE
             | commands::SETPLANS_RENAME
             | commands::SETPLANS_BUILD
@@ -225,6 +228,7 @@ pub(crate) fn answer(
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
 ) -> Result<Value, ServiceError> {
     let value = match request.command.as_str() {
+        commands::SETPLANS_EDIT => editing::edit(stems, request, lookup),
         commands::SETPLANS_DELETE | commands::SETPLANS_RENAME => changes::change(stems, request),
         commands::SETPLANS_CHECK => {
             let check: Check = facts::arguments(request)?;

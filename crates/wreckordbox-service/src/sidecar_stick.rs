@@ -52,6 +52,7 @@ pub(crate) const RECORDS: &[&str] = &[
     "schema.convert",
     "setplans.build",
     "setplans.delete",
+    "setplans.edit",
     "setplans.rename",
     "stems.separate",
 ];

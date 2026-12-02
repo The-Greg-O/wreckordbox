@@ -46,6 +46,9 @@ use crate::Camelot;
 /// missing key or tempo is scored apart from the worst case, and named.
 pub const UNKNOWN: f64 = 0.5;
 
+mod editing;
+pub use editing::{rescore, resequence};
+
 /// How many partial orders are kept at each position.
 pub const BEAM: usize = 48;
 
@@ -164,6 +167,8 @@ pub struct Plan {
     pub tracks: Vec<Placed>,
     /// The first track's position criteria.
     pub opening: Vec<Contribution>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<String>,
     pub transitions: Vec<Transition>,
     /// The whole set's score: the opening and every transition.
     pub score: f64,
@@ -1372,7 +1377,7 @@ impl Scorer<'_> {
                 }
             })
             .collect();
-        let opening = self.at_position(pool[order[0]], 0, None);
+        let opening = order.first().map_or_else(Vec::new, |&index| self.at_position(pool[index], 0, None));
         let transitions: Vec<Transition> = order
             .windows(2)
             .enumerate()
@@ -1397,6 +1402,7 @@ impl Scorer<'_> {
             recipe: r.name.clone(),
             tracks,
             opening,
+            violations: Vec::new(),
             transitions,
             score,
             pool: pool_size,
