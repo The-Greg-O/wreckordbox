@@ -23,6 +23,13 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **3** (2026-12-01): A Recipe can specify length, start clock, pins and
+  sections. Build, show and edit offer compact answers. Agents can edit,
+  undo, rename and delete drafts, start one from a playlist and save one as
+  a playlist. Saving changes the Library and keeps the Recipe in the Sidecar.
+  Sections: `facts`, `status`, `set-plan`, `set-plan-2`, `set-plan-guide`,
+  `set-plan-build`, `set-plan-show`, `set-plan-edit`, `set-plan-rename`,
+  `set-plan-delete`, `set-plan-from-playlist`, `set-plan-to-playlist`, `tools`.
 - **2** (2026-12-01): `status` says first which Library (by the window's
   name for it), build, window, Library Protection and guide version. The new
   `guide` command and the MCP tools `read_guide` and
@@ -45,7 +52,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: ef91127442998fd6 -->
+<!-- guide-content: f32ffed537741782 -->
 
 ## Rules that bind you
 
@@ -615,7 +622,7 @@ Library: Your Library at /.../master.db (40 tracks)
 Build: 0.1.0, built 2026-12-01 (abc1234)
 Window: a window is open on this Library and hosts the service; the DJ sees every change at once.
 Library Protection: off.
-Guide: version 2 (`wreckordbox guide`; `wreckordbox guide --since N` for what changed).
+Guide: version 3 (`wreckordbox guide`; `wreckordbox guide --since N` for what changed).
 Library service is running (pid 1763103)
 Socket:  /run/user/1000/wreckordbox/03f4....sock
 ```
@@ -1350,7 +1357,7 @@ current Stems.
 ### `wreckordbox facts`
 
 The group for Facts: what is known about a track, with its source and
-confidence, in the Sidecar. Saving a draft as a playlist changes the Library.
+confidence, in the Sidecar. Never changes the Library.
 
 ### `wreckordbox facts record`
 
@@ -2792,10 +2799,10 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
 `read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
-`read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
+`read_playlist_set_view`, `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
 `read_set_planning_guide` and `read_guide` (answered by the server itself, with no service).
 
-Changes to the Library: `change_track_rating`, `change_prep_colour`, `change_cues_remove`,
+Changes to the Library: `change_set_plan_to_playlist`, `change_track_rating`, `change_prep_colour`, `change_cues_remove`,
 `change_mytag_assign`, `change_mytag_unassign`, `change_mytag_create`,
 `change_mytag_rename`, `change_mytag_move`, `change_track_tags`,
 `change_playlist_create`, `change_playlist_create_folder`,
@@ -2804,7 +2811,8 @@ Changes to the Library: `change_track_rating`, `change_prep_colour`, `change_cue
 `change_playlist_remove_tracks`, `change_playlist_reorder`, `change_project` (needs the `plan` of
 `read_projection_plan`).
 
-Changes to the Sidecar: `change_run_start`, `change_run_finish`,
+Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`,
+`change_set_plan_rename`, `change_set_plan_from_playlist`, `change_run_start`, `change_run_finish`,
 `change_record_facts`, `change_decision_create`, `change_decision_answer`,
 `change_lookup_check` (takes `run` only: the check's Decider and the Facts'
 web source are the service's),
