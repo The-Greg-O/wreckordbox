@@ -13,7 +13,7 @@
  * the same way, for the same reason.
  */
 import { ResizeHandle } from "@/views/shared/ResizeHandle";
-import { WAVEFORM_HEIGHT } from "@/lib/shellDimensions";
+import { SET_VIEW_WAVEFORM_HEIGHT, WAVEFORM_HEIGHT } from "@/lib/shellDimensions";
 import { LibraryWaveformTools } from "./LibraryWaveformTools";
 import { isTyping } from "@/lib/shortcuts";
 
@@ -161,6 +161,8 @@ export interface PlayerProps {
   large?: boolean;
   /** Library-only, remembered detail drawer; shares this deck with Intake. */
   libraryDrawer?: boolean;
+  /** Set view (draft Set plan or playlist in Set mode): collapses empty Wave and keeps its own split height. */
+  setView?: boolean;
   /**
    * Take the track out of the deck.
    *
@@ -922,7 +924,7 @@ export const Player = memo(function Player({
   track, onEject, onError, onAnalyse, onDropTrack, onLoadSelected, onSkipTrack, selectedTrackId = null,
   onExportTrack, devices = [], onExportLoop,
   dragging = false, deck = "a",
-  simple: simpleLayout = false, compact = false, large: largeFace = false, libraryDrawer = false, transportSlot, flipped = false, dual = false, publishZoom, onWheelZoom,
+  simple: simpleLayout = false, compact = false, large: largeFace = false, libraryDrawer = false, setView = false, transportSlot, flipped = false, dual = false, publishZoom, onWheelZoom,
   bars: linkedBars, onBars, jumpSize: linkedJump, onJumpSize,
   publishSync, peerSync, isMaster = false, onMaster, synced = false, syncOn = synced, onSyncToggle, onStartPlaying,
   leaderBpmX100 = null, onPlayingBpm, onKeyShift, onGridNudge, publishGridFollow, readOnly = false,
@@ -2481,12 +2483,21 @@ export const Player = memo(function Player({
       />
     );
     if (!large) return strip;
+    const collapseEmptySetWave = drawerOpen && setView && !track;
+    const waveHeight = setView ? preferences.view.setViewWaveformHeight : preferences.view.libraryWaveformHeight;
+    const waveBounds = setView ? SET_VIEW_WAVEFORM_HEIGHT : WAVEFORM_HEIGHT;
     return (
       <LargePlayer shell={shell} armed={armed} empty={!track} strip={strip}>
-        <section className={largePlayerStyles.detailSection} id={drawerOpen ? "library-waveform-drawer" : undefined}
+        <section
+          className={largePlayerStyles.detailSection}
+          id={drawerOpen ? "library-waveform-drawer" : undefined}
           aria-label={drawerOpen ? "Detail waveform" : undefined}
-          style={drawerOpen ? { "--lp-wave-h": `min(${preferences.view.libraryWaveformHeight}px, var(--drawer-height-cap, 32vh))` } as React.CSSProperties : undefined}>
+          data-wave-collapsed={collapseEmptySetWave ? "empty" : undefined}
+          style={drawerOpen ? { "--lp-wave-h": `min(${waveHeight}px, var(--drawer-height-cap, ${setView ? "42vh" : "32vh"}))` } as React.CSSProperties : undefined}
+        >
         {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} padKeys={padKeysSaid} /> : null}
+        {collapseEmptySetWave ? null : (
+        <>
         <div
           ref={detailRef}
           className={largePlayerStyles.band}
@@ -2579,9 +2590,17 @@ export const Player = memo(function Player({
           }}
           failures={writeFailures}
         /></Suspense>
-        {drawerOpen ? <ResizeHandle label="Waveform height" axis="y" value={preferences.view.libraryWaveformHeight} bounds={WAVEFORM_HEIGHT}
-          onChange={libraryWaveformHeight => updatePreferences("view", { libraryWaveformHeight })} />
-          : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}
+        {drawerOpen ? (
+          <ResizeHandle
+            label="Waveform height"
+            axis="y"
+            value={waveHeight}
+            bounds={waveBounds}
+            onChange={height => updatePreferences("view", setView ? { setViewWaveformHeight: height } : { libraryWaveformHeight: height })}
+          />
+        ) : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}
+        </>
+        )}
         </section>
       </LargePlayer>
     );

@@ -10,7 +10,7 @@
  * the same way: a hand-edited value, a value from a build that spelt a choice
  * differently, or nothing at all must each come back as a working set.
  */
-import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT, JOURNEY_HEIGHT, INFO_WIDTH } from "./shellDimensions";
+import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT, SET_VIEW_WAVEFORM_HEIGHT, JOURNEY_HEIGHT, INFO_WIDTH } from "./shellDimensions";
 
 import { ANALYSIS_SLOTS, SLOTS } from "./queue";
 import { KEY_PRESETS, type KeyPreset } from "./keyPresets";
@@ -191,6 +191,7 @@ export interface ViewPreferences {
    */
   libraryWaveformShownByDefault: boolean;
   libraryWaveformHeight: number;
+  setViewWaveformHeight: number;
   shellTreeWidth: number;
   /**
    * The views in which the DJ has put the Tree away (hands-on 2026-11-28:
@@ -524,6 +525,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     libraryWaveformOpen: true,
     libraryWaveformShownByDefault: true,
     libraryWaveformHeight: WAVEFORM_HEIGHT.initial,
+    setViewWaveformHeight: SET_VIEW_WAVEFORM_HEIGHT.initial,
     shellTreeWidth: TREE_WIDTH.initial,
     shellTreeHiddenIn: ["review"],
     shellTreeReviewDecided: true,
@@ -739,6 +741,7 @@ export function sanitisePreferences(value: unknown): Preferences {
       libraryWaveformOpen: view.libraryWaveformShownByDefault === true ? bool(view.libraryWaveformOpen, true) : true,
       libraryWaveformShownByDefault: true,
       libraryWaveformHeight: shellDimension(view.libraryWaveformHeight, WAVEFORM_HEIGHT),
+      setViewWaveformHeight: shellDimension(view.setViewWaveformHeight, SET_VIEW_WAVEFORM_HEIGHT),
       shellTreeWidth: shellDimension(view.shellTreeWidth, TREE_WIDTH),
       shellTreeHiddenIn: (["library", "intake", "review", "tags", "stick"] as const).filter((name) =>
         (Array.isArray(view.shellTreeHiddenIn) && (view.shellTreeHiddenIn as unknown[]).includes(name))

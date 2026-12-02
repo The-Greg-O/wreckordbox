@@ -3801,6 +3801,13 @@ function AppBody() {
         <span className={styles.appName}>wreckordbox</span>
       </div>
   );
+  const playlistSetView = usePlaylistSetView({
+    active: shellOn && shellView === "library" && setPlans.selected === null,
+    selectedNode,
+    plannedPlaylistIds: setPlans.plannedPlaylistIds,
+    platform,
+  });
+  const inSetView = shellOn && shellView === "library" && (setPlans.selected !== null || (playlistSetView.inSetView && selectedNode !== null));
   const deckA = (
           <Player
             track={playerTrack}
@@ -3816,6 +3823,7 @@ function AppBody() {
             large={shellOn && shellView === "intake"}
             // The Wave is the Library's and Review's (DJ, 2026-11-28: a proposal is judged by ear, with the Wave in view).
             libraryDrawer={shellOn && (shellView === "library" || shellView === "review")}
+            setView={inSetView}
             dragging={draggedTracks !== null}
             onDropTrack={loadDroppedInto.a}
             onLoadSelected={loadSelectedInto.a}
@@ -3940,12 +3948,6 @@ function AppBody() {
     if (message !== null) setNote({ text: message, failed: true });
     else if (before !== null) setNote((current) => (current?.text === before ? null : current));
   }, []);
-  const playlistSetView = usePlaylistSetView({
-    active: shellOn && shellView === "library" && setPlans.selected === null,
-    selectedNode,
-    plannedPlaylistIds: setPlans.plannedPlaylistIds,
-    platform,
-  });
   // The Library view's second list (wbx-59): its state, keys and edits.
   const targetList = useTargetList({
     active: shellOn && shellView === "library" && setPlans.selected === null && !playlistSetView.inSetView, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
