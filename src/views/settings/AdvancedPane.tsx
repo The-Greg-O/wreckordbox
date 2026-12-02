@@ -135,7 +135,7 @@ export function AdvancedPane({ tab, summary }: {
           {myTagFailure ? <Note failed>{myTagFailure}</Note> : null}
         </Section>
         <Section title="Intake"><IntakeColourSettings /></Section>
-        <Section title="Library Protection">
+        <Section title="Library Protection" id="library-protection">
           <Toggle
             label="Protect library edit."
             checked={advanced.protectLibrary}

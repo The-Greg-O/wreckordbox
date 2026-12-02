@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
-import type { Backend, RowDto } from "@/ipc/types";
+import { useEventCallback } from "@/store/useEventCallback";
+import type { Backend, RowDto, SetPlanBuiltEvent } from "@/ipc/types";
 import { planIntensityVersion, type PlanTrack, type Recipe, type SetPlan, type SetPlanData, type SetPlanListing, type TrackMeasurement } from "@/lib/setPlan";
 
 interface LinkedPlaylistEntry {
@@ -22,6 +23,17 @@ export function useSetPlans(enabled: boolean) {
   const request = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [selected, select] = useState<number | null>(null);
+  const [announcement, announce] = useState<{ id: number; name: string } | null>(null);
+  const announceBuild = useEventCallback((event?: SetPlanBuiltEvent) => {
+    if (selected && event?.created_by_agent && event.id && event.id !== selected && event.name) {
+      announce({ id: event.id, name: event.name });
+    }
+  });
+  useEffect(() => {
+    if (!announcement) return undefined;
+    const timer = setTimeout(() => announce(null), 10000);
+    return () => clearTimeout(timer);
+  }, [announcement]);
   const refresh = useCallback(async () => {
     const current = ++request.current;
     try {
@@ -44,12 +56,12 @@ export function useSetPlans(enabled: boolean) {
     const visible = () => { if (!document.hidden) void refresh(); };
     void getBackend().then(backend => {
       if (!live) return;
-      stops.push(backend.onSetPlanBuilt(() => { void refresh(); }), backend.onLibraryReady(() => { void refresh(); }), backend.onLibraryChanged(() => { void refresh(); }));
+      stops.push(backend.onSetPlanBuilt(event => { announceBuild(event); void refresh(); }), backend.onLibraryReady(() => { void refresh(); }), backend.onLibraryChanged(() => { void refresh(); }));
       void refresh();
     }).catch(e => { if (live) setError(errorMessage(e)); });
     document.addEventListener("visibilitychange", visible);
     return () => { live = false; stops.forEach(stop => stop()); document.removeEventListener("visibilitychange", visible); };
-  }, [enabled, refresh]);
+  }, [enabled, refresh, announceBuild]);
   const plannedPlaylistIds = useMemo(() => new Set(serviceLinked.map(p => p.playlist_id)), [serviceLinked]);
   const savedPlanIds = useMemo(() => new Set(serviceLinked.map(p => p.plan_id)), [serviceLinked]);
   const savedPlaylistByPlanId = useMemo(() => {
@@ -59,7 +71,7 @@ export function useSetPlans(enabled: boolean) {
     }
     return map;
   }, [serviceLinked]);
-  return { plans, error: enabled ? error : null, selected, select, refresh, plannedPlaylistIds, savedPlanIds, savedPlaylistByPlanId };
+  return { plans, announcement: enabled && selected && selected !== announcement?.id ? announcement : null, error: enabled ? error : null, selected, select, refresh, plannedPlaylistIds, savedPlanIds, savedPlaylistByPlanId };
 }
 
 interface IntensityShown {

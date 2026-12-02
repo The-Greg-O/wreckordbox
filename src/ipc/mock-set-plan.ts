@@ -124,6 +124,14 @@ start_clock = "19:00"
 [[pin]]
 track = "${rows[6]?.id ?? ""}"
 clock = "0:20:00"
+[[section]]
+name = "Arrival"
+from = 0.0
+to = 0.5
+[[section]]
+name = "Departure"
+from = 0.5
+to = 1.0
 [intensity]
 version = 3
 missing = "energy"
@@ -308,7 +316,7 @@ max_moves = 2`,
     const fixtureRecipe = first ? recipe1 : text === stored2.recipe ? recipe2 : {};
     const pin = first && rows[6] ? [{ track: rows[6].id, clock: "0:20:00", position: null, at: null }] : [];
     return {
-      name: /^name = "(.*)"$/m.exec(text)?.[1] ?? "", tracks: first ? 0 : text === stored2.recipe ? lateCount : count, pin, section: [],
+      name: /^name = "(.*)"$/m.exec(text)?.[1] ?? "", tracks: first ? 0 : text === stored2.recipe ? lateCount : count, pin, section: first ? [{ name: "Arrival", from: 0, to: 0.5 }, { name: "Departure", from: 0.5, to: 1 }] : [],
       length_seconds: first ? 3000 : null, overlap_seconds: fixtureRecipe.overlap_seconds ?? 30,
       start_clock: fixtureRecipe.start_clock ?? null, genre: null, recency: null, situations: null,
       intensity: fixtureRecipe.intensity ? { ...fixtureRecipe.intensity, step_weight: 0.5, weight: 1 } : null,
@@ -333,6 +341,7 @@ max_moves = 2`,
       const row = findRow(t.id);
       const start = clock.slots[i]!.trackStart;
       return { ...t, situations: [...t.situations], genres: [...t.genres], artist: row?.artist ?? "", duration_seconds: duration, energy: row?.rating || null,
+        ...(recipeText === stored1.recipe ? { section: i < placed.length / 2 ? "Arrival" : "Departure" } : {}),
         start_seconds: start, wall_clock: formatWallClock(startClock, start) };
     });
     const transitions = plan.transitions.map((tr, i) => ({ ...tr, criteria: tr.criteria.map(c => ({ ...c })), from: i + 1, to: i + 2, score: scoreOf(tr) }));
@@ -427,6 +436,7 @@ max_moves = 2`,
 
   if (typeof window !== "undefined") {
     const hooks = window as unknown as {
+      __mockAgentBuild?: (name: string) => void;
       __mockExternalSetPlanEdit?: (id: number, order: string[]) => void;
       __mockPushAgentRun?: (entry: {
         id?: number;
@@ -434,6 +444,12 @@ max_moves = 2`,
         description: string;
         counts?: { store: string; kind: string; count: number }[];
       }) => void;
+    };
+    hooks.__mockAgentBuild = name => {
+      const id = nextPlanId++;
+      plans.set(id, { ...stored1, id, name, run: ++run });
+      createdAt.set(id, Date.now());
+      notifyBuilt({ id, name, run, created_by_agent: true });
     };
     hooks.__mockExternalSetPlanEdit = (id, order) => {
       applyOrderEdit(id, order);

@@ -56,6 +56,7 @@ export interface ShellTreeRow {
   open?: boolean;
   /** A playlist created from a Set plan: shows a small mark and opens in Set view by default. */
   fromPlan?: true;
+  pulse?: boolean;
   saved?: boolean;
   /** The Library playlist id this draft Set plan was saved as, when linked. */
   savedPlaylistId?: string;
@@ -65,6 +66,7 @@ export interface ShellTreeRow {
 
 /** A Set plan as the tree lists it. */
 export interface ShellSetPlan {
+  pulse?: boolean;
   saved?: boolean;
   savedPlaylistId?: string;
   id: string;
@@ -246,6 +248,7 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
       for (const plan of setPlans) {
         out.push({
           id: plan.id, kind: "setPlan", name: plan.name, depth: 1,
+          ...(plan.pulse ? { pulse: true } : {}),
           ...(plan.saved ? { saved: true } : {}),
           ...(plan.savedPlaylistId ? { savedPlaylistId: plan.savedPlaylistId } : {}),
           ...(plan.count !== undefined ? { count: plan.count } : {}),

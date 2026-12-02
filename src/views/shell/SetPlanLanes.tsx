@@ -41,6 +41,7 @@ const PAD_L = 32;
 const PAD_R = 8;
 
 export interface SetPlanLanesProps {
+  pinTimes?: ReadonlyMap<string, string>;
   tracks: readonly PlanTrack[];
   recipe: Recipe | null;
   timeline: PlanTimeline;
@@ -96,6 +97,7 @@ function ellipsize(text: string, maxChars: number): string {
 }
 
 export function SetPlanLanes({
+  pinTimes,
   tracks,
   recipe,
   timeline,
@@ -251,6 +253,18 @@ export function SetPlanLanes({
     () => timeline.slots.filter(s => s.slotEnd >= viewport.start && s.slotStart <= viewport.end),
     [timeline.slots, viewport.start, viewport.end],
   );
+
+  const sections = useMemo(() => {
+    const spans: { name: string; start: number; end: number }[] = [];
+    for (const slot of timeline.slots) {
+      const name = slot.track.section;
+      if (!name) continue;
+      const previous = spans.at(-1);
+      if (previous?.name === name && timeline.slots[slot.index - 1]?.track.section === name) previous.end = slot.slotEnd;
+      else spans.push({ name, start: slot.slotStart, end: slot.slotEnd });
+    }
+    return spans;
+  }, [timeline.slots]);
 
   // Build combined Intensity SVG path strings (zero DOM nodes per curve sample!).
   const intensityGeometry = useMemo(() => {
@@ -865,7 +879,7 @@ export function SetPlanLanes({
                 return (
                   <g key={t.time}>
                     <line x1={x} y1={t.major ? 11 : 13} x2={x} y2={16} className={t.major ? styles.tickMajor : styles.tickMinor} />
-                    {t.major && plotWidth - x > (hasWallClock ? 64 : 44) ? (
+                    {t.major && (viewport.end < totalSec - 1 || toX(totalSec) - x > 9 + 7 * (formatPrimaryTime(totalSec).length + t.label.length / 2)) ? (
                       <text x={x === PAD_L ? x + 2 : x} y={10} textAnchor={x <= PAD_L + 4 ? "start" : "middle"} className={styles.tickLabel}>
                         {t.label}
                       </text>
@@ -903,6 +917,23 @@ export function SetPlanLanes({
             </svg>
           </div>
         </div>
+
+        {sections.length > 0 && <div className={styles.laneRow} style={{ height: 15 }}>
+          <div className={styles.laneHead} />
+          <div className={styles.lanePlot}>
+            <svg viewBox={`0 0 ${plotWidth} 15`} preserveAspectRatio="none" aria-label="Sections">
+              {sections.filter(s => s.end > viewport.start && s.start < viewport.end).map(s => {
+                const x = Math.max(PAD_L, toX(s.start));
+                const end = Math.min(PAD_L + innerW, toX(s.end));
+                return <g key={s.start} data-section-band>
+                  <title>{s.name}</title>
+                  <path d={`M${x},14v-12h${Math.max(0, end - x - 1)}`} className={styles.gutterBorder} fill="none" />
+                  <text x={x + 4} y={12} className={styles.tickLabel}>{ellipsize(s.name, Math.floor((end - x - 5) / 6))}</text>
+                </g>;
+              })}
+            </svg>
+          </div>
+        </div>}
 
         {/* Lane 2: Track blocks */}
         <div className={`${styles.laneRow} ${styles.laneTracks}`}>
@@ -944,8 +975,9 @@ export function SetPlanLanes({
                     data-playing={isPlaying || undefined}
                     aria-label={`Lane ${slot.index + 1}: ${slot.track.title}`}
                   >
-                    <title>{`${slot.index + 1}. ${slot.track.title}${slot.track.row?.artist ? ` — ${slot.track.row.artist}` : ""} · ${startClockLabel}`}</title>
+                    <title>{`${slot.index + 1}. ${slot.track.title}${slot.track.row?.artist ? ` — ${slot.track.row.artist}` : ""} · ${startClockLabel}${pinTimes?.has(slot.track.id) ? ` · Pinned to ${pinTimes.get(slot.track.id)}` : ""}`}</title>
                     <rect x={x1} y={1} width={bw} height={tracksHeight - 2} className={`${cls}${isPlaying && !isSel ? ` ${styles.trackBlockPlay}` : ""}`} />
+                    {pinTimes?.has(slot.track.id) && <path d={`M${x2 - 7} 2h6l-3 6z`} fill="var(--role-accent)" />}
                     {isSel ? <rect x={x1} y={1} width={bw} height={2} fill="var(--role-accent)" /> : null}
                     {isPlaying ? <circle cx={Math.min(x2 - 4, x1 + bw - 5)} cy={6.5} r={2.5} className={styles.trackPlayDot} /> : null}
                     {bw >= 34 ? (

@@ -372,7 +372,8 @@
   overflow-y: auto;
   overflow-x: hidden;
   flex: 1 1 auto;
-  min-height: 90px;
+  min-height: 0;
+  box-sizing: border-box;
   padding-bottom: var(--s-shell-space-4);
   scroll-padding-bottom: var(--s-shell-space-4);
 }
@@ -702,3 +703,6 @@
 /* The Audition button carries the transition's standing now that it has no row of its own. */
 .auditionRowBtn[data-rough] { color: var(--c-energy-4); border-color: var(--c-energy-4); }
 .auditionRowBtn[data-broken] { color: var(--c-energy-5); border-color: var(--c-energy-5); }
+
+.row:has([data-section-start]) { border-top: 1px solid var(--role-hairline); }
+.track [data-section-start], .track [data-pin] { flex: none; color: var(--role-text-dim); }

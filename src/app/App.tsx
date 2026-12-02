@@ -798,6 +798,8 @@ function AppBody() {
   useLibraryProtection(
     advancedPrefs.protectLibrary,
     useCallback((on: boolean) => updateAdvanced("advanced", { protectLibrary: on }), [updateAdvanced]),
+    getBackend,
+    () => report("Library Protection off: edits are live"),
   );
   jobError.current = (job, error) => refuse(error instanceof Error ? error.message : `${job.label} failed.`);
   // A waveform click whose track could not be previewed says why.
@@ -4025,6 +4027,7 @@ function AppBody() {
       return {
         id: `set-plan:${p.id}`,
         name: p.name,
+        pulse: setPlans.announcement?.id === p.id,
         saved: setPlans.savedPlanIds.has(p.id),
         ...(savedPlaylistId ? { savedPlaylistId } : {}),
         count: p.tracks,
@@ -4280,6 +4283,7 @@ function AppBody() {
   const Status = shellOn ? StatusLine : old?.StatusBar ?? null;
   const statusBar = Status === null ? null : (
       <Status
+        draftNotice={setPlans.announcement ? { name: setPlans.announcement.name, open: () => openPlan(`set-plan:${setPlans.announcement!.id}`) } : undefined}
         jobs={jobList}
         onStopJob={stopJob}
         exports={(exportRunning ? exportBatch : []).map(job => ({
@@ -4316,7 +4320,7 @@ function AppBody() {
         selection={selectionText}
         readOnly={readOnly}
         protectedLibrary={advancedPrefs.protectLibrary}
-        onExplainReadOnly={() => { setPlayerError(null); explainEditLock(); }}
+        onExplainReadOnly={() => { setPlayerError(null); if (advancedPrefs.protectLibrary) openLibraryProtection(); else explainEditLock(); }}
         onDisableReadOnly={() => {
           if (advancedPrefs.protectLibrary) {
             explainEditLock();

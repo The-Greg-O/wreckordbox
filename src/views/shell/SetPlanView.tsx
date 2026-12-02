@@ -410,6 +410,7 @@ export function SetPlanView({
       titleTooltip={`Recipe: ${recipeFile}`}
       tracks={tracks}
       recipe={draft.data.recipe}
+      pins={draft.data.stored.plan.pins}
       storedTransitions={draft.data.stored.plan.transitions}
       planOverlapSeconds={planOverlapSeconds}
       startClock={startClock}

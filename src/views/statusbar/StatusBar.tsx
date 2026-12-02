@@ -9,6 +9,7 @@ import { stageLabel, stagePercent } from "@/lib/exportProgress";
 import { useLibraryCopy } from "@/store/libraryCopy";
 
 export interface StatusBarProps {
+  draftNotice?: { name: string; open: () => void } | undefined;
   /** Long library operations: the running one first, then those waiting. */
   jobs?: readonly JobView[];
   onStopJob?: ((id: number) => void) | undefined;

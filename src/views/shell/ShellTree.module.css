@@ -242,9 +242,11 @@
   flex: none;
   font-size: 0.78em;
   line-height: 1.1;
-  padding: 1px 4px;
-  border-radius: var(--s-shell-radius);
-  border: var(--s-shell-border) solid color-mix(in srgb, var(--role-accent) 55%, transparent);
   color: var(--role-accent);
   text-transform: lowercase;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-new-draft="true"] { animation: newDraft 1.2s ease-out 1; }
+}
+@keyframes newDraft { from { background: var(--role-selection); } }

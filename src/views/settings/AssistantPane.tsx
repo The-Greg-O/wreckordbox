@@ -37,7 +37,7 @@ function parentOf(path: string | null): string | null {
   return cut > 0 ? path.slice(0, cut) : null;
 }
 
-export function AssistantPane() {
+export function AssistantPane({ onOpenProtection }: { onOpenProtection?: () => void } = {}) {
   const { preferences, update } = usePreferencesContext();
   const prefs = preferences.assistant;
   const set = useCallback((change: Partial<typeof prefs>) => update("assistant", change), [update]);
@@ -233,6 +233,7 @@ export function AssistantPane() {
         ) : protection === false ? (
           <p className={styles.caution}>Library Protection is off: the agent can change the Library once you agree to a change. Turn Protection on to let it only read.</p>
         ) : null}
+        {onOpenProtection && <button type="button" onClick={onOpenProtection}>Open Preferences</button>}
       </div>
       <Toggle
         label="Assistants may only propose"

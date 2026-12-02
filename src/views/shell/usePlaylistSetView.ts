@@ -43,6 +43,10 @@ export function usePlaylistSetView({
     });
   }, []);
 
+  useEffect(() => {
+    if (active && playlistId && mode === "set" && !modes.has(playlistId)) setPlaylistMode(playlistId, mode);
+  }, [active, playlistId, mode, modes, setPlaylistMode]);
+
   const setCurrentMode = useCallback((next: PlaylistViewMode) => {
     if (playlistId) setPlaylistMode(playlistId, next);
   }, [playlistId, setPlaylistMode]);

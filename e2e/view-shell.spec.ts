@@ -134,6 +134,10 @@ test("switching views does not stop playback, change the loaded track or lose th
   const playlist = shellPlaylist(page, "Melodic Vox");
   await playlist.click();
   await expect(page.getByTestId("browser-title")).toContainText("Melodic Vox");
+  // The Tree selection updates before the playlist rows arrive.
+  const trackCount = (await playlist.innerText()).match(/(\d+)\s*$/)?.[1];
+  expect(trackCount).toBeTruthy();
+  await expect(working(page).getByRole("grid")).toHaveAttribute("aria-rowcount", trackCount!);
   const loaded = await titles(page).nth(1).innerText();
   await titles(page).nth(1).dblclick();
   await expect(deckTitle(page)).toContainText(loaded);

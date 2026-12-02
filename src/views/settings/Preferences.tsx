@@ -160,11 +160,13 @@ export function Preferences({
   const window_ = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState<Pane>(paneOf(initialPane));
+  const [protectionRequest, showProtection] = useState(0);
   // The window is turned to another pane from outside — the File menu's
   // Missing File Manager while it is already open.
   useEffect(() => {
     setPane(paneOf(initialPane));
     if (initialPane === "libraryProtection") {
+      showProtection(request => request + 1);
       setTabs((current) => ({ ...current, advanced: "browse" }));
       setQuery("");
     }
@@ -189,6 +191,18 @@ export function Preferences({
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
+
+  useEffect(() => {
+    if (!protectionRequest || pane !== "advanced" || tabs.advanced !== "browse") return undefined;
+    const section = scroller.current?.querySelector<HTMLElement>("#library-protection");
+    if (!section) return undefined;
+    section.scrollIntoView?.({ block: "center" });
+    section.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    section.dataset.highlight = "true";
+    const clear = () => { delete section.dataset.highlight; };
+    const timer = setTimeout(() => { clear(); showProtection(0); }, 3500);
+    return () => { clear(); clearTimeout(timer); };
+  }, [protectionRequest, pane, tabs.advanced]);
 
   // A section target lands on its section, once its pane is the one shown.
   useLayoutEffect(() => {
@@ -341,7 +355,12 @@ export function Preferences({
                 ) : pane === "rekordbox" ? (
                   <RekordboxPane />
                 ) : pane === "assistant" ? (
-                  <AssistantPane />
+                  <AssistantPane onOpenProtection={() => {
+                    setPane("advanced");
+                    setTabs(current => ({ ...current, advanced: "browse" }));
+                    setQuery("");
+                    showProtection(request => request + 1);
+                  }} />
                 ) : pane === "sources" ? (
                   <SourcesPane />
                 ) : pane === "about" ? (

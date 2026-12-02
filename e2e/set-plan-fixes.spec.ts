@@ -59,6 +59,10 @@ test("1 & 2: one clock (plan overlap, wall-clock primary, running time tooltip, 
   await expect(popover).toHaveCount(0);
 
   // Lane track labels strip trailing (Extended Mix) / (Original Mix) while list and tooltip keep full title.
+  await expect(rows(page).nth(6).locator("[data-pin]")).toHaveAttribute("title", /7:20 pm/);
+  await expect(view(page).locator("[data-lane-track]").nth(6).locator("title")).toContainText("7:20 pm");
+  await expect(view(page).locator("[data-section-band]").first()).toContainText("Arrival");
+  await expect(rows(page).first().locator("[data-section-start]")).toHaveText("Arrival");
   const arcRow = rows(page).nth(5);
   await expect(arcRow).toContainText("Arc Lamp (Extended Mix)");
   const arcLane = view(page).locator("[data-lane-track]").nth(5);
@@ -150,7 +154,7 @@ test("5 & 6: saved draft mark, Open the playlist menu, middle-ellipsis, top-leve
   await expect(dialog).toHaveCount(0);
 
   // Draft now shows a "saved" mark and offers "Open the playlist" in its context menu.
-  await expect(draft1.locator("[data-saved-mark]")).toHaveText("saved");
+  await expect(draft1.locator("[data-saved-mark]")).toHaveText("✓");
   await draft1.click();
   await draft1.click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Set plan" });
@@ -223,4 +227,25 @@ test("8 & 9: 1600x1000 edges (no STIC truncation, clean status edge) and agent L
     await mkdir(process.env.SET_PLAN_SHOTS, { recursive: true });
     await page.screenshot({ path: path.join(process.env.SET_PLAN_SHOTS, "after-1600.png") });
   }
+});
+
+test("an assistant build announces the new draft and waits for Open", async ({ page }) => {
+  await gotoShell(page);
+  await page.getByRole("treeitem", { name: "Friday · slow burn", exact: true }).click();
+  await expect(rows(page).first()).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __mockAgentBuild(name: string): void }).__mockAgentBuild("Late arrival"));
+  await expect(view(page).locator("header")).toContainText("Friday · slow burn");
+  await expect(page.getByRole("treeitem", { name: "Late arrival" })).toHaveAttribute("data-new-draft", "true");
+  const status = page.getByTestId("status-line");
+  await expect(status).toContainText("Assistant built Late arrival");
+  await status.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(view(page).locator("header")).toContainText("Late arrival");
+});
+
+test("the Library read-only chip highlights the Library Protection switch", async ({ page }) => {
+  await gotoShell(page, "", "graphite", true);
+  await page.getByRole("button", { name: "Library read-only", exact: true }).click();
+  const section = page.getByRole("region", { name: "Library Protection", exact: true });
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute("data-highlight", "true");
 });

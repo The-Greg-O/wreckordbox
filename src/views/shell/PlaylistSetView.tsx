@@ -262,6 +262,7 @@ export function PlaylistSetView({
       ) : undefined}
       tracks={tracks}
       recipe={view?.recipe ? view.criteria : null}
+      pins={view?.plan.pins}
       storedTransitions={view?.plan.transitions ?? []}
       planOverlapSeconds={view?.plan.overlap_seconds ?? view?.criteria.overlap_seconds ?? null}
       startClock={view?.plan.start_clock ?? view?.criteria.start_clock ?? null}

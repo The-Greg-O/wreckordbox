@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AudioLines, CircleHelp, ListOrdered, RotateCcw, SkipBack, SkipForward, Undo2 } from "lucide-react";
+import { AudioLines, CircleHelp, ListOrdered, Pin, RotateCcw, SkipBack, SkipForward, Undo2 } from "lucide-react";
 import { useCommands } from "@/store/useCommands";
 import { usePreferencesContext } from "@/store/usePreferences";
 import { playedToEnd } from "@/lib/continuousPlay";
@@ -17,6 +17,7 @@ import {
   type PlanTransition,
   type Recipe,
   type SetPlanProblems,
+  type SetPlan,
 } from "@/lib/setPlan";
 import {
   auditionPlan,
@@ -53,6 +54,7 @@ export interface SetViewBodyProps {
   titleTooltip?: string | undefined;
   headerLeading?: ReactNode;
   headerActions?: ReactNode;
+  pins?: SetPlan["plan"]["pins"];
   tracks: readonly PlanTrack[];
   recipe: Recipe | null;
   storedTransitions: readonly PlanTransition[];
@@ -89,6 +91,7 @@ export function SetViewBody({
   titleTooltip,
   headerLeading,
   headerActions,
+  pins,
   tracks,
   recipe,
   storedTransitions,
@@ -159,10 +162,11 @@ export function SetViewBody({
   const list = useRef<HTMLDivElement>(null);
   const listOffset = useRef(0);
   useLayoutEffect(() => {
-    if (list.current) list.current.scrollTop = listOffset.current;
+    if (list.current && !list.current.scrollTop && listOffset.current) list.current.scrollTop = listOffset.current;
   }, [tracks]);
   const dragged = useRef<number | null>(null);
 
+  const pinTimes = useMemo(() => new Map(pins?.map(pin => [pin.track, pin.asked ?? ""])), [pins]);
   const scaleMode = chosenScale ?? defaultScaleMode(intensityVersion);
 
   // Live playhead subscription channel (zero React re-renders per frame).
@@ -600,6 +604,8 @@ export function SetViewBody({
           role="listitem"
           tabIndex={isTabStop ? 0 : -1}
           aria-current={isSelected ? "true" : undefined}
+          data-index={i}
+          ref={virtualize ? rowVirtualizer.measureElement : undefined}
           data-plan-row={track.id}
           data-odd={i % 2 === 1 || undefined}
           data-playing={isPlayingTrack || undefined}
@@ -659,6 +665,8 @@ export function SetViewBody({
             {isPlayingTrack ? "▶" : String(i + 1).padStart(2, "0")}
           </span>
           <div className={styles.track}>
+            {track.section && tracks[i - 1]?.section !== track.section && <small data-section-start>{track.section}</small>}
+            {pinTimes.has(track.id) && <span data-pin title={`Pinned to ${pinTimes.get(track.id)}`}><Pin size={11} /></span>}
             <strong>{track.title}</strong>
             <span>{track.row?.artist ?? "Track unavailable"}</span>
           </div>
@@ -879,6 +887,7 @@ export function SetViewBody({
 
       {/* Stacked 6-lane timeline */}
       <SetPlanLanes
+        pinTimes={pinTimes}
         tracks={tracks}
         recipe={recipe}
         timeline={timeline}

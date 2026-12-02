@@ -62,7 +62,8 @@ export function StatusLine(props: StatusBarProps) {
         {stick.protected ? t("{name} protected", { name: stick.name }) : t("{name} unlocked", { name: stick.name })}
       </button>)}
       {props.readOnly && <button type="button" title={refusal(props.protectedLibrary ?? false)}
-        onClick={props.onExplainReadOnly} onDoubleClick={props.onDisableReadOnly}>{t("Library read-only")}</button>}
+        onClick={props.onExplainReadOnly} onDoubleClick={props.protectedLibrary ? undefined : props.onDisableReadOnly}>{t("Library read-only")}</button>}
+      {props.draftNotice && <span role="status">Assistant built {props.draftNotice.name} · <button type="button" onClick={props.draftNotice.open}>{t("Open")}</button></span>}
       {props.onCancelAnalysis && <button type="button" onClick={props.onCancelAnalysis}>{t("Stop")}</button>}
       {jobs.map(job => <span className={styles.work} key={job.id}>
         {job.stoppable && props.onStopJob && <button type="button" disabled={job.state === "stopping"}

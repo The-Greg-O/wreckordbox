@@ -48,6 +48,7 @@ export interface SetPlan {
   problems?: { count: number; sentences: string[] } | null;
   /** `intensity_version`: the method version of the plan's Intensity values; absent or null on a plan built under version 2. */
   plan: {
+    pins?: { track: string; asked: string | null }[];
     tracks: PlanTrack[];
     transitions: PlanTransition[];
     intensity_version?: number | null;

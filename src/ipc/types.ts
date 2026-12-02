@@ -440,6 +440,7 @@ export type SetPlanChangeCommand =
   | "intensity.measure";
 
 export interface SetPlanBuiltEvent {
+  created_by_agent?: boolean;
   id?: number | undefined;
   run?: number | undefined;
   name?: string | undefined;

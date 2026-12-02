@@ -323,6 +323,7 @@ export function ShellTree({
         aria-description={row.id === targetId ? t("Target playlist") : isSavedDraft ? t("Saved as playlist") : undefined}
         data-target={row.id === targetId || undefined}
         data-kind={row.kind}
+        data-new-draft={row.pulse || undefined}
         data-row-id={row.id}
         data-saved-draft={isSavedDraft || undefined}
         tabIndex={row.id === tabStop ? 0 : -1}
@@ -369,7 +370,7 @@ export function ShellTree({
         )}
         {isSavedDraft ? (
           <span className={styles.savedMark} data-saved-mark="" title={t("Saved as a playlist")}>
-            {t("saved")}
+            ✓
           </span>
         ) : null}
         {row.count !== undefined ? <span className={styles.count} aria-hidden>{row.count}</span> : null}
