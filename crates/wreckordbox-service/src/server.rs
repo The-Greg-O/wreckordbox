@@ -548,12 +548,16 @@ impl Shared {
             crate::whereabouts::COMMAND => {
                 let tracks = self.with_library(OpenLibrary::track_count)??;
                 let protection = self.with_library(OpenLibrary::protection)?;
-                to_value(&crate::whereabouts::Whereabouts::of(
+                let mut at = crate::whereabouts::Whereabouts::of(
                     &self.master_db,
                     tracks,
                     self.hosted,
                     protection.protect_library,
-                ))
+                );
+                at.backup_found = crate::backup::found(&self.master_db, &self.state_dir);
+                at.window_showing_welcome = !self.hosted && crate::whereabouts::welcome_open(&self.socket);
+                if at.window_showing_welcome { at.library_protection = None; }
+                to_value(&at)
             }
             commands::SUBSCRIBE => {
                 let Some(connection) = connection else {

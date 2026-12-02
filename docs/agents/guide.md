@@ -23,7 +23,7 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
-- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Sections: `set-plan-show`, `set-plan-edit`.
+- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Status includes backup and Welcome state. Sections: `status`, `set-plan-show`, `set-plan-edit`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
@@ -79,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 4dde96b20536ac44 -->
+<!-- guide-content: e466c2964f891861 -->
 
 ## Rules that bind you
 
@@ -653,6 +653,8 @@ fails. Options common to a group (`--run`, `--source`, `--description`,
 authoritative.
 
 ### `wreckordbox status`
+
+`backup_found` reports whether the window’s backup folder has a snapshot for this Library (null if unknown). Status warns when none was found. While the window shows Welcome for this Library, `window_showing_welcome` is true and `library_protection` is null until the DJ opens it.
 
 Reads: the service. Changes nothing (starts the service if none is running).
 Arguments: none. **Run it first in every session, and say in your first

@@ -49,6 +49,8 @@ pub fn read_status(client: &mut Client) -> Result<Value, ServiceError> {
         answer["service_build"] = json!(at.service);
         answer["hosted_by_window"] = json!(at.hosted_by_window);
         answer["library_protection"] = json!(at.library_protection);
+        answer["window_showing_welcome"] = json!(at.window_showing_welcome);
+        answer["backup_found"] = json!(at.backup_found);
     } else {
         warnings.push(OLD_SERVICE.to_owned());
         answer["summary"] = json!(format!(
@@ -89,8 +91,10 @@ pub fn at_start() -> String {
 /// The lines when no service is running for the Library this server's
 /// environment points at.
 fn not_running(build: &Build, guide: u32) -> String {
+    let mut welcome = false;
     let library = match wreckordbox_service::locate_library() {
         Ok(library) => {
+            welcome = Config::from_env().is_ok_and(|c| whereabouts::welcome_open(&c.socket_path(&library)));
             let (name, practice_copy) = whereabouts::library_name(&library.master_db);
             format!(
                 "Library: {name} at {}{}",
@@ -107,9 +111,9 @@ fn not_running(build: &Build, guide: u32) -> String {
     let mut lines = vec![
         library,
         format!("Build: {}", build.named()),
-        "Window: no service is running for this Library, so no window is open on it. If the DJ \
+        if welcome { format!("{} Library Protection: unknown.", whereabouts::WELCOME) } else { "Window: no service is running for this Library, so no window is open on it. If the DJ \
          has a window open, it is on another Library: stop and say so."
-            .to_owned(),
+            .to_owned() },
         format!("Guide: version {guide} (`read_guide`; `since` for what changed)."),
     ];
     lines.extend(whereabouts::warnings(None, build));

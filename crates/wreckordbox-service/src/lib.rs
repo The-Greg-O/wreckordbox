@@ -154,10 +154,11 @@ impl Config {
     /// Libraries can each have a service.
     #[must_use]
     pub fn socket_path(&self, library: &LibraryLocation) -> PathBuf {
-        let master_db = library
-            .master_db
-            .canonicalize()
-            .unwrap_or_else(|_| library.master_db.clone());
+        self.socket_for_database(&library.master_db)
+    }
+
+    pub(crate) fn socket_for_database(&self, database: &std::path::Path) -> PathBuf {
+        let master_db = database.canonicalize().unwrap_or_else(|_| database.to_owned());
         self.runtime_dir.join(format!(
             "{:016x}.sock",
             fnv1a(master_db.as_os_str().as_encoded_bytes())

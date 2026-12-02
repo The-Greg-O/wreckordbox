@@ -42,6 +42,8 @@ pub fn status(client: &mut Client, as_json: bool) -> Result<String, ServiceError
                 answer["service_build"] = json!(at.service);
                 answer["hosted_by_window"] = json!(at.hosted_by_window);
                 answer["library_protection"] = json!(at.library_protection);
+        answer["window_showing_welcome"] = json!(at.window_showing_welcome);
+        answer["backup_found"] = json!(at.backup_found);
             }
             None => warnings.push(OLD_SERVICE.to_owned()),
         }

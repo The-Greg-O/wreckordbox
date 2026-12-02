@@ -411,6 +411,30 @@ fn protection_refusal() -> ServiceError {
     )
 }
 
+/// A managed snapshot shown by the window’s Backups preference.
+#[must_use]
+pub fn is_listed_backup(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("rbexport-"))
+        && path.extension().is_some_and(|s| s.eq_ignore_ascii_case("zip"))
+        && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Uses the same destination, naming and Library manifest as the unlock dialog.
+pub(crate) fn found(database: &Path, recovery: &Path) -> Option<bool> {
+    let entries = match std::fs::read_dir(rbl_backup::default_destination(recovery)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let path = entry.ok()?.path();
+        if is_listed_backup(&path) && rbl_backup::manifest::Manifest::read(&path).is_ok_and(|m| m.library == database) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// The backups of `library` in the backup folder the window saves new ones
 /// in, newest first.
 pub fn list(library: &LibraryLocation, config: &Config) -> Result<Vec<Backup>, ServiceError> {

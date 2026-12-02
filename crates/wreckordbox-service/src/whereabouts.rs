@@ -69,9 +69,35 @@ pub struct Whereabouts {
     pub service: Build,
     /// A window hosts the service: the DJ is looking at this Library.
     pub hosted_by_window: bool,
-    pub library_protection: bool,
+    pub library_protection: Option<bool>,
+    #[serde(default)]
+    pub window_showing_welcome: bool,
+    #[serde(default)]
+    pub backup_found: Option<bool>,
     pub pid: u32,
 }
+
+/// Hold this handle for as long as the window displays Welcome for this Library.
+/// The kernel releases it if the window exits unexpectedly.
+///
+/// # Errors
+/// The runtime directory or presence file could not be opened or locked.
+pub fn show_welcome(database: &Path, config: &crate::Config) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(&config.runtime_dir)?;
+    let marker = config.socket_for_database(database).with_extension("welcome");
+    let file = std::fs::OpenOptions::new().write(true).read(true).create(true).truncate(false).open(marker)?;
+    file.lock_shared()?;
+    Ok(file)
+}
+
+/// Whether a live window currently holds Welcome open for this socket.
+#[must_use]
+pub fn welcome_open(socket: &Path) -> bool {
+    std::fs::File::open(socket.with_extension("welcome")).is_ok_and(|file|
+        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+pub const WELCOME: &str = "Window: a window is running but showing Welcome; the DJ has not opened a Library in it.";
 
 /// The name of the Library whose database is `master_db`, and whether it is
 /// a practice copy: the copy's marker file beside it decides, as it does
@@ -107,7 +133,9 @@ impl Whereabouts {
             },
             service: Build::of_this_program(),
             hosted_by_window,
-            library_protection: protected,
+            library_protection: Some(protected),
+            window_showing_welcome: false,
+            backup_found: None,
             pid: std::process::id(),
         }
     }
@@ -253,12 +281,16 @@ pub fn text(at: &Whereabouts, client: &Build, guide: u32) -> String {
     lines.push(if at.hosted_by_window {
         "Window: a window is open on this Library and hosts the service; the DJ sees every change at once."
             .to_owned()
+    } else if at.window_showing_welcome {
+        WELCOME.to_owned()
     } else {
         "Window: no window is open on this Library; the service runs by itself. If the DJ has a \
          window open, it is on another Library: stop and say so."
             .to_owned()
     });
-    lines.push(if at.library_protection {
+    lines.push(if at.library_protection.is_none() {
+        "Library Protection: unknown until the DJ opens a Library in the window.".to_owned()
+    } else if at.library_protection == Some(true) {
         "Library Protection: on (every change to the Library is refused; reading and the Sidecar are not)."
             .to_owned()
     } else {
@@ -278,6 +310,11 @@ pub fn text(at: &Whereabouts, client: &Build, guide: u32) -> String {
 pub fn warnings(at: Option<&Whereabouts>, client: &Build) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(at) = at {
+        match at.backup_found {
+            Some(false) => lines.push("No backup of this Library was found.".to_owned()),
+            None => lines.push("The backup state of this Library is unknown.".to_owned()),
+            Some(true) => {}
+        }
         let service = &at.service;
         if service.program.parent() != client.program.parent()
             && (service.built != client.built || service.commit != client.commit)

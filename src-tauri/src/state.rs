@@ -46,6 +46,7 @@ pub struct AppState {
     /// sent as an event: with no library at all the load fails in
     /// milliseconds, before the window has subscribed to anything.
     library_problem: parking_lot::Mutex<Option<crate::dto::LibraryProblemDto>>,
+    welcome_presence: parking_lot::Mutex<Option<std::fs::File>>,
     /// Stable local home for recovery journals and the destination setting.
     backup_dir: std::path::PathBuf,
     backup_destination: RwLock<std::path::PathBuf>,
@@ -138,6 +139,7 @@ impl AppState {
             backup_progress: parking_lot::Mutex::new(crate::backups::BackupProgress::default()),
             backup_sizes: parking_lot::Mutex::new(crate::backup_sizes::SizeCache::default()),
             inner: RwLock::new(Inner::default()),
+            welcome_presence: parking_lot::Mutex::new(None),
             library_problem: parking_lot::Mutex::new(None),
             backup_dir,
             backup_destination: RwLock::new(backup_destination),
@@ -429,7 +431,14 @@ impl AppState {
     }
 
     pub(crate) fn set_library_problem(&self, problem: Option<crate::dto::LibraryProblemDto>) {
-        *self.library_problem.lock() = problem;
+        let mut current = self.library_problem.lock();
+        *self.welcome_presence.lock() = match &problem {
+            Some(crate::dto::LibraryProblemDto::Welcome { master_db, .. }) =>
+                wreckordbox_service::Config::from_env().ok().and_then(|config|
+                    wreckordbox_service::whereabouts::show_welcome(std::path::Path::new(master_db), &config).ok()),
+            _ => None,
+        };
+        *current = problem;
     }
 
     /// Drops every open view and bumps the generation. See

@@ -268,13 +268,7 @@ fn is_zip(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
-/// The Backups preference shows only snapshots created under the current
-/// naming scheme. RBXport Restore restores older ones too.
-fn is_listed_backup(path: &Path) -> bool {
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-    let Ok(meta) = fs::symlink_metadata(path) else { return false; };
-    name.starts_with("rbexport-") && meta.is_file() && !meta.file_type().is_symlink() && is_zip(path)
-}
+use wreckordbox_service::backup::is_listed_backup;
 
 /// Reads the backup folder without the edit gate. A backup holds that gate
 /// from start to finish, minutes on a large library, and Library

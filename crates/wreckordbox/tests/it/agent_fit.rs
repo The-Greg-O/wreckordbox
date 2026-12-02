@@ -45,6 +45,17 @@ fn status_says_first_which_library_build_window_protection_and_guide() {
         "{}",
         run.stdout
     );
+    assert!(run.stdout.contains("No backup of this Library was found."), "{}", run.stdout);
+    let config = sandbox.config();
+    let marker = config.socket_path(sandbox.location()).with_extension("welcome");
+    let showing = std::fs::File::create(&marker).unwrap();
+    showing.lock_shared().unwrap();
+    let welcome = sandbox.status();
+    assert_eq!(welcome["window_showing_welcome"], true);
+    assert!(welcome["library_protection"].is_null());
+    assert!(sandbox.cli(&["status"]).stdout.contains("the DJ has not opened a Library"));
+    drop(showing);
+    assert_eq!(sandbox.status()["library_protection"], false);
     let guide = format!("Guide: version {}", wreckordbox_guide_version(&sandbox));
     assert!(run.stdout.contains(&guide), "{}", run.stdout);
     assert!(!run.stdout.contains("practice copy"), "{}", run.stdout);
