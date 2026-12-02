@@ -23,6 +23,7 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Sections: `set-plan-show`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
@@ -78,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: aa3ab3f5225af9f6 -->
+<!-- guide-content: 76dd8e0168032399 -->
 
 ## Rules that bind you
 
@@ -2306,6 +2307,8 @@ When no plan keeps the Recipe's limits it names the criterion in the way,
 keeps nothing and exits 1.
 
 ### `wreckordbox set-plan show`
+
+Problems include the largest Intensity miss at a track start or shape point on the Running time clock. The tolerance is `intensity.max_step`, or 0.10 when omitted. A build counts usable pool tracks within tolerance. A distinct interior peak more than 10% of the requested length (otherwise Running time) from the nearest peak track also counts.
 
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.

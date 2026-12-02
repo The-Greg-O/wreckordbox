@@ -48,6 +48,7 @@ pub const UNKNOWN: f64 = 0.5;
 
 mod editing;
 mod pins;
+mod shape;
 mod placement;
 mod refill;
 pub use editing::{rescore, rescore_with_mixes, resequence};

@@ -485,3 +485,19 @@ fn a_missing_key_or_tempo_is_scored_apart_from_the_worst_case_and_named() {
     assert_eq!(tempo, 0.5);
     assert!(reason.contains("track 1 has no tempo"), "{reason}");
 }
+
+#[test]
+fn sunset_shape_reports_the_level_at_the_requested_time_and_pool_shortage() {
+    let r = recipe("version = 1\ntracks = 3\nstart_clock = '19:00'\n[intensity]\nversion = 3\nshape = [{at=0.0,intensity=0.27},{at=0.5,intensity=0.64},{at=1.0,intensity=0.27}]");
+    let p = plan(&r, &intensities(&[0.27; 5])).unwrap();
+    let sentences = p.problems.sentences.join(" ");
+    assert!(sentences.contains("0.64 at 7:07 pm") && sentences.contains("0.27") && sentences.contains("pool"), "{sentences}");
+    assert_eq!(p.problems.count, 1);
+}
+
+#[test]
+fn reports_an_early_peak_even_within_the_level_tolerance() {
+    let r = recipe("version = 1\ntracks = 5\n[intensity]\nversion = 3\nshape = [{at=0.0,intensity=0.52},{at=0.7,intensity=0.64},{at=1.0,intensity=0.52}]");
+    let p = wreckordbox_setplan::sequence::rescore(&r, &intensities(&[0.58,0.54,0.54,0.54,0.52]), None);
+    assert!(p.problems.sentences.iter().any(|s| s.contains("peak")), "{:?}", p.problems);
+}
