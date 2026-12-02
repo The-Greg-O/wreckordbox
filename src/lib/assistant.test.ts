@@ -73,11 +73,11 @@ describe("the plan's words", () => {
 describe("stored Assistant preferences", () => {
   it("default to Claude Code, the default folder and prompt, and an automatic terminal", () => {
     expect(sanitisePreferences({}).assistant).toEqual(prefs);
-    expect(prefs).toEqual({ agent: "claude", customCommand: "", folder: "", prompt: null, terminal: "auto", terminalCommand: "" });
+    expect(prefs).toEqual({ proposeOnly: false, passSourcesKeys: false, agent: "claude", customCommand: "", folder: "", prompt: null, terminal: "auto", terminalCommand: "" });
   });
   it("keep what was chosen and drop what is not a choice", () => {
     const kept = sanitisePreferences({ assistant: { agent: "codex", folder: "/a b/ñ", prompt: "hi\n\"x\"", terminal: "ghostty", terminalCommand: "t {}" } }).assistant;
-    expect(kept).toEqual({ agent: "codex", customCommand: "", folder: "/a b/ñ", prompt: "hi\n\"x\"", terminal: "ghostty", terminalCommand: "t {}" });
+    expect(kept).toEqual({ proposeOnly: false, passSourcesKeys: false, agent: "codex", customCommand: "", folder: "/a b/ñ", prompt: "hi\n\"x\"", terminal: "ghostty", terminalCommand: "t {}" });
     const odd = sanitisePreferences({ assistant: { agent: "rm", folder: 3, prompt: 4, terminal: "evil" } }).assistant;
     expect(odd).toEqual(prefs);
   });

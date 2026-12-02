@@ -33,7 +33,7 @@ const ESSENTIALS: readonly ColumnKey[] = ["title", "bpm", "key", "rating"];
 const HALF: readonly ColumnKey[] = [...ESSENTIALS, "duration"];
 /** What gives way first when the list is still too narrow: the design's three, then the extras, then `#` and time. */
 export const GIVE_WAY: readonly ColumnKey[] = [
-  "dateAdded", "myTag", "artist", "preview", "bitrate", "label", "album", "artwork", "trackNo", "duration",
+  "dateAdded", "myTag", "offline", "artist", "preview", "bitrate", "label", "album", "artwork", "trackNo", "duration",
 ];
 
 export interface LibraryFitOptions {

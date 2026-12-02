@@ -23,7 +23,7 @@ afterEach(() => act(() => root.unmount()));
 it("saves fresh defaults with the migration version", () => {
   mount();
   expect(keys()).toEqual(libraryDefaultLayout().order);
-  expect(stored().version).toBe(1);
+  expect(stored().version).toBe(2);
 });
 
 it("migrates an old customised set once, keeping its order and widths", () => {
@@ -31,18 +31,18 @@ it("migrates an old customised set once, keeping its order and widths", () => {
     order: ["bpm", "title", "artist", "album"], widths: { title: 310, album: 190 },
   }));
   mount();
-  expect(keys()).toEqual(["bpm", "artwork", "title", "artist", "preview", "album"]);
+  expect(keys()).toEqual(["bpm", "artwork", "title", "artist", "preview", "album", "offline"]);
   expect(stored().widths).toEqual({ title: 310, album: 190 });
-  expect(stored().version).toBe(1);
+  expect(stored().version).toBe(2);
   act(() => { columns.onColumnToggle("artwork"); columns.onColumnToggle("preview"); });
   act(() => root.unmount());
   root = createRoot(host);
   mount();
-  expect(keys()).toEqual(["bpm", "title", "artist", "album"]);
+  expect(keys()).toEqual(["bpm", "title", "artist", "album", "offline"]);
 });
 
 it("keeps columns hidden in an already migrated stored set", () => {
-  localStorage.setItem(LIBRARY_COLUMNS_STORAGE_KEY, JSON.stringify({ version: 1, order: ["title"], widths: {} }));
+  localStorage.setItem(LIBRARY_COLUMNS_STORAGE_KEY, JSON.stringify({ version: 2, order: ["title"], widths: {} }));
   mount();
   expect(keys()).toEqual(["title"]);
 });
@@ -50,6 +50,6 @@ it("keeps columns hidden in an already migrated stored set", () => {
 it("does not duplicate or reposition media already chosen before migration", () => {
   localStorage.setItem(LIBRARY_COLUMNS_STORAGE_KEY, JSON.stringify({ order: ["preview", "title", "artwork"], widths: { preview: 180 } }));
   mount();
-  expect(keys()).toEqual(["preview", "title", "artwork"]);
+  expect(keys()).toEqual(["preview", "title", "artwork", "offline"]);
   expect(stored().widths.preview).toBe(180);
 });
