@@ -666,7 +666,12 @@ export function SetViewBody({
           </span>
           <div className={styles.track}>
             {track.section && tracks[i - 1]?.section !== track.section && <small data-section-start>{track.section}</small>}
-            {pinTimes.has(track.id) && <span data-pin title={`Pinned to ${pinTimes.get(track.id)}`}><Pin size={11} /></span>}
+            {pinTimes.has(track.id) && (
+              <span data-pin aria-label={`Pinned to ${pinTimes.get(track.id)}`}>
+                <Pin size={11} />
+                <span role="tooltip">Pinned to {pinTimes.get(track.id)}</span>
+              </span>
+            )}
             <strong>{track.title}</strong>
             <span>{track.row?.artist ?? "Track unavailable"}</span>
           </div>

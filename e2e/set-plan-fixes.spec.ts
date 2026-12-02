@@ -59,7 +59,10 @@ test("1 & 2: one clock (plan overlap, wall-clock primary, running time tooltip, 
   await expect(popover).toHaveCount(0);
 
   // Lane track labels strip trailing (Extended Mix) / (Original Mix) while list and tooltip keep full title.
-  await expect(rows(page).nth(6).locator("[data-pin]")).toHaveAttribute("title", /7:20 pm/);
+  const pin = rows(page).nth(6).locator("[data-pin]");
+  await pin.hover();
+  await expect(pin.getByRole("tooltip")).toHaveText("Pinned to 7:20 pm");
+  await expect(pin.getByRole("tooltip")).toBeVisible();
   await expect(view(page).locator("[data-lane-track]").nth(6).locator("title")).toContainText("7:20 pm");
   await expect(view(page).locator("[data-section-band]").first()).toContainText("Arrival");
   await expect(rows(page).first().locator("[data-section-start]")).toHaveText("Arrival");
