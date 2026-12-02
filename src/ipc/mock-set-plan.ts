@@ -313,7 +313,23 @@ max_moves = 2`,
       }
       const at = rows.findIndex(r => r.id === id);
       const row = rows[at];
-      if (!row || (!crowded && at === 3)) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
+      if (!row) {
+        // Synthesize deterministic version-3 measurements for ordinary mock Library tracks
+        // opened in playlist Set view (leaving every 10th track unmeasured).
+        const anyAt = all.findIndex(r => r.id === id);
+        const anyRow = all[anyAt];
+        if (!anyRow || anyAt % 10 === 7) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
+        const baseLevel = 0.35 + ((anyAt * 19) % 50) / 100;
+        const curve = makeCurve(anyRow.durationSec || 240, baseLevel, anyAt, true);
+        return {
+          intensity: { stale: false, superseded: false, value: measurement(curve, 3) },
+          previous: [],
+          audio: "checked",
+          method_version: 3,
+          needs_remeasure: false,
+        };
+      }
+      if (!crowded && at === 3) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
       const times = (asked1.get(at) ?? 0) + 1;
       asked1.set(at, times);
       const audio = flags.has("setPlanUnchecked") && at % 3 === 1 && times <= 2 ? "unchecked" : "checked";

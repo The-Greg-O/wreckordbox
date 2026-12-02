@@ -8,6 +8,7 @@
 import type { ComponentProps } from "react";
 
 import type { SetPlanView } from "./SetPlanView";
+import type { PlaylistSetView } from "./PlaylistSetView";
 import type { IntakeView } from "./IntakeView";
 import type { ReviewView } from "./ReviewView";
 import type { StickLoadView } from "./StickLoadView";
@@ -36,6 +37,7 @@ export const TagsOnDemand = onDemand<ComponentProps<typeof TagsView>>(
 );
 
 export const SetPlanOnDemand = onDemand<ComponentProps<typeof SetPlanView>>("Set plan", () => import("./SetPlanView").then(m => m.SetPlanView));
+export const PlaylistSetOnDemand = onDemand<ComponentProps<typeof PlaylistSetView>>("Set view", () => import("./PlaylistSetView").then(m => m.PlaylistSetView));
 
 /** The Library view's second list (wbx-59): hidden until the DJ shows it, every session. */
 export const TargetListOnDemand = onDemand<ComponentProps<typeof TargetList>>(

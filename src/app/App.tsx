@@ -82,9 +82,11 @@ import { crumbTally } from "@/lib/crumbTally";
 import { useTargetList } from "@/views/shell/useTargetList";
 import { useSetPlans } from "@/views/shell/useSetPlans";
 import type { PlanDraft } from "@/views/shell/SetPlanView";
+import { PlaylistViewSwitch } from "@/views/shell/PlaylistViewSwitch";
+import { usePlaylistSetView } from "@/views/shell/usePlaylistSetView";
 import { getAssistant } from "@/ipc/assistant";
 import { chosenTerminal, readiness as assistantReadiness, starterPrompt } from "@/lib/assistant";
-import { SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand, TagsOnDemand } from "@/views/shell/shellOnDemand";
+import { PlaylistSetOnDemand, SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand, TagsOnDemand } from "@/views/shell/shellOnDemand";
 import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
@@ -3937,9 +3939,16 @@ function AppBody() {
     if (message !== null) setNote({ text: message, failed: true });
     else if (before !== null) setNote((current) => (current?.text === before ? null : current));
   }, []);
+  const plannedPlaylistIds = useMemo(() => new Set<string>(), []);
+  const playlistSetView = usePlaylistSetView({
+    active: shellOn && shellView === "library" && setPlans.selected === null,
+    selectedNode,
+    plannedPlaylistIds,
+    platform,
+  });
   // The Library view's second list (wbx-59): its state, keys and edits.
   const targetList = useTargetList({
-    active: shellOn && shellView === "library" && setPlans.selected === null, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
+    active: shellOn && shellView === "library" && setPlans.selected === null && !playlistSetView.inSetView, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
     onOpen: setSelectedNode, selection: selectedTracks, locked: readOnly, explainLock: explainEditLock, refuse,
     add: addToPlaylist, remove: removeTracksFromPlaylist, reorderEntries: reorderPlaylistEntries, keyOverrides,
     dragged: draggedTracks, endDrag: () => setDraggedTracks(null),
@@ -4069,7 +4078,7 @@ function AppBody() {
           onQueryChange={setQuery}
           searchRef={searchRef}
           hideSearch={shellOn}
-          headEnd={shellOn ? <LibraryRows /> : undefined}
+          headEnd={shellOn ? <>{playlistSetView.canSwitch ? <PlaylistViewSwitch mode={playlistSetView.mode} onChange={playlistSetView.setCurrentMode} /> : null}<LibraryRows /></> : undefined}
           listNotice={shellOn ? <FilterImpact count={shellFilter.count} filtering={shellFilter.filtering}
             playlist={spec.source.kind === "playlist"} onClear={() => onShellFilterChange(EMPTY_SHELL_FILTER)} /> : undefined}
           seed={seed}
@@ -4308,19 +4317,36 @@ function AppBody() {
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
-          library={setPlans.selected === null ? <div className={styles.shellLibrary}>
-            <div className={styles.shellList}>{library}</div>
-            {viewPrefs.libraryInfoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="" style={{ width: viewPrefs.libraryInfoWidth }}>
-              <InfoResizeHandle width={viewPrefs.libraryInfoWidth} onWidth={(width) => prefs.update("view", { libraryInfoWidth: width })} />
-              <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => prefs.update("view", { libraryInfoOpen: false })}>×</button></header>
-              <Suspense fallback={null}><InfoPanel
-                track={infoSelection.length > 1 ? null : selectedRow ?? playerTrack} selection={infoSelection}
-                readOnly={readOnly} libraryGeneration={libraryGeneration} onRate={rateTracks} onComment={commentTracks} onEdit={runEdit}
-                onOpenPlaylist={(id) => { const node = tree.find(n => n.id === id); if (node) setSelectedNode(node); }}
-              /></Suspense>
-            </aside> : null}
-          </div> : <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} loadedTrackId={playerTrack?.id ?? null} onLoad={playPlanTrack} />}
-          libraryTarget={setPlans.selected === null ? targetList.pane : null}
+          library={setPlans.selected !== null ? (
+            <SetPlanOnDemand.View key={setPlans.selected} active={shellView === "library"} id={setPlans.selected} listingError={setPlans.error} onRetry={setPlans.refresh} drafts={planDrafts.current} loadedTrackId={playerTrack?.id ?? null} onLoad={playPlanTrack} />
+          ) : playlistSetView.inSetView && selectedNode ? (
+            <PlaylistSetOnDemand.View
+              key={selectedNode.id}
+              playlistId={selectedNode.id}
+              playlistName={selectedNode.name}
+              active={shellView === "library"}
+              readOnly={readOnly}
+              loadedTrackId={playerTrack?.id ?? null}
+              onLoad={playPlanTrack}
+              onReorder={reorderPlaylist}
+              onEditBlocked={readOnly ? explainEditLock : undefined}
+              onSwitchToList={() => playlistSetView.setCurrentMode("list")}
+            />
+          ) : (
+            <div className={styles.shellLibrary}>
+              <div className={styles.shellList}>{library}</div>
+              {viewPrefs.libraryInfoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="" style={{ width: viewPrefs.libraryInfoWidth }}>
+                <InfoResizeHandle width={viewPrefs.libraryInfoWidth} onWidth={(width) => prefs.update("view", { libraryInfoWidth: width })} />
+                <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => prefs.update("view", { libraryInfoOpen: false })}>×</button></header>
+                <Suspense fallback={null}><InfoPanel
+                  track={infoSelection.length > 1 ? null : selectedRow ?? playerTrack} selection={infoSelection}
+                  readOnly={readOnly} libraryGeneration={libraryGeneration} onRate={rateTracks} onComment={commentTracks} onEdit={runEdit}
+                  onOpenPlaylist={(id) => { const node = tree.find(n => n.id === id); if (node) setSelectedNode(node); }}
+                /></Suspense>
+              </aside> : null}
+            </div>
+          )}
+          libraryTarget={setPlans.selected === null && !playlistSetView.inSetView ? targetList.pane : null}
           libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
           libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}
           status={<>{linkStrip}{statusBar}</>}

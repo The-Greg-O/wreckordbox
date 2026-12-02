@@ -30,6 +30,7 @@ import { SHELL_VIEWS, shellViewChord } from "./shellViews";
 import { SKIN_IDS, SKINS, type SkinChoice } from "./skins";
 import { TARGET_ACTIONS } from "./targetList";
 import { GO_TO_TREE } from "./shellTreeOverlay";
+import { TOGGLE_PLAYLIST_SET_VIEW } from "./playlistSetView";
 import {
   BINDINGS, chordMatches, type Action, type Binding, type KeyChord, type KeyOverrides, type Platform,
 } from "./shortcuts";
@@ -177,6 +178,14 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
   ] as const).map(([action, label]): PaletteEntry => ({
     id: action, label, group: "Library", keywords: ["journey", "lanes", "set plan", "not saved", "audition"], run: { kind: "command", action },
   })),
+  {
+    id: "toggle-playlist-set-view",
+    label: TOGGLE_PLAYLIST_SET_VIEW.label,
+    group: "Library",
+    keywords: ["set view", "lanes", "playlist", "list", "set plan"],
+    run: { kind: "command", action: TOGGLE_PLAYLIST_SET_VIEW.action },
+    key: chord(TOGGLE_PLAYLIST_SET_VIEW.chord, "window"),
+  },
   // The Library view's second list (wbx-59): registered by the shell while
   // the Library view shows, so greyed elsewhere.
   ...TARGET_ACTIONS.map((entry): PaletteEntry => ({
