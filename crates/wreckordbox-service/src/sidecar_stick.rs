@@ -51,6 +51,11 @@ pub(crate) const RECORDS: &[&str] = &[
     "runs.unwind",
     "schema.convert",
     "setplans.build",
+    "setplans.to_playlist",
+    "setplans.from_playlist",
+    "setplans.delete",
+    "setplans.edit",
+    "setplans.rename",
     "stems.separate",
 ];
 
@@ -88,9 +93,14 @@ fn refusal(root: &Path, what: &str) -> ServiceError {
 pub(crate) fn refuse_records(
     library_dir: &Path,
     sidecar_dir: &Path,
-    command: &str,
+    request: &crate::protocol::Request,
 ) -> Result<(), ServiceError> {
-    if !RECORDS.contains(&command) {
+    let command = request.command.as_str();
+    let preview = matches!(
+        command,
+        "setplans.edit" | "setplans.to_playlist" | "setplans.delete"
+    ) && request.args["dry_run"].as_bool() == Some(true);
+    if preview || !RECORDS.contains(&command) {
         return Ok(());
     }
     match stick_of(library_dir, sidecar_dir) {

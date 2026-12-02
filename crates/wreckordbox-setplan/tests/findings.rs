@@ -22,6 +22,8 @@ fn k(text: &str) -> Camelot {
 
 fn track(id: &str, bpm: Option<f64>, key: Option<&str>, intensity: Option<f64>) -> Candidate {
     Candidate {
+        artist: String::new(),
+        duration_seconds: 300,
         id: id.into(),
         title: format!("Track {id}"),
         bpm,

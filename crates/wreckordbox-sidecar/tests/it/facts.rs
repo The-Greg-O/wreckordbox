@@ -269,7 +269,7 @@ fn fact_reason_is_stored_bounded_and_migrated_from_schema_version_11() {
     use rusqlite::Connection;
     use wreckordbox_sidecar::{FactsSnapshot, Kinds, TagSchema, MAX_REASON_CHARS, SCHEMA_VERSION};
 
-    assert_eq!(SCHEMA_VERSION, 12);
+    assert_eq!(SCHEMA_VERSION, 13);
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("sidecar");
     let old_id = {

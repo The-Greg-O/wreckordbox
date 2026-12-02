@@ -1350,7 +1350,7 @@ current Stems.
 ### `wreckordbox facts`
 
 The group for Facts: what is known about a track, with its source and
-confidence, in the Sidecar. Never changes the Library.
+confidence, in the Sidecar. Saving a draft as a playlist changes the Library.
 
 ### `wreckordbox facts record`
 
@@ -2169,14 +2169,14 @@ Stops the measuring in progress; finished tracks are kept.
 
 The group for Recipes and Set plans. A Recipe is a TOML file of the DJ's
 criteria for a journey; a Set plan is the ordered result, kept in the
-Sidecar. Never changes the Library. Read `set-plan guide` before writing a
+Sidecar. Saving a draft as a playlist edits the Library. Read `set-plan guide` before writing a
 Recipe.
 
 ### `wreckordbox set-plan guide`
 
 Prints the set planning guide (`docs/agents/set-planning.md`): harmonic
 mixing and the Camelot wheel, tempo and pitch, Energy and Intensity, what
-each Recipe field and score does, and three example Recipes. `--json` gives
+each Recipe field and score does, and four example Recipes. `--json` gives
 `{title, source, markdown, introduction, sections: [{id, heading, markdown}]}`.
 Needs no service and no Library; writes nothing.
 
@@ -2198,6 +2198,28 @@ keeps nothing and exits 1.
 
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.
+
+Build, edit and show print one row per track and the Running time. Use `--full` for every transition reason. CLI `--json` keeps the complete machine-readable plan. The corresponding MCP tools return a compact `summary` unless passed `full: true`.
+
+### `wreckordbox set-plan edit`
+
+Edit a draft by position (first is 1). Combine and repeat operations in the order they should happen. Each position refers to the result of the preceding operation. For example, `set-plan edit 2 --move 4 1 --swap 2 3 --remove 4 --insert 109 4 --replace 2 117 --reverse 2..4 --source agent:NAME`. Use `--resequence FROM..TO` to choose a new order inside the span while holding both endpoints. Preview with `--dry-run` or restore the previous edit with `--undo`. An applied edit records one Run. Its answer includes the scored order and any broken Recipe limits. The MCP tool `change_set_plan_edit` takes ordered `operations` with `op` and one-based positions.
+
+### `wreckordbox set-plan from-playlist`
+
+`set-plan from-playlist PLAYLIST [--recipe FILE] [--name NAME] --source agent:NAME` keeps the playlist's exact order in a new Sidecar draft. Without a Recipe it scores key and tempo with default weights and draws no target. The MCP tool is `change_set_plan_from_playlist`.
+
+### `wreckordbox set-plan to-playlist`
+
+`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, Recipe text and criteria, and the saved origin.
+
+### `wreckordbox set-plan rename`
+
+`wreckordbox set-plan rename ID NAME --source agent:NAME` changes the draft's name. The Recipe stays as written.
+
+### `wreckordbox set-plan delete`
+
+`wreckordbox set-plan delete ID --dry-run` previews the draft's name and track count. Omit `--dry-run` to remove it from the Sidecar. Pass `--source agent:NAME` to attribute the Run. Both commands refresh the window's Set plan list. MCP tools are `change_set_plan_rename` and `change_set_plan_delete`.
 
 ### `wreckordbox set-plan list`
 
@@ -2366,8 +2388,7 @@ DJ the dry run's `reparented` and `unsettled` before converting for real.
 The group for Recipes and Set plans. A Recipe is a TOML file the DJ writes:
 how Intensity should move across the set, how far tempo and key may shift
 between neighbours, which Situations belong where, and weights for recency and
-genre mix. A Set plan is the ordered result, kept in the Sidecar; none of these
-commands changes the Library.
+genre mix. The Sidecar keeps the draft. `to-playlist` saves its order through the Library edit path. Use `tracks` or `length` to size a set, `start_clock` to label it, `[[pin]]` for a fixed track and `[[section]]` for a pool within a span. [Sunset Recipe and selectors](set-planning.md).
 
 ```toml
 version = 1

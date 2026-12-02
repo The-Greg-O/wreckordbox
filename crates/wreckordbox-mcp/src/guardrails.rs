@@ -125,6 +125,13 @@ pub fn bulk(
                     .map(|t| t["id"].clone()),
             );
         }
+        if let Some(recipe) = args
+            .get("recipe")
+            .and_then(Value::as_str)
+            .and_then(|text| wreckordbox_setplan::Recipe::parse(text).ok())
+        {
+            ids.extend(recipe.pin.into_iter().map(|p| json!(p.track)));
+        }
         args.insert("ids".into(), json!(ids));
     }
     if selection.is_some() && args.contains_key("tracks") {
@@ -188,7 +195,11 @@ pub fn bulk(
         .filter_map(|id| id.as_str().map(str::to_owned))
         .collect()
     };
-    let count = special_count(tool.command, args, client)?.unwrap_or(ids.len());
+    let count = if tool.command == "setplans.to_playlist" {
+        crate::tools::set_plan::preview_count(args, client, dry)?
+    } else {
+        special_count(tool.command, args, client)?.unwrap_or(ids.len())
+    };
     if count == 0
         && (had_selection
             || (crate::tools::bulk_tracks(tool.command) && tool.command != "playlists.create"))
@@ -235,6 +246,34 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
+    if tool.command == "setplans.to_playlist" {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] = json!(if id.is_some() {
+            "Use Undo in the hosting window to reverse this playlist edit."
+        } else {
+            "Preview only."
+        });
+        return;
+    }
+    if matches!(tool.command, "setplans.from_playlist" | "setplans.build") && id.is_some() {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] = json!("Use set-plan delete to remove the draft.");
+        return;
+    }
+    if tool.command == "setplans.edit" {
+        result["unwind"] = if id.is_some() {
+            json!(format!("wreckordbox set-plan edit {} --undo", args["id"]))
+        } else {
+            Value::Null
+        };
+        return;
+    }
+    if matches!(tool.command, "setplans.rename" | "setplans.delete") {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] =
+            json!("The Set plan change is recorded in its own Run when applied.");
+        return;
+    }
     // A rebuild's Run records what was done, and none of it is reversible:
     // what puts the Library back is the backup taken first, which the DJ
     // restores (review 3.4). Never a command that would not work.

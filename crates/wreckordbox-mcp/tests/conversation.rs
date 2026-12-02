@@ -682,7 +682,7 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let recipe = "version = 1\nname = \"Agent's warm-up\"\ntracks = 3\n[tempo]\nmax_change = 2\n";
     let built = structured(&server.call(
         "change_set_plan_build",
-        json!({"recipe": recipe, "ids": ["10000", "10001", "10002", "10003"]}),
+        json!({"recipe": recipe, "full":true, "ids": ["10000", "10001", "10002", "10003"]}),
     ))
     .clone();
     assert_eq!(built["built"], true, "{built}");
@@ -698,8 +698,65 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
 
     let listed = structured(&server.call("read_set_plans", json!({}))).clone();
     assert_eq!(listed["set_plans"][0]["id"], plan["id"], "{listed}");
-    let shown = structured(&server.call("read_set_plan", json!({"id": plan["id"]}))).clone();
+    let shown =
+        structured(&server.call("read_set_plan", json!({"id": plan["id"], "full": true}))).clone();
     assert_eq!(shown["plan"], plan["plan"]);
+    let compact = server.call("read_set_plan", json!({"id":plan["id"]}));
+    assert!(structured(&compact)["summary"]
+        .as_str()
+        .unwrap()
+        .contains("Running time"));
+    assert!(structured(&compact)["plan"].is_null());
+
+    let edited = server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"],"full":true,"operations":[{"op":"reverse","from":1,"to":3}]}),
+    );
+    assert_eq!(
+        structured(&edited)["plan"]["tracks"][0]["id"],
+        plan["plan"]["tracks"][2]["id"]
+    );
+    let renamed = server.call(
+        "change_set_plan_rename",
+        json!({"id": plan["id"], "name": "Dusk"}),
+    );
+    assert_eq!(structured(&renamed)["name"], "Dusk");
+    let preview = server.call(
+        "change_set_plan_delete",
+        json!({"id": plan["id"], "dry_run": true}),
+    );
+    assert!(structured(&preview)["run_id"].is_null());
+    let too_many = server.call(
+        "change_set_plan_to_playlist",
+        json!({"id":plan["id"],"max":1}),
+    );
+    assert_eq!(refused(&too_many)["code"], "max_exceeded");
+    let preview = server.call(
+        "change_set_plan_to_playlist",
+        json!({"id":plan["id"],"dry_run":true}),
+    );
+    assert_eq!(structured(&preview)["joins"].as_array().unwrap().len(), 3);
+    assert!(structured(&preview)["run_id"].is_null());
+    let saved = server.call(
+        "change_set_plan_to_playlist",
+        json!({"id":plan["id"],"name":"Apricot"}),
+    );
+    let playlist = &structured(&saved)["playlist"];
+    let view = server.call("read_playlist_set_view", json!({"playlist":playlist}));
+    assert_eq!(structured(&view)["origin"]["id"], plan["id"]);
+    let from = server.call(
+        "change_set_plan_from_playlist",
+        json!({"playlist":playlist}),
+    );
+    assert_eq!(
+        structured(&from)["plan"]["tracks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let deleted = server.call("change_set_plan_delete", json!({"id": plan["id"]}));
+    assert_eq!(structured(&deleted)["tracks"], 3);
 
     // The DJ is never the source of an agent's plan.
     let refused = refused(&server.call(

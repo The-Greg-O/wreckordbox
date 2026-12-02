@@ -129,7 +129,7 @@ fn a_store_from_before_the_index_is_migrated_with_its_lyrics_searchable() {
 fn a_version_10_store_with_a_set_plan_is_migrated_to_current_with_the_plan_intact() {
     use wreckordbox_sidecar::set_plans::NewSetPlan;
 
-    assert_eq!(SCHEMA_VERSION, 12);
+    assert_eq!(SCHEMA_VERSION, 13);
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("sidecar");
     let kept = {

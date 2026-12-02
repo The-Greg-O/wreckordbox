@@ -25,7 +25,7 @@ use crate::{io, Fingerprint, Result, SidecarError};
 /// The version of the stored shape this crate reads and writes. A store from
 /// a newer wreckordbox is refused rather than guessed at; an older one is
 /// brought up to date by [`MIGRATIONS`] when it is opened.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 /// Maximum length of a Fact's optional plain-text reason, in Unicode scalar values.
 pub const MAX_REASON_CHARS: usize = 500;
@@ -50,6 +50,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (10, crate::set_plans::SCHEMA),
     (11, crate::lyrics::SCHEMA),
     (12, FACT_REASON_SCHEMA),
+    (13, crate::set_plans::REVISION_SCHEMA),
 ];
 
 // A migration added without raising `SCHEMA_VERSION`, or the reverse,

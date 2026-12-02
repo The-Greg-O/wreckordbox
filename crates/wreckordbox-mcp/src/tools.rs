@@ -7,6 +7,8 @@
 //! are, with the fixed ones of [`Tool::fixed`] added, so it is the service
 //! that checks them and says what is wrong.
 
+pub(crate) mod set_plan;
+
 use serde_json::{json, Map, Value};
 
 /// What a tool's command can change.
@@ -933,7 +935,7 @@ pub fn catalogue() -> Vec<Tool> {
         "read_set_plan",
         "setplans.show",
         "One kept Set plan: the ordered tracks and each transition's score and reasons (`wreckordbox set-plan show`).",
-        vec![("id", integer("The Set plan's identifier, from `read_set_plans`."))],
+        vec![("id", integer("The Set plan's identifier, from `read_set_plans`.")), ("full", boolean("Include the Recipe and every transition reason."))],
         vec!["id"],
     );
 
@@ -1299,6 +1301,7 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["id"],
         json!({}),
     );
+    set_plan::register(&mut b);
     b.add(
         "change_set_plan_build",
         "setplans.build",
@@ -1310,6 +1313,7 @@ pub fn catalogue() -> Vec<Tool> {
          keeps nothing. Name the pool by `ids`, `selection`, or both.",
         vec![
             ("recipe", text("The Recipe's text (TOML, `version = 1`).")),
+            ("full", boolean("Return the whole scored plan.")),
             ("recipe_file", text("Where the Recipe was read from, kept with the plan.")),
             ("ids", texts("Tracks of the pool by identifier.")),
             (
@@ -1321,7 +1325,8 @@ pub fn catalogue() -> Vec<Tool> {
                         "search": {"type": "string"},
                         "playlist": {"type": "string"},
                         "genre": {"type": "string"},
-                        "energy": {"type": "string"}
+                        "energy": {"type": "string"},
+                        "my_tags": {"type":"array","items":{"type":"string"}}
                     },
                     "additionalProperties": false
                 }),
@@ -1634,6 +1639,7 @@ pub fn bulk_other(command: &str) -> bool {
             | "playlists.copy"
             | "playlists.reorder"
             | "setplans.build"
+            | "setplans.to_playlist"
             | "mytags.rename"
             | "runs.unwind"
             | "library.rebuild_from_stick"

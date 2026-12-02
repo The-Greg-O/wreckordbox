@@ -60,6 +60,8 @@
 //! There is no clock here: recency is measured to `as_of`, or to the
 //! newest date added in the pool, so the same Recipe and pool always give
 //! the same plan.
+mod placement;
+pub use placement::{Pin, Section};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -100,6 +102,11 @@ impl fmt::Display for Problem {
 pub struct Recipe {
     pub name: String,
     pub tracks: usize,
+    pub pin: Vec<Pin>,
+    pub section: Vec<Section>,
+    pub length_seconds: Option<u32>,
+    pub overlap_seconds: u32,
+    pub start_clock: Option<String>,
     pub intensity: Option<Intensity>,
     pub tempo: Option<Tempo>,
     pub key: Option<Key>,
@@ -240,6 +247,37 @@ impl Intensity {
 }
 
 impl Recipe {
+    /// Default scoring for an ordered playlist with no Recipe target.
+    #[must_use]
+    pub fn draft(tracks: usize) -> Self {
+        Self {
+            name: String::new(),
+            tracks,
+            pin: Vec::new(),
+            section: Vec::new(),
+            length_seconds: None,
+            overlap_seconds: 30,
+            start_clock: None,
+            intensity: None,
+            tempo: Some(Tempo {
+                max_change: None,
+                fold: false,
+                min_bpm: None,
+                max_bpm: None,
+                weight: 1.0,
+            }),
+            key: Some(Key {
+                max_moves: None,
+                key_lock: true,
+                max_detune: None,
+                variety: 0.0,
+                weight: 1.0,
+            }),
+            situations: None,
+            recency: None,
+            genre: None,
+        }
+    }
     /// Reads and checks a Recipe. Every mistake found is reported, sorted
     /// by line.
     ///
@@ -319,6 +357,13 @@ struct Raw {
     #[serde(default)]
     name: String,
     tracks: Option<Spanned<i64>>,
+    length: Option<Spanned<String>>,
+    overlap_seconds: Option<Spanned<u32>>,
+    start_clock: Option<Spanned<String>>,
+    #[serde(default)]
+    pin: Vec<Spanned<Pin>>,
+    #[serde(default)]
+    section: Vec<Spanned<Section>>,
     intensity: Option<Spanned<RawIntensity>>,
     tempo: Option<Spanned<RawTempo>>,
     key: Option<Spanned<RawKey>>,
@@ -471,7 +516,33 @@ impl Check<'_> {
             }
             Some(_) => {}
         }
+        let length_seconds = raw.length.as_ref().and_then(|l| {
+            let seconds = placement::duration(l.get_ref()).filter(|n| *n > 0);
+            if seconds.is_none() {
+                self.at(l, "length must be a positive running time H:MM:SS".into());
+            }
+            if raw.tracks.is_some() {
+                self.at(l, "give length or tracks, never both".into());
+            }
+            seconds
+        });
+        let overlap_seconds = raw.overlap_seconds.as_ref().map_or(30, |s| {
+            if *s.get_ref() > 180 {
+                self.at(s, "overlap_seconds must be from 0 to 180".into());
+            }
+            *s.get_ref()
+        });
+        let start_clock = raw.start_clock.map(|s| {
+            if crate::clock::wall_minutes(s.get_ref()).is_none() {
+                self.at(
+                    &s,
+                    "start_clock needs a wall time HH:MM (00:00 to 23:59)".into(),
+                );
+            }
+            s.into_inner()
+        });
         let tracks = match &raw.tracks {
+            None if raw.length.is_some() => Some(0),
             None => {
                 self.nowhere(
                     "the Recipe does not say how many tracks the set holds; write `tracks = N`"
@@ -685,7 +756,13 @@ impl Check<'_> {
             None => None,
             Some(checked) => Some(checked?),
         };
+        let pin = self.pins(&raw.pin, tracks.filter(|n| *n > 0));
         Some(Recipe {
+            pin,
+            section: self.sections(raw.section),
+            length_seconds,
+            overlap_seconds,
+            start_clock,
             name: raw.name,
             tracks: tracks?,
             intensity,

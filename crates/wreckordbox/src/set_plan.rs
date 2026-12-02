@@ -11,6 +11,9 @@ use wreckordbox_service::set_plans::{commands, Build, Built, Check, Checked, Lis
 use wreckordbox_service::tracks::TrackSelection;
 use wreckordbox_service::{codes, Client, ServiceError};
 
+mod editing;
+mod playlists;
+
 #[derive(Subcommand)]
 pub enum SetPlanCommands {
     /// Check a Recipe file, naming each mistake and its line. Fails when
@@ -31,10 +34,33 @@ pub enum SetPlanCommands {
     /// When no plan keeps the Recipe's limits, it says which criterion is
     /// in the way, keeps nothing and fails. The Library is not changed.
     Build(BuildArgs),
-    /// Show a kept Set plan; with `--json`, in full.
+    /// Show a kept Set plan. Use --full for every transition reason.
     Show {
         #[arg(value_name = "SET_PLAN_ID")]
         id: i64,
+        #[arg(long)]
+        full: bool,
+    },
+    /// Edit a draft. Positions are one-based and operations run left to right.
+    Edit(editing::EditArgs),
+    /// Save a draft to the Library as an ordinary playlist.
+    ToPlaylist(playlists::Save),
+    /// Start a Sidecar draft in a playlist's current order.
+    FromPlaylist(playlists::FromPlaylist),
+    /// Remove a kept draft from the Sidecar.
+    Delete {
+        id: i64,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
+        source: SourceArg,
+    },
+    /// Give a kept draft a new name.
+    Rename {
+        id: i64,
+        name: String,
+        #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
+        source: SourceArg,
     },
     /// List the kept Set plans, newest first.
     List,
@@ -47,6 +73,9 @@ pub enum SetPlanCommands {
 
 #[derive(Args)]
 pub struct BuildArgs {
+    /// Include every transition reason.
+    #[arg(long)]
+    full: bool,
     /// The Recipe file.
     #[arg(value_name = "RECIPE")]
     file: PathBuf,
@@ -65,6 +94,9 @@ pub struct BuildArgs {
     /// Every track with this Energy (the star rating), or a range `3..5`.
     #[arg(long, value_name = "ENERGY")]
     energy: Option<String>,
+    /// Require each My Tag in the pool selection (repeat for multiple tags).
+    #[arg(long = "my-tag")]
+    my_tags: Vec<String>,
     /// Every track in the Library.
     #[arg(long)]
     all: bool,
@@ -82,6 +114,69 @@ fn read(file: &Path) -> Result<(String, String), ServiceError> {
         )
     })?;
     Ok((text, absolute.display().to_string()))
+}
+
+fn build(
+    client: &mut Client,
+    as_json: bool,
+    args: &BuildArgs,
+) -> Result<(String, bool), ServiceError> {
+    let (recipe, recipe_file) = read(&args.file)?;
+    let selects = args.all
+        || !args.my_tags.is_empty()
+        || args.playlist.is_some()
+        || args.search.is_some()
+        || args.genre.is_some()
+        || args.energy.is_some();
+    if args.ids.is_empty() && !selects {
+        return Err(ServiceError::new(
+            codes::BAD_REQUEST,
+            "name the pool: track ids, --playlist, --search, --genre, --energy, or --all",
+        ));
+    }
+    let asked = Build {
+        recipe,
+        recipe_file: Some(recipe_file),
+        ids: args.ids.clone(),
+        selection: selects.then(|| TrackSelection {
+            search: args.search.clone().unwrap_or_default(),
+            playlist: args.playlist.clone(),
+            genre: args.genre.clone(),
+            energy: args.energy.clone(),
+            my_tags: args.my_tags.clone(),
+            ..TrackSelection::default()
+        }),
+        source: args.source.clone(),
+    };
+    let built: Built = client.call(commands::SETPLANS_BUILD, json!(asked))?;
+    let text = if as_json {
+        json!(built).to_string()
+    } else {
+        let mut out = if let Some(plan) = &built.set_plan {
+            display(plan, args.full)
+        } else if let Some(why) = &built.unsatisfiable {
+            let mut out = why.message.clone();
+            for out_track in &why.left_out {
+                let _ = write!(out, "\n  {}", out_track.message);
+            }
+            out
+        } else {
+            String::new()
+        };
+        if !built.waiting_remeasure.is_empty() {
+            let count = built.waiting_remeasure.len();
+            let _ = write!(
+                        out,
+                        "\n{count} {} of the pool {} waiting to be measured again (Intensity of an older method version, never mixed with this one) and {} not used: wreckordbox intensity measure {}",
+                        if count == 1 { "track" } else { "tracks" },
+                        if count == 1 { "is" } else { "are" },
+                        if count == 1 { "was" } else { "were" },
+                        built.waiting_remeasure.join(" ")
+                    );
+        }
+        out
+    };
+    Ok((text, built.built))
 }
 
 /// Runs one `set-plan` subcommand: what to print, and whether it went well.
@@ -114,69 +209,56 @@ pub fn run(
             };
             Ok((text, checked.valid))
         }
-        SetPlanCommands::Build(args) => {
-            let (recipe, recipe_file) = read(&args.file)?;
-            let selects = args.all
-                || args.playlist.is_some()
-                || args.search.is_some()
-                || args.genre.is_some()
-                || args.energy.is_some();
-            if args.ids.is_empty() && !selects {
-                return Err(ServiceError::new(
-                    codes::BAD_REQUEST,
-                    "name the pool: track ids, --playlist, --search, --genre, --energy, or --all",
-                ));
-            }
-            let asked = Build {
-                recipe,
-                recipe_file: Some(recipe_file),
-                ids: args.ids.clone(),
-                selection: selects.then(|| TrackSelection {
-                    search: args.search.clone().unwrap_or_default(),
-                    playlist: args.playlist.clone(),
-                    genre: args.genre.clone(),
-                    energy: args.energy.clone(),
-                    ..TrackSelection::default()
-                }),
-                source: args.source.clone(),
-            };
-            let built: Built = client.call(commands::SETPLANS_BUILD, json!(asked))?;
-            let text = if as_json {
-                json!(built).to_string()
-            } else {
-                let mut out = if let Some(plan) = &built.set_plan {
-                    plan_text(plan)
-                } else if let Some(why) = &built.unsatisfiable {
-                    let mut out = why.message.clone();
-                    for out_track in &why.left_out {
-                        let _ = write!(out, "\n  {}", out_track.message);
-                    }
-                    out
-                } else {
-                    String::new()
-                };
-                if !built.waiting_remeasure.is_empty() {
-                    let count = built.waiting_remeasure.len();
-                    let _ = write!(
-                        out,
-                        "\n{count} {} of the pool {} waiting to be measured again (Intensity of an older method version, never mixed with this one) and {} not used: wreckordbox intensity measure {}",
-                        if count == 1 { "track" } else { "tracks" },
-                        if count == 1 { "is" } else { "are" },
-                        if count == 1 { "was" } else { "were" },
-                        built.waiting_remeasure.join(" ")
-                    );
-                }
-                out
-            };
-            Ok((text, built.built))
-        }
-        SetPlanCommands::Show { id } => {
+        SetPlanCommands::Build(args) => build(client, as_json, args),
+        SetPlanCommands::Show { id, full } => {
             let plan: SetPlan = client.call(commands::SETPLANS_SHOW, json!(Show { id: *id }))?;
             Ok((
                 if as_json {
                     json!(plan).to_string()
                 } else {
-                    plan_text(&plan)
+                    display(&plan, *full)
+                },
+                true,
+            ))
+        }
+        SetPlanCommands::ToPlaylist(args) => playlists::save(client, as_json, args),
+        SetPlanCommands::FromPlaylist(args) => playlists::from(client, as_json, args),
+        SetPlanCommands::Edit(args) => editing::run(client, as_json, args),
+        SetPlanCommands::Delete {
+            id,
+            dry_run,
+            source,
+        } => {
+            let result: serde_json::Value = client.call(
+                commands::SETPLANS_DELETE,
+                json!({ "id": id, "dry_run": dry_run, "source": source }),
+            )?;
+            let verb = if *dry_run { "Would delete" } else { "Deleted" };
+            Ok((
+                if as_json {
+                    result.to_string()
+                } else {
+                    format!(
+                        "{verb} Set plan {id} {} ({} tracks).",
+                        result["name"], result["tracks"]
+                    )
+                },
+                true,
+            ))
+        }
+        SetPlanCommands::Rename { id, name, source } => {
+            let result: serde_json::Value = client.call(
+                commands::SETPLANS_RENAME,
+                json!({ "id": id, "name": name, "source": source }),
+            )?;
+            Ok((
+                if as_json {
+                    result.to_string()
+                } else {
+                    format!(
+                        "Renamed Set plan {id} from {} to {name:?}.",
+                        result["previous_name"]
+                    )
                 },
                 true,
             ))
@@ -209,6 +291,15 @@ pub fn run(
 
 /// A kept plan in words: the tracks in order, each transition's score and
 /// reasons beneath the track it leads to, and what was left out.
+fn display(kept: &SetPlan, full: bool) -> String {
+    let summary = wreckordbox_service::set_plans::summary::compact(&json!(kept));
+    if full {
+        format!("{summary}\n{}", plan_text(kept))
+    } else {
+        summary
+    }
+}
+
 fn plan_text(kept: &SetPlan) -> String {
     let plan = &kept.plan;
     let mut out = format!(
