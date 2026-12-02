@@ -13,6 +13,7 @@ import {
   type PlanTrack,
   type SetPlanData,
 } from "@/lib/setPlan";
+import { saveSetPlanOrder } from "@/lib/setPlanChange";
 import { SetViewBody } from "./SetViewBody";
 import { measured, readSetPlan, recheck, withSettled } from "./useSetPlans";
 import styles from "./SetPlanView.module.css";
@@ -114,16 +115,65 @@ export function SetPlanView({
   const selectedAt = tracks.findIndex(t => t.id === draft?.selected);
   const moved = draft ? movedCount(draft.data.tracks, tracks) : 0;
 
+  const commitOrder = useCallback((
+    base: PlanDraft,
+    nextTracks: PlanTrack[],
+    nextSelected: string | null,
+    undoSlot: PlanTrack[] | null,
+  ) => {
+    const optimistic: PlanDraft = {
+      ...base,
+      tracks: nextTracks,
+      selected: nextSelected,
+      undoTracks: undoSlot,
+    };
+    update(optimistic);
+    void (async () => {
+      try {
+        const backend = await getBackend();
+        const result = await saveSetPlanOrder(backend, id, base.data, nextTracks);
+        const latest = drafts.get(id);
+        if (!latest || latest !== optimistic) return;
+        if (result.kind === "saved") {
+          update({
+            ...latest,
+            data: result.data,
+            tracks: result.tracks,
+            unsavedLocal: false,
+          });
+        } else if (result.kind === "fallback") {
+          update({
+            ...latest,
+            tracks: result.tracks,
+            unsavedLocal: true,
+          });
+        } else {
+          update(base);
+          setError(`Could not save Set plan order: ${result.message}`);
+        }
+      } catch (e) {
+        if (drafts.get(id) === optimistic) update(base);
+        setError(`Could not save Set plan order: ${errorMessage(e)}`);
+      }
+    })();
+  }, [drafts, id, update]);
+
   const handleMove = useCallback((from: number, to: number) => {
     if (!draft) return;
     const nextTracks = moveTrack(tracks, from, to);
-    update({ ...draft, tracks: nextTracks, undoTracks: tracks, unsavedLocal: true });
-  }, [draft, tracks, update]);
+    commitOrder(draft, nextTracks, draft.selected, tracks);
+  }, [draft, tracks, commitOrder]);
 
   const handleUndo = useCallback(() => {
     if (!draft?.undoTracks) return;
-    update({ ...draft, tracks: draft.undoTracks, undoTracks: null });
-  }, [draft, update]);
+    const targetTracks = draft.undoTracks;
+    const nextSel = draft.selected && targetTracks.some(t => t.id === draft.selected) ? draft.selected : null;
+    if (draft.unsavedLocal) {
+      update({ ...draft, tracks: targetTracks, selected: nextSel, undoTracks: null });
+      return;
+    }
+    commitOrder(draft, targetTracks, nextSel, null);
+  }, [draft, update, commitOrder]);
 
   const handleReset = useCallback(() => {
     if (!draft) return;
@@ -136,7 +186,7 @@ export function SetPlanView({
     if (inPlan >= 0) {
       const next = [...tracks];
       [next[selectedAt], next[inPlan]] = [next[inPlan]!, next[selectedAt]!];
-      update({ ...draft, tracks: next, undoTracks: tracks, unsavedLocal: true });
+      commitOrder(draft, next, draft.selected, tracks);
       setSwap(false);
       return;
     }
@@ -168,7 +218,7 @@ export function SetPlanView({
       if (drafts.get(id) !== draft) throw new Error("The order changed while the replacement was being read. Choose the swap again.");
       const next = [...tracks];
       next[selectedAt] = candidate;
-      update({ ...draft, tracks: next, selected: candidate.id, undoTracks: tracks, unsavedLocal: true });
+      commitOrder(draft, next, candidate.id, tracks);
       setSwap(false);
     } catch (e) {
       setError(`Could not swap track: ${errorMessage(e)}`);

@@ -1549,6 +1549,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "review_rejected",
     "review_reopen",
     "set_plan_read",
+    "set_plan_change",
     "set_plan_rows",
     "review_waiting",
     "run_edit_command",
