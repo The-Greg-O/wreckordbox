@@ -7,7 +7,9 @@
 .tools button:hover { border-color: var(--role-accent); }
 .tools button:focus-visible { outline: 2px solid var(--role-accent); outline-offset: 1px; }
 .tools button:disabled { opacity: .45; cursor: default; }
-.cues { display: flex; gap: 6px; min-width: 0; overflow-x: auto; padding: 2px; }
+/* One height whether the track has cues or not (a cue button is 28px, the "no cues" text is not),
+   and no scrollbar to add its own when the cues overflow: the row must not move as tracks change. */
+.cues { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-x: auto; padding: 2px; box-sizing: border-box; height: 32px; scrollbar-width: none; }
 .cue { display: flex; align-items: center; gap: 8px; padding: 3px 8px; flex: none; border-bottom: 2px solid var(--cue-colour) !important; }
 .cue b { color: var(--role-text-bright); }
 .cue span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
