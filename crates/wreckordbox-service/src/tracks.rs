@@ -95,6 +95,29 @@ pub struct TrackRecord {
     pub my_tags: Vec<TrackTag>,
     /// The playlists the track is in, intelligent ones included.
     pub playlists: Vec<TrackPlaylist>,
+    /// How many memory cues the track has, memory loops included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_cues: Option<u32>,
+    /// How many hot cues the track has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hot_cues: Option<u32>,
+    /// The track's Intensity (the track at its hardest, 0 to 1) by the
+    /// method version in use, as last recorded. Only from `tracks.query`
+    /// asked for it (`with_intensity`, or an `intensity` filter); `null`
+    /// there for a track with none, or one waiting to be measured again.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub intensity: Option<Option<f64>>,
+}
+
+/// A field that is there, `null` included, as distinct from one left out.
+// Absent, `null` and a number are three answers here.
+#[allow(clippy::option_option)]
+fn present<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Option<f64>>, D::Error> {
+    Option::<f64>::deserialize(input).map(Some)
 }
 
 /// A MyTag on a track.
@@ -193,6 +216,21 @@ pub struct TrackSelection {
     /// A playlist, by identifier or by name: only its tracks, in its order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playlist: Option<String>,
+    /// How many memory cues (loops included) the track has, or a range
+    /// (`2..` is two or more).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_cues: Option<String>,
+    /// How many hot cues the track has, or a range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hot_cues: Option<String>,
+    /// The track's Intensity, 0 to 1, as a range (`0.6..`, `..0.4`,
+    /// `0.5..0.7`), or `none` for tracks with no current Intensity. Only
+    /// `tracks.query` takes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intensity: Option<String>,
+    /// Answer each track's Intensity with it (`tracks.query` only).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub with_intensity: bool,
     /// The most tracks to return; [`DEFAULT_PAGE_LIMIT`] when left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
@@ -221,7 +259,11 @@ pub struct TrackPage {
 }
 
 /// Answers `tracks.get` and `tracks.query`.
-pub(crate) fn answer(library: &OpenLibrary, request: &Request) -> Result<Value, ServiceError> {
+pub(crate) fn answer(
+    library: &OpenLibrary,
+    stems: &crate::stems::Stems,
+    request: &Request,
+) -> Result<Value, ServiceError> {
     let index = library.index()?;
     let decoded =
         |e: serde_json::Error| bad_request(format!("bad arguments to {}: {e}", request.command));
@@ -234,7 +276,7 @@ pub(crate) fn answer(library: &OpenLibrary, request: &Request) -> Result<Value, 
         } else {
             serde_json::from_value(request.args.clone()).map_err(decoded)?
         };
-        serde_json::to_value(query(&index, &selection)?)
+        serde_json::to_value(query(&index, stems, &selection)?)
     };
     answer.map_err(|e| ServiceError::new(codes::SERVICE_FAILED, e.to_string()))
 }
@@ -253,9 +295,36 @@ fn get(index: &rbl_index::Library, id: &str) -> Result<TrackRecord, ServiceError
 
 fn query(
     index: &Arc<rbl_index::Library>,
+    stems: &crate::stems::Stems,
     selection: &TrackSelection,
 ) -> Result<TrackPage, ServiceError> {
-    let rows = matching(index, selection)?;
+    // Intensity is the Sidecar's: read once for the selection, when asked.
+    let wanted = selection
+        .intensity
+        .as_deref()
+        .map(crate::track_extras::IntensityFilter::parse)
+        .transpose()?;
+    let intensities = if wanted.is_some() || selection.with_intensity {
+        Some(crate::track_extras::intensities(stems)?)
+    } else {
+        None
+    };
+    let intensity_of = |row: Row| -> Option<f64> {
+        let id = index
+            .ids
+            .get(row as usize)
+            .copied()
+            .unwrap_or(0)
+            .to_string();
+        intensities.as_ref().and_then(|all| all.get(&id).copied())
+    };
+    let mut unfiltered = selection.clone();
+    unfiltered.intensity = None;
+    let mut rows = matching(index, &unfiltered)?;
+    if let Some(wanted) = &wanted {
+        rows.retain(|&row| wanted.admits(intensity_of(row)));
+    }
+    let selection = &unfiltered;
     let limit = selection.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
     let total = rows.len();
     let offset = selection.offset.min(total);
@@ -264,7 +333,13 @@ fn query(
         .get(offset..end)
         .unwrap_or(&[])
         .iter()
-        .map(|&row| record(index, row))
+        .map(|&row| {
+            let mut track = record(index, row);
+            if intensities.is_some() {
+                track.intensity = Some(intensity_of(row));
+            }
+            track
+        })
         .collect();
     Ok(TrackPage {
         tracks,
@@ -286,6 +361,7 @@ pub(crate) fn matching(
         Some(wanted) => playlist_source(index, wanted)?,
         None => TrackSource::Collection,
     };
+    crate::track_extras::refuse_intensity(selection)?;
     let view = index.open_view(&ViewSpec {
         source,
         sort: SortColumn::TrackNo,
@@ -324,6 +400,7 @@ pub(crate) fn matching(
     if let Some(wanted) = selection.analysed {
         rows.retain(|&row| analysed(index, row) == wanted);
     }
+    crate::track_extras::by_cues(index, selection, &mut rows)?;
     Ok(rows)
 }
 
@@ -334,38 +411,15 @@ pub(crate) fn playlist_source(
 ) -> Result<TrackSource, ServiceError> {
     // Let go of the tree before the view takes it again.
     let playlists = index.playlists();
-    let by_id = (0..playlists.len()).find(|&at| {
-        playlists
-            .ids
-            .get(at)
-            .is_some_and(|id| id.to_string() == wanted)
-    });
-    let found = if let Some(at) = by_id {
-        at
-    } else {
-        let named: Vec<usize> = (0..playlists.len())
-            .filter(|&at| playlists.name(at) == wanted)
-            .collect();
-        match named.as_slice() {
-            [] => {
-                return Err(ServiceError::new(
-                    PLAYLIST_NOT_FOUND,
-                    format!("there is no playlist {wanted:?} in the Library"),
-                ))
-            }
-            [one] => *one,
-            several => {
-                let ids: Vec<String> = several
-                    .iter()
-                    .filter_map(|&at| playlists.ids.get(at).map(u64::to_string))
-                    .collect();
-                return Err(bad_request(format!(
-                    "{} playlists are named {wanted:?}; name one by its identifier: {}",
-                    several.len(),
-                    ids.join(", ")
-                )));
-            }
+    let found = match crate::playlist_ref::find(&playlists, wanted) {
+        Ok(at) => at,
+        Err(crate::playlist_ref::Missed::NotFound) => {
+            return Err(ServiceError::new(
+                PLAYLIST_NOT_FOUND,
+                format!("there is no playlist {wanted:?} in the Library"),
+            ))
         }
+        Err(crate::playlist_ref::Missed::Ambiguous(refused)) => return Err(refused),
     };
     Ok(if playlists.is_folder(found) {
         TrackSource::PlaylistFolder(found)
@@ -652,7 +706,11 @@ pub(crate) fn record(index: &rbl_index::Library, row: Row) -> TrackRecord {
         .collect();
     let year = index.year.get(at).copied().unwrap_or(0);
     let date_added = text(&index.date_added);
+    let (memory_cues, hot_cues) = crate::track_extras::cue_counts(index, row);
     TrackRecord {
+        memory_cues: Some(memory_cues),
+        hot_cues: Some(hot_cues),
+        intensity: None,
         id: index.ids.get(at).copied().unwrap_or(0).to_string(),
         title: text(&index.title),
         artist: index.artist_name(row).to_owned(),

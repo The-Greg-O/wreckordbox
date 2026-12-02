@@ -320,6 +320,9 @@ mod tests {
     use super::*;
     fn parent() -> TrackRecord {
         TrackRecord {
+            memory_cues: None,
+            hot_cues: None,
+            intensity: None,
             id: "1".into(),
             title: "Parent".into(),
             artist: "DJ".into(),

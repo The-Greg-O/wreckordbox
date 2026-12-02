@@ -328,6 +328,11 @@ impl Session {
                 json!({"generation":snapshot["generation"], "max":ceiling}),
             );
         }
+        if tool.name == "change_intensity_measure" {
+            return crate::tools::intensity::measure(&mut client, &args);
+        }
+        let curve = tool.name == "read_intensity"
+            && args.remove("curve").as_ref().and_then(Value::as_bool) == Some(true);
         let summarize = matches!(
             tool.command,
             "setplans.show" | "setplans.build" | "setplans.edit"
@@ -348,6 +353,9 @@ impl Session {
         }
         if summarize {
             crate::tools::set_plan::summarize(tool.command, &mut result);
+        }
+        if tool.name == "read_intensity" && !curve {
+            crate::tools::intensity::compact(&mut result);
         }
         Ok(result)
     }

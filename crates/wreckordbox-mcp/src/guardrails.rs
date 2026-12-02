@@ -20,6 +20,15 @@ pub fn read(
         .unwrap_or(false);
     // Validate fields even for an empty result.
     wreckordbox_service::compact::rows(&mut json!({}), &fields, full)?;
+    // Intensity is the Sidecar's, read only by the query.
+    if fields.iter().any(|field| field == "intensity")
+        && !matches!(tool.command, "tracks.list" | "tracks.query")
+    {
+        return Err(ServiceError::new(
+            "bad_request",
+            "the field intensity is answered by read_tracks_query (and read_tracks): name the playlist or the tracks there",
+        ));
+    }
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
     if limit == 0 || limit > 200 {
         return Err(ServiceError::new(
@@ -35,6 +44,12 @@ pub fn read(
     ) {
         if let Some(filter) = args.remove("filter") {
             args.insert("search".into(), filter);
+        }
+        // Intensity is read from the Sidecar only when it is asked for.
+        if matches!(tool.command, "tracks.list" | "tracks.query")
+            && fields.iter().any(|field| field == "intensity")
+        {
+            args.insert("with_intensity".into(), json!(true));
         }
         let command = if tool.command == "tracks.list" {
             "tracks.query"

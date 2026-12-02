@@ -43,6 +43,7 @@ mod mutants_follow;
 mod mytag_edits;
 mod mytag_projection;
 mod playlist_making;
+mod playlist_names;
 mod projection;
 mod projection_barriers;
 mod projection_failures;

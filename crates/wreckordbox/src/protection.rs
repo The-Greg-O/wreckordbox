@@ -56,6 +56,10 @@ pub fn protection(
 /// What a person is told beside an error, when there is something they can
 /// do about it from here.
 pub fn hint(error: &ServiceError) -> Option<&'static str> {
-    (error.code == codes::LIBRARY_PROTECTED)
-        .then_some("Or turn it off here: wreckordbox protection off")
+    // An agent is told whose decision the switch is, and nothing more.
+    (error.code == codes::LIBRARY_PROTECTED
+        && !error
+            .message
+            .contains(wreckordbox_service::protection::AGENT_MESSAGE))
+    .then_some("Or turn it off here: wreckordbox protection off")
 }

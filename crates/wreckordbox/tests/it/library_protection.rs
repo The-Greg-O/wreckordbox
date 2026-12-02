@@ -58,6 +58,62 @@ fn a_rating_is_refused_while_protection_is_on_and_nothing_changes() {
     assert_eq!(listed_rating(&sandbox, "10003"), 0);
 }
 
+/// An agent is never told to turn the switch: that is the DJ's decision.
+const AGENT_MESSAGE: &str = "Library Protection is on. Turning it off is the DJ's decision: ask him to turn it off in Preferences, then try again.";
+
+#[test]
+fn an_agent_is_told_to_ask_the_dj_and_never_to_turn_protection_off() {
+    let sandbox = Sandbox::new();
+    sandbox.protect(true);
+
+    let run = sandbox.cli(&[
+        "--json",
+        "tracks",
+        "--source",
+        "agent:helper",
+        "rate",
+        "10003",
+        "4",
+    ]);
+    assert!(!run.status.success());
+    let error = run.error_json();
+    assert_eq!(error["error"]["code"], "library_protected");
+    assert_eq!(error["error"]["message"], AGENT_MESSAGE);
+
+    // In an agent's own Run too, whatever source the command names.
+    let started = sandbox.cli(&[
+        "--json",
+        "runs",
+        "start",
+        "--source",
+        "agent:helper",
+        "--description",
+        "Rate the new arrivals",
+    ]);
+    assert!(started.status.success(), "{}", started.stderr);
+    let id = started.json()["id"].to_string();
+    let run = sandbox.cli(&["--json", "tracks", "--run", &id, "rate", "10003", "4"]);
+    assert!(!run.status.success());
+    assert_eq!(run.error_json()["error"]["message"], AGENT_MESSAGE);
+    // By hand as well, with no word of the command that turns it off.
+    let run = sandbox.cli(&["tracks", "--source", "agent:helper", "rate", "10003", "4"]);
+    assert!(run.stderr.contains(AGENT_MESSAGE), "{}", run.stderr);
+    assert!(!run.stderr.contains("protection off"), "{}", run.stderr);
+
+    // A tool, like the DJ, is told in the window's words.
+    let run = sandbox.cli(&[
+        "--json",
+        "tracks",
+        "--source",
+        "tool:importer",
+        "rate",
+        "10003",
+        "4",
+    ]);
+    assert_eq!(run.error_json()["error"]["message"], MESSAGE);
+    assert_eq!(listed_rating(&sandbox, "10003"), 0);
+}
+
 #[test]
 fn the_same_rating_succeeds_once_protection_is_off() {
     let sandbox = Sandbox::new();

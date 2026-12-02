@@ -16,7 +16,8 @@ pub enum PlaylistEditCommands {
     /// entry taken out is removed with it; Undo in the window brings both
     /// back.
     Remove {
-        /// The playlist's identifier: the ID column of `playlists tree`.
+        /// The playlist: its identifier (the ID column of `playlists tree`)
+        /// or its exact name.
         #[arg(value_name = "PLAYLIST_ID")]
         playlist: String,
         /// The tracks' identifiers.

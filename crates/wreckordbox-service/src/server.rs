@@ -495,6 +495,18 @@ impl Shared {
             Ok(guard) => guard,
             Err(error) => return (Err(error), None),
         };
+        // A playlist named by its name is the playlist with that
+        // identifier, for every command that takes one.
+        if crate::playlist_ref::applies(&guarded) {
+            let named = self.with_library(|library| {
+                let index = library.index()?;
+                let lists = index.playlists();
+                crate::playlist_ref::canonical(&lists, &mut guarded)
+            });
+            if let Err(refused) = named.and_then(|done| done) {
+                return (Err(refused), None);
+            }
+        }
         let request = &guarded;
         // The host's commands never wait long on the audio disk (wbx-2ce).
         let _whose = crate::audio_check::host_scope(connection.is_none());
@@ -718,7 +730,7 @@ impl Shared {
                 })
             }
             crate::tracks::TRACKS_GET | crate::tracks::TRACKS_QUERY => {
-                self.with_library(|library| crate::tracks::answer(library, request))?
+                self.with_library(|library| crate::tracks::answer(library, &self.stems, request))?
             }
             crate::native_stems::commands::STEMS_WRITE => {
                 // To a Stick, not the Library: only the lookup takes it.

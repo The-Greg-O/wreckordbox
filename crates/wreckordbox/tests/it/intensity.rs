@@ -1283,3 +1283,116 @@ fn measuring_several_tracks_says_in_words_how_many_were_of_an_older_version() {
     );
     stop_service(&sandbox);
 }
+
+#[test]
+fn a_measuring_names_who_asked_and_the_track_query_finds_tracks_by_intensity_and_cues() {
+    let sandbox = Sandbox::new();
+    let hard = import(&sandbox, "Glass Tide.wav", &loud_busy(4.0));
+    let soft = import(&sandbox, "Low Lantern.wav", &quiet_sparse(4.0));
+    let unmeasured = import(&sandbox, "Salt Road.wav", &loud_busy_at(4.0, 110.0, 0.4));
+    sandbox.edit(|writer| {
+        writer.add_cue(&hard, 0, 1_000).unwrap();
+        writer.add_cue(&hard, 0, 2_000).unwrap();
+        writer.add_cue(&hard, 0, 3_000).unwrap();
+        writer.add_cue(&hard, 1, 3_500).unwrap();
+        writer.add_cue(&soft, 0, 1_000).unwrap();
+    });
+
+    // `--source` as on every changing command: the Run is the asker's,
+    // the Measurements the measuring tool's.
+    let measured = ok(
+        &sandbox,
+        &[
+            "--json",
+            "intensity",
+            "measure",
+            "--source",
+            "agent:helper",
+            &hard,
+            &soft,
+        ],
+    );
+    assert_eq!(measured["measured"], 2, "{measured}");
+    let run = measured["run"].as_i64().unwrap().to_string();
+    let shown = ok(&sandbox, &["--json", "runs", "show", &run]);
+    assert_eq!(shown["run"]["source"]["kind"], "agent", "{shown}");
+    assert_eq!(shown["run"]["source"]["name"], "helper", "{shown}");
+    assert_eq!(show(&sandbox, &hard)["intensity"]["source"]["kind"], "tool");
+
+    let query = |args: &[&str]| {
+        let mut all = vec!["--json", "tracks", "query", "--limit", "1000"];
+        all.extend_from_slice(args);
+        ok(&sandbox, &all)
+    };
+    let ids = |page: &Value| -> Vec<String> {
+        page["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|track| track["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // "Which track has several memory cues" is one call.
+    let several = query(&["--memory-cues", "2.."]);
+    assert_eq!(ids(&several), vec![hard.clone()], "{several}");
+    assert_eq!(several["tracks"][0]["memory_cues"], 3);
+    assert_eq!(several["tracks"][0]["hot_cues"], 1);
+    assert_eq!(ids(&query(&["--hot-cues", "1"])), vec![hard.clone()]);
+    assert!(ids(&query(&["--memory-cues", "0"])).contains(&unmeasured));
+
+    // Intensity as a field and as a filter.
+    let page = query(&[
+        "--compact",
+        "--fields",
+        "intensity,memory_cues",
+        "--location",
+        "audio",
+    ]);
+    let row = |id: &str| {
+        page["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|track| track["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let (high, low) = (
+        row(&hard)["intensity"].as_f64().unwrap(),
+        row(&soft)["intensity"].as_f64().unwrap(),
+    );
+    assert!(high > low, "{page}");
+    assert!(row(&unmeasured)["intensity"].is_null(), "{page}");
+    assert_eq!(row(&soft)["memory_cues"], 1, "{page}");
+    let middle = format!("{:.3}..", (high + low) / 2.0);
+    assert_eq!(ids(&query(&["--intensity", &middle])), vec![hard.clone()]);
+    assert_eq!(
+        ids(&query(&["--intensity", "none", "--location", "Salt Road"])),
+        vec![unmeasured.clone()]
+    );
+    // By hand, the columns asked about are shown.
+    let text = sandbox.cli(&["tracks", "query", "--memory-cues", "2.."]);
+    assert!(text.stdout.contains("MEMORY CUES"), "{}", text.stdout);
+
+    // A filter that is not a number or a range says what one is.
+    let bad = sandbox.cli(&["--json", "tracks", "query", "--intensity", "loud"]);
+    assert!(!bad.status.success());
+    assert_eq!(bad.error_json()["error"]["code"], "bad_request");
+    // A command that selects without the Sidecar says so, not nothing.
+    let unknown = sandbox.cli(&[
+        "--json",
+        "tracks",
+        "query",
+        "--compact",
+        "--fields",
+        "mytags",
+    ]);
+    assert!(!unknown.status.success());
+    let message = unknown.error_json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("valid fields"), "{message}");
+    assert!(message.contains("my_tags"), "{message}");
+    assert!(message.contains("intensity"), "{message}");
+}

@@ -43,6 +43,7 @@ pub mod mytag_projection;
 pub mod native_stems;
 pub mod playlist_edits;
 pub mod playlist_making;
+mod playlist_ref;
 pub mod preview_fingerprints;
 pub mod projection;
 pub mod projection_barriers;
@@ -69,6 +70,7 @@ pub mod stems_status;
 pub mod stick_load;
 pub mod stick_rebuild;
 pub mod tag_panel;
+mod track_extras;
 pub mod track_filter;
 pub mod tracks;
 

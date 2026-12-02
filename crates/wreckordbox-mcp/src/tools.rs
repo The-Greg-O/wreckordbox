@@ -7,6 +7,7 @@
 //! are, with the fixed ones of [`Tool::fixed`] added, so it is the service
 //! that checks them and says what is wrong.
 
+pub(crate) mod intensity;
 pub(crate) mod set_plan;
 
 use serde_json::{json, Map, Value};
@@ -428,6 +429,9 @@ pub fn catalogue() -> Vec<Tool> {
                 }),
             ),
             ("playlist", text("Only this playlist's tracks, by name or identifier; a folder is everything beneath it.")),
+            ("memory_cues", text("How many memory cues (memory loops included) the track has, or a range: `2..` is two or more, `0` none.")),
+            ("hot_cues", text("How many hot cues the track has, or a range.")),
+            ("intensity", text("The track's Intensity (0 to 1, by the method version in use, as last recorded) as a range: `0.6..`, `..0.4`, `0.5..0.7`; `none` is every track with no current Intensity. Each track is answered with its `intensity`.")),
             ("limit", integer(LIMIT)),
             ("offset", integer(OFFSET)),
         ],
@@ -471,7 +475,7 @@ pub fn catalogue() -> Vec<Tool> {
         vec![
             (
                 "id",
-                text("The playlist's identifier, from `read_playlists`."),
+                text("The playlist, by its identifier (from `read_playlists`) or its exact name; a name two lists carry is refused with the candidates."),
             ),
             ("limit", integer(LIMIT)),
         ],
@@ -791,7 +795,7 @@ pub fn catalogue() -> Vec<Tool> {
          and the room before and after (`wreckordbox stick dry-run`). Writes nothing. Loading is CLI-only.",
         vec![
             ("stick", text("Where the Stick is mounted, as an absolute path: `path` in `read_sticks`.")),
-            ("playlists", texts("The playlists' identifiers; a folder stands for everything in it.")),
+            ("playlists", texts("The playlists, each by identifier or exact name; a folder stands for everything in it.")),
         ],
         vec!["stick", "playlists"],
     );
@@ -824,11 +828,20 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_intensity",
         "intensity.show",
-        "The Intensity the Sidecar holds for one track (`wreckordbox intensity show`). `audio` says \
-         whether it was compared with the audio file: `unchecked` means as last recorded, not confirmed. \
-         `summary.intensity` is the track at its hardest (0 to 1). `needs_remeasure` means the value is of \
-         an older method version, on another scale: never compare it with a current one.",
-        vec![("id", text(TRACK_ID)), ("wait_ms", integer(WAIT_MS))],
+        "The Intensity the Sidecar holds for one track, in a few numbers (`wreckordbox intensity show`): \
+         `intensity` is the track at its hardest (0 to 1), `mean` and `low` its average and its calmest, \
+         `version` the method version that measured it; `measured: false` with nulls when it has none. \
+         `audio` says whether it was compared with the audio file: `unchecked` means as last recorded, \
+         not confirmed. `needs_remeasure` means the value is of an older method version, on another \
+         scale: never compare it with a current one. With `curve: true` the answer is the whole stored \
+         Measurement instead (about 65 KB a track): the numbers are then at \
+         `intensity.value.summary`, the curves at `intensity.value.curve` and `intensity.value.bars`. \
+         For many tracks at once use `read_tracks_query` with `fields: [\"intensity\"]`.",
+        vec![
+            ("id", text(TRACK_ID)),
+            ("wait_ms", integer(WAIT_MS)),
+            ("curve", boolean("The whole Measurement with every curve, not the few numbers.")),
+        ],
         vec!["id"],
     );
     b.read(
@@ -1101,7 +1114,7 @@ pub fn catalogue() -> Vec<Tool> {
         "playlists.copy",
         "Copies a playlist beside it, with its tracks in order and a copy of each Mutant (`wreckordbox playlists copy`).",
         vec![
-            ("playlist", text("The playlist's identifier.")),
+            ("playlist", text("The playlist, by its identifier or its exact name.")),
             ("name", text("The copy's name; left out, the name and \"copy\".")),
         ],
         vec!["playlist"],
@@ -1113,7 +1126,7 @@ pub fn catalogue() -> Vec<Tool> {
         "playlists.remove",
         "Takes every entry of these tracks out of a playlist, with their Mutants (`wreckordbox playlists remove`).",
         vec![
-            ("playlist", text("The playlist's identifier.")),
+            ("playlist", text("The playlist, by its identifier or its exact name.")),
             ("tracks", texts("The tracks' identifiers.")),
         ],
         vec!["playlist", "tracks"],
@@ -1125,7 +1138,7 @@ pub fn catalogue() -> Vec<Tool> {
         "playlists.reorder",
         "Puts a playlist's entries in a new order; Mutants stay on their entries (`wreckordbox playlists reorder`).",
         vec![
-            ("playlist", text("The playlist's identifier.")),
+            ("playlist", text("The playlist, by its identifier or its exact name.")),
             ("entries", texts("Every `entry_id` of the playlist once, in the new order.")),
         ],
         vec!["playlist", "entries"],
@@ -1140,7 +1153,7 @@ pub fn catalogue() -> Vec<Tool> {
          answers its identifier as `playlist` (`wreckordbox playlists create`).",
         vec![
             ("name", text("The playlist's name.")),
-            ("parent", text("The folder to make it in, from `read_playlists`; left out, the top level.")),
+            ("parent", text("The folder to make it in, by identifier (from `read_playlists`) or exact name; left out, the top level.")),
             ("at", position("Its place among the folder's items")),
             ("tracks", texts("Its first tracks' identifiers, in order.")),
         ],
@@ -1171,7 +1184,7 @@ pub fn catalogue() -> Vec<Tool> {
         "Adds tracks to a playlist, at the end or from a position; a track already in it is skipped \
          unless `allow_duplicates`. An intelligent playlist is refused (`wreckordbox playlists add`).",
         vec![
-            ("playlist", text("The playlist's identifier.")),
+            ("playlist", text("The playlist, by its identifier or its exact name.")),
             ("tracks", texts("The tracks' identifiers, in the order they go in.")),
             ("at", position("The position the first of them takes")),
             ("allow_duplicates", boolean("Add a track the playlist already holds again.")),
@@ -1185,7 +1198,10 @@ pub fn catalogue() -> Vec<Tool> {
         "playlists.rename",
         "Renames a playlist or folder (`wreckordbox playlists rename`).",
         vec![
-            ("playlist", text("The playlist's or folder's identifier.")),
+            (
+                "playlist",
+                text("The playlist or folder, by its identifier or its exact name."),
+            ),
             ("name", text("The new name.")),
         ],
         vec!["playlist", "name"],
@@ -1198,7 +1214,10 @@ pub fn catalogue() -> Vec<Tool> {
         "Moves a playlist or folder, with everything in it, into a folder or to the top level \
          (`wreckordbox playlists move`).",
         vec![
-            ("playlist", text("The playlist's or folder's identifier.")),
+            (
+                "playlist",
+                text("The playlist or folder, by its identifier or its exact name."),
+            ),
             (
                 "parent",
                 text("The folder to move it into; left out, the top level."),
@@ -1301,6 +1320,7 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["id"],
         json!({}),
     );
+    intensity::register(&mut b);
     set_plan::register(&mut b);
     b.add(
         "change_set_plan_build",
@@ -1569,7 +1589,7 @@ pub fn catalogue() -> Vec<Tool> {
         ) {
             tool.properties.insert(
                 "fields".into(),
-                texts("Additional TrackRecord fields to include alongside compact fields."),
+                texts("Additional track fields to include alongside the compact ones: any field of a track record, `memory_cues` and `hot_cues` (how many of each the track has), and, from `read_tracks_query` and `read_tracks` only, `intensity` (the track at its hardest, 0 to 1, by the method version in use; null for a track with none). An unknown name is refused with the valid ones."),
             );
             tool.properties.insert(
                 "full".into(),
