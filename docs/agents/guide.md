@@ -33,15 +33,19 @@ what changed since yours. Newest first:
   `--dry-run` says so first. The new `cues list` and `cues remove` read
   and remove a track's cues. `lookup check` ignores a catalogue's number
   after an artist's name, and `--propose-held` records a held candidate
-  for Review at low confidence.
+  for Review at low confidence. A read that loses the service is asked
+  once more; `lyrics import-embedded` takes track ids as plain arguments;
+  `lyrics fetch` lists the tracks it did not reach in `not_reached`; a tag
+  term given without its parent is answered with the terms it may mean.
   Sections: `status`, `guide`, `what-changed`,
   `where-you-are-the-guides-and-long-answers`, `facts-record`,
   `facts-record-many`, `facts-stale`, `review-waiting`, `cues`, `cues-list`,
-  `cues-remove`, `lookup-check`.
+  `cues-remove`, `lookup-check`, `how-the-command-works`,
+  `lyrics-import-embedded`, `lyrics-fetch`.
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 5526b856b0504fe0 -->
+<!-- guide-content: ef91127442998fd6 -->
 
 ## Rules that bind you
 
@@ -132,6 +136,16 @@ explicit request to turn Library Protection off, and takes a required
   Protection is on), `propose_only` ("Assistants may only propose" is on for
   `agent:*` sources: record a Fact for Review instead), and `write_refused`
   (another guard said no, such as rekordbox running; the message is the reason).
+- **A read that loses the service is asked once more.** The window hosts the
+  service, so a window that restarts takes it away for a moment. A reading
+  command (`status`, `tracks list`/`show`/`query`/`file-tags`, `mytags
+  list`/`show`/`tracks`, `playlists tree`/`tracks`, `history`, `cues list`,
+  `facts show`/`stale`/`kinds`/`standing`, `review waiting`/`rejected`,
+  `lyrics show`/`list`/`search`) and every MCP read tool waits 1.5 s
+  (`WRECKORDBOX_RETRY_WAIT_MS`) and asks again, once, before it fails with
+  `service_failed` ("lost the Library service ... asked again"). A command
+  that changes anything is never sent twice: when one fails this way, read
+  the state back before you repeat it.
 - **Reads never write.** No reading command changes the Library, the Sidecar
   or a Stick.
 - **What "changes the Library" means.** Ratings, colour labels, MyTags,
@@ -1381,7 +1395,12 @@ Fails: `invalid_source` (no source and no Run), an undeclared kind or a value
 of the wrong type (including overlapping `--add`/`--remove` terms or `--remove`
 with `--source dj`), `bad_request` (reason over 500 characters or control
 characters), `track_not_found`, a Tag schema with a mistake (every `facts.*`
-command is refused until it is fixed).
+command is refused until it is fixed). A term of a Tag schema dimension that
+is not one of its terms but is near some (given without its parent, as
+`melodic` for `house-melodic`; in another case; with a slip) is refused
+with them first: `genre has no "melodic"; did you mean house-melodic,
+techno-melodic? genre is one of: ...`. Record the one you meant; when two
+are offered, the track's other tags or the DJ decide which.
 
 **A value the DJ already rejected.** The DJ's rejection is of the suggestion
 (this track, field, value and source): the same value from the same source
@@ -2229,8 +2248,9 @@ without a date, a bad date), `invalid_source`, `track_not_found`,
 Changes the Sidecar: reads the lyrics already in tracks' audio tags (ID3v2
 `SYLT` then `USLT` in MP3, AIFF and WAV; Vorbis `LYRICS` then `UNSYNCEDLYRICS`
 in FLAC and Ogg; MP4 `©lyr`) and records each as source `tool:file-tags`, all
-in one Run of `--source` (required unless `--run`). `--tracks ID...` (left out:
-every track), `--dry-run` (reads and reports, records nothing, needs no source).
+in one Run of `--source` (required unless `--run`). The tracks are plain
+arguments, `<TRACK_ID>...`, or `--tracks ID...`, or both (left out: every
+track). `--dry-run` (reads and reports, records nothing, needs no source).
 The audio files are only read. A file without lyrics is `none` and records
 nothing (it does not mean the track has none); a missing or unreadable file is
 `failed` with its `problem`. Refused, dry run included, for a Library hosted on
@@ -2257,6 +2277,13 @@ only `status` (`found`, `instrumental`, `not_found`, `ambiguous`, `skipped`,
 `fact` ID and `reason`. Never overwrites a DJ-supplied or embedded lyrics
 record unless `--replace` is given.
 
+A batch is not refused whole for one track. A track that is not in the
+Library, or that was not reached because the Library service was lost or
+recording stopped part-way, is listed in `not_reached` with its `reason`
+(and `stopped` says why the batch ended early); the text output ends with
+`N not reached: ID ... Ask for these again.` What was recorded before stays
+recorded: ask again for only the tracks in `not_reached`.
+
 ```sh
 wreckordbox --json lyrics fetch 10001 10002 --source agent:claude
 ```
@@ -2269,7 +2296,7 @@ wreckordbox --json lyrics fetch 10001 10002 --source agent:claude
              "synced": false, "line_count": 0}]}
 ```
 
-Fails: `track_not_found`, `invalid_source`, `run_finished`, `sidecar_on_stick`.
+Fails: `invalid_source`, `run_finished`, `sidecar_on_stick`.
 
 ### `wreckordbox lyrics list`
 

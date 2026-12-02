@@ -1966,3 +1966,31 @@ fn a_list_whose_order_is_its_tree_converts_as_it_always_did() {
         ]
     );
 }
+
+#[test]
+fn a_term_given_without_its_parent_is_answered_with_the_terms_it_may_mean() {
+    let sandbox = Sandbox::new();
+    write_schema(&sandbox, WRITTEN_BY_HAND);
+
+    let refused = dj_records(&sandbox, "10001", "genre", &["melodic"]);
+
+    assert_eq!(code(&refused), "wrong_value_type");
+    let message = refused.error_json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("genre has no \"melodic\"; did you mean house-melodic, techno-melodic?"),
+        "{message}"
+    );
+    // A word that is near nothing is answered as before, with the terms.
+    let far = dj_records(&sandbox, "10001", "genre", &["garage"]);
+    let message = far.error_json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        message.contains("genre is one of: house, ") && !message.contains("did you mean"),
+        "{message}"
+    );
+}

@@ -28,6 +28,7 @@ mod playlist_edits;
 mod playlist_making;
 mod project;
 mod project_mytags;
+mod retry;
 mod set_plan;
 mod set_plan_guide;
 mod sources;
@@ -368,7 +369,14 @@ enum TrackCommands {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(&cli) {
+    // A read that loses the service (the window restarting) is asked once
+    // more; a command that may change something never is.
+    let outcome = if retry::reads_only(&cli.command) {
+        wreckordbox_service::retry::once(|| run(&cli))
+    } else {
+        run(&cli)
+    };
+    match outcome {
         Ok(code) => code,
         Err(error) => {
             let mut stderr = std::io::stderr();

@@ -500,3 +500,127 @@ fn removing_cues_honours_library_protection_and_removes_all_or_none() {
     let missing = sandbox.cli(&["--json", "cues", "list", "no-such-track"]);
     assert_eq!(missing.error_json()["error"]["code"], "track_not_found");
 }
+
+#[test]
+fn import_embedded_takes_track_ids_as_plain_arguments_as_well_as_with_tracks() {
+    let sandbox = Sandbox::new();
+    let ids = |report: &serde_json::Value| -> Vec<String> {
+        report["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["track"]["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    let plain = ok(
+        &sandbox,
+        &["lyrics", "import-embedded", "--dry-run", "10001", "10002"],
+    );
+    assert_eq!(ids(&plain), ["10001", "10002"], "{plain}");
+    let named = ok(
+        &sandbox,
+        &[
+            "lyrics",
+            "import-embedded",
+            "--dry-run",
+            "--tracks",
+            "10001",
+            "10002",
+        ],
+    );
+    assert_eq!(ids(&named), ["10001", "10002"]);
+    // Both at once are one list.
+    let both = ok(
+        &sandbox,
+        &[
+            "lyrics",
+            "import-embedded",
+            "10003",
+            "--dry-run",
+            "--tracks",
+            "10001",
+        ],
+    );
+    assert_eq!(ids(&both), ["10001", "10003"], "{both}");
+}
+
+#[test]
+fn a_lyrics_batch_names_the_tracks_it_did_not_reach_and_carries_on_with_the_rest() {
+    let sandbox = Sandbox::new();
+    // No lyrics source answers here (a closed local port): the track that
+    // is in the Library is reported as failed, the one that is not as not
+    // reached, and the batch is not refused whole.
+    let mut command = sandbox.command();
+    command
+        .env("WRECKORDBOX_LOOKUP_LRCLIB_URL", "http://127.0.0.1:1")
+        .args([
+            "--json",
+            "lyrics",
+            "fetch",
+            "--dry-run",
+            "10001",
+            "99999",
+            "10002",
+        ]);
+    let run = sandbox.run(&mut command);
+    assert!(run.status.success(), "{}{}", run.stdout, run.stderr);
+    let report = run.json();
+
+    let reached: Vec<&str> = report["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["track"].as_str().unwrap())
+        .collect();
+    assert_eq!(reached, ["10001", "10002"], "{report}");
+    assert_eq!(
+        report["not_reached"].as_array().unwrap().len(),
+        1,
+        "{report}"
+    );
+    assert_eq!(report["not_reached"][0]["track"], "99999");
+
+    let mut command = sandbox.command();
+    command
+        .env("WRECKORDBOX_LOOKUP_LRCLIB_URL", "http://127.0.0.1:1")
+        .args(["lyrics", "fetch", "--dry-run", "10001", "99999"]);
+    let text = sandbox.run(&mut command);
+    assert!(
+        text.stdout.contains("99999: not reached: ")
+            && text
+                .stdout
+                .contains("1 not reached: 99999. Ask for these again."),
+        "{}",
+        text.stdout
+    );
+}
+
+#[test]
+fn a_read_that_loses_the_service_is_asked_once_more_before_it_fails() {
+    use std::io::BufRead;
+    let sandbox = Sandbox::new();
+    // Where the service's socket is, something that takes one command and
+    // goes away without answering: a window that is restarting.
+    let socket = sandbox.config().socket_path(sandbox.location());
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let going = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(&stream).read_line(&mut line);
+        drop(listener);
+        let _ = std::fs::remove_file(&socket);
+        line
+    });
+
+    let mut command = sandbox.command();
+    command
+        .env("WRECKORDBOX_RETRY_WAIT_MS", "300")
+        .args(["--json", "tracks", "list", "--limit", "1"]);
+    let read = sandbox.run(&mut command);
+
+    assert!(going.join().unwrap().contains("tracks.list"));
+    assert!(read.status.success(), "{}{}", read.stdout, read.stderr);
+    assert_eq!(read.json()["tracks"].as_array().unwrap().len(), 1);
+}

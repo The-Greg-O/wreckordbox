@@ -174,9 +174,15 @@ impl Session {
         }
         if tool.cut_to_budget {
             let asked = crate::budget::Asked::take(&mut arguments, false);
-            let mut result = self.read(tool, arguments)?;
+            // A read changes nothing, so one that loses the service (the
+            // window restarting) is asked once more before it fails.
+            let mut result =
+                wreckordbox_service::retry::once(|| self.read(tool, arguments.clone()))?;
             crate::budget::fit(&mut result, asked);
             return Ok(result);
+        }
+        if tool.effect == crate::tools::Effect::Read {
+            return wreckordbox_service::retry::once(|| self.run_checked(tool, arguments.clone()));
         }
         self.run_checked(tool, arguments)
     }

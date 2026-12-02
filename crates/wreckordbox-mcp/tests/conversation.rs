@@ -780,10 +780,18 @@ fn the_set_planning_guide_is_read_without_a_service() {
     .unwrap();
     // The table of contents by default: the whole guide overflowed a client.
     assert!(guide.get("markdown").is_none(), "{guide}");
-    assert_eq!(guide["contents"][0], "keys: 1. Keys", "{}", guide["contents"]);
+    assert_eq!(
+        guide["contents"][0], "keys: 1. Keys",
+        "{}",
+        guide["contents"]
+    );
     assert!(guide.to_string().len() < 20_000);
-    let keys = structured(&server.call("read_set_planning_guide", json!({"section": "keys"}))).clone();
-    assert!(keys["markdown"].as_str().unwrap().starts_with("## 1. Keys"), "{keys}");
+    let keys =
+        structured(&server.call("read_set_planning_guide", json!({"section": "keys"}))).clone();
+    assert!(
+        keys["markdown"].as_str().unwrap().starts_with("## 1. Keys"),
+        "{keys}"
+    );
     assert!(document.contains(keys["markdown"].as_str().unwrap()));
     let whole = structured(&server.call("read_set_planning_guide", json!({"full": true}))).clone();
     assert_eq!(whole["markdown"], document);
@@ -1607,11 +1615,8 @@ fn read_tracks_file_tags_is_compact_by_default_and_supports_raw() {
     assert!(compact["tracks"][0]["raw"].is_null(), "{compact}");
     assert_eq!(compact["tracks"][0]["summary"]["artwork"]["present"], true);
 
-    let full = structured(&server.call(
-        "read_tracks_file_tags",
-        json!({"ids": [id], "raw": true}),
-    ))
-    .clone();
+    let full = structured(&server.call("read_tracks_file_tags", json!({"ids": [id], "raw": true})))
+        .clone();
     assert!(full["tracks"][0]["raw"].is_array(), "{full}");
     assert!(!full["tracks"][0]["raw"].as_array().unwrap().is_empty());
 }
@@ -1632,11 +1637,23 @@ fn the_instructions_say_first_which_library_and_build_and_start_nothing() {
             && lines[0].contains(sandbox.location.master_db.to_str().unwrap()),
         "{instructions}"
     );
-    assert!(lines[1].starts_with("Build: 0.1.0, built 2"), "{instructions}");
-    assert!(instructions.contains("no service is running for this Library"), "{instructions}");
+    assert!(
+        lines[1].starts_with("Build: 0.1.0, built 2"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("no service is running for this Library"),
+        "{instructions}"
+    );
     assert!(instructions.contains("Guide: version "), "{instructions}");
-    assert!(instructions.contains("Call read_status first"), "{instructions}");
-    assert!(instructions.contains("Never claim to be the DJ"), "{instructions}");
+    assert!(
+        instructions.contains("Call read_status first"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Never claim to be the DJ"),
+        "{instructions}"
+    );
     // Saying where it is started nothing.
     assert!(Client::connect(&server.socket).is_err());
     assert!(!sandbox.path("run").exists());
@@ -1647,7 +1664,10 @@ fn the_instructions_of_a_server_on_a_running_service_say_what_the_service_says()
     let sandbox = Sandbox::new();
     sandbox.protect(true);
     std::fs::write(
-        sandbox.location.master_db.with_file_name("wreckordbox-copy.json"),
+        sandbox
+            .location
+            .master_db
+            .with_file_name("wreckordbox-copy.json"),
         r#"{"copied_from":"/elsewhere/master.db","copied_at":1}"#,
     )
     .unwrap();
@@ -1656,15 +1676,33 @@ fn the_instructions_of_a_server_on_a_running_service_say_what_the_service_says()
     let status = structured(&first.call("read_status", json!({}))).clone();
 
     let mut second = sandbox.server();
-    let instructions = second.start()["result"]["instructions"].as_str().unwrap().to_owned();
+    let instructions = second.start()["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
-    assert!(instructions.starts_with("Library: Copy of your Library at "), "{instructions}");
-    assert!(instructions.contains("This is a practice copy"), "{instructions}");
-    assert!(instructions.contains("Library Protection: on"), "{instructions}");
-    assert!(instructions.contains("Window: no window is open on this Library"), "{instructions}");
+    assert!(
+        instructions.starts_with("Library: Copy of your Library at "),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("This is a practice copy"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Library Protection: on"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("Window: no window is open on this Library"),
+        "{instructions}"
+    );
     // `read_status` says the same, first.
     let summary = status["summary"].as_str().unwrap();
-    assert!(instructions.starts_with(summary), "{summary}\n---\n{instructions}");
+    assert!(
+        instructions.starts_with(summary),
+        "{summary}\n---\n{instructions}"
+    );
     assert_eq!(status["library"]["name"], "Copy of your Library");
     assert_eq!(status["library"]["practice_copy"], true);
     assert_eq!(status["library"]["tracks"], 40);
@@ -1682,16 +1720,34 @@ fn the_agent_guide_is_read_in_pieces_without_a_service() {
     server.start();
 
     let contents = structured(&server.call("read_guide", json!({}))).clone();
-    assert!(contents.to_string().len() < 20_000, "{}", contents.to_string().len());
+    assert!(
+        contents.to_string().len() < 20_000,
+        "{}",
+        contents.to_string().len()
+    );
     let version = contents["version"].as_u64().unwrap();
-    assert!(contents["contents"].as_array().unwrap().iter().any(|l| l == "  tracks-rate"), "{contents}");
+    assert!(
+        contents["contents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "  tracks-rate"),
+        "{contents}"
+    );
     assert_eq!(contents["what_changed"][0]["version"], version);
 
     let section = structured(&server.call("read_guide", json!({"section": "tracks rate"}))).clone();
     assert_eq!(section["id"], "tracks-rate");
-    assert!(section["markdown"].as_str().unwrap().starts_with("### `wreckordbox tracks rate`"));
+    assert!(section["markdown"]
+        .as_str()
+        .unwrap()
+        .starts_with("### `wreckordbox tracks rate`"));
 
-    let found = structured(&server.call("read_guide", json!({"search": "library protection refused", "limit": 2}))).clone();
+    let found = structured(&server.call(
+        "read_guide",
+        json!({"search": "library protection refused", "limit": 2}),
+    ))
+    .clone();
     assert_eq!(found["matches"].as_array().unwrap().len(), 2);
     assert!(found["next_offset"].as_u64().is_some(), "{found}");
 
@@ -1714,10 +1770,18 @@ fn a_read_longer_than_one_answer_is_cut_and_says_how_to_go_on() {
     let whole = structured(&server.call("read_playlists", json!({"full": true}))).clone();
 
     assert!(whole.get("truncated").is_none(), "{whole}");
-    assert!(whole.to_string().len() > 200, "the fixture's playlists fit: {whole}");
+    assert!(
+        whole.to_string().len() > 200,
+        "the fixture's playlists fit: {whole}"
+    );
     let said = &cut["truncated"];
-    assert!(said["shown"].as_u64().unwrap() < said["total"].as_u64().unwrap(), "{cut}");
-    assert!(cut["playlists"].as_array().unwrap().len() < whole["playlists"].as_array().unwrap().len());
+    assert!(
+        said["shown"].as_u64().unwrap() < said["total"].as_u64().unwrap(),
+        "{cut}"
+    );
+    assert!(
+        cut["playlists"].as_array().unwrap().len() < whole["playlists"].as_array().unwrap().len()
+    );
     let next = said["next_skip"].as_u64().unwrap();
     let more = structured(&server.call("read_playlists", json!({"skip": next}))).clone();
     assert_eq!(more["truncated"]["skipped"], next);
@@ -1743,31 +1807,46 @@ fn a_value_the_dj_rejected_is_warned_about_before_and_after_it_is_recorded_again
         .as_str()
         .unwrap()
         .to_owned();
-    let propose = |stars: u64, dry_run: bool| {
-        json!({"facts": [{"track": track, "kind": "energy", "value": stars}], "confidence": 0.6, "dry_run": dry_run})
-    };
+    let propose = |stars: u64, dry_run: bool| json!({"facts": [{"track": track, "kind": "energy", "value": stars}], "confidence": 0.6, "dry_run": dry_run});
     let first = structured(&server.call("change_record_facts", propose(4, false))).clone();
     assert!(first.get("warnings").is_none(), "{first}");
     // The DJ rejects it (through another client: it is not a tool).
     let fact = first["facts"][0]["id"].as_i64().unwrap();
     let _: Value = sandbox
         .client()
-        .call("review.reject", json!({"facts": [fact], "source": {"kind": "dj"}}))
+        .call(
+            "review.reject",
+            json!({"facts": [fact], "source": {"kind": "dj"}}),
+        )
         .unwrap();
 
     let preview = structured(&server.call("change_record_facts", propose(4, true))).clone();
     assert_eq!(preview["dry_run"], true);
     let message = preview["warnings"][0]["message"].as_str().unwrap();
-    assert!(message.starts_with("previously rejected on 2") && message.contains("it would be recorded but not shown"), "{message}");
+    assert!(
+        message.starts_with("previously rejected on 2")
+            && message.contains("it would be recorded but not shown"),
+        "{message}"
+    );
     let other = structured(&server.call("change_record_facts", propose(3, true))).clone();
     assert_eq!(other["warnings"].as_array().unwrap().len(), 0, "{other}");
 
     let again = structured(&server.call("change_record_facts", propose(4, false))).clone();
-    assert_eq!(again["warnings"][0]["fact"], again["facts"][0]["id"], "{again}");
-    assert!(again["warnings"][0]["message"].as_str().unwrap().contains(": recorded but not shown; propose a different value or ask the DJ"));
+    assert_eq!(
+        again["warnings"][0]["fact"], again["facts"][0]["id"],
+        "{again}"
+    );
+    assert!(again["warnings"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains(": recorded but not shown; propose a different value or ask the DJ"));
 
     // Nothing of this agent's is stale; the tool answers a list.
-    let stale = structured(&server.call("read_facts_stale", json!({"from": {"kind": "agent", "name": "test-agent"}}))).clone();
+    let stale = structured(&server.call(
+        "read_facts_stale",
+        json!({"from": {"kind": "agent", "name": "test-agent"}}),
+    ))
+    .clone();
     assert_eq!(stale["count"], 0, "{stale}");
     let waiting = structured(&server.call("read_review_waiting", json!({}))).clone();
     assert!(waiting.get("stale").is_none(), "{waiting}");
@@ -1779,7 +1858,8 @@ fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
     let track = fixture::track_id(0);
     {
         // The cues are in the Library before the service reads it.
-        let mut writer = rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
         writer.disable_automatic_backups();
         writer.add_cue(&track, 0, 1_000).unwrap();
         writer.add_cue(&track, 1, 9_000).unwrap();
@@ -1794,12 +1874,101 @@ fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
     let memory = cues[0]["id"].as_str().unwrap().to_owned();
 
     // A cue that is not this track's: refused, and nothing is removed.
-    let wrong = refused(&server.call("change_cues_remove", json!({"track": track, "cues": [memory, "no-such-cue"]})));
+    let wrong = refused(&server.call(
+        "change_cues_remove",
+        json!({"track": track, "cues": [memory, "no-such-cue"]}),
+    ));
     assert_eq!(wrong["code"], "cue_not_found", "{wrong}");
 
-    let removed = structured(&server.call("change_cues_remove", json!({"track": track, "cues": [memory]}))).clone();
+    let removed = structured(&server.call(
+        "change_cues_remove",
+        json!({"track": track, "cues": [memory]}),
+    ))
+    .clone();
     assert_eq!(removed["removed"].as_array().unwrap().len(), 1, "{removed}");
     let left = structured(&server.call("read_cues", json!({"track": track}))).clone();
     assert_eq!(left["cues"].as_array().unwrap().len(), 1, "{left}");
     assert_eq!(left["cues"][0]["kind"], "hot");
+}
+
+/// Stands where the service's socket is, as a window that is going away:
+/// takes `connections` connections, reads each one's request and closes it
+/// without answering, then is gone. Answers the commands it was sent.
+fn a_service_that_goes_away(
+    sandbox: &Sandbox,
+    connections: usize,
+) -> std::thread::JoinHandle<Vec<String>> {
+    let socket = sandbox.config().socket_path(&sandbox.location);
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        let mut taken = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while taken.len() < connections && std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    let mut line = String::new();
+                    let _ = BufReader::new(&stream).read_line(&mut line);
+                    let asked: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    taken.push(asked["command"].as_str().unwrap_or("").to_owned());
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        drop(listener);
+        let _ = std::fs::remove_file(&socket);
+        taken
+    })
+}
+
+#[test]
+fn a_read_that_loses_the_service_is_asked_once_more_and_a_change_is_not() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server_with(&[("WRECKORDBOX_RETRY_WAIT_MS", "300")]);
+    server.start();
+
+    // The window goes away under a read: the read waits, asks again, and
+    // is answered by the service that is there now.
+    let going = a_service_that_goes_away(&sandbox, 1);
+    let read = server.call("read_tracks", json!({"limit": 1}));
+    assert_eq!(going.join().unwrap().len(), 1);
+    assert_eq!(
+        structured(&read)["tracks"].as_array().unwrap().len(),
+        1,
+        "{read}"
+    );
+    let track = structured(&read)["tracks"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _: Value = sandbox.client().call("stop", json!({})).unwrap();
+    let socket = sandbox.config().socket_path(&sandbox.location);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while socket.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // A change is never sent twice: the service may have made it.
+    let going = a_service_that_goes_away(&sandbox, 2);
+    let change = refused(&server.call("change_track_rating", json!({"id": track, "rating": 4})));
+    assert_eq!(change["code"], "service_failed", "{change}");
+    assert!(
+        change["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("lost the Library service"),
+        "{change}"
+    );
+    drop(server);
+    // (The second connection is this test's server stopping the service.)
+    let sent = going.join().unwrap();
+    assert_eq!(
+        sent.iter()
+            .filter(|command| *command == "tracks.rate")
+            .count(),
+        1,
+        "{sent:?}"
+    );
 }

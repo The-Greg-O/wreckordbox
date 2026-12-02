@@ -1421,7 +1421,9 @@ pub fn catalogue() -> Vec<Tool> {
          artist, title and duration before recording matched results through `lyrics.set` in a Run. \
          Output never contains lyric text: only per-track status (found, instrumental, not_found, \
          ambiguous, skipped, failed), whether lines are synced, line count, language and source \
-         address. Never overwrites DJ-supplied or embedded lyrics unless `replace` is true.",
+         address. Never overwrites DJ-supplied or embedded lyrics unless `replace` is true. A track that \
+         is not in the Library, or that the batch stopped before, is listed in `not_reached` with why \
+         (`stopped` says why a batch ended early): ask again for only those.",
         vec![
             (
                 "tracks",
@@ -1583,7 +1585,9 @@ pub fn catalogue() -> Vec<Tool> {
             );
             tool.properties.insert(
                 "skip".into(),
-                integer("Rows of the cut list to skip: `truncated.next_skip` of the answer before."),
+                integer(
+                    "Rows of the cut list to skip: `truncated.next_skip` of the answer before.",
+                ),
             );
         }
         if tool.changes() && (bulk_tracks(tool.command) || bulk_other(tool.command)) {

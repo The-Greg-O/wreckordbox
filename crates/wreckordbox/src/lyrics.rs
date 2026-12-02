@@ -63,7 +63,11 @@ pub enum LyricsCommands {
     /// found in the Sidecar. Reports found, none or failed per track. The
     /// audio files are only read.
     ImportEmbedded {
-        /// The tracks to read, by identifier; left out, every track.
+        /// The tracks to read, by identifier; left out (and no `--tracks`),
+        /// every track.
+        #[arg(value_name = "TRACK_ID")]
+        ids: Vec<String>,
+        /// The same, as an option: `--tracks ID...`.
         #[arg(long, value_name = "TRACK_ID", num_args = 1..)]
         tracks: Vec<String>,
         /// Read and report only; record nothing.
@@ -220,11 +224,19 @@ pub fn run(
             })
         }
         LyricsCommands::ImportEmbedded {
+            ids,
             tracks,
             dry_run,
             who,
         } => {
             let mut args = serde_json::Map::new();
+            // Identifiers given plainly and with `--tracks` are one list.
+            let mut tracks = tracks.clone();
+            for id in ids {
+                if !tracks.contains(id) {
+                    tracks.push(id.clone());
+                }
+            }
             if !tracks.is_empty() {
                 args.insert("tracks".to_owned(), json!(tracks));
             }

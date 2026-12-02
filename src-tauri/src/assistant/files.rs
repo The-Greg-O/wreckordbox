@@ -435,6 +435,13 @@ The full guide for agents is at {GUIDE_URL}; read it in pieces with the
   hand.
 - When a tool refuses, tell the DJ the error's message. Do not retry the
   same change in another way to get round a refusal.
+- When recording a Fact answers a warning (the DJ already rejected that
+  value: it is recorded but not shown), or a proposal of yours is marked
+  stale (`read_facts_stale`), say so. Measure again or propose a different
+  value; do not record the same one again.
+- A read that fails with a lost Library service was already asked twice:
+  the window may be restarting. A change that fails that way may have been
+  made: read the state back before you repeat it.
 
 ## Library Protection
 
@@ -456,8 +463,9 @@ back on is always safe.
   and kind the Ledger already recorded; never substitute the DJ or guess.
 - Never run a real stem separation without the DJ asking: it takes over
   twenty minutes a track.
-- Never restore a backup, remove tracks, or delete or merge MyTags without
-  the DJ asking: these are destructive.
+- Never restore a backup, remove tracks, remove cues, or delete or merge
+  MyTags without the DJ asking: these are destructive. Removed cues come
+  back only with the DJ's Undo in the window, not with Unwind.
 - Preview before you write to a Stick: show the DJ the dry run of that load
   first.
 "
