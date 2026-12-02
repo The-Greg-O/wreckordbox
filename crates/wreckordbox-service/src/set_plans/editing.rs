@@ -8,8 +8,13 @@ use wreckordbox_sidecar::set_plans::PlanChange;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
-    Pin { track: String, at: String },
-    Unpin { track: String },
+    Pin {
+        track: String,
+        at: String,
+    },
+    Unpin {
+        track: String,
+    },
     Move {
         from: usize,
         to: usize,
@@ -56,12 +61,14 @@ pub enum Operation {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)] // Independent flags on the wire.
 struct Edit {
     id: i64,
     #[serde(default)]
     operations: Vec<Operation>,
     order: Option<Vec<String>>,
     expected_run: Option<i64>,
+    description: Option<String>,
     #[serde(default)]
     undo: bool,
     /// Go back to the plan as this revision (a Run of `setplans.history`) left it.
@@ -108,6 +115,8 @@ pub(super) fn recipe_of(
         )
     })?;
     let query = Build {
+        dry_run: false,
+        description: None,
         ids: Vec::new(),
         recipe: kept.recipe.clone(),
         recipe_file: None,
@@ -115,7 +124,8 @@ pub(super) fn recipe_of(
         selection: None,
     };
     if let Some(pins) = kept.plan.get("draft_pins") {
-        recipe.pin = serde_json::from_value(pins.clone()).map_err(|e| invalid(format!("invalid draft pins: {e}")))?;
+        recipe.pin = serde_json::from_value(pins.clone())
+            .map_err(|e| invalid(format!("invalid draft pins: {e}")))?;
     }
     super::resolve_sections(&mut recipe, &query, lookup)?;
     Ok(recipe)
@@ -147,6 +157,8 @@ pub(super) struct Gatherer<'a> {
 impl Gatherer<'_> {
     fn query(&self, ids: Vec<String>, selection: Option<TrackSelection>) -> Build {
         Build {
+            dry_run: false,
+            description: None,
             ids,
             recipe: self.kept.recipe.clone(),
             recipe_file: None,
@@ -232,7 +244,10 @@ fn clock_seconds(text: &str, start_clock: Option<&str>) -> Result<u32, ServiceEr
         if numbers[1] >= 60 || numbers[2] >= 60 {
             return Err(bad());
         }
-        return numbers[0].checked_mul(3600).and_then(|n| n.checked_add(numbers[1]*60 + numbers[2])).ok_or_else(bad);
+        return numbers[0]
+            .checked_mul(3600)
+            .and_then(|n| n.checked_add(numbers[1] * 60 + numbers[2]))
+            .ok_or_else(bad);
     }
     let (hour, minute) = match (numbers.as_slice(), half) {
         ([h], Some(_)) => (*h, 0),
@@ -325,7 +340,7 @@ struct Told {
 
 fn names(ids: &[String], titles: &BTreeMap<String, String>) -> String {
     ids.iter()
-        .map(|id| format!("{:?}", titles.get(id).unwrap_or(id)))
+        .map(|id| format!("{:?}", titles.get(id).unwrap_or(id).trim()))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -362,7 +377,10 @@ impl Editing<'_> {
     }
 
     fn title(&self, id: &str) -> String {
-        format!("{:?}", self.titles.get(id).map_or(id, String::as_str))
+        format!(
+            "{:?}",
+            self.titles.get(id).map_or(id, String::as_str).trim()
+        )
     }
 
     /// The span of a resequence or refill against the order as it is now.
@@ -376,31 +394,143 @@ impl Editing<'_> {
         let tracks = self.gatherer.ordered(ids)?;
         self.learn(&tracks);
         let recipe = &self.gatherer.recipe;
-        let scored =
-            sequence::rescore_with_mixes(recipe, &tracks, self.as_of.map(str::to_owned), self.mixes);
+        let scored = sequence::rescore_with_mixes(
+            recipe,
+            &tracks,
+            self.as_of.map(str::to_owned),
+            self.mixes,
+        );
         let starts: Vec<f64> = scored.tracks.iter().map(|t| t.start_seconds).collect();
         let (a, b) = span_of(from, to, span, &starts, recipe.start_clock.as_deref())?;
         Ok((a, b, tracks))
+    }
+
+    fn refill(
+        &mut self,
+        ids: &mut Vec<String>,
+        from: Option<usize>,
+        to: Option<usize>,
+        span: Option<&str>,
+    ) -> Result<(), ServiceError> {
+        let (a, b, tracks) = self.span(ids, from, to, span)?;
+        let pool = self.gatherer.pool(self.wider)?;
+        self.learn(&pool);
+        let recipe = &self.gatherer.recipe;
+        let time_span = span.is_some_and(|s| {
+            s.contains(':')
+                || s.to_ascii_lowercase().contains("pm")
+                || s.to_ascii_lowercase().contains("am")
+        });
+        let target = if self.keep_count {
+            None
+        } else if let Some(length) = recipe.length_seconds {
+            Some(f64::from(length))
+        } else if time_span {
+            Some(
+                sequence::rescore_with_mixes(
+                    recipe,
+                    &tracks,
+                    self.as_of.map(str::to_owned),
+                    self.mixes,
+                )
+                .running_seconds,
+            )
+        } else {
+            None
+        };
+        let filled = sequence::refill_span(
+            recipe,
+            &tracks,
+            &pool,
+            a..=b,
+            self.as_of,
+            self.mixes,
+            target,
+        )
+        .map_err(|why| {
+            invalid(format!(
+                "Cannot refill {}..{}: {why} (--pool-all or --pool-playlist; over MCP `pool`).",
+                a + 1,
+                b + 1
+            ))
+        })?;
+        let (from, to) = (a + 1, b + 1);
+        if filled.joined.is_empty() {
+            self.told.notes.push(format!(
+                "Refill {from}..{to} changed nothing: every position in the span holds a pinned track."
+            ));
+        } else {
+            self.told.notes.push(format!(
+                "Refill {from}..{to}: out {}; in {}.",
+                names(&filled.left, &self.titles),
+                names(&filled.joined, &self.titles)
+            ));
+        }
+        self.told.what.push(format!(
+            "refill {from}..{to} ({} out, {} in)",
+            filled.left.len(),
+            filled.joined.len()
+        ));
+        self.told.changes.push(json!({
+            "op": "refill", "from": from, "to": to,
+            "left": listed(&filled.left, ids, &self.titles),
+            "joined": listed(&filled.joined, &filled.order, &self.titles),
+        }));
+        let ordered = self.gatherer.ordered(&filled.order)?;
+        let seconds = sequence::rescore_with_mixes(
+            recipe,
+            &ordered,
+            self.as_of.map(str::to_owned),
+            self.mixes,
+        )
+        .running_seconds;
+        let end = sequence::clock_words(recipe.start_clock.as_deref(), seconds);
+        if let Some(change) = self.told.changes.last_mut() {
+            change["left_count"] = json!(filled.left.len());
+            change["joined_count"] = json!(filled.joined.len());
+            change["end"] = json!(end);
+        }
+        self.told.notes.push(format!(
+            "{} left, {} joined. The set ends at {end}.",
+            filled.left.len(),
+            filled.joined.len()
+        ));
+        *ids = filled.order;
+        Ok(())
     }
 
     fn apply(&mut self, ids: &mut Vec<String>, op: &Operation) -> Result<(), ServiceError> {
         let n = ids.len();
         match op {
             Operation::Pin { track, at } => {
-                if !ids.contains(track) { ids.push(track.clone()); }
+                if !ids.contains(track) {
+                    ids.push(track.clone());
+                }
                 let recipe = &mut self.gatherer.recipe;
                 let (position, clock) = if let Ok(pos) = at.parse::<usize>() {
                     index(pos, ids.len())?;
-                    if recipe.pin.iter().any(|p| p.track != *track && p.position == Some(pos)) {
+                    if recipe
+                        .pin
+                        .iter()
+                        .any(|p| p.track != *track && p.position == Some(pos))
+                    {
                         return Err(invalid(format!("position {pos} already holds another pin")));
                     }
                     (Some(pos), None)
                 } else {
                     let s = clock_seconds(at, recipe.start_clock.as_deref())?;
-                    (None, Some(format!("{}:{:02}:{:02}", s/3600, s/60%60, s%60)))
+                    (
+                        None,
+                        Some(format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)),
+                    )
                 };
                 recipe.pin.retain(|p| p.track != *track);
-                recipe.pin.push(wreckordbox_setplan::recipe::Pin { track: track.clone(), position, clock, at: None });
+                recipe.pin.push(wreckordbox_setplan::recipe::Pin {
+                    track: track.clone(),
+                    position,
+                    clock,
+                    at: None,
+                });
                 let ordered = self.gatherer.ordered(ids)?;
                 *ids = sequence::hold_pins(&self.gatherer.recipe, &ordered);
                 self.told.what.push(format!("pin {track} at {at}"));
@@ -451,9 +581,8 @@ impl Editing<'_> {
             }
             Operation::Resequence { from, to, span } => {
                 let (a, b, tracks) = self.span(ids, *from, *to, span.as_deref())?;
-                let next =
-                    sequence::resequence(&self.gatherer.recipe, &tracks, a, b, self.as_of)
-                        .map_err(invalid)?;
+                let next = sequence::resequence(&self.gatherer.recipe, &tracks, a, b, self.as_of)
+                    .map_err(invalid)?;
                 let (from, to) = (a + 1, b + 1);
                 if next == *ids {
                     self.told.notes.push(format!(
@@ -472,64 +601,7 @@ impl Editing<'_> {
                 *ids = next;
             }
             Operation::Refill { from, to, span } => {
-                let (a, b, tracks) = self.span(ids, *from, *to, span.as_deref())?;
-                let pool = self.gatherer.pool(self.wider)?;
-                self.learn(&pool);
-                let recipe = &self.gatherer.recipe;
-                let time_span = span.as_deref().is_some_and(|s| s.contains(':') || s.to_ascii_lowercase().contains("pm") || s.to_ascii_lowercase().contains("am"));
-                let target = if self.keep_count { None } else if let Some(length) = recipe.length_seconds {
-                    Some(f64::from(length))
-                } else if time_span {
-                    Some(sequence::rescore_with_mixes(recipe, &tracks, self.as_of.map(str::to_owned), self.mixes).running_seconds)
-                } else { None };
-                let filled = sequence::refill_span(
-                    recipe,
-                    &tracks,
-                    &pool,
-                    a..=b,
-                    self.as_of,
-                    self.mixes,
-                    target,
-                )
-                .map_err(|why| {
-                    invalid(format!(
-                        "Cannot refill {}..{}: {why} (--pool-all or --pool-playlist; over MCP `pool`).",
-                        a + 1,
-                        b + 1
-                    ))
-                })?;
-                let (from, to) = (a + 1, b + 1);
-                if filled.joined.is_empty() {
-                    self.told.notes.push(format!(
-                        "Refill {from}..{to} changed nothing: every position in the span holds a pinned track."
-                    ));
-                } else {
-                    self.told.notes.push(format!(
-                        "Refill {from}..{to}: out {}; in {}.",
-                        names(&filled.left, &self.titles),
-                        names(&filled.joined, &self.titles)
-                    ));
-                }
-                self.told.what.push(format!(
-                    "refill {from}..{to} ({} out, {} in)",
-                    filled.left.len(),
-                    filled.joined.len()
-                ));
-                self.told.changes.push(json!({
-                    "op": "refill", "from": from, "to": to,
-                    "left": listed(&filled.left, ids, &self.titles),
-                    "joined": listed(&filled.joined, &filled.order, &self.titles),
-                }));
-                let ordered = self.gatherer.ordered(&filled.order)?;
-                let seconds = sequence::rescore_with_mixes(recipe, &ordered, self.as_of.map(str::to_owned), self.mixes).running_seconds;
-                let end = sequence::clock_words(recipe.start_clock.as_deref(), seconds);
-                if let Some(change) = self.told.changes.last_mut() {
-                    change["left_count"] = json!(filled.left.len());
-                    change["joined_count"] = json!(filled.joined.len());
-                    change["end"] = json!(end);
-                }
-                self.told.notes.push(format!("{} left, {} joined. The set ends at {end}.", filled.left.len(), filled.joined.len()));
-                *ids = filled.order;
+                self.refill(ids, *from, *to, span.as_deref())?
             }
         }
         Ok(())
@@ -723,6 +795,17 @@ pub(super) fn edit(
                     .any(|p| p["track"] == track && p["off"] == true)
             };
             for pin in scored.pins.iter().filter(|p| p.off && !was_off(&p.track)) {
+                if args
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op, Operation::Pin { track, .. } if *track == pin.track))
+                {
+                    told.notes.push(format!(
+                        "Placed the pin as close as this order allows. {}.",
+                        pin.sentence
+                    ));
+                    continue;
+                }
                 told.notes.push(format!(
                     "This edit moved a pinned track off its place. {}. Add --hold-pins (over MCP `hold_pins`) to put pinned tracks back, moving only them.",
                     pin.sentence
@@ -730,7 +813,12 @@ pub(super) fn edit(
             }
         }
         let mut plan = to_value(&scored)?;
-        if before.plan.get("draft_pins").is_some() || args.operations.iter().any(|op| matches!(op, Operation::Pin { .. } | Operation::Unpin { .. })) {
+        if before.plan.get("draft_pins").is_some()
+            || args
+                .operations
+                .iter()
+                .any(|op| matches!(op, Operation::Pin { .. } | Operation::Unpin { .. }))
+        {
             plan["draft_pins"] = to_value(&recipe.pin)?;
         }
         plan
@@ -749,6 +837,7 @@ pub(super) fn edit(
                         what: &what,
                     },
                     &source,
+                    args.description.as_deref(),
                 )
                 .map_err(|e| stems::sidecar_error(&e))?,
         )

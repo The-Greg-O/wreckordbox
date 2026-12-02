@@ -1,16 +1,11 @@
 //! Compare the Recipe to the tracks actually playing on the Running time clock.
 use super::{level, pins::clock_words, Candidate, Plan, Recipe};
 
-pub(super) fn note(
-    plan: &mut Plan,
-    recipe: &Recipe,
-    tracks: &[&Candidate],
-    pool: Option<&[&Candidate]>,
-) {
+pub(super) fn note(plan: &mut Plan, recipe: &Recipe, pool: Option<&[&Candidate]>) {
     let Some(shape) = &recipe.intensity else {
         return;
     };
-    if tracks.is_empty() || plan.running_seconds <= 0.0 {
+    if plan.tracks.is_empty() || plan.running_seconds <= 0.0 {
         return;
     }
     let duration = recipe
@@ -29,7 +24,8 @@ pub(super) fn note(
         .filter_map(|s| {
             let i = plan.tracks.iter().rposition(|t| t.start_seconds <= s)?;
             let target = shape.target((s / duration).min(1.0));
-            let (actual, energy) = level(recipe, tracks[i])?;
+            let track = &plan.tracks[i];
+            let (actual, energy) = super::intensity_level(recipe, track.intensity, track.energy)?;
             Some(((target - actual).abs(), s, target, actual, energy))
         })
         .max_by(|a, b| a.0.total_cmp(&b.0));
@@ -72,14 +68,15 @@ pub(super) fn note(
             && shape
                 .shape
                 .iter()
-                .filter(|p| p.intensity == high.intensity)
+                .filter(|p| p.intensity.total_cmp(&high.intensity).is_eq())
                 .count()
                 == 1
         {
             let asked = high.at * duration;
-            let values: Vec<_> = tracks
+            let values: Vec<_> = plan
+                .tracks
                 .iter()
-                .map(|c| level(recipe, c).map(|p| p.0))
+                .map(|c| super::intensity_level(recipe, c.intensity, c.energy).map(|p| p.0))
                 .collect();
             if let Some(peak) = values.iter().flatten().copied().max_by(f64::total_cmp) {
                 // Tied peak tracks cover their playing intervals. Pick the closest one.

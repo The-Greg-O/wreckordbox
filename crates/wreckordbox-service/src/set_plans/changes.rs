@@ -10,6 +10,7 @@ use wreckordbox_sidecar::set_plans::PlanChange;
 struct Delete {
     id: i64,
     source: facts::SourceArg,
+    description: Option<String>,
     #[serde(default)]
     dry_run: bool,
 }
@@ -19,6 +20,7 @@ struct Delete {
 struct Rename {
     id: i64,
     source: facts::SourceArg,
+    description: Option<String>,
     name: String,
 }
 
@@ -34,6 +36,36 @@ pub(super) fn find(stems: &Stems, id: i64) -> Result<SetPlan, ServiceError> {
             format!("there is no Set plan {id}"),
         )
     })
+}
+
+/// Add current diagnostics to the read response without rewriting a saved revision.
+pub(super) fn complete_legacy_diagnostics(kept: &mut SetPlan) {
+    if kept.plan.get("mean_transition_score").is_some() {
+        return;
+    }
+    let recipe = if kept.recipe.is_empty() {
+        super::Recipe::draft(0)
+    } else if let Ok(recipe) = super::Recipe::parse_stored(&kept.recipe) {
+        recipe
+    } else {
+        return;
+    };
+    if let Ok(mut plan) =
+        serde_json::from_value::<wreckordbox_setplan::sequence::Plan>(kept.plan.clone())
+    {
+        if !kept.plan["problems"].is_object() {
+            plan.problems.sentences.clone_from(&plan.violations);
+        }
+        plan.update_diagnostics(&recipe);
+        kept.plan["mean_transition_score"] = json!(plan.mean_transition_score);
+        kept.plan["problems"] = json!(plan.problems);
+        if !plan.pins.is_empty() {
+            kept.plan["pins"] = json!(plan.pins);
+        }
+        if !plan.violations.is_empty() {
+            kept.plan["violations"] = json!(plan.violations);
+        }
+    }
 }
 
 /// Older drafts only stored values used by their original scorer. Fill the
@@ -55,6 +87,8 @@ pub(super) fn complete_legacy_tracks(
             continue;
         };
         let query = super::Build {
+            dry_run: false,
+            description: None,
             ids: vec![id.into()],
             recipe: String::new(),
             recipe_file: None,
@@ -115,9 +149,9 @@ pub(super) fn change(
     playlist_name: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Value, ServiceError> {
     let deleting = request.command == commands::SETPLANS_DELETE;
-    let (id, name, source, dry_run) = if deleting {
+    let (id, name, source, dry_run, description) = if deleting {
         let args: Delete = facts::arguments(request)?;
-        (args.id, None, args.source, args.dry_run)
+        (args.id, None, args.source, args.dry_run, args.description)
     } else {
         let args: Rename = facts::arguments(request)?;
         if args.name.trim().is_empty() {
@@ -126,7 +160,13 @@ pub(super) fn change(
                 "give the Set plan a name",
             ));
         }
-        (args.id, Some(args.name), args.source, false)
+        (
+            args.id,
+            Some(args.name),
+            args.source,
+            false,
+            args.description,
+        )
     };
     let source = facts::source(&source)?;
     let before = find(stems, id)?;
@@ -144,7 +184,7 @@ pub(super) fn change(
         Some(
             stems
                 .sidecar()?
-                .change_plan(&before, change, &source)
+                .change_plan(&before, change, &source, description.as_deref())
                 .map_err(|e| stems::sidecar_error(&e))?,
         )
     };
@@ -171,6 +211,7 @@ pub(super) fn change(
                 " Its Recipe stays on the playlist {name} ({playlist}), whose Set view still draws the Recipe's target: `wreckordbox set-plan unlink {playlist}` removes it."
             );
         }
+        message.push_str(" Deleting a draft cannot be undone.");
         result["deleted"] = json!(!dry_run);
         result["linked_playlists"] = json!(linked);
         result["message"] = json!(message);

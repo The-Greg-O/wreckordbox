@@ -280,25 +280,7 @@ impl Session {
         let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
         let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
         if let Some((count, true)) = affected.filter(|_| tool.command != "setplans.to_playlist") {
-            let mut preview = json!({"dry_run": true, "affected_count": count,
-                "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
-                "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."});
-            if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
-                preview["unwind_note"] = json!(format!("Preview only; nothing changed. {note}"));
-            }
-            // Every check a recording makes, and whether the DJ already
-            // rejected a value (it would be recorded but never shown).
-            if tool.command == "facts.record" {
-                let mut asked = args.clone();
-                insert(&mut asked, "run", run.clone());
-                insert(&mut asked, "source", source.clone());
-                let said: Value = client.call(
-                    wreckordbox_service::fact_warnings::PREVIEW,
-                    Value::Object(asked),
-                )?;
-                preview["warnings"] = said["warnings"].clone();
-            }
-            return Ok(preview);
+            return bulk_preview(tool, &mut client, args, run, source, count);
         }
         match tool.who {
             Who::Nobody => {}
@@ -352,12 +334,52 @@ impl Session {
                 ));
             }
         }
+        if tool.command == "runs.unwind" {
+            crate::unwind_hint::applied(&mut result);
+        }
         crate::tools::set_plan::summarize_if(summarize, tool.command, &mut result);
         if tool.name == "read_intensity" && !curve {
             crate::tools::intensity::compact(&mut result);
         }
         Ok(result)
     }
+}
+
+fn bulk_preview(
+    tool: &Tool,
+    client: &mut Client,
+    mut args: Map<String, Value>,
+    run: Option<Value>,
+    source: Option<Value>,
+    count: usize,
+) -> Result<Value, ServiceError> {
+    let mut preview = json!({"dry_run": true, "affected_count": count,
+        "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
+        "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."});
+    if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
+        preview["unwind_note"] = json!(format!("Preview only; nothing changed. {note}"));
+    }
+    if tool.command == "setplans.build" {
+        args.insert("dry_run".into(), json!(true));
+        insert(&mut args, "source", source);
+        let compact = crate::tools::set_plan::compact(tool.command, &mut args);
+        let mut built: Value = client.call(tool.command, Value::Object(args))?;
+        crate::tools::set_plan::summarize_if(compact, tool.command, &mut built);
+        if let (Some(preview), Some(fields)) = (preview.as_object_mut(), built.as_object()) {
+            preview.extend(fields.clone());
+        }
+    } else if tool.command == "facts.record" {
+        // Report whether the DJ already rejected the proposed value.
+        let mut asked = args;
+        insert(&mut asked, "run", run);
+        insert(&mut asked, "source", source);
+        let said: Value = client.call(
+            wreckordbox_service::fact_warnings::PREVIEW,
+            Value::Object(asked),
+        )?;
+        preview["warnings"] = said["warnings"].clone();
+    }
+    Ok(preview)
 }
 
 /// An agent's change never joins the DJ's Run: it would be recorded with

@@ -94,7 +94,8 @@ fn not_running(build: &Build, guide: u32) -> String {
     let mut welcome = false;
     let library = match wreckordbox_service::locate_library() {
         Ok(library) => {
-            welcome = Config::from_env().is_ok_and(|c| whereabouts::welcome_open(&c.socket_path(&library)));
+            welcome = Config::from_env()
+                .is_ok_and(|c| whereabouts::welcome_open(&c.socket_path(&library)));
             let (name, practice_copy) = whereabouts::library_name(&library.master_db);
             format!(
                 "Library: {name} at {}{}",
@@ -111,9 +112,13 @@ fn not_running(build: &Build, guide: u32) -> String {
     let mut lines = vec![
         library,
         format!("Build: {}", build.named()),
-        if welcome { format!("{} Library Protection: unknown.", whereabouts::WELCOME) } else { "Window: no service is running for this Library, so no window is open on it. If the DJ \
+        if welcome {
+            format!("{} Library Protection: unknown.", whereabouts::WELCOME)
+        } else {
+            "Window: no service is running for this Library, so no window is open on it. If the DJ \
          has a window open, it is on another Library: stop and say so."
-            .to_owned() },
+                .to_owned()
+        },
         format!("Guide: version {guide} (`read_guide`; `since` for what changed)."),
     ];
     lines.extend(whereabouts::warnings(None, build));

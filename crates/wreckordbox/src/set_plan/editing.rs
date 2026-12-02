@@ -1,4 +1,4 @@
-use super::{commands, json, Args, Client, ServiceError, SourceArg, TrackSelection};
+use super::{commands, json, Args, Client, ServiceError, TrackSelection};
 use std::fmt::Write as _;
 
 use clap::{Arg, ArgAction, ArgMatches, Command, FromArgMatches};
@@ -8,6 +8,7 @@ use wreckordbox_service::set_plans::summary::compact;
 #[derive(Args)]
 #[allow(clippy::struct_excessive_bools, reason = "each is a command-line flag")]
 pub struct EditArgs {
+    #[arg(value_name = "SET_PLAN_ID")]
     id: i64,
     #[arg(long)]
     full: bool,
@@ -38,8 +39,11 @@ pub struct EditArgs {
     /// Preview the complete edit without keeping it.
     #[arg(long)]
     dry_run: bool,
-    #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
-    source: SourceArg,
+    #[command(flatten)]
+    attribution: super::Attribution,
+    /// Refuse a stale draft revision.
+    #[arg(long)]
+    expected_run: Option<i64>,
 }
 
 struct Operations(Vec<Operation>);
@@ -105,9 +109,14 @@ impl FromArgMatches for Operations {
                 let op = match name {
                     "pin" => {
                         let (track, at) = first.rsplit_once('@').ok_or_else(|| invalid(first))?;
-                        Operation::Pin { track: track.into(), at: at.into() }
+                        Operation::Pin {
+                            track: track.into(),
+                            at: at.into(),
+                        }
                     }
-                    "unpin" => Operation::Unpin { track: first.into() },
+                    "unpin" => Operation::Unpin {
+                        track: first.into(),
+                    },
                     "move" => Operation::Move {
                         from: number(first)?,
                         to: number(chunk[1].1)?,
@@ -175,7 +184,7 @@ pub(super) fn run(
     let result: serde_json::Value = client.call(
         commands::SETPLANS_EDIT,
         json!({
-            "id": args.id, "operations": args.operations.0, "source": args.source,
+            "id": args.id, "operations": args.operations.0, "source": args.attribution.source, "description":args.attribution.description, "expected_run":args.expected_run,
             "dry_run": args.dry_run, "undo": args.undo, "restore": args.restore,
             "hold_pins": args.hold_pins, "keep_count": args.keep_count, "pool": pool,
         }),

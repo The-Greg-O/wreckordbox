@@ -379,37 +379,21 @@ impl Document {
                 }
             }
         }
-        let mut sections = Vec::new();
-        let mut not_shown = Vec::new();
-        let mut spent = 0;
-        for id in &ids {
-            // A section named by an old entry may have gone since.
-            let Ok(section) = self.find(id) else { continue };
-            let text = self.own_text(&section);
-            if !full && spent + text.len() > BUDGET && !sections.is_empty() {
-                not_shown.push(section.id);
-                continue;
-            }
-            spent += text.len();
-            let (shown, _) = if full {
-                (text, None)
-            } else {
-                window(text, 0, BUDGET)
-            };
-            sections.push(json!({"id": section.id, "heading": section.heading, "markdown": shown}));
-        }
-        let mut answer = json!({
-            "guide": self.name,
-            "version": version(),
-            "since": since,
-            "changes": newer.iter().map(Change::as_json).collect::<Vec<_>>(),
-            "sections": sections,
+        let sections: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.find(id).ok())
+            .map(|section| {
+                let mut item = json!({"id":section.id,"heading":section.heading});
+                if full {
+                    item["markdown"] = json!(self.own_text(&section));
+                }
+                item
+            })
+            .collect();
+        let answer = json!({
+            "guide": self.name, "version":version(), "since":since,
+            "changes":newer.iter().map(Change::as_json).collect::<Vec<_>>(), "sections": sections,
         });
-        if !not_shown.is_empty() {
-            answer["not_shown"] = json!(not_shown);
-            answer["note"] =
-                json!("More changed than one answer holds: ask for each section in `not_shown` by its id.");
-        }
         Ok(answer)
     }
 }
@@ -487,12 +471,14 @@ pub fn as_text(answer: &Value) -> String {
         for change in changed {
             line(&mut out, &change_line(change));
         }
-        for section in answer["sections"].as_array().into_iter().flatten() {
+        for markdown in answer["sections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|section| section["markdown"].as_str())
+        {
             out.push('\n');
-            line(
-                &mut out,
-                section["markdown"].as_str().unwrap_or_default().trim_end(),
-            );
+            line(&mut out, markdown.trim_end());
         }
         if let Some(note) = answer["note"].as_str() {
             line(

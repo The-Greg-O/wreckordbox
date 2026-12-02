@@ -11,6 +11,10 @@ pub fn read(
     mut args: Map<String, Value>,
     client: &mut Client,
 ) -> Result<Value, ServiceError> {
+    let include_recipe = args
+        .remove("include_recipe")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let fields: Vec<String> =
         serde_json::from_value(args.remove("fields").unwrap_or_else(|| json!([])))
             .map_err(|e| ServiceError::new("bad_request", e.to_string()))?;
@@ -61,6 +65,11 @@ pub fn read(
         args.remove("offset");
         args.insert("limit".into(), json!(offset.saturating_add(limit)));
         let mut page: Value = client.call(tool.command, json!(args))?;
+        if !include_recipe || offset != 0 {
+            if let Some(origin) = page.get_mut("set_plan").and_then(Value::as_object_mut) {
+                origin.remove("recipe");
+            }
+        }
         let total = page["total"].as_u64().unwrap_or(0);
         let offset = offset.min(total);
         let mut rows = Vec::new();
@@ -274,12 +283,18 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
     }
     if matches!(tool.command, "setplans.from_playlist" | "setplans.build") && id.is_some() {
         result["unwind"] = Value::Null;
-        result["unwind_note"] = json!("Use set-plan delete to remove the draft.");
+        result["unwind_note"] = json!(format!(
+            "Remove the draft with change_set_plan_delete {}",
+            json!({"id": result.get("set_plan").unwrap_or(result)["id"]})
+        ));
         return;
     }
     if tool.command == "setplans.edit" {
         result["unwind"] = if id.is_some() {
-            json!(format!("wreckordbox set-plan edit {} --undo", args["id"]))
+            json!(format!(
+                "change_set_plan_edit {}",
+                json!({"id":args["id"], "undo":true})
+            ))
         } else {
             Value::Null
         };
@@ -287,10 +302,28 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
     }
     if tool.command == "setplans.unlink" {
         result["unwind"] = Value::Null;
-        result["unwind_note"] = json!("To link the playlist again, save a draft over it (set-plan to-playlist --replace).");
+        result["unwind_note"] = json!(
+            "Use change_set_plan_to_playlist with id and replace to link the playlist again."
+        );
         return;
     }
-    if matches!(tool.command, "setplans.rename" | "setplans.delete") {
+    if tool.command == "setplans.delete" {
+        result["unwind"] = Value::Null;
+        if let Some(mut message) = result["message"].as_str().map(str::to_owned) {
+            for link in result["linked_playlists"].as_array().into_iter().flatten() {
+                if let Some(id) = link["playlist_id"].as_str() {
+                    message = message.replace(
+                        &format!("wreckordbox set-plan unlink {id}"),
+                        &format!("change_set_plan_unlink {}", json!({"playlist":id})),
+                    );
+                }
+            }
+            result["message"] = json!(message);
+        }
+        result["unwind_note"] = json!("Deleting a draft cannot be undone.");
+        return;
+    }
+    if tool.command == "setplans.rename" {
         result["unwind"] = Value::Null;
         result["unwind_note"] =
             json!("The Set plan change is recorded in its own Run when applied.");
@@ -337,10 +370,7 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
         });
         return;
     }
-    result["unwind"] = id.map_or_else(
-        || Value::Null,
-        |id| json!(format!("wreckordbox runs unwind {id}")),
-    );
+    result["unwind"] = id.map_or_else(|| Value::Null, |id| json!(crate::unwind_hint::call(id)));
     if id.is_none() {
         result["unwind_note"] =
             json!("No Ledger Run was created: nothing was changed, so there is nothing to unwind.");
@@ -419,7 +449,7 @@ fn special_count(
     Ok(None)
 }
 
-fn unwind_track(value: &Value) -> Option<String> {
+pub(crate) fn unwind_track(value: &Value) -> Option<String> {
     // Fact reports carry the track on either the recorded Fact or its visibility target.
     if let Some(track) = value["fact"]["track_id"]
         .as_str()

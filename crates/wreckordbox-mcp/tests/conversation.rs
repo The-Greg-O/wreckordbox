@@ -613,6 +613,13 @@ fn unwind_tools_preview_and_apply_the_same_service_operation() {
     assert_eq!(rating_of(&mut sandbox.client(), "10003"), 4);
     let applied = server.call("change_run_unwind", json!({"id":original}));
     assert_eq!(structured(&applied)["reversed"], 1);
+    assert_eq!(structured(&applied)["entries"][0]["status"], "reversed");
+    assert_eq!(structured(&applied)["affected_count"], 1);
+    assert_eq!(structured(&applied)["count_is_upper_bound"], false);
+    assert!(structured(&applied)["summary"]
+        .as_str()
+        .unwrap()
+        .contains("Put back"));
     assert_eq!(structured(&applied)["run"]["source"]["kind"], "agent");
     assert_eq!(rating_of(&mut sandbox.client(), "10003"), 0);
     assert_eq!(
@@ -686,6 +693,22 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     assert_eq!(checked["problems"][0]["line"], 4, "{checked}");
 
     let recipe = "version = 1\nname = \"Agent's warm-up\"\ntracks = 3\n[tempo]\nmax_change = 2\n";
+    let preview = structured(&server.call(
+        "change_set_plan_build",
+        json!({"recipe":recipe, "ids":["10000","10001","10002","10003"],"dry_run":true}),
+    ))
+    .clone();
+    assert!(preview["set_plan"]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("3 tracks"));
+    assert!(preview["set_plan"]["id"].is_null() && preview["run_id"].is_null());
+    assert!(
+        structured(&server.call("read_set_plans", json!({})))["set_plans"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let built = structured(&server.call(
         "change_set_plan_build",
         json!({"recipe": recipe, "full":true, "ids": ["10000", "10001", "10002", "10003"]}),
@@ -714,9 +737,10 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
         .contains("Running time"));
     assert!(structured(&compact)["plan"].is_null());
 
+    assert!(plan["plan"]["mean_transition_score"].is_number());
     let edited = server.call(
         "change_set_plan_edit",
-        json!({"id": plan["id"],"full":true,"operations":[{"op":"reverse","from":1,"to":3}]}),
+        json!({"id": plan["id"],"full":true,"expected_run":plan["run"],"operations":[{"op":"reverse","from":1,"to":3}]}),
     );
     assert_eq!(
         structured(&edited)["plan"]["tracks"][0]["id"],
@@ -748,13 +772,20 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
         json!({"id":plan["id"],"name":"Apricot"}),
     );
     let playlist = &structured(&saved)["playlist"];
+    let page = server.call("read_playlist_tracks", json!({"id":playlist,"limit":1}));
+    assert!(structured(&page)["set_plan"]["recipe"].is_null());
+    let page = server.call(
+        "read_playlist_tracks",
+        json!({"id":playlist,"limit":1,"include_recipe":true}),
+    );
+    assert_eq!(structured(&page)["set_plan"]["recipe"], recipe);
     let view = server.call("read_playlist_set_view", json!({"playlist":playlist}));
     assert_eq!(structured(&view)["origin"]["id"], plan["id"]);
     // The hint is a command that works: the Run's entry can be reversed.
     let run = structured(&saved)["run_id"].clone();
     assert_eq!(
         structured(&saved)["unwind"],
-        format!("wreckordbox runs unwind {run}"),
+        format!(r#"change_run_unwind {{"id":{run}}}"#),
         "{saved}"
     );
     let way_back = server.call("read_run_unwind", json!({"id": run}));
@@ -857,6 +888,10 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     assert_eq!(preview["linked_playlists"][0]["name"], "Apricot", "{preview}");
     let deleted = server.call("change_set_plan_delete", json!({"id": plan["id"]}));
     assert_eq!(structured(&deleted)["tracks"], 3);
+    assert!(structured(&deleted)["message"]
+        .as_str()
+        .unwrap()
+        .contains("cannot be undone"));
     assert!(structured(&deleted)["message"]
         .as_str()
         .unwrap()
@@ -1087,7 +1122,7 @@ fn protection_off_is_explicit_and_receipts_explain_switches() {
         structured(&server.call("change_track_rating", json!({"id":"10001","rating":3}))).clone();
     assert_eq!(
         changed["unwind"],
-        format!("wreckordbox runs unwind {}", changed["run_id"])
+        format!(r#"change_run_unwind {{"id":{}}}"#, changed["run_id"])
     );
     structured(&server.call("change_protection_on", json!({})));
     assert_eq!(
@@ -1134,7 +1169,7 @@ fn bulk_selection_requires_all_and_checks_ceiling_before_any_write() {
     assert!(applied["unwind"]
         .as_str()
         .unwrap()
-        .starts_with("wreckordbox runs unwind "));
+        .starts_with("change_run_unwind "));
     assert_eq!(
         refused(&server.call("change_lyrics_import_embedded", json!({"tracks":[]})))["code"],
         "whole_library_refused"
@@ -1428,7 +1463,9 @@ fn review_unwind_counts_only_distinct_tracks_it_will_reverse() {
     ))
     .clone();
     assert_eq!(preview["affected_count"], 2);
-    structured(&server.call("change_run_unwind", json!({"id":run,"max":2})));
+    let applied = server.call("change_run_unwind", json!({"id":run,"max":2}));
+    assert_eq!(structured(&applied)["affected_count"], 2);
+    assert_eq!(structured(&applied)["affected_unit"], "tracks");
     assert_eq!(rating_of(&mut sandbox.client(), "10001"), 0);
     assert_eq!(rating_of(&mut sandbox.client(), "10002"), 0);
     assert_eq!(
@@ -1766,7 +1803,10 @@ fn review_artwork_fill_is_a_guarded_tool_whose_run_unwinds() {
     let run = filled["run_id"]
         .as_i64()
         .unwrap_or_else(|| panic!("the fill's Run: {filled}"));
-    assert_eq!(filled["unwind"], format!("wreckordbox runs unwind {run}"));
+    assert_eq!(
+        filled["unwind"],
+        format!(r#"change_run_unwind {{"id":{run}}}"#)
+    );
     structured(&server.call("change_run_unwind", json!({"id": run})));
     assert_eq!(image_path(&sandbox, &covered), "", "unwound");
 }
@@ -2068,7 +2108,10 @@ fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
 
     // The way back the answer names works, and the cue is as it was.
     let run = removed["run_id"].clone();
-    assert_eq!(removed["unwind"], format!("wreckordbox runs unwind {run}"));
+    assert_eq!(
+        removed["unwind"],
+        format!(r#"change_run_unwind {{"id":{run}}}"#)
+    );
     let back = structured(&server.call("change_run_unwind", json!({"id": run}))).clone();
     assert_eq!(back["reversed"], 1, "{back}");
     let again = structured(&server.call("read_cues", json!({"track": track}))).clone();
@@ -2104,7 +2147,7 @@ fn a_change_an_agent_cannot_undo_says_so_and_offers_no_unwind_command() {
     // Making a playlist with its tracks can be unwound: the hint stays.
     assert_eq!(
         made["unwind"],
-        format!("wreckordbox runs unwind {}", made["run_id"]),
+        format!(r#"change_run_unwind {{"id":{}}}"#, made["run_id"]),
         "{made}"
     );
     let folder =

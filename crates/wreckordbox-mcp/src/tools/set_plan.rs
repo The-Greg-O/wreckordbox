@@ -1,4 +1,4 @@
-use super::{boolean, integer, text, Builder, Effect, Who};
+use super::{boolean, integer, text, texts, Builder, Effect, Who};
 use serde_json::{json, Map, Value};
 use wreckordbox_service::{Client, ServiceError};
 
@@ -49,6 +49,7 @@ pub(super) fn register(b: &mut Builder) {
         vec![
             ("playlist", text("Playlist name or identifier.")),
             ("recipe", text("Optional Recipe TOML.")),
+            ("recipe_file", text("Optional name of the supplied Recipe file.")),
             ("name", text("Draft name.")),
             ("full", boolean("Return the whole scored plan.")),
         ],
@@ -56,11 +57,13 @@ pub(super) fn register(b: &mut Builder) {
         json!({}),
     );
     b.add("change_set_plan_to_playlist","setplans.to_playlist",Effect::Library,Who::OwnRun,"Save a Set plan in playlist order through Library Protection (wreckordbox set-plan to-playlist).",
-        vec![("id",integer("Set plan identifier.")),("name",text("New playlist name.")),("folder",text("Parent folder.")),("replace",text("Existing playlist to replace.")),("dry_run",boolean("Preview track occurrences that leave and join."))],vec!["id"],json!({}));
+        vec![("id",integer("Set plan identifier.")),("name",text("New playlist name.")),("folder",text("Parent folder.")),("replace",text("Existing playlist to replace.")),("expected_run",integer("Refuse if the draft has changed since this Run.")),("dry_run",boolean("Preview track occurrences that leave, join or move."))],vec!["id"],json!({}));
     b.add(
         "change_set_plan_edit", "setplans.edit", Effect::Sidecar, Who::Starts,
         "Edit a draft in order. Positions are one-based, spans inclusive. `resequence` reorders the tracks in a span, holding both ends; `refill` brings other tracks of the pool into every position of a span (pinned tracks stay). A span is `from`,`to` or `span` \"FROM..TO\" in positions or clock times (\"9:00pm..end\", \"1:55:00..end\"). The answer's `notes` say in plain lines what happened (a resequence that changed nothing, what left and joined, a pinned track moved off its time, what an undo undid); `changes` lists what left and joined. One of: `operations` (optionally with `hold_pins`), `undo`, or `restore` (wreckordbox set-plan edit).",
         vec![("id", integer("Set plan identifier.")), ("full", boolean("Return the whole scored plan.")), ("undo",boolean("Take back the latest edit; the answer says which revision it undid.")),
+             ("expected_run",integer("Refuse if the current revision differs.")),
+             ("order",texts("A complete replacement order of track identifiers.")),
              ("restore", integer("Go back to the draft as this revision left it (`read_set_plan_history`).")),
              ("keep_count", boolean("Keep the original number of positions when refilling.")),
              ("hold_pins", boolean("After the operations, put pinned tracks back in their places, moving only them.")),
@@ -160,7 +163,7 @@ pub(crate) fn summarize(command: &str, result: &mut Value) {
     if kept["plan"].is_object() {
         kept["summary"] = json!(wreckordbox_service::set_plans::summary::compact(kept));
         // What an agent acts on stays structured beside the text.
-        for key in ["problems", "pins"] {
+        for key in ["problems", "pins", "score", "mean_transition_score"] {
             if !kept["plan"][key].is_null() {
                 kept[key] = kept["plan"][key].clone();
             }

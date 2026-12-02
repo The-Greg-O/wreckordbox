@@ -433,9 +433,17 @@ impl AppState {
     pub(crate) fn set_library_problem(&self, problem: Option<crate::dto::LibraryProblemDto>) {
         let mut current = self.library_problem.lock();
         *self.welcome_presence.lock() = match &problem {
-            Some(crate::dto::LibraryProblemDto::Welcome { master_db, .. }) =>
-                wreckordbox_service::Config::from_env().ok().and_then(|config|
-                    wreckordbox_service::whereabouts::show_welcome(std::path::Path::new(master_db), &config).ok()),
+            Some(crate::dto::LibraryProblemDto::Welcome { master_db, .. }) => {
+                wreckordbox_service::Config::from_env()
+                    .ok()
+                    .and_then(|config| {
+                        wreckordbox_service::whereabouts::show_welcome(
+                            std::path::Path::new(master_db),
+                            &config,
+                        )
+                        .ok()
+                    })
+            }
             _ => None,
         };
         *current = problem;

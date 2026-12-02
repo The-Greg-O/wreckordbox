@@ -148,5 +148,8 @@ pub fn compact(kept: &Value) -> String {
         format_start(kept, clock.total),
         plan["score"]
     );
+    if let Some(mean) = plan["mean_transition_score"].as_f64() {
+        let _ = write!(out, " · mean per transition {mean:.2}");
+    }
     out
 }

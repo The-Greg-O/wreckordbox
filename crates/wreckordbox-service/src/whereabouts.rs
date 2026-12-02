@@ -84,8 +84,15 @@ pub struct Whereabouts {
 /// The runtime directory or presence file could not be opened or locked.
 pub fn show_welcome(database: &Path, config: &crate::Config) -> std::io::Result<std::fs::File> {
     std::fs::create_dir_all(&config.runtime_dir)?;
-    let marker = config.socket_for_database(database).with_extension("welcome");
-    let file = std::fs::OpenOptions::new().write(true).read(true).create(true).truncate(false).open(marker)?;
+    let marker = config
+        .socket_for_database(database)
+        .with_extension("welcome");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .read(true)
+        .create(true)
+        .truncate(false)
+        .open(marker)?;
     file.lock_shared()?;
     Ok(file)
 }
@@ -93,11 +100,12 @@ pub fn show_welcome(database: &Path, config: &crate::Config) -> std::io::Result<
 /// Whether a live window currently holds Welcome open for this socket.
 #[must_use]
 pub fn welcome_open(socket: &Path) -> bool {
-    std::fs::File::open(socket.with_extension("welcome")).is_ok_and(|file|
-        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    std::fs::File::open(socket.with_extension("welcome"))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
-pub const WELCOME: &str = "Window: a window is running but showing Welcome; the DJ has not opened a Library in it.";
+pub const WELCOME: &str =
+    "Window: a window is running but showing Welcome; the DJ has not opened a Library in it.";
 
 /// The name of the Library whose database is `master_db`, and whether it is
 /// a practice copy: the copy's marker file beside it decides, as it does

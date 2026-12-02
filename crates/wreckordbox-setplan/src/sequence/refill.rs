@@ -105,103 +105,149 @@ pub fn refill_span(
     let original = end - start + 1;
     let mut sizes = vec![original];
     if let Some(goal) = target.filter(|_| open > 0) {
-        let minimum = (start..=end).rfind(|&p| fixed(p)).map_or(1, |p| p-start+1);
-        let maximum = (eligible.len()+original-open).min(
-            usize::try_from(crate::recipe::MOST_TRACKS).unwrap_or(200).saturating_sub(tracks.len()-original)
+        let minimum = (start..=end)
+            .rfind(|&p| fixed(p))
+            .map_or(1, |p| p - start + 1);
+        let maximum = (eligible.len() + original - open).min(
+            usize::try_from(crate::recipe::MOST_TRACKS)
+                .unwrap_or(200)
+                .saturating_sub(tracks.len() - original),
         );
         sizes = (minimum..=maximum).collect();
         let baseline = rescore_with_mixes(recipe, tracks, as_of.map(str::to_owned), mixes);
-        let mean = eligible.iter().map(|c| f64::from(c.duration_seconds)).sum::<f64>() /
-            f64::from(u32::try_from(eligible.len()).unwrap_or(u32::MAX));
-        let contribution = |seconds: f64| seconds - f64::from(recipe.overlap_seconds).min((seconds*0.45).floor());
-        let held = baseline.running_seconds - (start..=end).filter(|&i| !fixed(i))
-            .map(|i| contribution(f64::from(tracks[i].duration_seconds))).sum::<f64>();
-        let estimate = |size: usize| (held + f64::from(u32::try_from(size-(original-open)).unwrap_or(0))*contribution(mean) - goal).abs();
-        sizes.sort_by(|a,b| estimate(*a).total_cmp(&estimate(*b)));
+        let mean = eligible
+            .iter()
+            .map(|c| f64::from(c.duration_seconds))
+            .sum::<f64>()
+            / f64::from(u32::try_from(eligible.len()).unwrap_or(u32::MAX));
+        let contribution = |seconds: f64| {
+            seconds - f64::from(recipe.overlap_seconds).min((seconds * 0.45).floor())
+        };
+        let held = baseline.running_seconds
+            - (start..=end)
+                .filter(|&i| !fixed(i))
+                .map(|i| contribution(f64::from(tracks[i].duration_seconds)))
+                .sum::<f64>();
+        let estimate = |size: usize| {
+            (held
+                + f64::from(u32::try_from(size - (original - open)).unwrap_or(0))
+                    * contribution(mean)
+                - goal)
+                .abs()
+        };
+        sizes.sort_by(|a, b| estimate(*a).total_cmp(&estimate(*b)));
     }
     for size in sizes {
-    let mut positioned = recipe.clone();
-    positioned.tracks = tracks.len() - original + size;
-    let scorer = scorer(&positioned, as_of);
-    let limits = Limits::of(recipe);
-    // (broken, score, the choice for each position so far: an index into
-    // `eligible`, or `None` for a pinned track that stays).
-    let mut beam: Vec<(usize, f64, Vec<Option<usize>>)> = vec![(0, 0.0, Vec::new())];
-    for position in start..start+size {
-        let mut next = Vec::new();
-        for (broken, score, chosen) in &beam {
-            let before: Option<&Candidate> = match chosen.last() {
-                Some(Some(i)) => Some(eligible[*i]),
-                Some(None) => Some(&tracks[position - 1]),
-                None => position.checked_sub(1).map(|p| &tracks[p]),
-            };
-            let choices: Vec<Option<usize>> = if fixed(position) {
-                vec![None]
-            } else {
-                (0..eligible.len())
-                    .filter(|i| !chosen.contains(&Some(*i)))
-                    .map(Some)
-                    .collect()
-            };
-            for choice in choices {
-                let here = choice.map_or_else(|| &tracks[position], |i| eligible[i]);
-                let mut violations = match before {
-                    Some(before) => scorer.broken(before, here, position, limits).len(),
-                    None => usize::from(limits.situations && !scorer.required_here(here, 0)),
+        let mut positioned = recipe.clone();
+        positioned.tracks = tracks.len() - original + size;
+        let scorer = scorer(&positioned, as_of);
+        let limits = Limits::of(recipe);
+        // (broken, score, the choice for each position so far: an index into
+        // `eligible`, or `None` for a pinned track that stays).
+        let mut beam: Vec<(usize, f64, Vec<Option<usize>>)> = vec![(0, 0.0, Vec::new())];
+        for position in start..start + size {
+            let mut next = Vec::new();
+            for (broken, score, chosen) in &beam {
+                let before: Option<&Candidate> = match chosen.last() {
+                    Some(Some(i)) => Some(eligible[*i]),
+                    Some(None) => Some(&tracks[position - 1]),
+                    None => position.checked_sub(1).map(|p| &tracks[p]),
                 };
-                violations +=
-                    usize::from(recipe.section.iter().any(|s| {
+                let choices: Vec<Option<usize>> = if fixed(position) {
+                    vec![None]
+                } else {
+                    (0..eligible.len())
+                        .filter(|i| !chosen.contains(&Some(*i)))
+                        .map(Some)
+                        .collect()
+                };
+                for choice in choices {
+                    let here = choice.map_or_else(|| &tracks[position], |i| eligible[i]);
+                    let mut violations = match before {
+                        Some(before) => scorer.broken(before, here, position, limits).len(),
+                        None => usize::from(limits.situations && !scorer.required_here(here, 0)),
+                    };
+                    violations += usize::from(recipe.section.iter().any(|s| {
                         s.covers(positioned.at(position)) && !s.members.contains(&here.id)
                     }));
-                let mut gain = match before {
-                    Some(before) => sum(&scorer.transition(before, here, position)),
-                    None => sum(&scorer.at_position(here, 0, None)),
-                };
-                if position + 1 == start + size {
-                    if let Some(after) = tracks.get(end + 1) {
-                        violations += scorer.broken(here, after, position + 1, limits).len();
-                        gain += sum(&scorer.transition(here, after, position + 1));
+                    let mut gain = match before {
+                        Some(before) => sum(&scorer.transition(before, here, position)),
+                        None => sum(&scorer.at_position(here, 0, None)),
+                    };
+                    if position + 1 == start + size {
+                        if let Some(after) = tracks.get(end + 1) {
+                            violations += scorer.broken(here, after, position + 1, limits).len();
+                            gain += sum(&scorer.transition(here, after, position + 1));
+                        }
                     }
+                    let mut extended = chosen.clone();
+                    extended.push(choice);
+                    next.push((broken + violations, score + gain, extended));
                 }
-                let mut extended = chosen.clone();
-                extended.push(choice);
-                next.push((broken + violations, score + gain, extended));
+            }
+            next.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| b.1.total_cmp(&a.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            next.truncate(BEAM);
+            beam = next;
+        }
+        // The clock, the length and the pins depend on the whole order: the
+        // surviving fills are compared as whole drafts.
+        let mut best: Option<(usize, f64, f64, Vec<Candidate>)> = None;
+        for (_, _, chosen) in beam {
+            let fill = chosen.iter().enumerate().map(|(offset, choice)| {
+                choice.map_or_else(|| tracks[start + offset].clone(), |i| eligible[i].clone())
+            });
+            let candidate: Vec<_> = tracks[..start]
+                .iter()
+                .cloned()
+                .chain(fill)
+                .chain(tracks[end + 1..].iter().cloned())
+                .collect();
+            let proposal = rescore_with_mixes(recipe, &candidate, as_of.map(str::to_owned), mixes);
+            let error = target.map_or(0.0, |goal| (proposal.running_seconds - goal).abs());
+            if error > f64::from(candidate[start + size - 1].duration_seconds) / 2.0 {
+                continue;
+            }
+            let rank = (proposal.problems.count, error, -proposal.score);
+            if best.as_ref().is_none_or(|b| rank < (b.0, b.1, b.2)) {
+                best = Some((rank.0, rank.1, rank.2, candidate));
             }
         }
-        next.sort_by(|a, b| {
-            a.0.cmp(&b.0)
-                .then_with(|| b.1.total_cmp(&a.1))
-                .then_with(|| a.2.cmp(&b.2))
-        });
-        next.truncate(BEAM);
-        beam = next;
-    }
-    // The clock, the length and the pins depend on the whole order: the
-    // surviving fills are compared as whole drafts.
-    let mut best: Option<(usize, f64, f64, Vec<Candidate>)> = None;
-    for (_, _, chosen) in beam {
-        let fill = chosen.iter().enumerate().map(|(offset, choice)| {
-            choice.map_or_else(|| tracks[start+offset].clone(), |i| eligible[i].clone())
-        });
-        let candidate: Vec<_> = tracks[..start].iter().cloned().chain(fill)
-            .chain(tracks[end+1..].iter().cloned()).collect();
-        let proposal = rescore_with_mixes(recipe, &candidate, as_of.map(str::to_owned), mixes);
-        let error = target.map_or(0.0, |goal| (proposal.running_seconds-goal).abs());
-        if error > f64::from(candidate[start+size-1].duration_seconds)/2.0 { continue }
-        let rank = (proposal.problems.count, error, -proposal.score);
-        if best.as_ref().is_none_or(|b| rank < (b.0,b.1,b.2)) {
-            best = Some((rank.0,rank.1,rank.2,candidate));
+        if let Some((_, _, _, filled)) = best {
+            return Ok(refill_result(tracks, filled, start..=end, size, &pinned));
         }
     }
-    if let Some((_, _, _, filled)) = best {
-        return Ok(Refill {
-            left: (start..=end).filter(|&p| !fixed(p)).map(|p| tracks[p].id.clone()).collect(),
-            joined: filled[start..start+size].iter().filter(|c| !pinned.contains(c.id.as_str())).map(|c| c.id.clone()).collect(),
-            order: filled.into_iter().map(|c| c.id).collect(),
-        });
+    Err(
+        "no fill was found within half the final replacement track of the requested end time"
+            .into(),
+    )
+}
+
+fn refill_result(
+    tracks: &[Candidate],
+    filled: Vec<Candidate>,
+    span: std::ops::RangeInclusive<usize>,
+    size: usize,
+    pinned: &BTreeSet<&str>,
+) -> Refill {
+    let start = *span.start();
+    let unpinned = |c: &&Candidate| !pinned.contains(c.id.as_str());
+    Refill {
+        left: tracks[span]
+            .iter()
+            .filter(unpinned)
+            .map(|c| c.id.clone())
+            .collect(),
+        joined: filled[start..start + size]
+            .iter()
+            .filter(unpinned)
+            .map(|c| c.id.clone())
+            .collect(),
+        order: filled.into_iter().map(|c| c.id).collect(),
     }
-    }
-    Err("no fill was found within half the final replacement track of the requested end time".into())
 }
 
 /// One of a position's two transitions with a given track in it.

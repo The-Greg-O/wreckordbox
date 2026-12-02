@@ -158,7 +158,9 @@ impl Config {
     }
 
     pub(crate) fn socket_for_database(&self, database: &std::path::Path) -> PathBuf {
-        let master_db = database.canonicalize().unwrap_or_else(|_| database.to_owned());
+        let master_db = database
+            .canonicalize()
+            .unwrap_or_else(|_| database.to_owned());
         self.runtime_dir.join(format!(
             "{:016x}.sock",
             fnv1a(master_db.as_os_str().as_encoded_bytes())

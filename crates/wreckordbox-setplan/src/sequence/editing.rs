@@ -69,7 +69,7 @@ pub fn rescore_with_mixes(
         plan.violations.push(said);
     }
     pins::note(&mut plan, recipe, &pool, &clock.starts);
-    super::shape::note(&mut plan, recipe, &pool, None);
+    super::shape::note(&mut plan, recipe, None);
     let limits = Limits::of(recipe);
     for (i, track) in tracks.iter().enumerate() {
         if let Some(s) = recipe

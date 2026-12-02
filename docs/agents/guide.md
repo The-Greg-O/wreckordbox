@@ -20,10 +20,10 @@ command, add its section here.
 The guide has a version: `wreckordbox status` and the MCP tool `read_status`
 say which one this build carries, and `wreckordbox guide --since N` (MCP:
 `read_guide` with `since`) answers only the sections changed after version
-N. Remember the version you read; when `status` says a later one, ask for
+N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
-- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Status includes backup and Welcome state. Sections: `status`, `set-plan-show`, `set-plan-edit`.
+- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Status includes backup and Welcome state. MCP previews builds, reports actual Unwind results, and offers tool calls. Playlist previews count moved occurrences. Set plan changes accept descriptions and default to the CLI tool source. Compare the mean score per transition across lengths. Request Recipe text on the first playlist page. Draft deletion is permanent. Set view marks pins and sections. Change notes list section names. Sections: `guide`, `tools`, `mcp-unwind-tools`, `set-plan-delete`, `set-plan-build`, `set-plan-to-playlist`, `playlists-tracks`, `status`, `set-plan-show`, `set-plan-edit`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
@@ -79,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: e466c2964f891861 -->
+<!-- guide-content: e0eb085873febc3e -->
 
 ## Rules that bind you
 
@@ -1065,6 +1065,8 @@ Reads folders, playlists and intelligent playlists (with their rule).
 ```
 
 ### `wreckordbox playlists tracks`
+
+Over MCP, ask for `include_recipe: true` on page one to include the linked Recipe text.
 
 Reads a playlist's tracks in order (an intelligent playlist: what its rule
 admits now; a folder: every playlist in it). Arguments: `<ID|NAME>`, `--limit` (50).
@@ -2303,7 +2305,7 @@ when the Recipe cannot be used. Writes nothing.
 
 Changes the Sidecar: builds a Set plan from `<RECIPE>` and a pool
 (`[TRACK_ID]...`, or `--playlist`, `--search`, `--genre`, `--energy`,
-`--all`) and keeps it, in one Run (`--source`, default `dj`; pass
+`--all`) and keeps it, in one Run (`--source`, default `tool:wreckordbox`; pass
 `--source agent:NAME`). The same Recipe, pool and Facts give the same plan.
 When no plan keeps the Recipe's limits it names the criterion in the way,
 keeps nothing and exits 1.
@@ -2314,6 +2316,10 @@ Problems include the largest Intensity miss at a track start or shape point on t
 
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.
+
+Every changing Set plan command accepts `--description`. Without an explicit source, the CLI records the change as `tool:wreckordbox`. MCP uses the client’s agent name. Build with MCP `dry_run: true` returns the proposed Set plan without creating a Run or a draft.
+
+`score` sums the opening and all transitions. Compare `mean_transition_score` across different track counts. It averages only the transitions and is null for fewer than two tracks.
 
 Build, edit and show print one row per track and the Running time. Use `--full` for every transition reason. CLI `--json` keeps the complete machine-readable plan. The MCP tools (`change_set_plan_build`, `change_set_plan_edit`, `change_set_plan_from_playlist`, `read_set_plan`, `read_playlist_set_view`) return a compact `summary` with `problems` and `pins` beside it unless passed `full: true`.
 
@@ -2388,13 +2394,15 @@ Reads a draft's revisions, newest first: its build, every edit, undo, restore an
 
 ### `wreckordbox set-plan to-playlist`
 
-`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `runs unwind` of the answer's `run` takes it back: a new playlist is deleted, a replaced one gets the order and contents it had. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. For a replacement, the CLI Run description names the target playlist and the Set plan ID. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, problems, Recipe text and criteria, and the saved origin.
+`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `runs unwind` of the answer's `run` takes it back: a new playlist is deleted, a replaced one gets the order and contents it had. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join and counts moved positions with up to five examples. Omit `--dry-run` to apply. For a replacement, the CLI Run description names the target playlist and the Set plan ID. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, problems, Recipe text and criteria, and the saved origin.
 
 ### `wreckordbox set-plan rename`
 
 `wreckordbox set-plan rename ID NAME --source agent:NAME` changes the draft's name. The Recipe stays as written.
 
 ### `wreckordbox set-plan delete`
+
+Deleting a draft cannot be undone.
 
 `wreckordbox set-plan delete ID --dry-run` says what would be deleted and what stays behind; omit `--dry-run` to delete the draft from the Sidecar (`--source agent:NAME` attributes the Run). The Library is never changed. A playlist saved from the draft keeps the draft's Recipe, so its Set view still draws the Recipe's target; the answer says so and where:
 
@@ -3034,7 +3042,7 @@ Selections are resolved to explicit IDs before sending the write; Projection als
 requires its existing expect plan. Counts are conservative target counts, including
 tracks whose value already agrees. No match is refused, never treated as all.
 Playlist copy/reorder, MyTag rename, Set plan build, Unwind and rebuild also
-accept max and dry_run. Unwind and rebuild report count_is_upper_bound=true:
+accept max and dry_run. Unwind previews and rebuilds report count_is_upper_bound=true.
 Unwind counts distinct tracks in reversible entries (including Facts), using
 the Library count only for non-track inverses; rebuild counts matched tracks. They name
 a Run/Stick rather than a whole-Library filter and do not require all.
@@ -3042,8 +3050,7 @@ Bulk preflights are bound to the Library generation: if another client edits
 before the write, selection_changed refuses it. Rebuild checks its ceiling
 again against its actual plan before making its backup.
 
-Every successful changing tool returns run_id and unwind (`wreckordbox runs unwind
-<id>`). Finish an open Run first; preview with `--dry-run` before unwinding. Some
+Every successful changing tool returns run_id and unwind (for a reversible Run, `change_run_unwind {"id":20}`). Finish an open Run first; preview with `read_run_unwind {"id":20}` before unwinding. Some
 Ledger kinds cannot be reversed; the Unwind preview explains those. Protection
 switches have no Ledger Run: run_id and unwind are null, with unwind_note explaining
 why. A result that made no Run likewise never invents one.
@@ -3076,7 +3083,7 @@ window, not in the service), `runs spills list` and `runs spills show`,
 ### MCP Unwind tools
 
 `read_run_unwind` reads the dry run (`runs.unwind.plan`); `change_run_unwind`
-applies it (`runs.unwind`). Both take `id` and optional `force`. The changing
+applies it (`runs.unwind`). Its receipt gives a sentence describing what was put back. `reversed` counts reversed Ledger entries. `affected_count` counts distinct tracks for track changes, or reversed Ledger entries for mixed and non-track changes. `affected_unit` names the unit. Both take `id` and optional `force`. The changing
 tool retains the calling agent's source and returns the new Run. A dry run
 has no Run attribution and cannot write. These use the same service behavior
 as `wreckordbox runs unwind`, including protection and conflict reporting.

@@ -555,8 +555,11 @@ impl Shared {
                     protection.protect_library,
                 );
                 at.backup_found = crate::backup::found(&self.master_db, &self.state_dir);
-                at.window_showing_welcome = !self.hosted && crate::whereabouts::welcome_open(&self.socket);
-                if at.window_showing_welcome { at.library_protection = None; }
+                at.window_showing_welcome =
+                    !self.hosted && crate::whereabouts::welcome_open(&self.socket);
+                if at.window_showing_welcome {
+                    at.library_protection = None;
+                }
                 to_value(&at)
             }
             commands::SUBSCRIBE => {

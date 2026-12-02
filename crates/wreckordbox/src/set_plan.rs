@@ -14,6 +14,16 @@ use wreckordbox_service::{codes, Client, ServiceError};
 mod editing;
 mod playlists;
 
+#[derive(Args)]
+pub(super) struct Attribution {
+    /// Whose work this is.
+    #[arg(long, default_value = "tool:wreckordbox", value_parser = crate::facts::parse_source)]
+    source: SourceArg,
+    /// What this Run did, in the DJ’s words.
+    #[arg(long)]
+    description: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub enum SetPlanCommands {
     /// Check a Recipe file, naming each mistake and its line. Fails when
@@ -65,15 +75,15 @@ pub enum SetPlanCommands {
         id: i64,
         #[arg(long)]
         dry_run: bool,
-        #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
-        source: SourceArg,
+        #[command(flatten)]
+        attribution: Attribution,
     },
     /// Give a kept draft a new name.
     Rename {
         id: i64,
         name: String,
-        #[arg(long, default_value = "dj", value_parser = crate::facts::parse_source)]
-        source: SourceArg,
+        #[command(flatten)]
+        attribution: Attribution,
     },
     /// List the kept Set plans, newest first.
     List,
@@ -114,8 +124,8 @@ pub struct BuildArgs {
     #[arg(long)]
     all: bool,
     /// Who builds it: `dj`, `agent:NAME` or `tool:NAME`.
-    #[arg(long, value_name = "SOURCE", default_value = "dj", value_parser = crate::facts::parse_source)]
-    source: SourceArg,
+    #[command(flatten)]
+    attribution: Attribution,
 }
 
 fn read(file: &Path) -> Result<(String, String), ServiceError> {
@@ -148,6 +158,8 @@ fn build(
         ));
     }
     let asked = Build {
+        dry_run: false,
+        description: args.attribution.description.clone(),
         recipe,
         recipe_file: Some(recipe_file),
         ids: args.ids.clone(),
@@ -159,7 +171,7 @@ fn build(
             my_tags: args.my_tags.clone(),
             ..TrackSelection::default()
         }),
-        source: args.source.clone(),
+        source: args.attribution.source.clone(),
     };
     let built: Built = client.call(commands::SETPLANS_BUILD, json!(asked))?;
     let text = if as_json {
@@ -243,11 +255,11 @@ pub fn run(
         SetPlanCommands::Delete {
             id,
             dry_run,
-            source,
+            attribution,
         } => {
             let result: serde_json::Value = client.call(
                 commands::SETPLANS_DELETE,
-                json!({ "id": id, "dry_run": dry_run, "source": source }),
+                json!({ "id": id, "dry_run": dry_run, "source": attribution.source, "description": attribution.description }),
             )?;
             Ok((
                 if as_json {
@@ -258,10 +270,14 @@ pub fn run(
                 true,
             ))
         }
-        SetPlanCommands::Rename { id, name, source } => {
+        SetPlanCommands::Rename {
+            id,
+            name,
+            attribution,
+        } => {
             let result: serde_json::Value = client.call(
                 commands::SETPLANS_RENAME,
-                json!({ "id": id, "name": name, "source": source }),
+                json!({ "id": id, "name": name, "source": attribution.source, "description": attribution.description }),
             )?;
             Ok((
                 if as_json {
@@ -374,4 +390,47 @@ fn plan_text(kept: &SetPlan) -> String {
         );
     }
     out
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod attribution_tests {
+    use clap::CommandFactory;
+    #[test]
+    fn changing_commands_never_default_to_the_dj() {
+        fn inspect(command: &clap::Command) {
+            for arg in command
+                .get_arguments()
+                .filter(|a| a.get_long() == Some("source"))
+            {
+                assert!(
+                    !arg.get_default_values().iter().any(|s| *s == "dj"),
+                    "{}",
+                    command.get_name()
+                );
+            }
+            for child in command.get_subcommands() {
+                inspect(child);
+            }
+        }
+        let cli = crate::Cli::command();
+        inspect(&cli);
+        let plans = cli.find_subcommand("set-plan").expect("Set plan commands");
+        for change in [
+            "build",
+            "edit",
+            "from-playlist",
+            "to-playlist",
+            "delete",
+            "rename",
+            "unlink",
+        ] {
+            let cmd = plans.find_subcommand(change).expect("changing command");
+            assert!(
+                cmd.get_arguments()
+                    .any(|a| a.get_long() == Some("description")),
+                "{change}"
+            );
+        }
+    }
 }

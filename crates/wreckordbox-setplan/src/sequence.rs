@@ -48,9 +48,9 @@ pub const UNKNOWN: f64 = 0.5;
 
 mod editing;
 mod pins;
-mod shape;
 mod placement;
 mod refill;
+mod shape;
 pub use editing::{rescore, rescore_with_mixes, resequence};
 pub use pins::{clock_words, hold_pins, PinReport};
 pub use refill::{refill, refill_span, suggest, Refill, Suggestion, Suggestions, Transit};
@@ -224,6 +224,9 @@ pub struct Plan {
     pub transitions: Vec<Transition>,
     /// The whole set's score: the opening and every transition.
     pub score: f64,
+    /// Mean of transitions only. Absent when there are no transitions.
+    #[serde(default)]
+    pub mean_transition_score: Option<f64>,
     /// How many distinct tracks the pool held, and how many could be used.
     pub pool: usize,
     pub usable: usize,
@@ -236,6 +239,35 @@ pub struct Plan {
     /// numbers are not comparable with a later version's.
     #[serde(default)]
     pub intensity_version: Option<u32>,
+}
+
+fn mean_transition_score(transitions: &[Transition]) -> Option<f64> {
+    (!transitions.is_empty()).then(|| {
+        round4(
+            transitions.iter().map(|t| t.score).sum::<f64>()
+                / f64::from(u32::try_from(transitions.len()).unwrap_or(u32::MAX)),
+        )
+    })
+}
+
+impl Plan {
+    /// Report an older saved revision using only its recorded values.
+    pub fn update_diagnostics(&mut self, recipe: &Recipe) {
+        self.mean_transition_score = mean_transition_score(&self.transitions);
+        for pin in &mut self.pins {
+            if !pin.off
+                && pin
+                    .off_seconds
+                    .is_some_and(|s| s.abs() > pins::PIN_TOLERANCE_SECONDS)
+            {
+                pin.off = true;
+                self.problems.sentences.push(pin.sentence.clone());
+                self.violations.push(pin.sentence.clone());
+            }
+        }
+        self.problems.count = self.problems.sentences.len();
+        shape::note(self, recipe, None);
+    }
 }
 
 /// The plan's problems in plain sentences, and how many there are.
@@ -570,10 +602,17 @@ fn tempo(c: &Candidate) -> Option<f64> {
 /// The track's Intensity, or under `missing = "energy"` its Energy as
 /// (Energy - 1) / 4 (and the Energy, to say so).
 fn level(recipe: &Recipe, c: &Candidate) -> Option<(f64, Option<u8>)> {
-    match (c.intensity, recipe.intensity.as_ref().map(|i| i.missing)) {
+    intensity_level(recipe, c.intensity, c.energy)
+}
+
+fn intensity_level(
+    recipe: &Recipe,
+    intensity: Option<f64>,
+    energy: Option<u8>,
+) -> Option<(f64, Option<u8>)> {
+    match (intensity, recipe.intensity.as_ref().map(|i| i.missing)) {
         (Some(value), _) => Some((value, None)),
-        (None, Some(Missing::Energy)) => c
-            .energy
+        (None, Some(Missing::Energy)) => energy
             .filter(|e| (1..=5).contains(e))
             .map(|e| ((f64::from(e) - 1.0) / 4.0, Some(e))),
         _ => None,
@@ -1619,6 +1658,7 @@ impl Scorer<'_> {
             violations: Vec::new(),
             problems: Problems::default(),
             pins: Vec::new(),
+            mean_transition_score: mean_transition_score(&transitions),
             transitions,
             score,
             pool: pool_size,

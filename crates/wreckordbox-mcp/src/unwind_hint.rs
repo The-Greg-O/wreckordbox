@@ -5,7 +5,63 @@
 use serde_json::{json, Value};
 use wreckordbox_service::Client;
 
-const PREFIX: &str = "wreckordbox runs unwind ";
+pub fn call(id: i64) -> String {
+    format!("change_run_unwind {}", json!({"id":id}))
+}
+
+/// Convert the service's successful plan into a receipt in the past tense.
+pub fn applied(result: &mut Value) {
+    let mut playlists = Vec::new();
+    let mut tracks = std::collections::BTreeSet::new();
+    let mut all_track_changes = true;
+    let mut kinds = std::collections::BTreeSet::new();
+    for entry in result["entries"].as_array_mut().into_iter().flatten() {
+        if entry["status"] != "will_reverse" {
+            continue;
+        }
+        entry["status"] = json!("reversed");
+        if let Some(kind) = entry["kind"].as_str() {
+            kinds.insert(kind.replace('_', " "));
+        }
+        all_track_changes &= entry["values"].as_array().is_some_and(|v| !v.is_empty());
+        for value in entry["values"].as_array().into_iter().flatten() {
+            if let Some(id) = crate::guardrails::unwind_track(value) {
+                tracks.insert(id);
+            } else {
+                all_track_changes = false;
+            }
+            if let Some(entries) = value["before"]["members"].as_array() {
+                playlists.push(format!(
+                    "restored the playlist’s {} entries in their previous order",
+                    entries.len()
+                ));
+            } else if value["before"]["exists"] == false {
+                playlists.push("removed the playlist created by the Run".into());
+            }
+        }
+    }
+    let n = result["reversed"].as_u64().unwrap_or_default();
+    let (count, unit) = if all_track_changes {
+        (json!(tracks.len()), "tracks")
+    } else {
+        (json!(n), "Ledger entries")
+    };
+    result["affected_count"] = count;
+    result["affected_unit"] = json!(unit);
+    result["count_is_upper_bound"] = json!(false);
+    let kind = if n == 1 { "change" } else { "changes" };
+    let detail = if playlists.is_empty() && !kinds.is_empty() {
+        format!(" ({})", kinds.into_iter().collect::<Vec<_>>().join(", "))
+    } else if playlists.is_empty() {
+        String::new()
+    } else {
+        format!(" and {}", playlists.join(", "))
+    };
+    result["summary"] = json!(format!(
+        "Put back {n} {kind} from Run {}{detail}.",
+        result["original_run"]
+    ));
+}
 
 /// The commands whose Library edit the Ledger records by name only, so
 /// `runs unwind` cannot reverse it: said in the tool's description and in
@@ -51,10 +107,9 @@ pub fn beforehand(command: &str) -> Option<String> {
 /// Reads the Run a change's `unwind` hint names and keeps the hint only
 /// when `runs unwind` can reverse what the Run holds.
 pub fn settle(client: &mut Client, command: &str, result: &mut Value) {
-    let Some(id) = result["unwind"]
-        .as_str()
-        .and_then(|hint| hint.strip_prefix(PREFIX))
-        .and_then(|id| id.parse::<i64>().ok())
+    let Some(id) = result["run_id"]
+        .as_i64()
+        .filter(|&id| result["unwind"] == call(id))
     else {
         return;
     };
@@ -85,13 +140,13 @@ pub fn settle(client: &mut Client, command: &str, result: &mut Value) {
     if entries.iter().all(|entry| entry["reversible"] != true) {
         result["unwind"] = Value::Null;
         result["unwind_note"] = json!(format!(
-            "This cannot be undone by an agent: `runs unwind {id}` does not reverse what Run {id} holds ({}). \
-             Undo is the DJ's, in the window; `wreckordbox runs show {id}` lists what was recorded.{by_hand}",
+            "This cannot be undone by an agent: `change_run_unwind {{\"id\":{id}}}` does not reverse what Run {id} holds ({}). \
+             Undo is the DJ's, in the window; `read_run {{\"id\":{id}}}` lists what was recorded.{by_hand}",
             kinds.join(", ")
         ));
     } else {
         result["unwind_note"] = json!(format!(
-            "`runs unwind {id}` reverses part of Run {id}; it does not reverse {}: `wreckordbox runs unwind {id} --dry-run` \
+            "`change_run_unwind {{\"id\":{id}}}` reverses part of Run {id}; it does not reverse {}: `read_run_unwind {{\"id\":{id}}}` \
              lists what it would and would not take back.{by_hand}",
             kinds.join(", ")
         ));

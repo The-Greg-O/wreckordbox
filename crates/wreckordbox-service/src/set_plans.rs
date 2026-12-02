@@ -109,6 +109,9 @@ pub struct Checked {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Build {
+    #[serde(default)]
+    pub dry_run: bool,
+    pub description: Option<String>,
     /// The Recipe's text.
     pub recipe: String,
     /// Where it was read from, kept with the plan.
@@ -230,7 +233,7 @@ pub(crate) fn pool(library: &OpenLibrary, build: &Build) -> Result<Vec<PoolTrack
                 energy: record.energy,
                 path: found.path().to_path_buf(),
                 id: record.id,
-                title: record.title,
+                title: record.title.trim().to_owned(),
             }
         })
         .collect())
@@ -258,12 +261,13 @@ pub(crate) fn answer(
         }
         commands::SETPLANS_BUILD => {
             let wanted: Build = facts::arguments(request)?;
-            to_value(&build(stems, &wanted, lookup)?)
+            build(stems, &wanted, lookup)
         }
         commands::SETPLANS_SHOW => {
             let show: Show = facts::arguments(request)?;
             let mut kept = changes::find(stems, show.id)?;
             changes::complete_legacy_tracks(&mut kept, lookup)?;
+            changes::complete_legacy_diagnostics(&mut kept);
             to_value(&kept)
         }
         _ => {
@@ -364,6 +368,8 @@ fn checked(
     // the read used by the window to open an existing plan only parses its saved Recipe.
     if !check.stored && !recipe.pin.is_empty() {
         let wanted = Build {
+            dry_run: false,
+            description: None,
             recipe: check.recipe.clone(),
             recipe_file: None,
             ids: Vec::new(),
@@ -420,7 +426,7 @@ fn build(
     stems: &Stems,
     wanted: &Build,
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
-) -> Result<Built, ServiceError> {
+) -> Result<Value, ServiceError> {
     let mut recipe = read_recipe(stems, &wanted.recipe, false).map_err(|problems| {
         let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
         ServiceError::new(
@@ -460,7 +466,7 @@ fn build(
     match sequence::plan(&recipe, &candidates) {
         Err(mut unsatisfiable) => {
             explain(&mut unsatisfiable.left_out);
-            Ok(Built {
+            to_value(&Built {
                 built: false,
                 set_plan: None,
                 unsatisfiable: Some(*unsatisfiable),
@@ -469,6 +475,11 @@ fn build(
         }
         Ok(mut plan) => {
             explain(&mut plan.left_out);
+            if wanted.dry_run {
+                return Ok(
+                    json!({"dry_run":true,"built":true,"set_plan":{"name":recipe.name,"plan":plan},"waiting_remeasure":waiting_remeasure}),
+                );
+            }
             let kept = keep(stems, wanted, &recipe, &pool_ids, &plan)?;
             stems.publish(
                 events::SET_PLAN_BUILT,
@@ -476,11 +487,12 @@ fn build(
                     "id": kept.id,
                     "run": kept.run,
                     "name": kept.name,
+                    "created_by_agent": wanted.source.kind == facts::SourceKind::Agent,
                     "tracks": plan.tracks.len(),
                     "score": plan.score,
                 }),
             );
-            Ok(Built {
+            to_value(&Built {
                 built: true,
                 set_plan: Some(kept),
                 unsatisfiable: None,
@@ -530,7 +542,7 @@ fn keep(
     sidecar
         .record_set_plan(&NewSetPlan {
             source: &source,
-            description: &description,
+            description: wanted.description.as_deref().unwrap_or(&description),
             name: &name,
             recipe: &wanted.recipe,
             recipe_file: wanted.recipe_file.as_deref(),

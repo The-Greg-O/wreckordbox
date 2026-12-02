@@ -252,6 +252,7 @@ fn since_a_version_answers_only_what_changed_after_it() {
         .map(|s| s.as_str().unwrap())
         .collect();
     for section in last["sections"].as_array().unwrap() {
+        assert!(section.get("markdown").is_none());
         assert!(
             named.contains(&section["id"].as_str().unwrap()),
             "{section}"

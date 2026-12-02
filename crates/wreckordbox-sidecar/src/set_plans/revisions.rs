@@ -359,6 +359,7 @@ impl Sidecar {
         before: &SetPlan,
         change: PlanChange<'_>,
         source: &Source,
+        description: Option<&str>,
     ) -> Result<i64> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -369,7 +370,8 @@ impl Sidecar {
             PlanChange::Edit { what, .. } => ("edit", format!("Edited {:?}: {what}", before.name)),
             PlanChange::Delete => ("delete", format!("Deleted {:?}", before.name)),
         };
-        let description = format!("{outcome} (Set plan {})", before.id);
+        let default_description = format!("{outcome} (Set plan {})", before.id);
+        let description = description.unwrap_or(&default_description);
         tx.execute(
             "INSERT INTO run (source_kind, source_name, description, started_at, finished_at, outcome)
              VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
@@ -400,7 +402,7 @@ impl Sidecar {
             &tx,
             super::RunId(run),
             source,
-            &description,
+            description,
             operation,
             &match change {
                 PlanChange::Edit { what, .. } => {

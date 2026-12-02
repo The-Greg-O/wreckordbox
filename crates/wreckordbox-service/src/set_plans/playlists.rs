@@ -26,6 +26,7 @@ pub(crate) fn origin(stems: &Stems, id: &str) -> Result<Option<Value>, ServiceEr
 struct Unlink {
     playlist: String,
     source: facts::SourceArg,
+    description: Option<String>,
     #[serde(default)]
     dry_run: bool,
 }
@@ -64,7 +65,9 @@ pub(crate) fn unlink(
                     &Value::Null,
                     &from,
                     &source,
-                    &format!("Removed the Recipe from playlist {id}"),
+                    args.description
+                        .as_deref()
+                        .unwrap_or(&format!("Removed the Recipe from playlist {id}")),
                 )
                 .map_err(|e| stems::sidecar_error(&e))?,
         )
@@ -98,6 +101,7 @@ struct FromPlaylist {
     recipe: Option<String>,
     recipe_file: Option<String>,
     source: facts::SourceArg,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +167,7 @@ pub(crate) fn view(
             name: None,
             recipe: None,
             recipe_file: None,
+            description: None,
             source: facts::SourceArg {
                 kind: facts::SourceKind::Tool,
                 name: "set-view".into(),
@@ -187,7 +192,15 @@ pub(crate) fn view(
             )
         })?,
     };
+    if !keep {
+        if let Some(pins) = from.as_ref().and_then(|origin| origin.get("draft_pins")) {
+            recipe.pin = serde_json::from_value(pins.clone())
+                .map_err(|e| bad(format!("Invalid saved pins: {e}")))?;
+        }
+    }
     let wanted = Build {
+        dry_run: false,
+        description: None,
         recipe: recipe_text.unwrap_or_default().into(),
         recipe_file: args.recipe_file,
         ids: ids.clone(),
@@ -226,7 +239,10 @@ pub(crate) fn view(
         .sidecar()?
         .record_set_plan(&NewSetPlan {
             source: &source,
-            description: &format!("Start Set plan {name:?} from playlist {id}"),
+            description: args
+                .description
+                .as_deref()
+                .unwrap_or(&format!("Start Set plan {name:?} from playlist {id}")),
             name: &name,
             recipe: &wanted.recipe,
             recipe_file: wanted.recipe_file.as_deref(),
@@ -237,7 +253,7 @@ pub(crate) fn view(
         .map_err(|e| stems::sidecar_error(&e))?;
     stems.publish(
         events::SET_PLAN_BUILT,
-        json!({"id":kept.id,"run":kept.run,"name":name,"tracks":ids.len(),"score":scored.score}),
+        json!({"id":kept.id,"run":kept.run,"name":name,"tracks":ids.len(),"score":scored.score, "created_by_agent":wanted.source.kind == facts::SourceKind::Agent}),
     );
     Ok(json!(kept))
 }
@@ -337,6 +353,37 @@ pub(crate) fn save(
     crate::mcp_guard::ceiling(affected)?;
     let mut result = json!({"id":args.id,"draft_run":kept.run,"affected_count":affected,"playlist":replace,"name":name,"tracks":tracks.len(),"dry_run":args.dry_run,
         "leaves":difference(&previous,&tracks),"joins":difference(&tracks,&previous)});
+    if replace.is_some() {
+        let mut positions =
+            std::collections::BTreeMap::<&str, std::collections::VecDeque<usize>>::new();
+        for (i, track) in previous.iter().enumerate() {
+            positions.entry(track).or_default().push_back(i + 1);
+        }
+        let mut examples = Vec::new();
+        let mut count = 0;
+        for (to, id) in (1..).zip(&tracks) {
+            if let Some(from) = positions
+                .get_mut(id.as_str())
+                .and_then(std::collections::VecDeque::pop_front)
+                .filter(|&from| from != to)
+            {
+                count += 1;
+                if examples.len() < 5 {
+                    examples.push(json!({"id":id,"from":from,"to":to}));
+                }
+            }
+        }
+        result["moves"] = json!({"count":count,"examples":examples});
+        result["message"] = json!(format!(
+            "{count} retained {} {} position.",
+            if count == 1 { "entry" } else { "entries" },
+            if args.dry_run {
+                "would change"
+            } else {
+                "changed"
+            }
+        ));
+    }
     if args.dry_run {
         let index = library.index()?;
         if let Some(id) = tracks.iter().find(|id| index.row_of(id).is_none()) {
@@ -347,7 +394,11 @@ pub(crate) fn save(
         }
         return Ok((result, None));
     }
-    let draft_origin = json!({"id":kept.id,"name":kept.name,"recipe":kept.recipe,"run":kept.run});
+    let mut draft_origin =
+        json!({"id":kept.id,"name":kept.name,"recipe":kept.recipe,"run":kept.run});
+    if let Some(pins) = kept.plan.get("draft_pins") {
+        draft_origin["draft_pins"] = pins.clone();
+    }
     let (id, changed) = library.recorded_edit(
         Touched::Playlists,
         "Save Set plan as playlist",

@@ -146,7 +146,7 @@ pub(super) fn built(
     let starts: Vec<f64> = plan.tracks.iter().map(|t| t.start_seconds).collect();
     let placed: Vec<&Candidate> = order.iter().map(|&i| usable[i]).collect();
     note(&mut plan, scorer.recipe, &placed, &starts);
-    super::shape::note(&mut plan, scorer.recipe, &placed, Some(usable));
+    super::shape::note(&mut plan, scorer.recipe, Some(usable));
     plan
 }
 

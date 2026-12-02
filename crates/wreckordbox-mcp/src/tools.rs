@@ -477,6 +477,7 @@ pub fn catalogue() -> Vec<Tool> {
                 "id",
                 text("The playlist, by its identifier (from `read_playlists`) or its exact name; a name two lists carry is refused with the candidates."),
             ),
+            ("include_recipe", boolean("Include saved Recipe text on the first page.")),
             ("limit", integer(LIMIT)),
         ],
         vec!["id"],
@@ -934,7 +935,7 @@ pub fn catalogue() -> Vec<Tool> {
         "Checks a Recipe's text: every mistake with its line, or the Recipe as read (`wreckordbox set-plan check`). \
          An `[intensity]` section must carry `version = 3`, the Intensity method version its numbers are \
          written for; without it the Recipe is refused with how to convert the numbers.",
-        vec![("recipe", text("The Recipe's text (TOML, `version = 1`).")),],
+        vec![("recipe", text("The Recipe's text (TOML, `version = 1`).")), ("stored", boolean("Read an existing draft’s Recipe as originally written."))],
         vec!["recipe"],
     );
     b.read(
@@ -1573,6 +1574,10 @@ pub fn catalogue() -> Vec<Tool> {
         .map(Tool::input_schema)
         .unwrap_or_default();
     for tool in &mut b.tools {
+        if tool.command.starts_with("setplans.") && tool.who == Who::Starts {
+            tool.properties
+                .insert("description".into(), text("What this Run did."));
+        }
         if tool.changes() && bulk_tracks(tool.command) {
             tool.properties
                 .insert("selection".into(), selection.clone());

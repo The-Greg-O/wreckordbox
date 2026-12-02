@@ -373,7 +373,7 @@ fn mcp_lookup_fetch_and_lyrics_fetch_enforce_no_lyric_text_and_record_provenance
         body["unwind"]
             .as_str()
             .unwrap()
-            .starts_with("wreckordbox runs unwind "),
+            .starts_with("change_run_unwind "),
         "{body}"
     );
 
