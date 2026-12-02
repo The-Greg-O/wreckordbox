@@ -346,10 +346,6 @@
   padding: 0 12px;
 }
 
-.columns[data-wall-clock="true"],
-.list[data-wall-clock="true"] .row {
-  grid-template-columns: 64px 26px minmax(140px, 1fr) 50px 44px 62px 40px 28px;
-}
 
 .columns {
   color: var(--role-text-dim);
@@ -663,10 +659,6 @@
   text-align: left;
 }
 
-@container shell (max-width: 1050px) {
-  .track { flex-direction: column; gap: 1px; }
-  .row { min-height: 40px; }
-}
 
 @container shell (max-width: 800px) {
   .header,
@@ -675,16 +667,9 @@
   .presetBtn { display: none; }
   .columns,
   .row {
-    grid-template-columns: 44px 22px minmax(90px, 1fr) 44px 36px 36px 28px;
     padding-inline: 8px;
     column-gap: 5px;
   }
-  .columns[data-wall-clock="true"],
-  .list[data-wall-clock="true"] .row {
-    grid-template-columns: 56px 22px minmax(78px, 1fr) 42px 34px 36px 26px;
-  }
-  .columns > :nth-child(6),
-  .row > :nth-child(6) { display: none; }
   .transition,
   .transition[data-rough],
   .transition[data-broken] { padding: 4px 8px 4px 28px; gap: 4px 8px; flex-wrap: wrap; }
@@ -723,3 +708,85 @@
 }
 [data-pin]:hover > [role="tooltip"],
 .row:focus-visible [data-pin] > [role="tooltip"] { display: block; }
+
+/* The chosen columns of the order list. */
+.textCell {
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-status);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.numCell {
+  text-align: right;
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-status);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.columns > span {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.colResize {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -5px;
+  width: 9px;
+  cursor: col-resize;
+}
+
+.colResize::after {
+  content: "";
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 4px;
+  width: 1px;
+  background: transparent;
+}
+
+.columns:hover .colResize::after { background: var(--role-hairline); }
+.colResize:hover::after { background: var(--role-accent, var(--c-playhead)); }
+
+.columns > span[data-col] { overflow: visible; }
+
+.columnMenu {
+  position: fixed;
+  z-index: 50;
+  width: 190px;
+  padding: 4px 0;
+  background: var(--role-panel);
+  border: 1px solid var(--role-hairline);
+  border-radius: var(--s-shell-radius);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.5);
+}
+
+.columnMenu button {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  align-items: center;
+  width: 100%;
+  min-height: 22px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--role-text);
+  font: inherit;
+  font-size: var(--f-size-shell-status);
+  text-align: left;
+  cursor: default;
+}
+
+.columnMenu button:hover { background: var(--role-row-hover, rgb(255 255 255 / 0.06)); }
+.columnMenu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--role-hairline); }
+
+/* Where a dragged row will land: a line in the gap between two rows. */
+.row[data-drop="before"] { box-shadow: inset 0 2px 0 0 var(--c-playhead, #5ee6a8); }
+.row[data-drop="after"] { box-shadow: inset 0 -2px 0 0 var(--c-playhead, #5ee6a8); }

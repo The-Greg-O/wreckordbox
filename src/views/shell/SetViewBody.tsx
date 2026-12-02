@@ -7,6 +7,11 @@ import { playedToEnd } from "@/lib/continuousPlay";
 import { errorMessage } from "@/lib/errorMessage";
 import { deckControls } from "@/lib/scripting";
 import { getBackend } from "@/ipc/client";
+import {
+  SET_VIEW_COLUMNS, clampSetViewWidth, defaultSetViewColumns, dropTarget, loadSetViewColumns, saveSetViewColumns,
+  setViewGridTemplate, shownSetViewColumns, toggleSetViewColumn,
+  type SetViewColumn, type SetViewColumnPrefs,
+} from "@/lib/setViewColumns";
 import type { DeckTick, RowDto } from "@/ipc/types";
 import {
   resolvePlanProblems,
@@ -165,6 +170,51 @@ export function SetViewBody({
     if (list.current && !list.current.scrollTop && listOffset.current) list.current.scrollTop = listOffset.current;
   }, [tracks]);
   const dragged = useRef<number | null>(null);
+  /** The gap a dragged row would land in: the row under the pointer and which side of it. */
+  const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null);
+  const [columnPrefs, setColumnPrefs] = useState<SetViewColumnPrefs>(loadSetViewColumns);
+  const [columnMenu, setColumnMenu] = useState<{ x: number; y: number } | null>(null);
+  const listColumns = useMemo(() => shownSetViewColumns(columnPrefs), [columnPrefs]);
+  const changeColumns = useCallback((next: SetViewColumnPrefs) => {
+    setColumnPrefs(next);
+    saveSetViewColumns(next);
+  }, []);
+  useEffect(() => {
+    if (!columnMenu) return undefined;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e instanceof MouseEvent && (e.target as Element | null)?.closest?.("[data-set-column-menu]")) return;
+      setColumnMenu(null);
+    };
+    window.addEventListener("mousedown", close, true);
+    window.addEventListener("keydown", close);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("mousedown", close, true);
+      window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [columnMenu]);
+  const resizeColumn = (column: SetViewColumn, e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = column.width;
+    let latest = columnPrefs;
+    const onMove = (ev: PointerEvent) => {
+      // The columns sit right of the title, which takes the slack: dragging
+      // a column's left edge leftwards widens it.
+      latest = { ...columnPrefs, widths: { ...columnPrefs.widths, [column.key]: clampSetViewWidth(startWidth - (ev.clientX - startX)) } };
+      setColumnPrefs(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      saveSetViewColumns(latest);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const pinTimes = useMemo(() => new Map(pins?.map(pin => [pin.track, pin.asked ?? ""])), [pins]);
   const scaleMode = chosenScale ?? defaultScaleMode(intensityVersion);
@@ -568,6 +618,8 @@ export function SetViewBody({
     }
   };
 
+  const gridTemplate = setViewGridTemplate(listColumns, Boolean(effectiveStartClock));
+
   const renderTrackRow = (track: PlanTrack, i: number, style?: React.CSSProperties) => {
     const slot = timeline.slots[i];
     const check = checks[i];
@@ -610,27 +662,36 @@ export function SetViewBody({
           data-odd={i % 2 === 1 || undefined}
           data-playing={isPlayingTrack || undefined}
           className={styles.row}
-          style={style}
+          style={{ ...style, gridTemplateColumns: gridTemplate }}
           draggable
+          data-drop={dropAt?.index === i ? (dropAt.after ? "after" : "before") : undefined}
           onDragStart={e => {
             dragged.current = i;
             e.dataTransfer.setData("application/x-wreckordbox-plan", String(i));
             e.dataTransfer.effectAllowed = "move";
           }}
           onDragOver={e => {
-            if (dragged.current !== null) {
-              e.preventDefault();
-              e.dataTransfer.dropEffect = "move";
-            }
+            if (dragged.current === null) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const box = e.currentTarget.getBoundingClientRect();
+            const after = e.clientY > box.top + box.height / 2;
+            const lands = dropTarget(dragged.current, i, after) !== null;
+            setDropAt(now => {
+              if (!lands) return now === null ? now : null;
+              return now?.index === i && now.after === after ? now : { index: i, after };
+            });
           }}
           onDrop={e => {
-            if (dragged.current !== null) {
-              e.preventDefault();
-              move(dragged.current, i);
-              dragged.current = null;
-            }
+            if (dragged.current === null) return;
+            e.preventDefault();
+            const box = e.currentTarget.getBoundingClientRect();
+            const to = dropTarget(dragged.current, i, e.clientY > box.top + box.height / 2);
+            if (to !== null) move(dragged.current, to);
+            dragged.current = null;
+            setDropAt(null);
           }}
-          onDragEnd={() => { dragged.current = null; }}
+          onDragEnd={() => { dragged.current = null; setDropAt(null); }}
           onClick={() => choose(track, false, true)}
           onDoubleClick={() => { void load(track, 0); }}
           onKeyDown={e => {
@@ -672,24 +733,49 @@ export function SetViewBody({
                 <span role="tooltip">Pinned to {pinTimes.get(track.id)}</span>
               </span>
             )}
-            <strong>{track.title}</strong>
-            <span>{track.row?.artist ?? "Track unavailable"}</span>
+            <strong title={track.title}>{track.title}</strong>
+            {!track.row ? <span>Track unavailable</span> : null}
           </div>
-          <span className={styles.bpmCell}>{track.bpm?.toFixed(1) ?? "—"}</span>
-          <span className={styles.keyCell}>{cam?.code ?? (track.key || "—")}</span>
-          <span className={styles.energyCell} title={energy !== null ? `Energy ${energy}/5` : "No Energy rating"}>
-            {energy !== null ? (
-              [1, 2, 3, 4, 5].map(level => (
-                <span
-                  key={level}
-                  className={styles.energyPip}
-                  style={level <= energy ? { background: `var(--c-energy-${energy})` } : undefined}
-                />
-              ))
-            ) : (
-              <span className={styles.energyNone}>—</span>
-            )}
-          </span>
+          {listColumns.map(column => {
+            switch (column.key) {
+              case "artist":
+                return <span key="artist" className={styles.textCell} data-col="artist" title={track.row?.artist}>{track.row?.artist ?? ""}</span>;
+              case "bpm":
+                return <span key="bpm" className={styles.bpmCell}>{track.bpm?.toFixed(1) ?? "—"}</span>;
+              case "key":
+                return <span key="key" className={styles.keyCell}>{cam?.code ?? (track.key || "—")}</span>;
+              case "energy":
+                return (
+                  <span key="energy" className={styles.energyCell} title={energy !== null ? `Energy ${energy}/5` : "No Energy rating"}>
+                    {energy !== null ? (
+                      [1, 2, 3, 4, 5].map(level => (
+                        <span
+                          key={level}
+                          className={styles.energyPip}
+                          style={level <= energy ? { background: `var(--c-energy-${energy})` } : undefined}
+                        />
+                      ))
+                    ) : (
+                      <span className={styles.energyNone}>—</span>
+                    )}
+                  </span>
+                );
+              case "time":
+                return <span key="time" className={styles.numCell}>{track.row?.durationSec ? time(track.row.durationSec) : "—"}</span>;
+              case "intensity":
+                return <span key="intensity" className={styles.numCell}>{track.intensity != null ? track.intensity.toFixed(2) : "—"}</span>;
+              case "genre":
+                return <span key="genre" className={styles.textCell} title={track.row?.genre}>{track.row?.genre ?? ""}</span>;
+              case "label":
+                return <span key="label" className={styles.textCell} title={track.row?.label}>{track.row?.label ?? ""}</span>;
+              case "album":
+                return <span key="album" className={styles.textCell} title={track.row?.album}>{track.row?.album ?? ""}</span>;
+              case "comment":
+                return <span key="comment" className={styles.textCell} title={track.row?.comment}>{track.row?.comment ?? ""}</span>;
+              case "added":
+                return <span key="added" className={styles.numCell}>{track.row?.dateAdded?.slice(0, 10) ?? ""}</span>;
+            }
+          })}
           {next && check && moveInfo ? (
             <button
               type="button"
@@ -957,16 +1043,70 @@ export function SetViewBody({
 
       {swapPanel}
 
-      <div className={styles.columns} data-wall-clock={effectiveStartClock ? "true" : undefined} aria-hidden="true">
+      <div
+        className={styles.columns}
+        style={{ gridTemplateColumns: gridTemplate }}
+        data-testid="set-view-columns"
+        title="Right-click to choose columns"
+        onContextMenu={e => {
+          e.preventDefault();
+          setColumnMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <span>CLOCK</span>
         <span className={styles.colRight}>#</span>
-        <span>TRACK / ARTIST</span>
-        <span className={styles.colRight}>BPM</span>
-        <span className={styles.colCenter}>KEY</span>
-        <span>ENERGY</span>
+        <span>TRACK</span>
+        {listColumns.map(column => (
+          <span
+            key={column.key}
+            data-col={column.key}
+            className={column.align === "right" ? styles.colRight : column.align === "center" ? styles.colCenter : styles.colHead}
+          >
+            <span
+              className={styles.colResize}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={`Resize ${column.label}`}
+              onPointerDown={e => resizeColumn(column, e)}
+              onDoubleClick={() => {
+                const widths = { ...columnPrefs.widths };
+                delete widths[column.key];
+                changeColumns({ ...columnPrefs, widths });
+              }}
+            />
+            {column.label.toUpperCase()}
+          </span>
+        ))}
         <span />
         <span />
       </div>
+      {columnMenu ? (
+        <div
+          className={styles.columnMenu}
+          data-set-column-menu=""
+          role="menu"
+          aria-label="Columns"
+          style={{ left: Math.max(8, Math.min(columnMenu.x, window.innerWidth - 198)), top: Math.max(8, Math.min(columnMenu.y, window.innerHeight - (SET_VIEW_COLUMNS.length + 1) * 22 - 24)) }}
+        >
+          {SET_VIEW_COLUMNS.map(column => (
+            <button
+              key={column.key}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={columnPrefs.shown.includes(column.key)}
+              onClick={() => changeColumns(toggleSetViewColumn(columnPrefs, column.key))}
+            >
+              <span aria-hidden="true">{columnPrefs.shown.includes(column.key) ? "✓" : ""}</span>
+              {column.label}
+            </button>
+          ))}
+          <hr />
+          <button type="button" role="menuitem" onClick={() => { changeColumns(defaultSetViewColumns()); setColumnMenu(null); }}>
+            <span aria-hidden="true" />
+            Reset columns
+          </button>
+        </div>
+      ) : null}
 
       <div className={styles.list} data-wall-clock={effectiveStartClock ? "true" : undefined} ref={list} onScroll={e => { listOffset.current = e.currentTarget.scrollTop; }} role="list" aria-label="Set plan order">
         {virtualize ? (
