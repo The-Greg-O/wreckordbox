@@ -542,6 +542,7 @@ fn dry_check(
         tolerance_seconds: tolerance,
         run: None,
         dry_run: true,
+        propose_held: false,
     };
     match client.call::<CandidateChecked>(lookup_commands::LOOKUP_CHECK, json!(args)) {
         Ok(checked) => (Some(checked), None),

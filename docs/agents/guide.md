@@ -31,15 +31,17 @@ what changed since yours. Newest first:
   went stale is marked in `review waiting` and listed by the new `facts
   stale`; `facts record` warns when the DJ already rejected the value, and
   `--dry-run` says so first. The new `cues list` and `cues remove` read
-  and remove a track's cues.
+  and remove a track's cues. `lookup check` ignores a catalogue's number
+  after an artist's name, and `--propose-held` records a held candidate
+  for Review at low confidence.
   Sections: `status`, `guide`, `what-changed`,
   `where-you-are-the-guides-and-long-answers`, `facts-record`,
   `facts-record-many`, `facts-stale`, `review-waiting`, `cues`, `cues-list`,
-  `cues-remove`.
+  `cues-remove`, `lookup-check`.
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 9cb286f66d151f33 -->
+<!-- guide-content: 5526b856b0504fe0 -->
 
 ## Rules that bind you
 
@@ -1709,16 +1711,29 @@ answered by `tool:lookup-check`. Argument: `<TRACK_ID>`. Options:
 other name `version`, `duration` in seconds or `m:ss`, `label`,
 `release_date`, any declared kind such as `genre`), `--address` (where it was
 found), `--date YYYY-MM-DD` (when), `--tolerance SECONDS` (3), `--run`,
-`--dry-run`. Different title, or no artist in common: `rejected`. Another
+`--dry-run`, `--propose-held`. Different title, or no artist in common: `rejected`. Another
 mix, a remaster on one side only, a duration outside the tolerance, another
 release year or label: `held`. Titles are compared ignoring case,
 apostrophes and punctuation; a mix or remaster after a dash counts as one in
-brackets. An accepted candidate's fields (not `duration`) become Facts of
+brackets. A number a catalogue puts after an artist's name to tell two of
+one name apart ("Vane (2)") is not part of the name: it is ignored in the
+comparison and left out of the artist recorded. An accepted candidate's fields (not `duration`) become Facts of
 the kind of the same name (`mix_name` and `version` are the kind `version`)
 from `web:<address>`, in the check's Run, whose description carries the
 address and the date; fields whose kind is not declared are listed in
 `not_recorded`. A `mix_name` and a `version` that disagree are refused
 (`invalid_candidate`); a bad address or date is `invalid_lookup`.
+
+A held candidate makes no Fact unless you pass `--propose-held` (MCP:
+`propose_held`). Then its fields are recorded as an accepted candidate's
+are, but at confidence 0.4 and with the reason "held by lookup check: ..."
+that Review shows, and the answer has `"proposed_held": true`; the verdict
+and the Decision stay `held`. Use it when you judge the hold is only a
+missing detail (the source gives no duration) and the DJ should see the
+candidate; say so to the DJ. Never use it to get round a hold for another
+mix, master or release. Projection leaves them waiting (its default is to
+wait; a policy threshold above 0.4 also holds them), so only the DJ's
+acceptance writes them. Try it with `--dry-run` first.
 
 ```sh
 wreckordbox --json lookup check 10001 --candidate '{"artist":"Kessler","title":"Day Signal"}' --address https://shop.example.test/1 --date 2026-11-10

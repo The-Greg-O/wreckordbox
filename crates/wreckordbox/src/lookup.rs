@@ -56,6 +56,11 @@ pub enum LookupCommands {
         /// Check and say what would be recorded, recording nothing.
         #[arg(long)]
         dry_run: bool,
+        /// When the candidate is held, record its fields all the same as
+        /// Facts for the DJ's Review, at confidence 0.4 and with the
+        /// reason it was held. The verdict stays "held".
+        #[arg(long)]
+        propose_held: bool,
     },
     /// Fetch metadata candidates for a track from configured outside sources
     /// (MusicBrainz, Discogs, AcoustID). Runs in the CLI process only and
@@ -109,6 +114,7 @@ pub fn run(
             tolerance,
             run,
             dry_run,
+            propose_held,
         } => {
             let candidate: Map<String, Value> = serde_json::from_str(candidate)
                 .map_err(|e| bad(format!("--candidate is a JSON object of fields: {e}")))?;
@@ -122,6 +128,7 @@ pub fn run(
                     tolerance_seconds: *tolerance,
                     run: *run,
                     dry_run: *dry_run,
+                    propose_held: *propose_held,
                 }),
             )?;
             Ok(if as_json {
@@ -219,6 +226,13 @@ fn checked_text(checked: &CandidateChecked) -> String {
         for fact in &checked.proposed {
             let _ = writeln!(out, "Would record {} = {}", fact.kind, fact.value);
         }
+        if checked.proposed_held {
+            let _ = writeln!(
+                out,
+                "They would wait for the DJ's Review at confidence {} (--propose-held).",
+                wreckordbox_service::lookup_match::HELD_PROBABILITY
+            );
+        }
     }
     if let Some(decision) = &checked.decision {
         let _ = writeln!(
@@ -226,6 +240,13 @@ fn checked_text(checked: &CandidateChecked) -> String {
             "Recorded as Decision {} ({}).",
             decision.id,
             decision.topic.as_deref().unwrap_or("")
+        );
+    }
+    if checked.proposed_held && !checked.dry_run && !checked.facts.is_empty() {
+        let _ = writeln!(
+            out,
+            "Recorded for Review, at confidence {}, because you asked (--propose-held):",
+            wreckordbox_service::lookup_match::HELD_PROBABILITY
         );
     }
     for fact in &checked.facts {

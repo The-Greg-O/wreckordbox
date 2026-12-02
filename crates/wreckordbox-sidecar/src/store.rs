@@ -697,7 +697,7 @@ pub(crate) fn record_in(tx: &rusqlite::Transaction, new: &NewFact) -> Result<Fac
     record_in_with_reason(tx, new, None)
 }
 
-fn record_in_with_reason(
+pub(crate) fn record_in_with_reason(
     tx: &rusqlite::Transaction,
     new: &NewFact,
     reason: Option<&str>,

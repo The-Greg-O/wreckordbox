@@ -308,6 +308,10 @@ fn lookup_check_properties() -> Vec<(&'static str, Value)> {
             "tolerance_seconds",
             json!({"type": "number", "minimum": 0, "description": "How far apart the durations may be (3 when left out)."}),
         ),
+        (
+            "propose_held",
+            boolean("When the candidate is held, record its fields all the same as Facts for the DJ's Review, at confidence 0.4 and with the reason it was held (`--propose-held`). The verdict stays `held`."),
+        ),
     ]
 }
 
@@ -1484,7 +1488,9 @@ pub fn catalogue() -> Vec<Tool> {
         "Checks a candidate you found against a track (`wreckordbox lookup check`) and records the check \
          as a Decision (topic `lookup_match`): accepted, held for review or rejected, with the reason. \
          Only an accepted candidate's fields become Facts, from `web:<address>`, waiting for the DJ's \
-         Review like any Fact that is not the DJ's.",
+         Review like any Fact that is not the DJ's; with `propose_held`, a held candidate's do too, at \
+         confidence 0.4 with the reason it was held, when you judge the hold is only a missing detail \
+         (no duration given) and the DJ should see it.",
         lookup_check_properties(),
         vec!["id", "candidate", "address", "date"],
         json!({}),
