@@ -3987,6 +3987,9 @@ function AppBody() {
     setPlaying("a", true);
   }, [openInDeckA]);
   const notifyStatus = useCallback((text: string) => setNote({ text, failed: false }), []);
+  const revealTreeFolders = useCallback((folderIds: readonly string[]) => {
+    setTreeExpansion(current => folderIds.reduce((acc, folderId) => setShellFolderOpen(acc, folderId, true), current));
+  }, []);
   const setPlanActions = useSetPlanTreeActions({
     tree,
     readOnly,
@@ -4000,15 +4003,26 @@ function AppBody() {
     refreshPlans: setPlans.refresh,
     setSelectedNode,
     setPlaylistMode: playlistSetView.setPlaylistMode,
+    onRevealFolders: revealTreeFolders,
   });
   const shellTreeActions = useMemo(() => ({
     ...subTree,
     onRenameSetPlan: setPlanActions.onRenameSetPlan,
     onDeleteSetPlan: setPlanActions.onDeleteSetPlan,
     onSaveSetPlanAsPlaylist: setPlanActions.onSaveSetPlanAsPlaylist,
-  }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist]);
+    onOpenSavedPlaylist: setPlanActions.onOpenSavedPlaylist,
+  }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist, setPlanActions.onOpenSavedPlaylist]);
   const shellTree = useShellTree({
-    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, saved: setPlans.savedPlanIds.has(p.id), count: p.tracks })),
+    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => {
+      const savedPlaylistId = setPlans.savedPlaylistByPlanId.get(p.id);
+      return {
+        id: `set-plan:${p.id}`,
+        name: p.name,
+        saved: setPlans.savedPlanIds.has(p.id),
+        ...(savedPlaylistId ? { savedPlaylistId } : {}),
+        count: p.tracks,
+      };
+    }),
     selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || (setPlans.error ? "error" : "empty")}`, onSelectPlan: openPlan,
     plannedPlaylistIds: setPlans.plannedPlaylistIds,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,

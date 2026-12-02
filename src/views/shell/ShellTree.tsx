@@ -31,6 +31,7 @@ import { useTranslation } from "@/i18n";
 import type { TreeNode } from "@/ipc/types";
 import { isShellTreePlace, shellTreeRows, type ShellSetPlan, type ShellStick, type ShellTreeRow } from "@/lib/shellTree";
 import { keyTarget, treeLayout, visibleRange, type TreeSizes } from "@/lib/shellTreeNav";
+import { splitMiddleEllipsis } from "@/lib/setPlanTreeHelpers";
 import styles from "./ShellTree.module.css";
 import { useShellTreeActions, type ShellTreeActionProps } from "./ShellTreeActions";
 import { setBrowserFocus } from "@/lib/browserFocus";
@@ -202,6 +203,35 @@ export function ShellTree({
     }
   });
 
+  // Reveal a row in the scroll viewport without changing focus (used when a
+  // newly saved playlist or external selection lands off-screen).
+  const revealRow = useCallback((id: string) => {
+    const element = root.current;
+    if (element === null || element.clientHeight <= 0) return;
+    groups.forEach((group, g) => {
+      const index = group.rows.findIndex((row) => row.id === id);
+      const box = layout.groups[g];
+      if (index < 0 || box === undefined) return;
+      const top = box.rowsTop + index * sizes.row;
+      if (top < element.scrollTop) {
+        element.scrollTop = top - (group.heading !== undefined && index === 0 ? sizes.heading : 0);
+        setView({ scroll: element.scrollTop, height: element.clientHeight });
+      } else if (top + sizes.row > element.scrollTop + element.clientHeight) {
+        element.scrollTop = top + sizes.row - element.clientHeight;
+        setView({ scroll: element.scrollTop, height: element.clientHeight });
+      }
+    });
+  }, [groups, layout.groups, sizes.heading, sizes.row]);
+
+  const lastRevealedSelected = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedId || selectedId === lastRevealedSelected.current) return;
+    const exists = groups.some((group) => group.rows.some((row) => row.id === selectedId));
+    if (!exists) return;
+    lastRevealedSelected.current = selectedId;
+    revealRow(selectedId);
+  }, [selectedId, groups, revealRow]);
+
   useEffect(() => {
     const id = actions.renameCreatedId;
     if (!id) return;
@@ -271,6 +301,9 @@ export function ShellTree({
       return <div key={row.id} className={row.kind === "stickLibrary" ? styles.library : styles.empty}>{name}</div>;
     }
     const selected = row.id === selectedId;
+    const isSavedDraft = row.kind === "setPlan" && row.id !== "set-plan:error" && Boolean(row.saved || row.savedPlaylistId);
+    const rowTooltip = isSavedDraft ? `${name} — ${t("saved as playlist")}` : name;
+    const nameParts = row.kind === "stick" ? null : splitMiddleEllipsis(name);
     return (
       <div
         key={row.id}
@@ -279,12 +312,13 @@ export function ShellTree({
         aria-level={row.depth + 1}
         aria-selected={selected}
         aria-expanded={row.branch ? row.open : undefined}
-        aria-description={row.id === targetId ? t("Target playlist") : undefined}
+        aria-description={row.id === targetId ? t("Target playlist") : isSavedDraft ? t("Saved as playlist") : undefined}
         data-target={row.id === targetId || undefined}
         data-kind={row.kind}
         data-row-id={row.id}
+        data-saved-draft={isSavedDraft || undefined}
         tabIndex={row.id === tabStop ? 0 : -1}
-        title={name}
+        title={rowTooltip}
         className={row.kind === "stick" ? styles.stick : styles.row}
         style={{ "--depth": Math.min(row.depth, MAX_INDENT) } as CSSProperties}
         {...act.row(row)}
@@ -311,11 +345,25 @@ export function ShellTree({
         ) : null}
         {row.kind === "stick" ? <span className={styles.stickLabel} aria-hidden>{t("Stick")} ·</span> : null}
         {row.kind === "smartPlaylist" ? <SmartGlyph title={t("Intelligent playlist: its tracks follow a rule")} /> : null}
-        {row.kind === "setPlan" && row.id !== "set-plan:error" && (row.saved
-          ? <FromPlanGlyph title={t("Draft saved as a playlist")} />
-          : <DraftGlyph title={t("Draft Set plan (not a playlist yet)")} />)}
+        {row.kind === "setPlan" && row.id !== "set-plan:error" ? (
+          <DraftGlyph title={isSavedDraft ? t("Draft Set plan (saved as a playlist)") : t("Draft Set plan (not a playlist yet)")} />
+        ) : null}
         {row.kind === "playlist" && row.fromPlan ? <FromPlanGlyph title={t("Created from a Set plan — opens in Set view")} /> : null}
-        {act.rename(row, name) ?? <span className={styles.name} data-name>{name}</span>}
+        {act.rename(row, name) ?? (
+          nameParts ? (
+            <span className={styles.nameMid} data-name>
+              <span className={styles.nameStart}>{nameParts.start}</span>
+              <span className={styles.nameEnd}>{nameParts.end}</span>
+            </span>
+          ) : (
+            <span className={styles.name} data-name>{name}</span>
+          )
+        )}
+        {isSavedDraft ? (
+          <span className={styles.savedMark} data-saved-mark="" title={t("Saved as a playlist")}>
+            {t("saved")}
+          </span>
+        ) : null}
         {row.count !== undefined ? <span className={styles.count} aria-hidden>{row.count}</span> : null}
         {row.protection === undefined ? null : (
           <span className={styles.protection} data-stick-protection={row.protection}

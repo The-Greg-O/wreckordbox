@@ -6,6 +6,8 @@
    height, set from the same tokens the component reads, and each group is
    placed at the offset the component works out. */
 .tree {
+  container-type: inline-size;
+  container-name: shell-tree;
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;
@@ -105,14 +107,34 @@
   white-space: nowrap;
 }
 
-/* A Stick's row gives way in order (wbx-45.15): the "Stick ·" word first,
-   then its protection word down to the padlock, and only then the name,
-   whose whole text is the row's title and its name to a reader. */
-.stickLabel {
-  flex: 0 1 auto;
+/* Middle-ellipsis for long Tree labels so shared prefixes keep their ending visible. */
+.nameMid {
+  flex: 1;
   min-width: 0;
+  display: flex;
   overflow: hidden;
   white-space: nowrap;
+}
+.nameStart {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.nameEnd {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+/* A Stick's row gives way cleanly: at narrow Tree widths hide the redundant
+   "Stick ·" prefix entirely rather than clipping it mid-word ("STIC"). */
+.stickLabel {
+  flex: none;
+  white-space: nowrap;
+}
+@container shell-tree (max-width: 245px) {
+  .stickLabel { display: none; }
 }
 /* Never shrunk while the others can give way; clipped with an ellipsis only
    past the room left beside the padlock and Eject. */
@@ -211,8 +233,18 @@
 .smart { flex: none; display: inline-flex; align-items: center; margin-right: var(--s-shell-space-2); color: var(--role-accent); }
 .smart svg { width: 0.85em; height: 0.85em; }
 
-/* The dashed ring before a draft Set plan's name, and the arc on a playlist created from one. */
+/* The dashed ring before a draft Set plan's name, the saved badge on a linked draft, and the arc on a playlist created from one. */
 .draftMark, .fromPlanMark { flex: none; display: inline-flex; align-items: center; }
 .draftMark { color: var(--c-text-dim); }
 .fromPlanMark { color: var(--role-accent); }
 .draftMark svg, .fromPlanMark svg { width: 0.85em; height: 0.85em; }
+.savedMark {
+  flex: none;
+  font-size: 0.78em;
+  line-height: 1.1;
+  padding: 1px 4px;
+  border-radius: var(--s-shell-radius);
+  border: var(--s-shell-border) solid color-mix(in srgb, var(--role-accent) 55%, transparent);
+  color: var(--role-accent);
+  text-transform: lowercase;
+}

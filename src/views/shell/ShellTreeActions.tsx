@@ -46,11 +46,12 @@ export type ShellTreeActionProps = Pick<TreeViewProps,
   onRenameSetPlan?: (id: number, name: string) => void;
   onDeleteSetPlan?: (id: number, name: string) => void;
   onSaveSetPlanAsPlaylist?: (id: number, name: string) => void;
+  onOpenSavedPlaylist?: (playlistId: string) => void;
 };
 
 type Edge = "above" | "below" | "into";
 type EjectAction = "eject";
-type SetPlanMenuAction = "renameSetPlan" | "saveSetPlanAsPlaylist" | "deleteSetPlan";
+type SetPlanMenuAction = "openSavedPlaylist" | "renameSetPlan" | "saveSetPlanAsPlaylist" | "deleteSetPlan";
 
 /** What a row gets from the actions: spread onto the treeitem. */
 export interface ShellRowActions {
@@ -452,7 +453,11 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
     };
     const found = menu.menu;
     if (found.kind === "setPlan") {
+      const savedPlaylistId = found.row.savedPlaylistId;
       const planRows: MenuRow<SetPlanMenuAction>[] = [
+        ...(savedPlaylistId && actions.onOpenSavedPlaylist
+          ? [{ label: "Open the playlist", action: "openSavedPlaylist" as const }, SEPARATOR]
+          : []),
         { label: "Rename", action: actions.onRenameSetPlan ? "renameSetPlan" : null },
         { label: "Save as playlist…", action: actions.onSaveSetPlanAsPlaylist ? "saveSetPlanAsPlaylist" : null, explainsProtection: true },
         SEPARATOR,
@@ -467,6 +472,9 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
           context={{ inPlaylist: false, hasFile: false, readOnly: false }}
           onChoose={(action) => {
             switch (action) {
+              case "openSavedPlaylist":
+                if (savedPlaylistId) actions.onOpenSavedPlaylist?.(savedPlaylistId);
+                break;
               case "renameSetPlan":
                 beginRename(found.row);
                 break;

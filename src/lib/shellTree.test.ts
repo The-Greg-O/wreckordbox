@@ -205,4 +205,23 @@ describe("the shell's tree", () => {
       expect(shellViewForRow(kind), kind).toBe("library");
     }
   });
+
+  it("carries savedPlaylistId on saved drafts and places top-level saved playlists directly under Set plans", () => {
+    const library = [
+      ...LIBRARY,
+      { id: "pl-saved-top", name: "Saturday Sunset", kind: "playlist" as const, depth: 1, childCount: 12 },
+    ];
+    const rows = shellTreeRows({
+      library,
+      setPlans: [{ id: "set-plan:1", name: "Saturday Sunset", count: 12, saved: true, savedPlaylistId: "pl-saved-top" }],
+      plannedPlaylistIds: new Set(["pl-saved-top"]),
+    });
+    const draft = rows.find(r => r.id === "set-plan:1");
+    expect(draft).toMatchObject({ saved: true, savedPlaylistId: "pl-saved-top" });
+    const draftIdx = rows.findIndex(r => r.id === "set-plan:1");
+    const savedPlIdx = rows.findIndex(r => r.id === "pl-saved-top");
+    const firstFolderIdx = rows.findIndex(r => r.kind === "folder");
+    expect(savedPlIdx).toBe(draftIdx + 1);
+    expect(savedPlIdx).toBeLessThan(firstFolderIdx);
+  });
 });
