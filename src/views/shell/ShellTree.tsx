@@ -224,11 +224,19 @@ export function ShellTree({
   }, [groups, layout.groups, sizes.heading, sizes.row]);
 
   const lastRevealedSelected = useRef<string | null>(null);
+  const sawInitialSelection = useRef(false);
   useEffect(() => {
-    if (!selectedId || selectedId === lastRevealedSelected.current) return;
+    if (!selectedId) return;
     const exists = groups.some((group) => group.rows.some((row) => row.id === selectedId));
     if (!exists) return;
+    if (!sawInitialSelection.current) {
+      sawInitialSelection.current = true;
+      lastRevealedSelected.current = selectedId;
+      return;
+    }
+    if (selectedId === lastRevealedSelected.current) return;
     lastRevealedSelected.current = selectedId;
+    if (document.querySelector('[role="menu"]')) return;
     revealRow(selectedId);
   }, [selectedId, groups, revealRow]);
 

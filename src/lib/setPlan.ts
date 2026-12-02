@@ -105,6 +105,10 @@ export function moveTrack<T>(tracks: readonly T[], from: number, to: number): T[
 }
 /** The tracks whose Intensity has not been compared with the audio file yet. */
 export const uncheckedTracks = (tracks: readonly PlanTrack[]) => tracks.filter(track => track.unchecked);
+/** Track ids without a current Intensity curve (excluding tracks measured under another method version). */
+export const missingCurveTrackIds = (tracks: readonly PlanTrack[]) => tracks.filter(t => !t.curve?.length && !t.otherVersion).map(t => t.id);
+/** Track ids waiting to be re-measured under the Library's current Intensity method version. */
+export const waitingRemeasureTrackIds = (tracks: readonly PlanTrack[]) => tracks.filter(t => t.needsRemeasure).map(t => t.id);
 export const movedCount = (before: readonly PlanTrack[], after: readonly PlanTrack[]) => after.filter((t, i) => t.id !== before[i]?.id).length;
 
 /** Matches the service's directed Camelot costs (sequence::Scorer); never calls -2 a boost. */

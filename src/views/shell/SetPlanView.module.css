@@ -677,6 +677,10 @@
     padding-inline: 8px;
     column-gap: 5px;
   }
+  .columns[data-wall-clock="true"],
+  .list[data-wall-clock="true"] .row {
+    grid-template-columns: 56px 22px minmax(78px, 1fr) 42px 34px 36px 26px;
+  }
   .columns > :nth-child(6),
   .row > :nth-child(6) { display: none; }
   .transition,

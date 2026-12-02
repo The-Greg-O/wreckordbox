@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import type { PlanTrack, Recipe } from "@/lib/setPlan";
-import { signed, summaryName } from "@/lib/setPlan";
+import { missingCurveTrackIds, signed, summaryName } from "@/lib/setPlan";
 import { recipeTarget } from "@/lib/setPlanJourney";
 import {
   bpmRange,
@@ -693,10 +693,7 @@ export function SetPlanLanes({
   const activeCamelot = activeTrack ? camelotParts(activeTrack.key) : null;
 
   // A track measured by another method version than the plan's has no curve here, but it is not unmeasured.
-  const missingCurveIds = useMemo(
-    () => tracks.filter(t => !t.curve?.length && !t.otherVersion).map(t => t.id),
-    [tracks],
-  );
+  const missingCurveIds = useMemo(() => missingCurveTrackIds(tracks), [tracks]);
   const missingCurveCount = missingCurveIds.length;
   // The per-track summary by its true name: the mean under version 2, the track at its hardest under version 3.
   const summaryLabel = (track: PlanTrack | undefined) => track?.measuredSummary != null

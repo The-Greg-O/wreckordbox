@@ -11,6 +11,7 @@ import {
   remeasureNotice,
   trackProblems,
   uncheckedTracks,
+  waitingRemeasureTrackIds,
   type PlanTrack,
   type SetPlanData,
 } from "@/lib/setPlan";
@@ -358,7 +359,7 @@ export function SetPlanView({
   const opening = tracks[0] ? trackProblems(tracks[0], draft.data.recipe, 0, tracks.length) : [];
   const versionNotice = olderVersionNotice(ownVersion, draft.data.methodVersion);
   const waitingNotice = remeasureNotice(tracks, draft.data.methodVersion);
-  const waitingIds = tracks.filter(t => t.needsRemeasure).map(t => t.id);
+  const waitingIds = waitingRemeasureTrackIds(tracks);
   const recipeFile = draft.data.stored.recipe_file?.split(/[\\/]/).at(-1) ?? "Stored Recipe";
   const planOverlapSeconds = draft.data.stored.plan.overlap_seconds ?? draft.data.recipe.overlap_seconds ?? null;
   const startClock = draft.data.stored.plan.start_clock ?? draft.data.recipe.start_clock ?? null;
