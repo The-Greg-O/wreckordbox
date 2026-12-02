@@ -132,6 +132,9 @@ fn a_resequence_that_changes_nothing_says_so_and_a_refill_brings_other_tracks_in
         ),
         (Some("refill"), Some(3), Some(4))
     );
+    assert_eq!(change["end"], "7:18 pm");
+    assert_eq!(change["left_count"], 2);
+    assert_eq!(change["joined_count"], 2);
     let after = order(&preview["plan"]);
     assert_eq!(after[..2], current[..2], "outside the span stays");
     for (left, at) in change["left"].as_array().unwrap().iter().zip(2..) {

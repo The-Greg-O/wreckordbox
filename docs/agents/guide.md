@@ -23,7 +23,7 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
-- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Sections: `set-plan-show`.
+- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Sections: `set-plan-show`, `set-plan-edit`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
@@ -79,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 76dd8e0168032399 -->
+<!-- guide-content: cfe182eff48a2789 -->
 
 ## Rules that bind you
 
@@ -2337,6 +2337,7 @@ wreckordbox set-plan edit 2 --restore 31                        # go back to any
 
 - `--resequence FROM..TO` chooses a new order of the tracks inside the span, holding both end tracks. It cannot bring in other tracks. When nothing is better it says so in one line (`Resequence 22..27 changed nothing: this is already the best order of these tracks under the Recipe.`) and keeps the order.
 - `--refill FROM..TO` fills every position of the span afresh from the draft's pool: the tracks in the span leave and other usable tracks of the pool come in, chosen and ordered as a build would (the Recipe's sections and hard limits applied, the transitions into and out of the span scored and checked, fewest problems first, then score). The tracks on either side of the span are held; a pinned track inside the span stays where it is; a track already elsewhere in the draft is never used. The answer names what left and what joined (`notes`, and `changes[] {op, from, to, left: [{id, title, position}], joined: [...]}`). The pool is the one the draft was built from (`pool` in the plan); a draft started from a playlist has only that playlist, so name a wider one: `--pool-all` (every track in the Library) or `--pool-playlist PLAYLIST`. When the pool has too few other usable tracks the edit is refused (`bad_request`) and says how many it has.
+- A refill by clock or with a Recipe length varies the number of tracks to reach the requested length, otherwise the previous end. It refuses a miss larger than half the last replacement track. Use `--keep-count` (MCP `keep_count`) for the previous fixed number of slots. The reply includes counts and the new end time.
 - A span is `FROM..TO` in positions (`22..27`), or in clock times, since the DJ speaks in time: `9:00pm..end`, `21:00..end` (the wall clock, measured from the Recipe's `start_clock`), `1:55:00..end` (time into the set, always `H:MM:SS`), with `start` and `end` for the two ends of the draft. A time as the start of a span is the first track that starts at or after it; as the end, the last track that starts at or before it (each with a minute's grace).
 - `--hold-pins` puts pinned tracks back in their places after the operations, moving only the pinned tracks (a position pin to its position, a clock pin to the place where it starts nearest its time). It is off by default, because the DJ's edit wins: without it, an edit that moves a pinned track off its place keeps the edit and says so in `notes` and in the plan's problems (`Pin "Title": asked 8:45 pm, starts 8:41 pm (4 min early)`), with this flag as the fix. `--hold-pins` alone, with no operation, only puts the pins back.
 - `--dry-run` scores the whole edit and keeps nothing.

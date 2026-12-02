@@ -43,7 +43,8 @@ fn elapsed(seconds: f64) -> String {
 
 /// A moment of the set as the DJ says it: the wall clock when the Recipe
 /// has a start clock, else the time into the set.
-pub(super) fn clock_words(start_clock: Option<&str>, seconds: f64) -> String {
+#[must_use]
+pub fn clock_words(start_clock: Option<&str>, seconds: f64) -> String {
     crate::clock::wall_time(start_clock, seconds).unwrap_or_else(|| elapsed(seconds))
 }
 

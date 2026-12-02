@@ -24,6 +24,9 @@ pub struct EditArgs {
     /// moving only them.
     #[arg(long)]
     hold_pins: bool,
+    /// Keep the original number of positions when refilling a timed span.
+    #[arg(long)]
+    keep_count: bool,
     /// A refill draws from every track in the Library instead of the
     /// draft's own pool.
     #[arg(long, conflicts_with = "pool_playlist")]
@@ -167,7 +170,7 @@ pub(super) fn run(
         json!({
             "id": args.id, "operations": args.operations.0, "source": args.source,
             "dry_run": args.dry_run, "undo": args.undo, "restore": args.restore,
-            "hold_pins": args.hold_pins, "pool": pool,
+            "hold_pins": args.hold_pins, "keep_count": args.keep_count, "pool": pool,
         }),
     )?;
     if as_json {

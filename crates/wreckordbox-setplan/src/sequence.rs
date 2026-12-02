@@ -52,8 +52,8 @@ mod shape;
 mod placement;
 mod refill;
 pub use editing::{rescore, rescore_with_mixes, resequence};
-pub use pins::{hold_pins, PinReport};
-pub use refill::{refill, suggest, Refill, Suggestion, Suggestions, Transit};
+pub use pins::{clock_words, hold_pins, PinReport};
+pub use refill::{refill, refill_span, suggest, Refill, Suggestion, Suggestions, Transit};
 
 /// How many partial orders are kept at each position.
 pub const BEAM: usize = 48;

@@ -62,6 +62,7 @@ pub(super) fn register(b: &mut Builder) {
         "Edit a draft in order. Positions are one-based, spans inclusive. `resequence` reorders the tracks in a span, holding both ends; `refill` brings other tracks of the pool into every position of a span (pinned tracks stay). A span is `from`,`to` or `span` \"FROM..TO\" in positions or clock times (\"9:00pm..end\", \"1:55:00..end\"). The answer's `notes` say in plain lines what happened (a resequence that changed nothing, what left and joined, a pinned track moved off its time, what an undo undid); `changes` lists what left and joined. One of: `operations` (optionally with `hold_pins`), `undo`, or `restore` (wreckordbox set-plan edit).",
         vec![("id", integer("Set plan identifier.")), ("full", boolean("Return the whole scored plan.")), ("undo",boolean("Take back the latest edit; the answer says which revision it undid.")),
              ("restore", integer("Go back to the draft as this revision left it (`read_set_plan_history`).")),
+             ("keep_count", boolean("Keep the original number of positions when refilling.")),
              ("hold_pins", boolean("After the operations, put pinned tracks back in their places, moving only them.")),
              ("pool", pool("A refill draws from these tracks instead of the draft's own pool; `{}` is every track in the Library.")),
              ("dry_run",boolean("Score the edit without keeping it.")), ("operations",json!({"type":"array","items":{"type":"object","properties":{

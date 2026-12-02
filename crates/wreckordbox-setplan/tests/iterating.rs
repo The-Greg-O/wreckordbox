@@ -310,3 +310,14 @@ fn a_resequence_with_nothing_better_returns_the_same_order() {
         "the service says so in words when the order comes back unchanged"
     );
 }
+
+#[test]
+fn refill_of_a_timed_recipe_fits_the_end_with_fewer_longer_tracks() {
+    let (draft, mut pool) = draft_and_pool();
+    for t in &mut pool[6..] { t.duration_seconds = 435; }
+    let timed = recipe("version = 1\nlength = '0:27:30'\n[tempo]");
+    let filled = refill(&timed, &draft, &pool, 3, 5, None, &[]).unwrap();
+    assert_eq!(filled.left, ["4","5","6"]);
+    assert_eq!(filled.joined.len(), 2);
+    assert_eq!(filled.order[..3], ids(&draft)[..3]);
+}

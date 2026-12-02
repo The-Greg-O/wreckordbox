@@ -67,6 +67,8 @@ struct Edit {
     /// After the operations, put pinned tracks back in their places.
     #[serde(default)]
     hold_pins: bool,
+    #[serde(default)]
+    keep_count: bool,
     /// A refill draws from these tracks instead of the draft's own pool.
     pool: Option<TrackSelection>,
     #[serde(default)]
@@ -339,6 +341,7 @@ struct Editing<'a> {
     gatherer: &'a Gatherer<'a>,
     as_of: Option<&'a str>,
     mixes: &'a [Value],
+    keep_count: bool,
     wider: Option<&'a TrackSelection>,
     titles: BTreeMap<String, String>,
     told: Told,
@@ -440,14 +443,21 @@ impl Editing<'_> {
                 let (a, b, tracks) = self.span(ids, *from, *to, span.as_deref())?;
                 let pool = self.gatherer.pool(self.wider)?;
                 self.learn(&pool);
-                let filled = sequence::refill(
-                    self.gatherer.recipe,
+                let recipe = self.gatherer.recipe;
+                let time_span = span.as_deref().is_some_and(|s| s.contains(':') || s.to_ascii_lowercase().contains("pm") || s.to_ascii_lowercase().contains("am"));
+                let target = if self.keep_count { None } else if let Some(length) = recipe.length_seconds {
+                    Some(f64::from(length))
+                } else if time_span {
+                    Some(sequence::rescore_with_mixes(recipe, &tracks, self.as_of.map(str::to_owned), self.mixes).running_seconds)
+                } else { None };
+                let filled = sequence::refill_span(
+                    recipe,
                     &tracks,
                     &pool,
-                    a,
-                    b,
+                    a..=b,
                     self.as_of,
                     self.mixes,
+                    target,
                 )
                 .map_err(|why| {
                     invalid(format!(
@@ -478,6 +488,15 @@ impl Editing<'_> {
                     "left": listed(&filled.left, ids, &self.titles),
                     "joined": listed(&filled.joined, &filled.order, &self.titles),
                 }));
+                let ordered = self.gatherer.ordered(&filled.order)?;
+                let seconds = sequence::rescore_with_mixes(recipe, &ordered, self.as_of.map(str::to_owned), self.mixes).running_seconds;
+                let end = sequence::clock_words(recipe.start_clock.as_deref(), seconds);
+                if let Some(change) = self.told.changes.last_mut() {
+                    change["left_count"] = json!(filled.left.len());
+                    change["joined_count"] = json!(filled.joined.len());
+                    change["end"] = json!(end);
+                }
+                self.told.notes.push(format!("{} left, {} joined. The set ends at {end}.", filled.left.len(), filled.joined.len()));
                 *ids = filled.order;
             }
         }
@@ -618,6 +637,7 @@ pub(super) fn edit(
             gatherer: &gatherer,
             as_of,
             mixes,
+            keep_count: args.keep_count,
             wider: args.pool.as_ref(),
             titles: before.plan["tracks"]
                 .as_array()

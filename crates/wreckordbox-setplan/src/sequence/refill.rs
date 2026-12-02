@@ -55,17 +55,33 @@ pub fn refill(
     as_of: Option<&str>,
     mixes: &[Value],
 ) -> Result<Refill, String> {
+    let target = recipe.length_seconds.map(f64::from);
+    refill_span(recipe, tracks, pool, start..=end, as_of, mixes, target)
+}
+
+/// Refill a span, optionally choosing its size for the requested Running time.
+/// Without a target the old number of positions is held.
+///
+/// # Errors
+/// Returns the same span and pool errors as [`refill`], or a time-fit error.
+pub fn refill_span(
+    recipe: &Recipe,
+    tracks: &[Candidate],
+    pool: &[Candidate],
+    span: std::ops::RangeInclusive<usize>,
+    as_of: Option<&str>,
+    mixes: &[Value],
+    target: Option<f64>,
+) -> Result<Refill, String> {
+    let (start, end) = span.into_inner();
     if start > end || end >= tracks.len() {
         return Err("the span must lie within the draft".into());
     }
-    let mut positioned = recipe.clone();
-    positioned.tracks = tracks.len();
-    let scorer = scorer(&positioned, as_of);
-    let limits = Limits::of(recipe);
+
     let pinned: BTreeSet<&str> = recipe.pin.iter().map(|p| p.track.as_str()).collect();
     let in_draft: BTreeSet<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
     // A pinned track inside the span keeps its position.
-    let fixed = |position: usize| pinned.contains(tracks[position].id.as_str());
+    let fixed = |position: usize| position <= end && pinned.contains(tracks[position].id.as_str());
     let open = (start..=end).filter(|&p| !fixed(p)).count();
     let mut seen = BTreeSet::new();
     let eligible: Vec<&Candidate> = pool
@@ -73,11 +89,12 @@ pub fn refill(
         .filter(|c| {
             !in_draft.contains(c.id.as_str())
                 && !pinned.contains(c.id.as_str())
+                && (target.is_none() || c.duration_seconds > 0)
                 && lacks(recipe, c).is_empty()
                 && seen.insert(c.id.as_str())
         })
         .collect();
-    if eligible.len() < open {
+    if open > 0 && (eligible.is_empty() || (target.is_none() && eligible.len() < open)) {
         return Err(format!(
             "the span has {open} {} to fill and the draft's pool has {} other usable {}: every other track of the pool is already in the draft or lacks what the Recipe needs. Name a wider pool, or use replace with a track of your choosing",
             if open == 1 { "position" } else { "positions" },
@@ -85,10 +102,32 @@ pub fn refill(
             if eligible.len() == 1 { "track" } else { "tracks" },
         ));
     }
+    let original = end - start + 1;
+    let mut sizes = vec![original];
+    if let Some(goal) = target.filter(|_| open > 0) {
+        let minimum = (start..=end).rfind(|&p| fixed(p)).map_or(1, |p| p-start+1);
+        let maximum = (eligible.len()+original-open).min(
+            usize::try_from(crate::recipe::MOST_TRACKS).unwrap_or(200).saturating_sub(tracks.len()-original)
+        );
+        sizes = (minimum..=maximum).collect();
+        let baseline = rescore_with_mixes(recipe, tracks, as_of.map(str::to_owned), mixes);
+        let mean = eligible.iter().map(|c| f64::from(c.duration_seconds)).sum::<f64>() /
+            f64::from(u32::try_from(eligible.len()).unwrap_or(u32::MAX));
+        let contribution = |seconds: f64| seconds - f64::from(recipe.overlap_seconds).min((seconds*0.45).floor());
+        let held = baseline.running_seconds - (start..=end).filter(|&i| !fixed(i))
+            .map(|i| contribution(f64::from(tracks[i].duration_seconds))).sum::<f64>();
+        let estimate = |size: usize| (held + f64::from(u32::try_from(size-(original-open)).unwrap_or(0))*contribution(mean) - goal).abs();
+        sizes.sort_by(|a,b| estimate(*a).total_cmp(&estimate(*b)));
+    }
+    for size in sizes {
+    let mut positioned = recipe.clone();
+    positioned.tracks = tracks.len() - original + size;
+    let scorer = scorer(&positioned, as_of);
+    let limits = Limits::of(recipe);
     // (broken, score, the choice for each position so far: an index into
     // `eligible`, or `None` for a pinned track that stays).
     let mut beam: Vec<(usize, f64, Vec<Option<usize>>)> = vec![(0, 0.0, Vec::new())];
-    for position in start..=end {
+    for position in start..start+size {
         let mut next = Vec::new();
         for (broken, score, chosen) in &beam {
             let before: Option<&Candidate> = match chosen.last() {
@@ -105,7 +144,7 @@ pub fn refill(
                     .collect()
             };
             for choice in choices {
-                let here = choice.map_or(&tracks[position], |i| eligible[i]);
+                let here = choice.map_or_else(|| &tracks[position], |i| eligible[i]);
                 let mut violations = match before {
                     Some(before) => scorer.broken(before, here, position, limits).len(),
                     None => usize::from(limits.situations && !scorer.required_here(here, 0)),
@@ -118,10 +157,10 @@ pub fn refill(
                     Some(before) => sum(&scorer.transition(before, here, position)),
                     None => sum(&scorer.at_position(here, 0, None)),
                 };
-                if position == end {
+                if position + 1 == start + size {
                     if let Some(after) = tracks.get(end + 1) {
-                        violations += scorer.broken(here, after, end + 1, limits).len();
-                        gain += sum(&scorer.transition(here, after, end + 1));
+                        violations += scorer.broken(here, after, position + 1, limits).len();
+                        gain += sum(&scorer.transition(here, after, position + 1));
                     }
                 }
                 let mut extended = chosen.clone();
@@ -139,37 +178,30 @@ pub fn refill(
     }
     // The clock, the length and the pins depend on the whole order: the
     // surviving fills are compared as whole drafts.
-    let mut best: Option<(usize, f64, Vec<Candidate>)> = None;
+    let mut best: Option<(usize, f64, f64, Vec<Candidate>)> = None;
     for (_, _, chosen) in beam {
-        let mut candidate = tracks.to_vec();
-        for (slot, choice) in candidate[start..=end].iter_mut().zip(&chosen) {
-            if let Some(i) = choice {
-                slot.clone_from(eligible[*i]);
-            }
-        }
+        let fill = chosen.iter().enumerate().map(|(offset, choice)| {
+            choice.map_or_else(|| tracks[start+offset].clone(), |i| eligible[i].clone())
+        });
+        let candidate: Vec<_> = tracks[..start].iter().cloned().chain(fill)
+            .chain(tracks[end+1..].iter().cloned()).collect();
         let proposal = rescore_with_mixes(recipe, &candidate, as_of.map(str::to_owned), mixes);
-        let broken = proposal.problems.count;
-        if best
-            .as_ref()
-            .is_none_or(|b| broken < b.0 || (broken == b.0 && proposal.score > b.1))
-        {
-            best = Some((broken, proposal.score, candidate));
+        let error = target.map_or(0.0, |goal| (proposal.running_seconds-goal).abs());
+        if error > f64::from(candidate[start+size-1].duration_seconds)/2.0 { continue }
+        let rank = (proposal.problems.count, error, -proposal.score);
+        if best.as_ref().is_none_or(|b| rank < (b.0,b.1,b.2)) {
+            best = Some((rank.0,rank.1,rank.2,candidate));
         }
     }
-    let Some((_, _, filled)) = best else {
-        return Err("no fill was found for the span".into());
-    };
-    Ok(Refill {
-        left: (start..=end)
-            .filter(|&p| filled[p].id != tracks[p].id)
-            .map(|p| tracks[p].id.clone())
-            .collect(),
-        joined: (start..=end)
-            .filter(|&p| filled[p].id != tracks[p].id)
-            .map(|p| filled[p].id.clone())
-            .collect(),
-        order: filled.into_iter().map(|c| c.id).collect(),
-    })
+    if let Some((_, _, _, filled)) = best {
+        return Ok(Refill {
+            left: (start..=end).filter(|&p| !fixed(p)).map(|p| tracks[p].id.clone()).collect(),
+            joined: filled[start..start+size].iter().filter(|c| !pinned.contains(c.id.as_str())).map(|c| c.id.clone()).collect(),
+            order: filled.into_iter().map(|c| c.id).collect(),
+        });
+    }
+    }
+    Err("no fill was found within half the final replacement track of the requested end time".into())
 }
 
 /// One of a position's two transitions with a given track in it.
