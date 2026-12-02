@@ -340,7 +340,7 @@
 .columns,
 .row {
   display: grid;
-  grid-template-columns: 52px 26px minmax(140px, 1fr) 50px 44px 62px 40px 28px;
+  grid-template-columns: var(--set-cols, 52px 26px minmax(140px, 1fr) 50px 44px 62px 40px 28px);
   align-items: center;
   column-gap: 8px;
   padding: 0 12px;
@@ -667,9 +667,12 @@
   .presetBtn { display: none; }
   .columns,
   .row {
+    grid-template-columns: var(--set-cols-narrow, 44px 22px minmax(78px, 1fr) 42px 34px 36px 26px);
     padding-inline: 8px;
     column-gap: 5px;
   }
+  .columns > [data-wide],
+  .row > [data-wide] { display: none; }
   .transition,
   .transition[data-rough],
   .transition[data-broken] { padding: 4px 8px 4px 28px; gap: 4px 8px; flex-wrap: wrap; }

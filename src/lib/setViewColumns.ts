@@ -115,3 +115,9 @@ export function dropTarget(from: number, over: number, after: boolean): number |
   if (gap === from || gap === from + 1) return null;
   return gap > from ? gap - 1 : gap;
 }
+
+/** In a narrow window only BPM and key are kept beside the title. */
+export function narrowSetViewGridTemplate(columns: readonly SetViewColumn[], wallClock: boolean): string {
+  const kept = columns.filter(c => c.key === "bpm" || c.key === "key");
+  return [wallClock ? "56px" : "44px", "22px", "minmax(78px, 1fr)", ...kept.map(c => (c.key === "bpm" ? "42px" : "34px")), "36px", "26px"].join(" ");
+}

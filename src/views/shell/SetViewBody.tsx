@@ -9,7 +9,7 @@ import { deckControls } from "@/lib/scripting";
 import { getBackend } from "@/ipc/client";
 import {
   SET_VIEW_COLUMNS, clampSetViewWidth, defaultSetViewColumns, dropTarget, loadSetViewColumns, saveSetViewColumns,
-  setViewGridTemplate, shownSetViewColumns, toggleSetViewColumn,
+  narrowSetViewGridTemplate, setViewGridTemplate, shownSetViewColumns, toggleSetViewColumn,
   type SetViewColumn, type SetViewColumnPrefs,
 } from "@/lib/setViewColumns";
 import type { DeckTick, RowDto } from "@/ipc/types";
@@ -618,7 +618,10 @@ export function SetViewBody({
     }
   };
 
-  const gridTemplate = setViewGridTemplate(listColumns, Boolean(effectiveStartClock));
+  const gridVars = {
+    "--set-cols": setViewGridTemplate(listColumns, Boolean(effectiveStartClock)),
+    "--set-cols-narrow": narrowSetViewGridTemplate(listColumns, Boolean(effectiveStartClock)),
+  } as React.CSSProperties;
 
   const renderTrackRow = (track: PlanTrack, i: number, style?: React.CSSProperties) => {
     const slot = timeline.slots[i];
@@ -662,7 +665,7 @@ export function SetViewBody({
           data-odd={i % 2 === 1 || undefined}
           data-playing={isPlayingTrack || undefined}
           className={styles.row}
-          style={{ ...style, gridTemplateColumns: gridTemplate }}
+          style={{ ...style, ...gridVars }}
           draggable
           data-drop={dropAt?.index === i ? (dropAt.after ? "after" : "before") : undefined}
           onDragStart={e => {
@@ -739,14 +742,14 @@ export function SetViewBody({
           {listColumns.map(column => {
             switch (column.key) {
               case "artist":
-                return <span key="artist" className={styles.textCell} data-col="artist" title={track.row?.artist}>{track.row?.artist ?? ""}</span>;
+                return <span key="artist" data-wide="" className={styles.textCell} data-col="artist" title={track.row?.artist}>{track.row?.artist ?? ""}</span>;
               case "bpm":
                 return <span key="bpm" className={styles.bpmCell}>{track.bpm?.toFixed(1) ?? "—"}</span>;
               case "key":
                 return <span key="key" className={styles.keyCell}>{cam?.code ?? (track.key || "—")}</span>;
               case "energy":
                 return (
-                  <span key="energy" className={styles.energyCell} title={energy !== null ? `Energy ${energy}/5` : "No Energy rating"}>
+                  <span key="energy" data-wide="" className={styles.energyCell} title={energy !== null ? `Energy ${energy}/5` : "No Energy rating"}>
                     {energy !== null ? (
                       [1, 2, 3, 4, 5].map(level => (
                         <span
@@ -761,19 +764,19 @@ export function SetViewBody({
                   </span>
                 );
               case "time":
-                return <span key="time" className={styles.numCell}>{track.row?.durationSec ? time(track.row.durationSec) : "—"}</span>;
+                return <span key="time" data-wide="" className={styles.numCell}>{track.row?.durationSec ? time(track.row.durationSec) : "—"}</span>;
               case "intensity":
-                return <span key="intensity" className={styles.numCell}>{track.intensity != null ? track.intensity.toFixed(2) : "—"}</span>;
+                return <span key="intensity" data-wide="" className={styles.numCell}>{track.intensity != null ? track.intensity.toFixed(2) : "—"}</span>;
               case "genre":
-                return <span key="genre" className={styles.textCell} title={track.row?.genre}>{track.row?.genre ?? ""}</span>;
+                return <span key="genre" data-wide="" className={styles.textCell} title={track.row?.genre}>{track.row?.genre ?? ""}</span>;
               case "label":
-                return <span key="label" className={styles.textCell} title={track.row?.label}>{track.row?.label ?? ""}</span>;
+                return <span key="label" data-wide="" className={styles.textCell} title={track.row?.label}>{track.row?.label ?? ""}</span>;
               case "album":
-                return <span key="album" className={styles.textCell} title={track.row?.album}>{track.row?.album ?? ""}</span>;
+                return <span key="album" data-wide="" className={styles.textCell} title={track.row?.album}>{track.row?.album ?? ""}</span>;
               case "comment":
-                return <span key="comment" className={styles.textCell} title={track.row?.comment}>{track.row?.comment ?? ""}</span>;
+                return <span key="comment" data-wide="" className={styles.textCell} title={track.row?.comment}>{track.row?.comment ?? ""}</span>;
               case "added":
-                return <span key="added" className={styles.numCell}>{track.row?.dateAdded?.slice(0, 10) ?? ""}</span>;
+                return <span key="added" data-wide="" className={styles.numCell}>{track.row?.dateAdded?.slice(0, 10) ?? ""}</span>;
             }
           })}
           {next && check && moveInfo ? (
@@ -1045,7 +1048,7 @@ export function SetViewBody({
 
       <div
         className={styles.columns}
-        style={{ gridTemplateColumns: gridTemplate }}
+        style={gridVars}
         data-testid="set-view-columns"
         title="Right-click to choose columns"
         onContextMenu={e => {
@@ -1060,6 +1063,7 @@ export function SetViewBody({
           <span
             key={column.key}
             data-col={column.key}
+            data-wide={column.key === "bpm" || column.key === "key" ? undefined : ""}
             className={column.align === "right" ? styles.colRight : column.align === "center" ? styles.colCenter : styles.colHead}
           >
             <span
