@@ -1,6 +1,28 @@
 //! The Set view clock. Unknown durations take the mean known duration or five minutes.
 use serde_json::Value;
 
+pub(crate) fn wall_minutes(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    if h.len() != 2 || m.len() != 2 || !h.bytes().chain(m.bytes()).all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn wall_time(start: Option<&str>, elapsed: f64) -> Option<String> {
+    let minutes = (u64::from(wall_minutes(start?)?) + (elapsed.max(0.0) as u64) / 60) % 1440;
+    let h = minutes / 60;
+    Some(format!(
+        "{}:{:02} {}",
+        (h + 11) % 12 + 1,
+        minutes % 60,
+        if h < 12 { "am" } else { "pm" }
+    ))
+}
+
 pub struct Timeline {
     pub starts: Vec<f64>,
     pub total: f64,

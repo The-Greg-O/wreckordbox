@@ -104,6 +104,10 @@ pub struct Contribution {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
     #[serde(default)]
+    pub start_seconds: f64,
+    #[serde(default)]
+    pub wall_clock: Option<String>,
+    #[serde(default)]
     pub artist: String,
     #[serde(default)]
     pub duration_seconds: u32,
@@ -170,9 +174,17 @@ pub struct LeftOut {
     pub message: String,
 }
 
+fn default_overlap() -> u32 { 30 }
+
 /// A Set plan as the sequencer built it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default)]
+    pub running_seconds: f64,
+    #[serde(default = "default_overlap")]
+    pub overlap_seconds: u32,
+    #[serde(default)]
+    pub start_clock: Option<String>,
     /// The Recipe's name.
     pub recipe: String,
     pub tracks: Vec<Placed>,
@@ -248,7 +260,10 @@ pub struct Unsatisfiable {
 /// The Recipe cannot be satisfied from this pool; [`Unsatisfiable`] names
 /// the criterion in the way.
 pub fn plan(recipe: &Recipe, pool: &[Candidate]) -> Result<Plan, Box<Unsatisfiable>> {
-    plan_with(recipe, pool, BEAM).map_err(|mut why| {
+    let result = if let Some(length) = recipe.length_seconds {
+        placement::by_length(recipe,pool,length)
+    } else { plan_with(recipe, pool, BEAM) };
+    result.map_err(|mut why| {
         if !recipe.pin.is_empty() { why.message = format!("Cannot place pins {}. {}", placement::pin_names(recipe), why.message); }
         why
     })
@@ -1387,6 +1402,8 @@ impl Scorer<'_> {
         recency_as_of: Option<String>,
     ) -> Plan {
         let r = self.recipe;
+        let durations: Vec<_> = order.iter().map(|&i|pool[i].duration_seconds).collect();
+        let clock=crate::clock::timeline(&durations,&[],r.overlap_seconds);
         let tracks: Vec<Placed> = order
             .iter()
             .enumerate()
@@ -1394,6 +1411,8 @@ impl Scorer<'_> {
                 let c = pool[index];
                 let at = r.at(position);
                 Placed {
+                    start_seconds:clock.starts[position],
+                    wall_clock:crate::clock::wall_time(r.start_clock.as_deref(),clock.starts[position]),
                     artist: c.artist.clone(),
                     duration_seconds: c.duration_seconds,
                     energy: c.energy,
@@ -1432,6 +1451,9 @@ impl Scorer<'_> {
                 + transitions.iter().map(|t| t.score).sum::<f64>(),
         );
         Plan {
+            running_seconds:clock.total,
+            overlap_seconds:r.overlap_seconds,
+            start_clock:r.start_clock.clone(),
             recipe: r.name.clone(),
             tracks,
             opening,

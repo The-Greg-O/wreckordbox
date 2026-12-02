@@ -410,3 +410,18 @@ fn pins_hold_positions_and_the_nearest_running_clock() {
     let why=plan(&impossible,&blocked).unwrap_err().message;
     assert!(why.contains("pin") && why.contains("key.max_moves"),"{why}");
 }
+
+#[test]
+fn length_uses_real_durations_and_overlap() {
+    let pool:Vec<_>=(1..=10).map(|i|track(i,120.0,"8A",0.5)).collect();
+    let r=recipe("version=1\nlength='0:22:00'\noverlap_seconds=45\nstart_clock='19:00'");
+    let built=plan(&r,&pool).unwrap();
+    assert_eq!(built.tracks.len(),5);
+    assert_eq!(built.running_seconds,1320.0);
+    assert_eq!(built.tracks[1].start_seconds,255.0);
+    assert_eq!(built.tracks[1].wall_clock.as_deref(),Some("7:04 pm"));
+    let impossible=recipe("version=1\nlength='2:30:00'");
+    assert!(plan(&impossible,&pool).unwrap_err().message.contains("length"));
+    let why=Recipe::parse("version=1\ntracks=3\nlength='0:15:00'").unwrap_err();
+    assert!(why.iter().any(|p|p.message.contains("tracks")&&p.message.contains("length")));
+}

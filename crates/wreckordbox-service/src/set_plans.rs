@@ -439,7 +439,7 @@ fn keep(
     };
     let description = format!(
         "Build a Set plan from the Recipe {name:?} ({} tracks from a pool of {})",
-        recipe.tracks,
+        plan.tracks.len(),
         pool.len()
     );
     let outcome = format!(

@@ -1,4 +1,6 @@
-use super::{day_number, lacks, left_out_message, Blocker, Candidate, Limits, Plan, Recipe, Scorer, BEAM};
+use super::{
+    day_number, lacks, left_out_message, Blocker, Candidate, Limits, Plan, Recipe, Scorer, BEAM,
+};
 
 /// Scores an existing order, including the DJ's deliberate departures from the Recipe.
 #[must_use]
@@ -13,14 +15,25 @@ pub fn rescore(recipe: &Recipe, tracks: &[Candidate], recency_as_of: Option<Stri
     let pool: Vec<_> = tracks.iter().collect();
     let order: Vec<_> = (0..tracks.len()).collect();
     let mut plan = scorer.write(&order, &pool, pool.len(), Vec::new(), recency_as_of);
-    if recipe.tracks != tracks.len() {
+    if let Some(target) = recipe.length_seconds {
+        if tracks.last().is_none_or(|last| {
+            (plan.running_seconds - f64::from(target)).abs()
+                > f64::from(last.duration_seconds) / 2.0
+        }) {
+            plan.violations.push(format!(
+                "Recipe length is {target}s; draft runs for {}s",
+                plan.running_seconds
+            ));
+        }
+    } else if recipe.tracks != tracks.len() {
         plan.violations.push(format!(
             "Recipe asks for {} tracks; the draft holds {}",
             recipe.tracks,
             tracks.len()
         ));
     }
-    plan.violations.extend(super::placement::violations(recipe, tracks));
+    plan.violations
+        .extend(super::placement::violations(recipe, tracks));
     let limits = Limits::of(recipe);
     for (i, track) in tracks.iter().enumerate() {
         let missing = lacks(recipe, track);

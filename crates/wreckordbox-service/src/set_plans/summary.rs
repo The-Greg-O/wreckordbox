@@ -9,6 +9,12 @@ fn time(seconds: f64) -> String {
     format!("{}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
 }
 
+fn format_start(kept: &Value, seconds: f64) -> String {
+    let elapsed = time(seconds);
+    wreckordbox_setplan::clock::wall_time(kept["plan"]["start_clock"].as_str(), seconds)
+        .map_or_else(|| elapsed.clone(), |wall| format!("{elapsed} {wall}"))
+}
+
 fn cell(value: &Value) -> String {
     match value {
         Value::String(s) if !s.is_empty() => s.replace(['\n', '\r', '\t'], " "),
@@ -55,7 +61,7 @@ pub fn compact(kept: &Value) -> String {
             out,
             "\n{}  {}  {}  {}  {}  {}  {}  {}  {}",
             i + 1,
-            time(clock.starts[i]),
+            format_start(kept, clock.starts[i]),
             cell(&t["id"]),
             cell(&t["title"]),
             cell(&t["artist"]),
@@ -93,7 +99,7 @@ pub fn compact(kept: &Value) -> String {
         out,
         "\n{} tracks · Running time {}{estimate} · score {}",
         tracks.len(),
-        time(clock.total),
+        format_start(kept, clock.total),
         plan["score"]
     );
     out

@@ -641,6 +641,8 @@ Intensity per unit of `at`; step = slope / (tracks - 1)):
 The warm-up's steepest segment is 0.45 to 0.8, the peak hour's the
 breather from 0.3 to 0.5, the closing set's the last, from 0.9 to 1.
 
+Set `length = "2:30:00"` instead of `tracks` to choose a count using real durations. The search accepts an order within half the final track's duration of the requested length. `overlap_seconds` defaults to 30 (range 0–180) and is capped at 45% of either neighbour. `start_clock = "19:00"` adds wall-clock labels to running times.
+
 Use a `[[pin]]` table with `track = "107"` and exactly one of `position = 3`, `at = 0.70`, or `clock = "1:38:00"`. A fractional position rounds to the nearest slot. A clock chooses the nearest track start on the actual Running time, with ties going to the later start. Clock placement needs known durations. The builder includes a named pin outside the selected pool and scores its neighbours as usual.
 
 Iterate with `set-plan edit ID --move 5 2 --reverse 3..6 --dry-run`. Positions refer to the order at that point in the command. The edited order keeps its transition scores even when you break a Recipe limit. Read `plan.violations` or the text answer. Apply without `--dry-run`, and restore the prior edit with `set-plan edit ID --undo`.
