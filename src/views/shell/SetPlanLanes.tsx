@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronsUpDown } from "lucide-react";
 import type { PlanTrack, Recipe } from "@/lib/setPlan";
 import { signed, summaryName } from "@/lib/setPlan";
 import { recipeTarget } from "@/lib/setPlanJourney";
@@ -33,12 +34,12 @@ import { usePreferencesContext } from "@/store/usePreferences";
 import { ResizeHandle } from "@/views/shared/ResizeHandle";
 import styles from "./SetPlanLanes.module.css";
 
-const PAD_L = 34;
+const PAD_L = 32;
 const PAD_R = 8;
 
 export interface SetPlanLanesProps {
   tracks: readonly PlanTrack[];
-  recipe: Recipe;
+  recipe: Recipe | null;
   timeline: PlanTimeline;
   checks: readonly TransitionCheck[];
   selectedTrackId: string | null;
@@ -197,8 +198,8 @@ export function SetPlanLanes({
   }, [positionPlayhead, playheadRef, subscribePlayhead]);
 
   const targets = useMemo(
-    () => tracks.map((_, i) => recipeTarget(recipe.intensity?.shape, i / Math.max(1, tracks.length - 1))),
-    [tracks, recipe.intensity?.shape],
+    () => (recipe ? tracks.map((_, i) => recipeTarget(recipe.intensity?.shape, i / Math.max(1, tracks.length - 1))) : tracks.map(() => null)),
+    [tracks, recipe],
   );
 
   const transitionMeta = useMemo(() => timeline.transitions.map((tr, i) => {
@@ -301,25 +302,27 @@ export function SetPlanLanes({
 
     // Recipe target curve across visible window (include one neighbour on each side for clean clipping).
     let targetD = "";
-    const firstVis = visibleSlots[0]?.index ?? 0;
-    const lastVis = visibleSlots[visibleSlots.length - 1]?.index ?? tracks.length - 1;
-    const tFrom = Math.max(0, firstVis - 1);
-    const tTo = Math.min(tracks.length - 1, lastVis + 1);
-    const tgtPts: [number, number][] = [];
-    for (let i = tFrom; i <= tTo; i++) {
-      const tVal = targets[i] ?? tracks[i]?.target_intensity;
-      const slot = timeline.slots[i];
-      if (tVal == null || !slot) continue;
-      if (i === 0) tgtPts.push([toX(0), yOf(tVal)]);
-      tgtPts.push([toX((slot.slotStart + slot.slotEnd) / 2), yOf(tVal)]);
-      if (i === tracks.length - 1) tgtPts.push([toX(timeline.totalSec), yOf(tVal)]);
-    }
-    for (let k = 0; k < tgtPts.length; k++) {
-      targetD += `${k === 0 ? "M" : "L"}${tgtPts[k]![0].toFixed(1)},${tgtPts[k]![1].toFixed(1)}`;
+    if (recipe) {
+      const firstVis = visibleSlots[0]?.index ?? 0;
+      const lastVis = visibleSlots[visibleSlots.length - 1]?.index ?? tracks.length - 1;
+      const tFrom = Math.max(0, firstVis - 1);
+      const tTo = Math.min(tracks.length - 1, lastVis + 1);
+      const tgtPts: [number, number][] = [];
+      for (let i = tFrom; i <= tTo; i++) {
+        const tVal = targets[i] ?? tracks[i]?.target_intensity;
+        const slot = timeline.slots[i];
+        if (tVal == null || !slot) continue;
+        if (i === 0) tgtPts.push([toX(0), yOf(tVal)]);
+        tgtPts.push([toX((slot.slotStart + slot.slotEnd) / 2), yOf(tVal)]);
+        if (i === tracks.length - 1) tgtPts.push([toX(timeline.totalSec), yOf(tVal)]);
+      }
+      for (let k = 0; k < tgtPts.length; k++) {
+        targetD += `${k === 0 ? "M" : "L"}${tgtPts[k]![0].toFixed(1)},${tgtPts[k]![1].toFixed(1)}`;
+      }
     }
 
     return { yOf, baseY, allCurveD, allAreaD, selCurveD, missingLines, meanBars, deviations, targetD };
-  }, [intHeight, intScale, visibleSlots, toX, innerW, targets, viewport, selectedIdx, tracks, timeline.slots, timeline.totalSec]);
+  }, [intHeight, intScale, visibleSlots, toX, innerW, targets, viewport, selectedIdx, tracks, timeline.slots, timeline.totalSec, recipe]);
 
   // Stepped BPM geometry + collision-avoiding step/plateau labels.
   const bpmHeight = 56;
@@ -656,18 +659,19 @@ export function SetPlanLanes({
     ovDragRef.current = null;
   };
 
-  // Telemetry & lane rail active track (cursor wins over selection).
+  // Telemetry & lane rail active track (cursor wins over selection; empty when neither).
+  const hasActive = hoverTime !== null || selectedIdx >= 0;
   const activeIdx = hoverTime !== null
     ? trackIndexAtTime(timeline, hoverTime)
-    : selectedIdx >= 0 ? selectedIdx : 0;
-  const activeSlot = timeline.slots[activeIdx];
+    : selectedIdx;
+  const activeSlot = activeIdx >= 0 ? timeline.slots[activeIdx] : undefined;
   const activeTrack = activeSlot?.track;
   const activeClock = hoverTime !== null ? hoverTime : (activeSlot?.slotStart ?? 0);
   const activeLocal = activeSlot ? deckPositionForSetTime(activeSlot, activeClock) : 0;
   const liveInt = activeSlot
     ? (hoverTime !== null ? sampleIntensityAt(activeSlot, hoverTime) : null) ?? activeTrack?.measuredSummary ?? activeTrack?.intensity ?? null
     : null;
-  const activeTarget = activeIdx >= 0 ? (targets[activeIdx] ?? activeTrack?.target_intensity ?? null) : null;
+  const activeTarget = recipe && activeIdx >= 0 ? (targets[activeIdx] ?? activeTrack?.target_intensity ?? null) : null;
   const activeInMeta = activeIdx > 0 ? transitionMeta[activeIdx - 1] : undefined;
   const activeEnergy = activeTrack ? trackEnergy(activeTrack) : null;
   const activeCamelot = activeTrack ? camelotParts(activeTrack.key) : null;
@@ -684,6 +688,28 @@ export function SetPlanLanes({
   const minBpmSeen = tracks.reduce<number | null>((acc, t) => (t.bpm ? (acc === null ? t.bpm : Math.min(acc, t.bpm)) : acc), null);
   const maxBpmSeen = tracks.reduce<number | null>((acc, t) => (t.bpm ? (acc === null ? t.bpm : Math.max(acc, t.bpm)) : acc), null);
 
+  const bpmDeltaTip = activeInMeta
+    ? activeInMeta.bpmDelta === null
+      ? "tempo unknown"
+      : Math.abs(activeInMeta.bpmDelta) < 0.05
+        ? "steady (0.0%)"
+        : `${signed(activeInMeta.bpmDelta, 1)} (${signed(activeInMeta.check.change ?? 0, 1)}%)`
+    : "opening tempo";
+  const bpmGutterTip = [
+    minBpmSeen != null && maxBpmSeen != null ? `${Math.round(minBpmSeen)}–${Math.round(maxBpmSeen)} BPM` : null,
+    hasActive ? bpmDeltaTip : null,
+  ].filter(Boolean).join(" · ");
+  const intGutterTip = [
+    hasActive ? summaryLabel(activeTrack) : null,
+    activeTarget != null ? `target ${activeTarget.toFixed(2)}` : null,
+    `Solid: curve · Bar: ${summaryName(intensityVersion)}${recipe ? " · Dashed: target" : ""}`,
+  ].filter(Boolean).join(" · ");
+  const keyGutterTip = hasActive
+    ? (activeInMeta ? activeInMeta.move.label : "opening key")
+    : "Camelot key and transition moves";
+  const energyGutterTip = missingEnergyCount > 0 ? `${missingEnergyCount} unrated` : "Energy (1–5)";
+  const clockGutterTip = `${tracks.length} tracks · ${formatClock(timeline.totalSec)}${timeline.estimated ? " est." : ""}`;
+
   const rulerHeight = 26;
   const tracksHeight = 28;
   const keyHeight = 44;
@@ -693,56 +719,38 @@ export function SetPlanLanes({
 
   return (
     <div className={styles.root} data-testid="set-plan-lanes">
-      {/* Live telemetry strip */}
-      <div className={styles.telemetry} data-testid="lanes-telemetry">
-        <span className={styles.telemMode} data-live={hoverTime !== null || undefined}>
-          {hoverTime !== null ? "CURSOR" : playing && playingIdx === activeIdx ? "PLAYING" : "SELECTED"}
-        </span>
-        {activeTrack && activeSlot ? (
+      {/* Live telemetry strip: one short line, values only; blank when nothing is hovered or selected */}
+      <div className={styles.telemetry} data-testid="lanes-telemetry" data-empty={!hasActive || undefined}>
+        {hasActive && activeTrack && activeSlot ? (
           <>
             <span className={styles.telemItem}>
-              <span className={styles.telemKey}>CLK</span>
               <span className={styles.telemVal}>{formatClock(activeClock)}</span>
               <span className={styles.telemSub}>({formatClock(activeLocal)}/{formatClock(activeSlot.duration)})</span>
             </span>
-            <span className={styles.telemTrack} title={`${activeTrack.title} — ${activeTrack.row?.artist ?? ""}`}>
+            <span className={styles.telemTrack} title={`${activeTrack.title}${activeTrack.row?.artist ? ` — ${activeTrack.row.artist}` : ""}`}>
               #{activeIdx + 1} {activeTrack.title}
               {activeTrack.row?.artist ? <span className={styles.telemArtist}> — {activeTrack.row.artist}</span> : null}
             </span>
-            <span className={`${styles.telemItem} ${styles.telemHideNarrow}`}>
-              <span className={styles.telemKey}>INT</span>
-              <span className={styles.telemVal}>{liveInt != null ? liveInt.toFixed(2) : "—"}</span>
-              <span className={styles.telemSub}>
-                ({summaryLabel(activeTrack)}
-                {activeTarget != null ? ` · tgt ${activeTarget.toFixed(2)}` : ""})
+            {activeTrack.otherVersion ? (
+              <span className={styles.telemSub} title={summaryLabel(activeTrack)}>
+                {summaryLabel(activeTrack)}
               </span>
-            </span>
-            <span className={`${styles.telemItem} ${styles.telemHideNarrow}`}>
-              <span className={styles.telemKey}>BPM</span>
-              <span className={styles.telemVal}>{activeTrack.bpm ? activeTrack.bpm.toFixed(1) : "—"}</span>
-            </span>
-            <span className={`${styles.telemItem} ${styles.telemHideNarrow}`}>
-              <span className={styles.telemKey}>KEY</span>
-              <span className={styles.telemVal}>
-                {activeCamelot?.code ?? (activeTrack.key || "—")}
+            ) : activeTarget != null ? (
+              <span className={`${styles.telemSub} ${styles.telemHideNarrow}`} title={`Target ${activeTarget.toFixed(2)}`}>
+                → {activeTarget.toFixed(2)}
               </span>
-              <span className={styles.telemSub}>
-                ({activeInMeta ? activeInMeta.move.badge : "opener"})
-              </span>
-            </span>
-            <span className={`${styles.telemItem} ${styles.telemHideNarrow}`}>
-              <span className={styles.telemKey}>ENERGY</span>
+            ) : null}
+            {activeInMeta ? (
               <span
-                className={styles.telemVal}
-                style={activeEnergy !== null ? { color: energyColor(activeEnergy) } : undefined}
+                className={`${styles.telemVal} ${styles.telemHideNarrow}`}
+                style={{ color: moveColor(activeInMeta.move.kind) }}
+                title={activeInMeta.move.label}
               >
-                {activeEnergy !== null ? `${activeEnergy}/5` : "—"}
+                {activeInMeta.move.badge}
               </span>
-            </span>
+            ) : null}
           </>
-        ) : (
-          <span className={styles.telemTrack}>No tracks in plan</span>
-        )}
+        ) : null}
       </div>
 
       {/* Overview strip (only shown when zoomed in) */}
@@ -822,21 +830,18 @@ export function SetPlanLanes({
       >
         {/* Lane 1: Clock ruler & rough/broken transition flags */}
         <div className={`${styles.laneRow} ${styles.laneRuler}`}>
-          <div className={styles.laneHead}>
+          <div className={styles.laneHead} title={clockGutterTip}>
             <div className={styles.laneHeadTop}>
               <span className={styles.laneName}>CLOCK</span>
-              <span className={styles.laneSub}>{tracks.length} trk</span>
             </div>
-            <span className={styles.laneSub}>
-              {formatClock(timeline.totalSec)}{timeline.estimated ? " est." : ""}
-            </span>
           </div>
           <div ref={rulerPlotRef} className={styles.lanePlot} data-lane-plot="ruler" data-panning={panning || undefined}>
             <svg viewBox={`0 0 ${plotWidth} ${rulerHeight}`} preserveAspectRatio="none" aria-hidden="true">
               <rect x={0} y={0} width={PAD_L - 1} height={rulerHeight} className={styles.gutterBg} />
               <line x1={PAD_L - 1} y1={0} x2={PAD_L - 1} y2={rulerHeight} className={styles.gutterBorder} />
-              <text x={PAD_L - 5} y={11} textAnchor="end" className={styles.axisLabel}>t</text>
-              <text x={PAD_L - 5} y={rulerHeight - 3} textAnchor="end" className={styles.axisLabelAlarm}>!</text>
+              {flaggedTransitions.length > 0 ? (
+                <text x={PAD_L - 5} y={rulerHeight - 3} textAnchor="end" className={styles.axisLabelAlarm}>!</text>
+              ) : null}
               <line x1={PAD_L} y1={16} x2={plotWidth} y2={16} className={styles.seamLine} />
               {ticks.map(t => {
                 const x = toX(t.time);
@@ -888,7 +893,7 @@ export function SetPlanLanes({
             <div className={styles.laneHeadTop}>
               <span className={styles.laneName}>TRACKS</span>
               <span className={styles.laneReadout}>
-                #{String(activeIdx + 1).padStart(2, "0")}/{tracks.length}
+                {hasActive && activeIdx >= 0 ? `#${activeIdx + 1}` : ""}
               </span>
             </div>
           </div>
@@ -901,7 +906,6 @@ export function SetPlanLanes({
               </defs>
               <rect x={0} y={0} width={PAD_L - 1} height={tracksHeight} className={styles.gutterBg} />
               <line x1={PAD_L - 1} y1={0} x2={PAD_L - 1} y2={tracksHeight} className={styles.gutterBorder} />
-              <text x={PAD_L - 5} y={tracksHeight / 2 + 3} textAnchor="end" className={styles.axisLabel}>#</text>
               {visibleSlots.map(slot => {
                 const x1 = Math.max(PAD_L, toX(slot.slotStart));
                 const x2 = Math.min(PAD_L + innerW, toX(slot.slotEnd));
@@ -966,33 +970,31 @@ export function SetPlanLanes({
 
         {/* Lane 3: Intensity (curve + per-track summary: mean under version 2, hardest under version 3 + Recipe target) */}
         <div className={styles.laneRow} style={{ height: intHeight }}>
-          <div className={styles.laneHead}>
+          <div
+            className={styles.laneHead}
+            title={intGutterTip}
+            data-summary={summaryName(intensityVersion)}
+          >
             <div className={styles.laneHeadTop}>
               <span className={styles.laneName}>INTENSITY</span>
               <button
                 type="button"
                 className={styles.scaleBtn}
                 data-testid="intensity-scale-toggle"
+                data-scale-mode={scaleMode}
                 aria-label={`Intensity scale ${intScale.low.toFixed(2)} to ${intScale.high.toFixed(2)}, click to switch`}
-                title="Switch Intensity axis between plan range and full 0–1"
+                title={`Scale ${intScale.low.toFixed(2)}–${intScale.high.toFixed(2)} · click to switch`}
                 onClick={onToggleScaleMode}
               >
-                {intScale.low.toFixed(2)}–{intScale.high.toFixed(2)}
+                <ChevronsUpDown size={11} aria-hidden="true" />
               </button>
             </div>
-            <span className={styles.laneReadout} style={{ color: "var(--lane-intensity)" }}>
-              {liveInt != null ? liveInt.toFixed(2) : "—"}
-              {activeTrack?.unchecked ? " …" : ""}
-            </span>
-            <span className={styles.laneSub}>
-              {summaryLabel(activeTrack)}
-              {activeTarget != null ? ` · tgt ${activeTarget.toFixed(2)}` : ""}
-            </span>
-            <div className={styles.laneLegend}>
-              <span>━ curve</span>
-              <span>─ {summaryName(intensityVersion)}</span>
-              <span>┄ tgt</span>
-            </div>
+            {hasActive ? (
+              <span className={styles.laneReadout} style={{ color: "var(--lane-intensity)" }}>
+                {liveInt != null ? liveInt.toFixed(2) : "—"}
+                {activeTrack?.unchecked ? "…" : ""}
+              </span>
+            ) : null}
           </div>
           <div
             className={styles.lanePlot}
@@ -1041,25 +1043,15 @@ export function SetPlanLanes({
 
         {/* Lane 4: BPM (stepped with change annotations) */}
         <div className={`${styles.laneRow} ${styles.laneBpm}`}>
-          <div className={styles.laneHead}>
+          <div className={styles.laneHead} title={bpmGutterTip}>
             <div className={styles.laneHeadTop}>
               <span className={styles.laneName}>BPM</span>
-              {minBpmSeen != null && maxBpmSeen != null ? (
-                <span className={styles.laneSub}>{Math.round(minBpmSeen)}–{Math.round(maxBpmSeen)}</span>
+              {hasActive ? (
+                <span className={styles.laneReadout} style={{ color: "var(--lane-bpm)" }}>
+                  {activeTrack?.bpm ? activeTrack.bpm.toFixed(1) : "—"}
+                </span>
               ) : null}
             </div>
-            <span className={styles.laneReadout} style={{ color: "var(--lane-bpm)" }}>
-              {activeTrack?.bpm ? activeTrack.bpm.toFixed(1) : "—"}
-            </span>
-            <span className={styles.laneSub}>
-              {activeInMeta
-                ? activeInMeta.bpmDelta === null
-                  ? "tempo unknown"
-                  : Math.abs(activeInMeta.bpmDelta) < 0.05
-                    ? "steady (0.0%)"
-                    : `${signed(activeInMeta.bpmDelta, 1)} (${signed(activeInMeta.check.change ?? 0, 1)}%)`
-                : "opening tempo"}
-            </span>
           </div>
           <div className={styles.lanePlot} data-lane-plot="bpm" data-panning={panning || undefined}>
             <svg viewBox={`0 0 ${plotWidth} ${bpmHeight}`} preserveAspectRatio="none" aria-hidden="true">
@@ -1113,23 +1105,20 @@ export function SetPlanLanes({
 
         {/* Lane 5: Key (Camelot ribbon + move strip) */}
         <div className={`${styles.laneRow} ${styles.laneKey}`}>
-          <div className={styles.laneHead}>
+          <div className={styles.laneHead} title={keyGutterTip}>
             <div className={styles.laneHeadTop}>
               <span className={styles.laneName}>KEY</span>
-              <span className={styles.laneReadout} style={activeCamelot ? { color: `var(--cam-${activeCamelot.num})` } : undefined}>
-                {activeCamelot?.code ?? (activeTrack?.key || "—")}
-              </span>
+              {hasActive ? (
+                <span className={styles.laneReadout} style={activeCamelot ? { color: `var(--cam-${activeCamelot.num})` } : undefined}>
+                  {activeCamelot?.code ?? (activeTrack?.key || "—")}
+                </span>
+              ) : null}
             </div>
-            <span className={styles.laneSub}>
-              {activeInMeta ? activeInMeta.move.label : "opening key"}
-            </span>
           </div>
           <div className={styles.lanePlot} data-lane-plot="key" data-panning={panning || undefined}>
             <svg viewBox={`0 0 ${plotWidth} ${keyHeight}`} preserveAspectRatio="none" aria-hidden="true">
               <rect x={0} y={0} width={PAD_L - 1} height={keyHeight} className={styles.gutterBg} />
               <line x1={PAD_L - 1} y1={0} x2={PAD_L - 1} y2={keyHeight} className={styles.gutterBorder} />
-              <text x={PAD_L - 4} y={keyRibbonH / 2 + 3} textAnchor="end" className={styles.axisLabel}>key</text>
-              <text x={PAD_L - 4} y={keyRibbonH + keyMoveH / 2 + 3} textAnchor="end" className={styles.axisLabel}>move</text>
               {visibleSlots.map(slot => {
                 const x1 = Math.max(PAD_L, toX(slot.slotStart));
                 const x2 = Math.min(PAD_L + innerW, toX(slot.slotEnd));
@@ -1214,16 +1203,15 @@ export function SetPlanLanes({
 
         {/* Lane 6: Energy (DJ's 1..5 rating; unrated tracks draw empty hatched troughs) */}
         <div className={`${styles.laneRow} ${styles.laneEnergy}`}>
-          <div className={styles.laneHead}>
+          <div className={styles.laneHead} title={energyGutterTip}>
             <div className={styles.laneHeadTop}>
               <span className={styles.laneName}>ENERGY</span>
-              <span className={styles.laneReadout} style={activeEnergy !== null ? { color: energyColor(activeEnergy) } : undefined}>
-                {activeEnergy !== null ? `${activeEnergy}/5` : "—"}
-              </span>
+              {hasActive ? (
+                <span className={styles.laneReadout} style={activeEnergy !== null ? { color: energyColor(activeEnergy) } : undefined}>
+                  {activeEnergy !== null ? `${activeEnergy}/5` : "—"}
+                </span>
+              ) : null}
             </div>
-            {missingEnergyCount > 0 ? (
-              <span className={styles.laneSub}>{missingEnergyCount} unrated</span>
-            ) : null}
           </div>
           <div className={styles.lanePlot} data-lane-plot="energy" data-panning={panning || undefined}>
             <svg viewBox={`0 0 ${plotWidth} ${energyHeight}`} preserveAspectRatio="none" aria-hidden="true">
@@ -1293,7 +1281,7 @@ export function SetPlanLanes({
 
         {/* Shared crosshair & live playhead overlays */}
         <div className={styles.overlayLayer}>
-          <div ref={playheadLineRef} className={styles.playheadLine} data-testid="lanes-playhead">
+          <div ref={playheadLineRef} className={styles.playheadLine} data-testid="lanes-playhead" data-playing={playing || undefined}>
             <div className={styles.playheadCap} />
           </div>
           <div ref={crosshairLineRef} className={styles.crosshairLine} />
@@ -1301,20 +1289,10 @@ export function SetPlanLanes({
         </div>
       </div>
 
-      {/* Show missing-Intensity notice bar only when tracks are missing curves or zoomed in */}
-      {missingCurveCount > 0 || zoomedIn ? (
-        <div className={styles.foot}>
-          <span>
-            {missingCurveCount
-              ? `${missingCurveCount} ${missingCurveCount === 1 ? "track has" : "tracks have"} no measured Intensity · dashed placeholder · run wreckordbox intensity measure`
-              : `${formatClock(viewport.start)}–${formatClock(viewport.end)} of ${formatClock(timeline.totalSec)}`}
-          </span>
-          {missingCurveCount > 0 ? (
-            <span>
-              {zoomedIn ? `${formatClock(viewport.start)}–${formatClock(viewport.end)} of ` : ""}
-              {formatClock(timeline.totalSec)} ({formatClock(timeline.rawSec)} raw)
-            </span>
-          ) : null}
+      {/* Show missing-Intensity notice only when tracks are missing curves */}
+      {missingCurveCount > 0 ? (
+        <div className={styles.foot} title="Dashed placeholder · run wreckordbox intensity measure">
+          <span>{missingCurveCount} unmeasured · <code>wreckordbox intensity measure</code></span>
         </div>
       ) : null}
 

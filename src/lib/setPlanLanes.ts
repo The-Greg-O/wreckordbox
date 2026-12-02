@@ -3,8 +3,28 @@
  * for the Set plan lanes view. Kept DOM-free so every calculation is tested
  * directly and stays smooth on 150-track, four-hour sets.
  */
+import type { RowDto } from "@/ipc/types";
 import { toCamelot } from "./camelot";
 import { keyMove, type PlanTrack, type PlanTransition, type Recipe, type transition } from "./setPlan";
+
+/** Build ordered Set-view tracks directly from Library rows (a playlist without a Recipe). */
+export function planTracksFromRows(rows: readonly RowDto[]): PlanTrack[] {
+  const denom = Math.max(1, rows.length - 1);
+  return rows.map((row, i) => ({
+    id: row.id,
+    title: row.title,
+    position: i + 1,
+    at: i / denom,
+    bpm: row.bpmX100 > 0 ? row.bpmX100 / 100 : null,
+    key: row.key,
+    intensity: null,
+    target_intensity: null,
+    situations: [],
+    genres: row.genre ? [row.genre] : [],
+    row,
+    duration: row.durationSec,
+  }));
+}
 
 export const OVERLAP_BOUNDS = { min: 0, max: 180, default: 30 } as const;
 export const OVERLAP_PRESETS = [0, 15, 30, 45, 60] as const;
@@ -146,11 +166,11 @@ export function classifyKeyMove(from: string, to: string): KeyMoveInfo {
 export function transitionSeverity(
   check: TransitionCheck,
   moveKind: KeyMoveKind,
-  recipe: Recipe,
+  recipe: Recipe | null,
 ): TransitionSeverity {
-  if (check.broken.length > 0) return "broken";
-  const maxTempo = recipe.tempo?.max_change ?? 4;
-  const maxStep = recipe.intensity?.max_step ?? 0.3;
+  if (recipe !== null && check.broken.length > 0) return "broken";
+  const maxTempo = recipe?.tempo?.max_change ?? 4;
+  const maxStep = recipe?.intensity?.max_step ?? 0.3;
   const roughTempo = check.change !== null && Math.abs(check.change) >= Math.min(2.5, maxTempo * 0.75);
   const roughStep = check.step !== null && Math.abs(check.step) >= Math.min(0.18, maxStep * 0.75);
   if (moveKind === "clash" || roughTempo || roughStep) return "rough";
@@ -487,7 +507,7 @@ export function intensityRange(
   mode: IntensityScaleMode,
 ): { low: number; high: number; ticks: number[]; clippedBelow: boolean } {
   if (mode === "full") {
-    return { low: 0, high: 1, ticks: [1, 0.75, 0.5, 0.25, 0], clippedBelow: false };
+    return { low: 0, high: 1, ticks: [1, 0.5, 0], clippedBelow: false };
   }
   const values: number[] = [];
   for (const t of tracks) {
@@ -498,7 +518,7 @@ export function intensityRange(
     if (target != null && Number.isFinite(target)) values.push(target);
   }
   if (!values.length) {
-    return { low: 0, high: 1, ticks: [1, 0.75, 0.5, 0.25, 0], clippedBelow: false };
+    return { low: 0, high: 1, ticks: [1, 0.5, 0], clippedBelow: false };
   }
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
@@ -514,8 +534,8 @@ export function intensityRange(
     high = Math.min(1, Math.ceil((low + 0.2) * 20) / 20);
     if (high - low < 0.2) low = Math.max(0, Number((high - 0.2).toFixed(2)));
   }
-  const step = (high - low) / 4;
-  const ticks = [0, 1, 2, 3, 4].map(i => Number((high - i * step).toFixed(2)));
+  const mid = Number(((high + low) / 2).toFixed(2));
+  const ticks = [Number(high.toFixed(2)), mid, Number(low.toFixed(2))];
   return { low, high, ticks, clippedBelow: low > 0 };
 }
 
@@ -536,7 +556,7 @@ export function bpmRange(tracks: readonly PlanTrack[]): { low: number; high: num
     return out;
   };
   let ticks = buildTicks(step);
-  while (ticks.length > 4) {
+  while (ticks.length > 3) {
     step *= 2;
     ticks = buildTicks(step);
   }

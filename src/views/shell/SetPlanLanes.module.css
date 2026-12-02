@@ -4,7 +4,7 @@
    every skin (including light Vinyl) stays legible with no new colour literals. */
 
 .root {
-  --lane-rail-w: 148px;
+  --lane-rail-w: 104px;
   --lane-intensity: var(--c-energy-4);
   --lane-intensity-mean: color-mix(in srgb, var(--c-energy-4) 55%, var(--role-text-bright));
   --lane-bpm: var(--c-energy-2);
@@ -51,9 +51,9 @@
   --lane-key-clash: color-mix(in srgb, var(--c-energy-5) 82%, var(--role-text-bright));
 }
 
-/* Telemetry strip (live cursor or selection readout) */
+/* Telemetry strip (live cursor or selection readout; blank when neither) */
 .telemetry {
-  height: 24px;
+  height: 19px;
   background: var(--role-panel);
   border-bottom: 1px solid var(--role-hairline);
   display: flex;
@@ -63,6 +63,11 @@
   font-size: var(--f-size-shell-status);
   overflow: hidden;
   white-space: nowrap;
+}
+
+.telemetry[data-empty="true"] {
+  background: var(--role-ground);
+  border-bottom-color: transparent;
 }
 
 .telemMode {
@@ -236,16 +241,17 @@
 }
 
 .scaleBtn {
-  font-size: 9px;
-  padding: 1px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 3px;
   border-radius: var(--s-shell-radius);
-  border: 1px solid var(--role-border);
-  color: var(--role-text);
-  background: var(--role-ground);
-  line-height: 1.1;
+  border: 1px solid var(--role-hairline);
+  color: var(--role-text-dim);
+  background: transparent;
+  line-height: 1;
   flex-shrink: 0;
   cursor: pointer;
-  white-space: nowrap;
 }
 
 .scaleBtn:hover {
@@ -418,12 +424,12 @@
 .ovLens:active { cursor: grabbing; }
 
 @container shell (max-width: 900px) {
-  .root { --lane-rail-w: 96px; }
+  .root { --lane-rail-w: 84px; }
   .telemSub, .laneLegend { display: none; }
 }
 
 @container shell (max-width: 600px) {
-  .root { --lane-rail-w: 68px; }
+  .root { --lane-rail-w: 64px; }
   .telemetry { gap: 6px; padding: 0 6px; }
   .telemHideNarrow { display: none; }
   .laneSub { display: none; }

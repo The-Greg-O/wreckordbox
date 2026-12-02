@@ -19,6 +19,23 @@ pub fn read(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
         .map_err(|e| AppError::new(ErrorKind::Internal, e.message).with_detail(e.code))
 }
 
+pub fn change(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
+    if !matches!(
+        command,
+        "setplans.edit"
+            | "setplans.delete"
+            | "setplans.rename"
+            | "setplans.to_playlist"
+            | "setplans.from_playlist"
+    ) {
+        return Err(AppError::new(ErrorKind::Internal, "Not a Set plan change"));
+    }
+    state
+        .with_service(|service| service.call(command, args))
+        .ok_or_else(|| AppError::new(ErrorKind::NotFound, "The Library service is not running"))?
+        .map_err(|e| AppError::new(ErrorKind::Internal, e.message).with_detail(e.code))
+}
+
 pub fn rows(state: &AppState, ids: &[String]) -> AppResult<Value> {
     let library = state.library()?;
     let found: Vec<_> = ids.iter().filter_map(|id| library.row_of(id)).collect();
@@ -34,6 +51,17 @@ pub async fn set_plan_read(
 ) -> AppResult<Value> {
     let state = Arc::clone(&state);
     blocking("set_plan_read", move || read(&state, &command, args)).await
+}
+
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value, reason = "Tauri command state")]
+pub async fn set_plan_change(
+    state: tauri::State<'_, Arc<AppState>>,
+    command: String,
+    args: Value,
+) -> AppResult<Value> {
+    let state = Arc::clone(&state);
+    blocking("set_plan_change", move || change(&state, &command, args)).await
 }
 
 #[tauri::command]

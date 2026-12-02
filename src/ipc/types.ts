@@ -431,6 +431,13 @@ export interface OfflineApi {
   onChanged(listener: (change: { tracks: OfflineTrack[]; status: OfflineStatus }) => void): () => void;
 }
 
+export type SetPlanChangeCommand =
+  | "setplans.edit"
+  | "setplans.delete"
+  | "setplans.rename"
+  | "setplans.to_playlist"
+  | "setplans.from_playlist";
+
 export interface Backend {
   /** Offline copies of tracks whose originals are on a cloud mount. */
   offline: OfflineApi;
@@ -441,6 +448,7 @@ export interface Backend {
   disableReadOnly(): Promise<void>;
   rememberScreenAssets(ids: string[], waveformKind: WaveformKind): Promise<void>;
   setPlanRead(command: "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing", args: Record<string, unknown>): Promise<unknown>;
+  setPlanChange?(command: SetPlanChangeCommand, args: Record<string, unknown>): Promise<unknown>;
   onSetPlanBuilt(listener: () => void): () => void;
   setPlanRows(ids: string[]): Promise<RowDto[]>;
   playlistTree(): Promise<TreeNode[]>;

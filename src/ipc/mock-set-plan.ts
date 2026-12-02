@@ -27,6 +27,12 @@ function markedVersion3(recipe: string): boolean {
   return false;
 }
 
+export interface MockSetPlanPlaylistHooks {
+  createPlaylistWithTracks: (name: string, folder: string | null, trackIds: readonly string[]) => Promise<{ id: string; name: string }>;
+  readPlaylist: (id: string) => { name: string; trackIds: string[] } | null;
+  protectedNow: () => boolean;
+}
+
 /**
  * Fictional, deterministic demonstration; the plans use actual mock Library rows.
  * Both are Intensity version 3 plans. `?setPlanOldVersion` makes the second one
@@ -34,7 +40,10 @@ function markedVersion3(recipe: string): boolean {
  * compressed values) whose tracks are partly re-measured, and leaves a few of
  * the first plan's tracks waiting to be re-measured.
  */
-export function createMockSetPlan(all: RowDto[]): Pick<Backend, "setPlanRead" | "setPlanRows" | "onSetPlanBuilt"> {
+export function createMockSetPlan(
+  all: RowDto[],
+  playlistHooks?: MockSetPlanPlaylistHooks,
+): Pick<Backend, "setPlanRead" | "setPlanChange" | "setPlanRows" | "onSetPlanBuilt"> {
   const names = [
     "Low Sun", "Fernlight", "Open Field", "Saltwater Choir", "Ember Row", "Arc Lamp",
     "Cold Start", "Undertow", "Glass Harbour", "Signal Fire", "Quiet Engine", "First Light",
@@ -254,34 +263,179 @@ max_moves = 2`,
 
   const lateRowById = new Map(lateRows.map(r => [r.id, r]));
 
+  const plans = new Map<number, SetPlan>();
+  if (rows.length > 0) plans.set(stored1.id, stored1);
+  if (lateRows.length >= lateCount) plans.set(stored2.id, stored2);
+  let nextPlanId = 3;
+  const linkedPlaylists = new Map<string, { plan_id: number; recipe: string }>();
+  const builtListeners = new Set<() => void>();
+  const notifyBuilt = () => { for (const fn of builtListeners) fn(); };
+
   // `?setPlanUnchecked`: every third track of plan 1 is not yet compared with
   // its audio file for its first two asks, as on a slow disk. In plan 2,
   // track index 3 ("Night Ferry") starts unchecked and settles on recheck.
   const asked1 = new Map<number, number>();
   const asked2 = new Map<number, number>();
+  const flagsOf = () => (typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search));
+  const clonePlan = (plan: SetPlan): SetPlan => ({
+    ...plan,
+    pool: [...plan.pool],
+    plan: {
+      ...plan.plan,
+      tracks: plan.plan.tracks.map(t => ({ ...t, situations: [...t.situations], genres: [...t.genres] })),
+      transitions: plan.plan.transitions.map(tr => ({ ...tr, criteria: tr.criteria.map(c => ({ ...c })) })),
+    },
+  });
+
   return {
-    onSetPlanBuilt: () => () => {},
+    onSetPlanBuilt: (listener) => {
+      builtListeners.add(listener);
+      return () => { builtListeners.delete(listener); };
+    },
     setPlanRows: ids => Promise.resolve(ids.flatMap(id => {
       const late = lateRowById.get(id);
       if (late) return [late];
       return all.filter(r => r.id === id);
     })),
+    setPlanChange: async (command, args) => {
+      await Promise.resolve();
+      const flags = flagsOf();
+      if (flags.has("setPlanNoChanges") || (command === "setplans.edit" && flags.has("setPlanNoEdit"))) {
+        throw Object.assign(new Error(`unknown command: ${command}`), { detail: "unknown_command" });
+      }
+      if (command === "setplans.edit") {
+        const id = Number(args.id);
+        const order = Array.isArray(args.order) ? args.order.filter((x): x is string => typeof x === "string") : [];
+        const existing = plans.get(id);
+        if (!existing) throw new Error("Set plan not found");
+        const byId = new Map(existing.plan.tracks.map(t => [t.id, t]));
+        const nextTracks = order.map((trackId, i) => {
+          const prev = byId.get(trackId);
+          if (prev) return { ...prev, position: i + 1, at: i / Math.max(1, order.length - 1) };
+          const row = lateRowById.get(trackId) ?? all.find(r => r.id === trackId);
+          return {
+            id: trackId,
+            title: row?.title ?? trackId,
+            position: i + 1,
+            at: i / Math.max(1, order.length - 1),
+            key: row?.key ?? "",
+            bpm: row && row.bpmX100 > 0 ? row.bpmX100 / 100 : null,
+            intensity: null,
+            target_intensity: null,
+            situations: [],
+            genres: row?.genre ? [row.genre] : [],
+          };
+        });
+        const oldTransitions = existing.plan.transitions;
+        const nextTransitions = nextTracks.slice(1).map((b, i) => {
+          const a = nextTracks[i]!;
+          const kept = oldTransitions.find(tr => tr.from_track === a.id && tr.to_track === b.id);
+          return kept ?? { from_track: a.id, to_track: b.id, criteria: [] };
+        });
+        const updated: SetPlan = {
+          ...existing,
+          pool: [...new Set([...existing.pool, ...order])],
+          plan: { ...existing.plan, tracks: nextTracks, transitions: nextTransitions },
+        };
+        plans.set(id, updated);
+        notifyBuilt();
+        return clonePlan(updated);
+      }
+      if (command === "setplans.rename") {
+        const id = Number(args.id);
+        const name = typeof args.name === "string" ? args.name.trim() : "";
+        if (!name) throw new Error("Set plan name cannot be empty");
+        const existing = plans.get(id);
+        if (!existing) throw new Error("Set plan not found");
+        const updated: SetPlan = { ...existing, name };
+        plans.set(id, updated);
+        notifyBuilt();
+        return { id, name };
+      }
+      if (command === "setplans.delete") {
+        const id = Number(args.id);
+        if (!plans.has(id)) throw new Error("Set plan not found");
+        plans.delete(id);
+        notifyBuilt();
+        return { id, deleted: true };
+      }
+      if (command === "setplans.to_playlist") {
+        const id = Number(args.id);
+        const existing = plans.get(id);
+        if (!existing) throw new Error("Set plan not found");
+        if (playlistHooks?.protectedNow()) {
+          throw new Error("Library Protection is on. Turn it off in Preferences to save a Set plan as a playlist.");
+        }
+        if (!playlistHooks) throw new Error("Playlist creation is unavailable");
+        const name = typeof args.name === "string" && args.name.trim() ? args.name.trim() : existing.name;
+        const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : null;
+        const created = await playlistHooks.createPlaylistWithTracks(name, folder, existing.plan.tracks.map(t => t.id));
+        linkedPlaylists.set(created.id, { plan_id: id, recipe: existing.recipe });
+        notifyBuilt();
+        return { playlist_id: created.id, name: created.name, plan_id: id };
+      }
+      if (command === "setplans.from_playlist") {
+        const playlistId = typeof args.playlist_id === "string" ? args.playlist_id : typeof args.id === "string" ? args.id : "";
+        const source = playlistHooks?.readPlaylist(playlistId);
+        if (!source) throw new Error("Playlist not found");
+        const id = nextPlanId++;
+        const name = typeof args.name === "string" && args.name.trim() ? args.name.trim() : source.name;
+        const trackIds = source.trackIds;
+        const createdTracks = trackIds.map((tid, i) => {
+          const r = lateRowById.get(tid) ?? all.find(item => item.id === tid);
+          return {
+            id: tid,
+            title: r?.title ?? tid,
+            position: i + 1,
+            at: i / Math.max(1, trackIds.length - 1),
+            key: r?.key ?? "",
+            bpm: r && r.bpmX100 > 0 ? r.bpmX100 / 100 : null,
+            intensity: null,
+            target_intensity: null,
+            situations: [],
+            genres: r?.genre ? [r.genre] : [],
+          };
+        });
+        const created: SetPlan = {
+          id,
+          name,
+          recipe: `version = 1\nname = "${name.replace(/"/g, "")}"\ntracks = ${createdTracks.length}`,
+          recipe_file: null,
+          pool: [...new Set(trackIds)],
+          plan: {
+            tracks: createdTracks,
+            transitions: createdTracks.slice(1).map((b, i) => ({
+              from_track: createdTracks[i]!.id,
+              to_track: b.id,
+              criteria: [],
+            })),
+            intensity_version: 3,
+          },
+        };
+        plans.set(id, created);
+        notifyBuilt();
+        return clonePlan(created);
+      }
+      throw Object.assign(new Error(`unknown command: ${String(command)}`), { detail: "unknown_command" });
+    },
     setPlanRead: async (command, args) => {
       await Promise.resolve();
-      const flags = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
+      const flags = flagsOf();
       if (flags.has("setPlanError")) throw new Error("Set plans could not be read: service unavailable");
       if (command === "setplans.list") {
-        if (flags.has("setPlanEmpty") || rows.length === 0) return { set_plans: [] };
+        if (flags.has("setPlanEmpty")) return { set_plans: [], linked_playlists: [] };
         return {
-          set_plans: [
-            { id: 1, name: stored1.name, tracks: stored1.plan.tracks.length },
-            ...(lateRows.length >= lateCount ? [{ id: 2, name: stored2.name, tracks: stored2.plan.tracks.length }] : []),
-          ],
+          set_plans: [...plans.values()].map(p => ({ id: p.id, name: p.name, tracks: p.plan.tracks.length })),
+          linked_playlists: [...linkedPlaylists.entries()].map(([playlist_id, info]) => ({
+            playlist_id,
+            plan_id: info.plan_id,
+            recipe: info.recipe,
+          })),
         };
       }
       if (command === "setplans.check") {
         const text = typeof args.recipe === "string" ? args.recipe : "";
-        const recipe = text.includes("late room") ? recipe2 : recipe1;
+        const recipe = text.includes("late room") ? recipe2 : text.includes("[intensity]") ? recipe1 : {};
         // A Recipe to build from must be marked; the Recipe of a plan already built (`stored`) is read as written.
         if (args.stored !== true && !markedVersion3(text)) {
           return { valid: false, recipe, problems: [{ message: "[intensity] is not marked version = 3: its numbers were written for Intensity version 2, whose scale differs. Rewrite them for version 3 and add the line version = 3." }] };
@@ -289,8 +443,8 @@ max_moves = 2`,
         return { valid: true, recipe, problems: [] };
       }
       if (command === "setplans.show") {
-        if (args.id === 1) return stored1;
-        if (args.id === 2 && lateRows.length >= lateCount) return stored2;
+        const found = plans.get(Number(args.id));
+        if (found) return clonePlan(found);
         throw new Error("Set plan not found");
       }
       if (command === "facts.standing") return { standing: null };
@@ -313,7 +467,23 @@ max_moves = 2`,
       }
       const at = rows.findIndex(r => r.id === id);
       const row = rows[at];
-      if (!row || (!crowded && at === 3)) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
+      if (!row) {
+        // Synthesize deterministic version-3 measurements for ordinary mock Library tracks
+        // opened in playlist Set view (leaving every 10th track unmeasured).
+        const anyAt = all.findIndex(r => r.id === id);
+        const anyRow = all[anyAt];
+        if (!anyRow || anyAt % 10 === 7) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
+        const baseLevel = 0.35 + ((anyAt * 19) % 50) / 100;
+        const curve = makeCurve(anyRow.durationSec || 240, baseLevel, anyAt, true);
+        return {
+          intensity: { stale: false, superseded: false, value: measurement(curve, 3) },
+          previous: [],
+          audio: "checked",
+          method_version: 3,
+          needs_remeasure: false,
+        };
+      }
+      if (!crowded && at === 3) return { intensity: null, previous: [], method_version: 3, needs_remeasure: false };
       const times = (asked1.get(at) ?? 0) + 1;
       asked1.set(at, times);
       const audio = flags.has("setPlanUnchecked") && at % 3 === 1 && times <= 2 ? "unchecked" : "checked";

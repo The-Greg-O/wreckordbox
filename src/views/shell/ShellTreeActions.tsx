@@ -23,7 +23,7 @@ import { devicePath } from "@/lib/devices";
 import { publishTreeMenuState } from "@/lib/menuBar";
 import type { ShellStick, ShellTreeRow } from "@/lib/shellTree";
 import {
-  moveDestination, playlistsMenu, shellRowDrop, shellRowMenu, shellRowMovable, shellRowRenamable,
+  moveDestination, playlistsMenu, setPlanIdFromRowId, shellRowDrop, shellRowMenu, shellRowMovable, shellRowRenamable,
   type ShellDrag, type ShellTreeMenu,
 } from "@/lib/shellTreeActions";
 import { childrenOf } from "@/lib/tree";
@@ -41,10 +41,16 @@ export type ShellTreeActionProps = Pick<TreeViewProps,
   | "onCreateSmartPlaylist" | "onEditSmartPlaylist" | "onAddArtwork" | "onAddToShortcut" | "onSortItems"
   | "onEjectDevice" | "ejectingDeviceId" | "deviceBusy"
   | "onDeviceCreate" | "onDeviceRename" | "onDeviceDelete" | "onDeviceImport"
-> & { renameCreatedId?: string | null };
+> & {
+  renameCreatedId?: string | null;
+  onRenameSetPlan?: (id: number, name: string) => void;
+  onDeleteSetPlan?: (id: number, name: string) => void;
+  onSaveSetPlanAsPlaylist?: (id: number, name: string) => void;
+};
 
 type Edge = "above" | "below" | "into";
 type EjectAction = "eject";
+type SetPlanMenuAction = "renameSetPlan" | "saveSetPlanAsPlaylist" | "deleteSetPlan";
 
 /** What a row gets from the actions: spread onto the treeitem. */
 export interface ShellRowActions {
@@ -111,7 +117,9 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
   const [overId, setOverId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (readOnly) setRenamingId(null);
+    if (readOnly) {
+      setRenamingId((current) => (current && current.startsWith("set-plan:") ? current : null));
+    }
   }, [readOnly]);
   // A drag that ended anywhere leaves no row marked.
   useEffect(() => {
@@ -145,7 +153,14 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
   useEffect(() => () => publishTreeMenuState("main", null), []);
 
   const beginRename = (row: ShellTreeRow) => {
-    if (readOnly || !shellRowRenamable(row)) return;
+    if (!shellRowRenamable(row)) return;
+    if (row.kind === "setPlan") {
+      if (!actions.onRenameSetPlan) return;
+      renameFrom.current = row.id;
+      setRenamingId(row.id);
+      return;
+    }
+    if (readOnly) return;
     const stick = row.kind === "stickPlaylist" || row.kind === "stickFolder";
     if (stick ? deviceBusy || !actions.onDeviceRename : !actions.onRenameNode) return;
     renameFrom.current = row.id;
@@ -325,7 +340,28 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
   };
 
   const rename = (row: ShellTreeRow, name: string) => {
-    if (renamingId !== row.id || readOnly || row.node === undefined) return null;
+    if (renamingId !== row.id) return null;
+    if (row.kind === "setPlan") {
+      const planId = setPlanIdFromRowId(row.id);
+      if (planId === null) return null;
+      return (
+        <span className={styles.renameWrap} onClick={(event) => { event.stopPropagation(); }}>
+          <RenameField
+            name={name}
+            className={styles.rename}
+            onCommit={(next) => {
+              const trimmed = next.trim();
+              if (trimmed !== "" && trimmed !== row.name) {
+                actions.onRenameSetPlan?.(planId, trimmed);
+              }
+              endRename();
+            }}
+            onCancel={endRename}
+          />
+        </span>
+      );
+    }
+    if (readOnly || row.node === undefined) return null;
     const node = row.node;
     return (
       // A click in the field is not a click on the row, which would open it.
@@ -415,6 +451,38 @@ export function useShellTreeActions({ actions, library, sticks, selectedNode, st
       });
     };
     const found = menu.menu;
+    if (found.kind === "setPlan") {
+      const planRows: MenuRow<SetPlanMenuAction>[] = [
+        { label: "Rename", action: actions.onRenameSetPlan ? "renameSetPlan" : null },
+        { label: "Save as playlist…", action: actions.onSaveSetPlanAsPlaylist ? "saveSetPlanAsPlaylist" : null, explainsProtection: true },
+        SEPARATOR,
+        { label: "Delete", action: actions.onDeleteSetPlan ? "deleteSetPlan" : null },
+      ];
+      return (
+        <ContextMenu<SetPlanMenuAction>
+          x={menu.x}
+          y={menu.y}
+          rows={planRows}
+          label="Set plan"
+          context={{ inPlaylist: false, hasFile: false, readOnly: false }}
+          onChoose={(action) => {
+            switch (action) {
+              case "renameSetPlan":
+                beginRename(found.row);
+                break;
+              case "saveSetPlanAsPlaylist":
+                actions.onSaveSetPlanAsPlaylist?.(found.id, found.row.name);
+                break;
+              case "deleteSetPlan":
+                actions.onDeleteSetPlan?.(found.id, found.row.name);
+                break;
+            }
+          }}
+          onClose={close}
+          keyboard
+        />
+      );
+    }
     if (found.kind === "tree") {
       const { node } = found;
       const run = (action: TreeAction) => {

@@ -210,3 +210,9 @@
 /* The funnel before an intelligent playlist's name. */
 .smart { flex: none; display: inline-flex; align-items: center; margin-right: var(--s-shell-space-2); color: var(--role-accent); }
 .smart svg { width: 0.85em; height: 0.85em; }
+
+/* The dashed ring before a draft Set plan's name, and the arc on a playlist created from one. */
+.draftMark, .fromPlanMark { flex: none; display: inline-flex; align-items: center; }
+.draftMark { color: var(--c-text-dim); }
+.fromPlanMark { color: var(--role-accent); }
+.draftMark svg, .fromPlanMark svg { width: 0.85em; height: 0.85em; }

@@ -2652,7 +2652,22 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     }) | null;
   } = { fn: null };
   // The Review queue (wbx-74): `mock-review.ts`.
-  const setPlans = createMockSetPlan(all);
+  const setPlans = createMockSetPlan(all, {
+    createPlaylistWithTracks: async (name, folder, trackIds) => {
+      const parent = folder && findNode(folder)?.kind === "folder" ? folder : TREE_ROOT;
+      await edits.createPlaylist(name, parent);
+      const created = [...tree].reverse().find(n => n.kind === "playlist" && n.name === name);
+      if (!created) throw new Error("Could not create playlist");
+      if (trackIds.length > 0) await edits.addTracksToPlaylist(created.id, [...trackIds], true);
+      return { id: created.id, name: created.name };
+    },
+    readPlaylist: (id) => {
+      const node = findNode(id);
+      if (!node || node.kind !== "playlist") return null;
+      return { name: node.name, trackIds: entries.entriesOf(id).map(e => e.track) };
+    },
+    protectedNow: () => protection?.protectLibrary ?? false,
+  });
   const review = createMockReview({
     captureUndo: () => {
       const entry = editUndo.at(-1);
@@ -2767,6 +2782,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     ...setPlans,
     // As the app: with no Library open there is no service to ask (wbx-m4v).
     setPlanRead: (command, args) => (ready ? setPlans.setPlanRead(command, args) : notReady()),
+    setPlanChange: (command, args) => (ready && setPlans.setPlanChange ? setPlans.setPlanChange(command, args) : notReady()),
     reviewWaiting: review.reviewWaiting,
     reviewAccept: review.reviewAccept,
     reviewReject: review.reviewReject,

@@ -165,6 +165,7 @@ export type Action =
   | "goToTree"
   | "setPlanMoveUp" | "setPlanMoveDown" | "setPlanSwap" | "setPlanReset"
   | "setPlanPrevTrack" | "setPlanNextTrack" | "setPlanAudition" | "setPlanToggleOrder"
+  | "togglePlaylistSetView"
   | "addToTarget"
   | "moveTargetUp"
   | "moveTargetDown"

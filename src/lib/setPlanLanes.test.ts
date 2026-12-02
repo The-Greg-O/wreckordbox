@@ -17,6 +17,7 @@ import {
   nearestTransitionAtX,
   nextPlanTrack,
   panBy,
+  planTracksFromRows,
   prevPlanTrack,
   revealRange,
   sampleIntensityAt,
@@ -291,7 +292,36 @@ describe("scales, key moves, energy and formatting", () => {
     const br = bpmRange([track("a", { bpm: 120 }), track("b", { bpm: 132 })]);
     expect(br.low).toBeLessThan(120);
     expect(br.high).toBeGreaterThan(132);
-    expect(br.ticks.length).toBeGreaterThanOrEqual(3);
+    expect(br.ticks.length).toBeGreaterThanOrEqual(2);
+    expect(br.ticks.length).toBeLessThanOrEqual(3);
+
+    const full = intensityRange([track("a")], [], "full");
+    expect(full.ticks).toEqual([1, 0.5, 0]);
+    const stretched = intensityRange([track("a", { measuredSummary: 0.65 }), track("b", { measuredSummary: 0.85 })], [], "stretched");
+    expect(stretched.ticks.length).toBeLessThanOrEqual(3);
+  });
+
+  it("models a plain playlist with no Recipe: no broken transitions, rough key/tempo moves still marked", () => {
+    const r1 = { ...row("p1", 3, 300), bpmX100: 12400, key: "8A" };
+    const r2 = { ...row("p2", 4, 280), bpmX100: 12900, key: "4A" }; // +4% tempo jump & key clash
+    const r3 = { ...row("p3", 0, 260), bpmX100: 12900, key: "5A" }; // smooth
+    const tracks = planTracksFromRows([r1, r2, r3]);
+    expect(tracks).toHaveLength(3);
+    expect(tracks[0]).toMatchObject({ id: "p1", bpm: 124, key: "8A", intensity: null, target_intensity: null, duration: 300 });
+    expect(trackEnergy(tracks[0]!)).toBe(3);
+    expect(trackEnergy(tracks[2]!)).toBeNull();
+
+    const tl = computeTimeline(tracks, [], 30);
+    expect(tl.slots).toHaveLength(3);
+    expect(tl.totalSec).toBe(300 + 280 + 260 - 60);
+
+    const c0 = transition(tracks[0]!, tracks[1]!, {}, 1, 3);
+    expect(c0.broken).toEqual([]);
+    expect(transitionSeverity(c0, classifyKeyMove(tracks[0]!.key, tracks[1]!.key).kind, null)).toBe("rough");
+
+    const c1 = transition(tracks[1]!, tracks[2]!, {}, 2, 3);
+    expect(c1.broken).toEqual([]);
+    expect(transitionSeverity(c1, classifyKeyMove(tracks[1]!.key, tracks[2]!.key).kind, null)).toBe("ok");
   });
 });
 

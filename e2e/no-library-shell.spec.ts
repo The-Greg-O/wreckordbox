@@ -21,9 +21,9 @@ async function noFalseError(page: Page) {
     await expect(page.getByText(/unavailable/i)).toHaveCount(0);
   };
   await noError();
-  // The tree's Set plans: none yet, not "Set plans unavailable" (the mock
+  // The tree's Set plans: hidden when empty, not "Set plans unavailable" (the mock
   // refuses every Set plan read with no Library, as the app's service does).
-  await expect(page.getByTestId("shell-tree").getByRole("treeitem", { name: /^No Set plans yet/ })).toBeVisible();
+  await expect(page.getByTestId("shell-tree").getByRole("treeitem", { name: /^Set plans/ })).toHaveCount(0);
   await expect(page.getByTestId("shell-status")).toContainText("No Library open");
   await expect(page.getByTestId("shell-status")).not.toContainText("Loading the library");
   // Intake and Review behind the question: the quiet note, not their read

@@ -27,11 +27,12 @@ import type { StickWriteGate } from "./StickWriteGate";
 
 export function useShellTree({
   library, sticks, selectedNode, onSelectNode, view, onViewChange, queueCounts, actions, fromStick = false, expansion, onExpansionChange,
-  stickGate, confirmDelete, targetId, setPlans, selectedPlan, onSelectPlan,
+  stickGate, confirmDelete, targetId, setPlans, selectedPlan, onSelectPlan, plannedPlaylistIds,
 }: {
   setPlans?: readonly ShellSetPlan[];
   selectedPlan?: string | null;
   onSelectPlan?: (id: string | null) => void;
+  plannedPlaylistIds?: ReadonlySet<string> | undefined;
   /** The Library's tree, as the backend sends it. */
   library: readonly TreeNode[];
   /** The mounted Sticks, as `useStickOutlines` reads them. */
@@ -105,6 +106,7 @@ export function useShellTree({
       setPlans={setPlans ?? []} library={library} sticks={sticks} selectedId={selectedId} onOpen={open}
       actions={treeActions} selectedNode={selectedNode} collapsed={collapsed} onFolderOpen={folderOpen}
       stickRefusal={stickGate?.refusal} queueCounts={queueCounts} targetId={targetId ?? null}
+      plannedPlaylistIds={plannedPlaylistIds}
     />
   );
   return { tree, intakeQueue, showQueue };

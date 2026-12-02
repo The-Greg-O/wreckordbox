@@ -649,6 +649,7 @@ pub fn run() {
             intake_stems::intake_stems_status,
             intake_view::intake_queue,
             set_plan_view::set_plan_read,
+            set_plan_view::set_plan_change,
             set_plan_view::set_plan_rows,
             review_view::review_waiting,
             review_view::review_accept,

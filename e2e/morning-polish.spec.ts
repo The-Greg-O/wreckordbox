@@ -95,11 +95,13 @@ for (const skin of ["graphite", "vinyl"]) test(`crowded journey: zoom, full sele
   await expect(page.getByTestId("lanes-telemetry")).toContainText("15 Low Sun (After Hours Version)");
   await shot(page, `${skin}-journey-fit`);
   await expect(view.getByTestId("lanes-zoom-readout")).toHaveText("Fit");
-  await view.getByRole("button", { name: "2x", exact: true }).click();
+  const zoomIn = view.getByRole("button", { name: "Zoom in lanes", exact: true });
+  await zoomIn.click();
   await expect(view.getByTestId("lanes-overview")).toBeVisible();
-  await expect(view.getByTestId("lanes-zoom-readout")).toContainText("2.0×");
-  await view.getByRole("button", { name: "4x", exact: true }).click();
-  await expect(view.getByTestId("lanes-zoom-readout")).toContainText("4.0×");
+  await expect(view.getByTestId("lanes-zoom-readout")).toContainText("1.6×");
+  await zoomIn.click();
+  await zoomIn.click();
+  await expect(view.getByTestId("lanes-zoom-readout")).toContainText("4.1×");
   await shot(page, `${skin}-journey-4x`);
   const resize = view.getByRole("separator", { name: "Journey height" });
   const initial = Number(await resize.getAttribute("aria-valuenow"));

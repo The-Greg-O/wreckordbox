@@ -138,8 +138,12 @@ _Avoid_: Import (import means adding audio files to the Library), prep queue, in
 The DJ's written criteria for a journey through a set: how Intensity should move, how far tempo and key may shift, which Situations belong where, how much to favour recent additions. A plain-text file the DJ versions and refines.
 _Avoid_: Rules, template, preset
 
+**Set view**:
+A way of looking at any ordered list of tracks—either a playlist or a Set plan—as stacked lanes on one Running time clock (Intensity, BPM, key and Energy) over a one-line-a-track order list. An ordinary playlist switches freely between List and Set view; intelligent playlists and All Tracks do not.
+_Avoid_: Timeline view, planner mode
+
 **Set plan**:
-An ordered choice of tracks built from a Recipe, held in the Sidecar with the reason for each transition and a suggested place to mix. It reaches the Library and a Stick as an ordinary playlist.
+A draft ordered choice of tracks built from a Recipe (or started from a playlist), held in the Sidecar with transition notes and suggested mix points while it is being edited and iterated by the DJ or an agent. When ready, it becomes an ordinary playlist in the Library (which remembers its Recipe in the Sidecar); drafts no longer wanted can be deleted.
 _Avoid_: Setlist, set, generated playlist
 
 **Running time**:

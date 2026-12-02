@@ -707,6 +707,7 @@ async function realBackend(): Promise<Backend> {
         track, dimension, terms: [...terms], version, dropUnmapped: [...dropUnmapped], comments,
       })),
     setPlanRead: (command, args) => invoke("set_plan_read", { command, args }),
+    setPlanChange: (command, args) => invoke("set_plan_change", { command, args }),
     onSetPlanBuilt: (listener) => subscribe("set-plan:built", () => listener()),
     setPlanRows: (ids) => invoke<RowDto[]>("set_plan_rows", { ids }),
     reviewWaiting: async () => fromServiceListing(await invoke<unknown>("review_waiting")),
