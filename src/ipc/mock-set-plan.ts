@@ -1,7 +1,7 @@
 import { computeTimeline, formatWallClock, planTracksFromRows } from "@/lib/setPlanLanes";
 import type { Backend, RowDto, SetPlanBuiltEvent } from "./types";
 import { recipeTarget } from "@/lib/setPlanJourney";
-import type { Recipe, SetPlan } from "@/lib/setPlan";
+import { transition, type Recipe, type SetPlan } from "@/lib/setPlan";
 
 /** The `q` quantile (0 to 1) of a curve, as the service's summaries take it. */
 function quantile(curve: readonly number[], q: number): number {
@@ -118,9 +118,12 @@ export function createMockSetPlan(
     name: "Friday · slow burn",
     recipe: `version = 1
 name = "Friday · slow burn"
-tracks = ${count}
+length = "0:50:00"
 overlap_seconds = 45
 start_clock = "19:00"
+[[pin]]
+track = "${rows[6]?.id ?? ""}"
+clock = "0:20:00"
 [intensity]
 version = 3
 missing = "energy"
@@ -149,16 +152,6 @@ max_moves = 2`,
       intensity_version: 3,
       overlap_seconds: 45,
       start_clock: "19:00",
-      problems: {
-        count: 5,
-        items: [
-          "Transition 6→7: key move exceeds 2 (9A → 11A)",
-          "Transition 10→11: tempo stretch exceeds 4% (-4.6%)",
-          "Recipe length is 1h 00m; draft runs for 56m 45s",
-          "Pin for Cold Start requested 7:30 pm; placed at 7:26 pm",
-          "Position 9: outside section \"Peak room\"",
-        ],
-      },
     },
   };
   stored1.plan.transitions = stored1.plan.tracks.slice(1).map((b, i) => ({
@@ -175,17 +168,6 @@ max_moves = 2`,
     }],
     ...(fixture && !crowded && i % 3 !== 0 ? { mix_out_seconds: rows[i]!.durationSec - 32, mix_in_seconds: 16 } : {}),
   }));
-  // Populate exact service-style `start_seconds` and `wall_clock` matching `clock.rs`.
-  {
-    const withDurations = stored1.plan.tracks.map((t, i) => ({ ...t, duration: rows[i]?.durationSec ?? 300 }));
-    const tl = computeTimeline(withDurations, stored1.plan.transitions, stored1.plan.overlap_seconds ?? 30);
-    stored1.plan.tracks.forEach((t, i) => {
-      const start = tl.slots[i]?.trackStart ?? 0;
-      t.start_seconds = start;
-      t.wall_clock = formatWallClock(stored1.plan.start_clock, start);
-    });
-  }
-
   // Second Set plan ("Saturday · late room"): unrated Energy tracks, a key
   // clash, a tempo jump, explicit mix points and an unchecked track — all with
   // invented names. Its Intensity is version 3 (about 0.3–0.88); under
@@ -315,16 +297,94 @@ max_moves = 2`,
   const asked1 = new Map<number, number>();
   const asked2 = new Map<number, number>();
   const flagsOf = () => (typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search));
-  const clonePlan = (plan: SetPlan): SetPlan => ({
-    ...plan,
-    pool: [...plan.pool],
-    ...(plan.problems ? { problems: { count: plan.problems.count, items: [...plan.problems.items] } } : {}),
-    plan: {
-      ...plan.plan,
-      ...(plan.plan.problems ? { problems: { count: plan.plan.problems.count, items: [...plan.plan.problems.items] } } : {}),
-      tracks: plan.plan.tracks.map(t => ({ ...t, situations: [...t.situations], genres: [...t.genres] })),
-      transitions: plan.plan.transitions.map(tr => ({ ...tr, criteria: tr.criteria.map(c => ({ ...c })) })),
-    },
+  const findRow = (id: string) => lateRowById.get(id) ?? all.find(row => row.id === id);
+  const createdAt = new Map([...plans.keys()].map(id => [id, Date.now() + id]));
+  const scoreOf = (tr: SetPlan["plan"]["transitions"][number]) =>
+    tr.criteria.reduce((sum, part) => sum + part.score, 0);
+  const scorePlan = (plan: SetPlan["plan"]) => plan.transitions.reduce((sum, tr) => sum + scoreOf(tr), 0);
+
+  function recipeAnswer(text: string, count: number) {
+    const first = text === stored1.recipe;
+    const fixtureRecipe = first ? recipe1 : text === stored2.recipe ? recipe2 : {};
+    const pin = first && rows[6] ? [{ track: rows[6].id, clock: "0:20:00", position: null, at: null }] : [];
+    return {
+      name: /^name = "(.*)"$/m.exec(text)?.[1] ?? "", tracks: first ? 0 : text === stored2.recipe ? lateCount : count, pin, section: [],
+      length_seconds: first ? 3000 : null, overlap_seconds: fixtureRecipe.overlap_seconds ?? 30,
+      start_clock: fixtureRecipe.start_clock ?? null, genre: null, recency: null, situations: null,
+      intensity: fixtureRecipe.intensity ? { ...fixtureRecipe.intensity, step_weight: 0.5, weight: 1 } : null,
+      tempo: { max_change: null, min_bpm: null, max_bpm: null, fold: false, weight: 1, ...fixtureRecipe.tempo },
+      key: { max_moves: null, max_detune: null, variety: 0, key_lock: true, weight: 1, ...fixtureRecipe.key },
+    };
+  }
+
+  function lengthWords(seconds: number) {
+    const minutes = Math.round(Math.abs(seconds) / 60);
+    const hours = Math.floor(minutes / 60);
+    return [hours ? `${hours} h` : "", minutes % 60 || !hours ? `${minutes % 60} min` : ""].filter(Boolean).join(" ");
+  }
+
+  // Use one wire representation for drafts, edits and playlist Set view.
+  function planAnswer(plan: SetPlan["plan"], recipeText: string, poolSize: number) {
+    const overlap = plan.overlap_seconds ?? 30;
+    const startClock = plan.start_clock ?? null;
+    const placed = plan.tracks.map(t => ({ ...t, duration: findRow(t.id)?.durationSec ?? 0 }));
+    const clock = computeTimeline(placed, plan.transitions, overlap);
+    const tracks = placed.map(({ row: _row, duration, ...t }, i) => {
+      const row = findRow(t.id);
+      const start = clock.slots[i]!.trackStart;
+      return { ...t, situations: [...t.situations], genres: [...t.genres], artist: row?.artist ?? "", duration_seconds: duration, energy: row?.rating || null,
+        start_seconds: start, wall_clock: formatWallClock(startClock, start) };
+    });
+    const transitions = plan.transitions.map((tr, i) => ({ ...tr, criteria: tr.criteria.map(c => ({ ...c })), from: i + 1, to: i + 2, score: scoreOf(tr) }));
+    const criteria = recipeAnswer(recipeText, tracks.length);
+    const limits = recipeText === stored1.recipe ? recipe1 : recipeText === stored2.recipe ? recipe2 : {};
+    const sentences: string[] = [];
+    const violations: string[] = [];
+    const target = criteria.length_seconds;
+    if (target && (!tracks.length || Math.abs(clock.totalSec - target) > (placed.at(-1)?.duration ?? 0) / 2)) {
+      const off = clock.totalSec - target;
+      violations.push(`Recipe length is ${target}s; draft runs for ${clock.totalSec}s`);
+      sentences.push(`The set runs ${lengthWords(clock.totalSec)}; the Recipe asks for ${lengthWords(target)} (${lengthWords(off)} ${off < 0 ? "short" : "long"}).`);
+    } else if (!target && criteria.tracks !== tracks.length) {
+      const difference = `Recipe asks for ${criteria.tracks} tracks; the draft holds ${tracks.length}`;
+      violations.push(difference);
+      sentences.push(`The ${difference}.`);
+    }
+    const pins = criteria.pin.map(pin => {
+      const askedSeconds = pin.clock.split(":").reduce((seconds, part) => seconds * 60 + Number(part), 0);
+      const t = tracks.find(track => track.id === pin.track);
+      const delta = t ? t.start_seconds - askedSeconds : null;
+      const title = t?.title ?? pin.track;
+      const asked = formatWallClock(startClock, askedSeconds);
+      const size = Math.round(Math.abs(delta ?? 0));
+      const amount = size < 60 ? `${size} s` : `${Math.round(size / 60)} min`;
+      const timing = size ? `${amount} ${(delta ?? 0) < 0 ? "early" : "late"}` : "on time";
+      const landed = t ? `starts ${t.wall_clock} (${timing})` : "is not in the plan";
+      const sentence = `Pin ${JSON.stringify(title)}: asked ${asked}, ${landed}`;
+      const off = delta === null || Math.abs(delta) > 60;
+      if (off) {
+        sentences.push(sentence);
+        violations.push(sentence);
+      }
+      return { track: pin.track, title, asked, asked_seconds: askedSeconds, position: t?.position ?? null,
+        starts: t?.wall_clock ?? null, start_seconds: t?.start_seconds ?? null, ...(delta !== null ? { off_seconds: delta } : {}), off, sentence };
+    });
+    tracks.slice(1).forEach((track, i) => {
+      const before = tracks[i]!;
+      for (const reason of transition(before, track, limits, i + 1, tracks.length).broken) {
+        sentences.push(`${i + 1} → ${i + 2}, ${JSON.stringify(before.title)} into ${JSON.stringify(track.title)}: ${reason}.`);
+        violations.push(`Position ${i + 2} (${track.id}): ${reason}`);
+      }
+    });
+    return { ...plan, recipe: criteria.name, tracks, transitions, opening: [], score: scorePlan(plan),
+      ...(pins.length ? { pins } : {}), ...(violations.length ? { violations } : {}),
+      running_seconds: clock.totalSec, overlap_seconds: overlap, start_clock: startClock,
+      intensity_version: plan.intensity_version ?? null, pool: poolSize, usable: poolSize,
+      left_out: [], recency_as_of: null, problems: { count: sentences.length, sentences } };
+  }
+  const clonePlan = (draft: SetPlan) => ({
+    ...draft, pool: [...draft.pool], created_at: createdAt.get(draft.id), plan: planAnswer(draft.plan,
+      draft.recipe, draft.pool.length),
   });
 
   const applyOrderEdit = (id: number, order: string[]): SetPlan => {
@@ -354,17 +414,6 @@ max_moves = 2`,
       const a = nextTracks[i]!;
       const kept = oldTransitions.find(tr => tr.from_track === a.id && tr.to_track === b.id);
       return kept ?? { from_track: a.id, to_track: b.id, criteria: [] };
-    });
-    const overlap = existing.plan.overlap_seconds ?? 30;
-    const withDur = nextTracks.map(t => {
-      const row = lateRowById.get(t.id) ?? all.find(r => r.id === t.id);
-      return { ...t, duration: row?.durationSec ?? 300 };
-    });
-    const tl = computeTimeline(withDur, nextTransitions, overlap);
-    nextTracks.forEach((t, i) => {
-      const start = tl.slots[i]?.trackStart ?? 0;
-      t.start_seconds = start;
-      t.wall_clock = formatWallClock(existing.plan.start_clock, start);
     });
     const updated: SetPlan = {
       ...existing, run: ++run,
@@ -527,9 +576,10 @@ max_moves = 2`,
               to_track: b.id,
               criteria: [],
             })),
-            intensity_version: 3,
+            intensity_version: null,
           },
         };
+        createdAt.set(id, Date.now());
         plans.set(id, created);
         notifyBuilt({ id: created.id, name: created.name, run: created.run, tracks: createdTracks.length });
         return clonePlan(created);
@@ -547,10 +597,11 @@ max_moves = 2`,
       if (command === "setplans.list") {
         if (flags.has("setPlanEmpty")) return { set_plans: [], linked_playlists: [] };
         return {
-          set_plans: [...plans.values()].map(p => ({ id: p.id, run: p.run, name: p.name, tracks: p.plan.tracks.length })),
-          linked_playlists: [...linkedPlaylists.entries()].map(([playlist_id, info]) => ({
+          set_plans: [...plans.values()].reverse().map(p => ({ id: p.id, run: p.run, name: p.name, tracks: p.plan.tracks.length,
+            recipe_file: p.recipe_file, created_at: createdAt.get(p.id), score: scorePlan(p.plan) })),
+          linked_playlists: [...linkedPlaylists.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([playlist_id, info]) => ({
             playlist_id,
-            plan_id: info.id,
+            plan_id: info.id, plan_name: info.name, plan_exists: plans.has(info.id),
           })),
         };
       }
@@ -560,22 +611,24 @@ max_moves = 2`,
         if (!source) throw new Error("Playlist not found");
         const link = linkedPlaylists.get(playlist);
         const recipe = link?.recipe ?? null;
-        const criteria: Recipe = recipe?.includes("late room") ? recipe2 : recipe?.includes("[intensity]") ? recipe1 : {};
-        const rowsById = new Map(all.map(row => [row.id, row]));
-        const rows = source.trackIds.flatMap(id => lateRowById.get(id) ?? rowsById.get(id) ?? []);
-        const tracks = planTracksFromRows(rows);
+        const criteria = recipeAnswer(recipe ?? "", source.trackIds.length);
+        const rows = source.trackIds.flatMap(id => findRow(id) ?? []);
+        const tracks = planTracksFromRows(rows).map(t => ({
+          ...t, target_intensity: recipeTarget(criteria.intensity?.shape ?? [], t.at),
+        }));
         const transitions = tracks.slice(1).map((next, i) => ({
           from: i + 1, to: i + 2, from_track: tracks[i]!.id, to_track: next.id, score: 0, criteria: [],
         }));
         return { playlist, name: source.name, recipe, criteria, origin: link ?? null,
-          plan: { tracks, transitions, intensity_version: criteria.intensity?.version ?? null } };
+          plan: planAnswer({ tracks, transitions, overlap_seconds: criteria.overlap_seconds ?? 30, start_clock: criteria.start_clock ?? null,
+            intensity_version: criteria.intensity?.version ?? null }, recipe ?? "", new Set(source.trackIds).size) };
       }
       if (command === "setplans.check") {
         const text = typeof args.recipe === "string" ? args.recipe : "";
-        const recipe = text.includes("late room") ? recipe2 : text.includes("[intensity]") ? recipe1 : {};
+        const recipe = recipeAnswer(text, 0);
         // A Recipe to build from must be marked; the Recipe of a plan already built (`stored`) is read as written.
         if (args.stored !== true && !markedVersion3(text)) {
-          return { valid: false, recipe, problems: [{ message: "[intensity] is not marked version = 3: its numbers were written for Intensity version 2, whose scale differs. Rewrite them for version 3 and add the line version = 3." }] };
+          return { valid: false, recipe: null, problems: [{ line: null, message: "[intensity] is not marked version = 3: its numbers were written for Intensity version 2, whose scale differs. Rewrite them for version 3 and add the line version = 3." }] };
         }
         return { valid: true, recipe, problems: [] };
       }

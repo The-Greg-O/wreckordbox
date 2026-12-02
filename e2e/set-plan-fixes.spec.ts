@@ -45,15 +45,16 @@ test("1 & 2: one clock (plan overlap, wall-clock primary, running time tooltip, 
   await expect(view(page).getByTestId("overlap-value")).toHaveText("45s");
   await expect(resetBtn).toHaveCount(0);
 
-  // Service problem count (5 problems) shows in header with sentences on hover and click.
+  // Service problem count shows in header with sentences on hover and click.
   const problemsBtn = view(page).getByTestId("set-plan-problems-btn");
-  await expect(problemsBtn).toContainText("5 problems");
-  await expect(problemsBtn).toHaveAttribute("title", /Pin for Cold Start/);
+  const sentences = (await problemsBtn.getAttribute("title"))!.split("\n");
+  await expect(problemsBtn).toContainText(`${sentences.length} problems`);
+  await expect(problemsBtn).toHaveAttribute("title", /Pin "Cold Start": asked 7:20 pm/);
   await problemsBtn.click();
   const popover = view(page).getByTestId("set-plan-problems-popover");
   await expect(popover).toBeVisible();
-  await expect(popover.locator("li")).toHaveCount(5);
-  await expect(popover).toContainText("Recipe length");
+  await expect(popover.locator("li")).toHaveText(sentences);
+  await expect(popover).toContainText("the Recipe asks for");
   await page.keyboard.press("Escape");
   await expect(popover).toHaveCount(0);
 
@@ -65,11 +66,11 @@ test("1 & 2: one clock (plan overlap, wall-clock primary, running time tooltip, 
   await expect(arcLane.locator("title")).toContainText("Arc Lamp (Extended Mix)");
 });
 
-test("3: open Set plan redraws immediately on external edit while keeping selection and zoom", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await gotoShell(page);
+test("3: open Set plan redraws immediately on external edit while keeping selection, scroll and zoom", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await gotoShell(page, "setPlanCrowded=1");
   await page.getByRole("treeitem", { name: "Friday · slow burn", exact: true }).click();
-  await expect(rows(page)).toHaveCount(12);
+  await expect(rows(page)).toHaveCount(29);
 
   // Select track 4 ("Saltwater Choir") and zoom in.
   const chosenId = await rows(page).nth(3).getAttribute("data-plan-row");
@@ -78,16 +79,21 @@ test("3: open Set plan redraws immediately on external edit while keeping select
   await view(page).getByRole("button", { name: "Zoom in lanes", exact: true }).click();
   await expect(view(page).getByTestId("lanes-zoom-readout")).toContainText("1.6×");
 
-  // Trigger an external agent edit swapping tracks 0 and 1.
+  const order = view(page).getByRole("list", { name: "Set plan order" });
+  await order.evaluate(el => { el.scrollTop = 120; });
+  await expect.poll(() => order.evaluate(el => el.scrollTop)).toBe(120);
+
+  // Swap the first two tracks and shorten the tail while the order is scrolled.
   const ids = await rows(page).evaluateAll(els => els.map(el => el.getAttribute("data-plan-row")!));
-  const swapped = [ids[1]!, ids[0]!, ...ids.slice(2)];
+  const swapped = [ids[1]!, ids[0]!, ...ids.slice(2, -1)];
   const t0 = Date.now();
   await page.evaluate(({ order }) => {
     (window as unknown as { __mockExternalSetPlanEdit?: (id: number, o: string[]) => void }).__mockExternalSetPlanEdit?.(1, order);
   }, { order: swapped });
 
   await expect(rows(page).nth(0)).toHaveAttribute("data-plan-row", ids[1]!);
-  expect(Date.now() - t0).toBeLessThan(1500);
+  expect(Date.now() - t0).toBeLessThan(1000);
+  await expect.poll(() => order.evaluate(el => el.scrollTop)).toBe(120);
   // Selection and zoom survived the redraw.
   await expect(view(page).locator(`[data-plan-row="${chosenId}"]`)).toHaveAttribute("aria-current", "true");
   await expect(view(page).getByTestId("lanes-zoom-readout")).toContainText("1.6×");

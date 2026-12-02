@@ -39,7 +39,7 @@ test("the tree lists the Library's All Tracks, Intake and Problems, every playli
   // Set plans sit at the top of Playlists as a collapsible group, followed by
   // every folder, open whatever the old tree left closed.
   expect(listed.slice(0, 8)).toEqual([
-    "Set plans", "Friday · slow burn", "Saturday · late room",
+    "Set plans", "Saturday · late room", "Friday · slow burn",
     "CURRENT", "Melodic Vox", "Hardstyle", "Drum and Bass", "Fresh 128s",
   ]);
   expect(listed).toContain("USB");

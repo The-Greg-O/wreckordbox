@@ -84,7 +84,7 @@ test("quiet view drops noisy chrome while keeping controls, lanes, and playback 
   await expect(view(page).locator("[data-energy-empty]")).not.toHaveCount(0);
 });
 
-test("overlap stepper, Intensity scale switch, and compact zoom work and persist", async ({ page }) => {
+test("overlap stepper, Intensity scale switch, and compact zoom respect the stored plan", async ({ page }) => {
   await open(page, "", "graphite", "Saturday · late room");
   await expect(rows(page)).toHaveCount(18);
 
@@ -99,7 +99,7 @@ test("overlap stepper, Intensity scale switch, and compact zoom work and persist
   await expect(view(page).getByTestId("set-plan-version-notice")).toHaveCount(0);
   await expect(view(page).getByTestId("set-plan-remeasure-notice")).toHaveCount(0);
 
-  // Overlap uses compact stepper (− 30s +), no preset row, updates running time live and persists.
+  // Overlap uses compact stepper (− 30s +), no preset row, updates Running time until the Set plan reopens.
   await expect(view(page).getByTestId("overlap-value")).toHaveText("30s");
   await expect(view(page).getByRole("button", { name: "60s", exact: true })).toHaveCount(0);
   const beforeHeader = await view(page).locator("header").innerText();
@@ -109,7 +109,7 @@ test("overlap stepper, Intensity scale switch, and compact zoom work and persist
   await expect(view(page).locator("header")).not.toHaveText(beforeHeader);
   await page.reload();
   await page.getByRole("treeitem", { name: "Saturday · late room", exact: true }).click();
-  await expect(view(page).getByTestId("overlap-value")).toHaveText("60s");
+  await expect(view(page).getByTestId("overlap-value")).toHaveText("30s");
 
   // Zoom uses − Fit + only (no 2x/4x, no second Fit).
   await expect(view(page).getByRole("button", { name: "2x", exact: true })).toHaveCount(0);
