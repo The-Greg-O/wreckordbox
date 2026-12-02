@@ -95,6 +95,25 @@ export function SetPlanView({
     playheadRef.current = seconds;
     for (const listener of playheadListeners.current) listener(seconds);
   }, []);
+  // A jump the DJ just asked for (a click in the lanes, an Audition): the deck
+  // reports the old track, then the new one at its start, before it lands
+  // there. Until it does, the playhead stays where the DJ put it.
+  const pendingJumpRef = useRef<{ id: string; sec: number; until: number } | null>(null);
+  const showPlayhead = useCallback((slot: { track: PlanTrack } | undefined, localSec: number, tl: typeof timelineRef.current): boolean => {
+    const pending = pendingJumpRef.current;
+    if (pending) {
+      if (performance.now() > pending.until) pendingJumpRef.current = null;
+      else if (slot && slot.track.id === pending.id && Math.abs(localSec - pending.sec) < 2) pendingJumpRef.current = null;
+      else {
+        const target = tl.slots.find(s => s.track.id === pending.id);
+        if (target) emitPlayhead(setTimeForDeckPosition(target, pending.sec, tl.totalSec));
+        return false;
+      }
+    }
+    const own = slot ? tl.slots.find(s => s.track.id === slot.track.id) : undefined;
+    emitPlayhead(own ? setTimeForDeckPosition(own, localSec, tl.totalSec) : null);
+    return true;
+  }, [emitPlayhead]);
   const subscribePlayhead = useCallback((listener: (seconds: number | null) => void) => {
     playheadListeners.current.add(listener);
     return () => { playheadListeners.current.delete(listener); };
@@ -257,12 +276,16 @@ export function SetPlanView({
       auditionRef.current = null;
       setAudition(null);
     }
+    if (startSeconds !== undefined) {
+      pendingJumpRef.current = { id: track.id, sec: startSeconds, until: performance.now() + 3000 };
+      showPlayhead({ track }, startSeconds, timelineRef.current);
+    }
     try {
       await onLoad(track.row, startSeconds);
     } catch (e) {
       setError(`Could not play ${track.title}: ${errorMessage(e)}`);
     }
-  }, [onLoad]);
+  }, [onLoad, showPlayhead]);
 
   const loadRef = useRef(load);
   loadRef.current = load;
@@ -270,6 +293,7 @@ export function SetPlanView({
   chooseRef.current = choose;
 
   const seekTrack = useCallback((track: PlanTrack, localSeconds: number) => {
+    pendingJumpRef.current = { id: track.id, sec: localSeconds, until: performance.now() + 1500 };
     deckControls("a")?.seek?.(localSeconds);
     const slot = timelineRef.current.slots.find(s => s.track.id === track.id);
     if (slot) {
@@ -324,14 +348,15 @@ export function SetPlanView({
       const slot = loadedId ? tl.slots.find(s => s.track.id === loadedId) : undefined;
       if (!slot || !deckA.loaded) {
         deckAnchorRef.current = null;
-        emitPlayhead(null);
+        showPlayhead(undefined, 0, tl);
         return;
       }
 
       const localSec = sampleRate > 0 ? deckA.frames / sampleRate : 0;
       const rate = deckA.tempo > 0 ? deckA.tempo : 1;
       deckAnchorRef.current = { localSec, atMs: performance.now(), rate, playing: deckA.playing };
-      emitPlayhead(setTimeForDeckPosition(slot, localSec, tl.totalSec));
+      // Still on its way to where the DJ clicked: nothing here is the deck's news yet.
+      if (!showPlayhead(slot, localSec, tl)) return;
 
       const ended = playedToEnd(prev, deckA);
 
@@ -377,7 +402,7 @@ export function SetPlanView({
       live = false;
       unlisten?.();
     };
-  }, [emitPlayhead]);
+  }, [showPlayhead]);
 
   // Smooth 60fps playhead interpolation while Deck A plays a plan track.
   useEffect(() => {
@@ -393,11 +418,11 @@ export function SetPlanView({
       if (!slot) return;
       const elapsed = Math.max(0, (performance.now() - anchor.atMs) / 1000) * anchor.rate;
       const localSec = Math.min(slot.duration, anchor.localSec + elapsed);
-      emitPlayhead(setTimeForDeckPosition(slot, localSec, tl.totalSec));
+      showPlayhead(slot, localSec, tl);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [deckPlaying, emitPlayhead]);
+  }, [deckPlaying, showPlayhead]);
 
   // Re-sync playhead immediately when loadedTrackId or timeline changes.
   useEffect(() => {
@@ -410,9 +435,8 @@ export function SetPlanView({
       emitPlayhead(null);
       return;
     }
-    const localSec = deckAnchorRef.current?.localSec ?? 0;
-    emitPlayhead(setTimeForDeckPosition(slot, localSec, timeline.totalSec));
-  }, [loadedTrackId, timeline, emitPlayhead]);
+    showPlayhead(slot, deckAnchorRef.current?.localSec ?? 0, timeline);
+  }, [loadedTrackId, timeline, emitPlayhead, showPlayhead]);
 
   const setOverlap = useCallback((seconds: number) => {
     updatePreferences("view", { setPlanOverlapSeconds: clampOverlap(seconds) });
