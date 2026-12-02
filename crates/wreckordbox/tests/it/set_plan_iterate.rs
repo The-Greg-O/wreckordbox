@@ -618,3 +618,64 @@ fn deleting_a_draft_says_what_stays_linked_and_unlink_removes_the_recipe() {
         .unwrap()
         .contains("has no Recipe to remove"));
 }
+
+#[test]
+fn set_plan_commands_take_a_playlist_by_name_and_name_the_candidates_when_two_share_it() {
+    let sandbox = Sandbox::new();
+    let playlist = sandbox.create_playlist("Harbour lights", &[2, 0, 3]);
+    let from = ok(
+        &sandbox,
+        &["--json", "set-plan", "from-playlist", "Harbour lights"],
+    );
+    let id = from["id"].to_string();
+    ok(
+        &sandbox,
+        &["--json", "set-plan", "edit", &id, "--swap", "1", "2"],
+    );
+    let saved = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "to-playlist",
+            &id,
+            "--replace",
+            "Harbour lights",
+        ],
+    );
+    assert_eq!(saved["playlist"], playlist, "{saved}");
+    let unlinked = ok(
+        &sandbox,
+        &["--json", "set-plan", "unlink", "Harbour lights"],
+    );
+    assert_eq!(unlinked["playlist"], playlist);
+    assert_eq!(unlinked["unlinked"], true);
+
+    let folder = ok(
+        &sandbox,
+        &["--json", "playlists", "create-folder", "Quay shelf"],
+    );
+    let twin = ok(
+        &sandbox,
+        &[
+            "--json",
+            "playlists",
+            "create",
+            "Harbour lights",
+            "--parent",
+            folder["playlist"].as_str().unwrap(),
+        ],
+    )["playlist"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let refused = sandbox.cli(&["--json", "set-plan", "from-playlist", "Harbour lights"]);
+    assert!(!refused.status.success());
+    assert!(
+        refused.stderr.contains("2 playlists are named")
+            && refused.stderr.contains(&playlist)
+            && refused.stderr.contains(&twin),
+        "{}",
+        refused.stderr
+    );
+}

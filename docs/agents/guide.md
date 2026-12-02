@@ -23,6 +23,30 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
+  (other tracks from the pool for a span, where `--resequence` only
+  reorders and now says when nothing changed), spans in clock times
+  (`9:00pm..end`), `--hold-pins`, `--restore REVISION`, and an `--undo` that
+  says what it undid. New: `set-plan suggest` (ranked replacements for a
+  position), `set-plan history`, `set-plan unlink`. Every plan carries
+  `problems` (count and plain sentences) and `pins` (asked and landed);
+  deleting a draft says which playlists keep its Recipe. `runs unwind` takes
+  back a playlist saved from a Set plan, a playlist made and filled, and
+  removed cues, and over MCP a change's `unwind` is a command only when it
+  works. Every command that takes a playlist or folder accepts its
+  identifier or exact name; an ambiguous name is refused with the
+  candidates. `tracks query` filters on and answers `memory_cues`,
+  `hot_cues` and `intensity`, and an unknown field is refused with the valid
+  ones. New MCP tools `change_intensity_measure`, `read_set_plan_suggest`,
+  `read_set_plan_history`, `change_set_plan_unlink`; `read_intensity` is
+  short unless `curve: true`. Under Library Protection an agent is told to
+  ask the DJ. Sections: `rules-that-bind-you`, `undo`,
+  `find-tracks-by-tag-key-or-bpm`, `tracks-show`, `tracks-query`,
+  `cues-remove`, `playlists`, `playlists-tracks`, `protection-off`,
+  `stick-dry-run`, `runs-unwind`, `mutants-create`, `intensity-measure`,
+  `intensity-show`, `set-plan-show`, `set-plan-edit`, `set-plan-suggest`,
+  `set-plan-history`, `set-plan-from-playlist`, `set-plan-to-playlist`,
+  `set-plan-delete`, `set-plan-unlink`, `set-plan-list`, `tools`.
 - **3** (2026-12-01): A Recipe can specify length, start clock, pins and
   sections. Build, show and edit offer compact answers. Agents can edit,
   undo, rename and delete drafts, start one from a playlist and save one as
@@ -52,7 +76,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: e367adb2df2302f2 -->
+<!-- guide-content: 6048acc7c032faee -->
 
 ## Rules that bind you
 
