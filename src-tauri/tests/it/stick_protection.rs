@@ -1951,7 +1951,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "cues.list", "cues.remove",
     // What an agent is told about its own proposals: reads only.
     "facts.preview", "facts.stale",
-    "status", "subscribe", "stop",
+    "status", "subscribe", "stop", "whereabouts",
 ];
 
 /// Every command name the service's sources declare: each `const` naming a
@@ -1977,6 +1977,7 @@ fn service_commands(sources: &[(PathBuf, String)]) -> BTreeSet<String> {
             let protocol = path.ends_with("protocol.rs")
                 && matches!(value, "status" | "subscribe" | "stop");
             if protocol
+                || (path.ends_with("whereabouts.rs") && value == "whereabouts")
                 || (value.contains('.')
                     && !std::path::Path::new(value)
                         .extension()

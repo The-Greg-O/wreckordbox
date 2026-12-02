@@ -31,6 +31,7 @@ export interface PlanDraft {
 export function SetPlanView({
   id,
   planName,
+  planRun,
   active,
   listingError,
   onRetry,
@@ -39,6 +40,7 @@ export function SetPlanView({
   loadedTrackId = null,
 }: {
   id: number;
+  planRun?: number | undefined;
   planName?: string | undefined;
   active: boolean;
   listingError: string | null;
@@ -55,7 +57,8 @@ export function SetPlanView({
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
-    if (!id || drafts.has(id)) return;
+    const held = drafts.get(id);
+    if (!id || busy || (held && (planRun ?? 0) <= (held.data.stored.run ?? 0))) return;
     let live = true;
     setError(null);
     void readSetPlan(id).then(data => {
@@ -65,7 +68,7 @@ export function SetPlanView({
       setDraft(next);
     }).catch(e => { if (live) setError(errorMessage(e)); });
     return () => { live = false; };
-  }, [id, drafts, attempt]);
+  }, [id, drafts, attempt, planRun, busy]);
 
   const tracks = draft?.tracks ?? NO_TRACKS;
   const ownVersion = draft ? planIntensityVersion(draft.data.stored) : null;
@@ -74,7 +77,7 @@ export function SetPlanView({
   const unchecked = uncheckedTracks(tracks);
   const uncheckedKey = unchecked.map(t => t.id).join(" ");
   useEffect(() => {
-    if (!uncheckedKey || !active) return;
+    if (!uncheckedKey || !active || busy) return;
     let live = true;
     let wait = 2000;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -106,7 +109,7 @@ export function SetPlanView({
     };
     timer = setTimeout(() => { void ask(); }, wait);
     return () => { live = false; clearTimeout(timer); };
-  }, [uncheckedKey, active, id, drafts, intensityVersion]);
+  }, [uncheckedKey, active, id, drafts, intensityVersion, busy]);
 
   const update = useCallback((next: PlanDraft) => {
     drafts.set(id, next);
@@ -129,13 +132,14 @@ export function SetPlanView({
       selected: nextSelected,
       undoTracks: undoSlot,
     };
+    setBusy(true);
     update(optimistic);
-    void (async () => {
+    return (async () => {
       try {
         const backend = await getBackend();
-        const result = await saveSetPlanOrder(backend, id, base.data, nextTracks);
+        const result = await saveSetPlanOrder(backend, id, base.data, nextTracks, undoSlot === null);
         const latest = drafts.get(id);
-        if (!latest || latest !== optimistic) return;
+        if (!latest || latest.data !== base.data) return;
         if (result.kind === "saved") {
           update({
             ...latest,
@@ -156,26 +160,28 @@ export function SetPlanView({
       } catch (e) {
         if (drafts.get(id) === optimistic) update(base);
         setError(`Could not save Set plan order: ${errorMessage(e)}`);
+      } finally {
+        setBusy(false);
       }
     })();
   }, [drafts, id, update]);
 
   const handleMove = useCallback((from: number, to: number) => {
-    if (!draft) return;
+    if (!draft || busy) return;
     const nextTracks = moveTrack(tracks, from, to);
-    commitOrder(draft, nextTracks, draft.selected, tracks);
-  }, [draft, tracks, commitOrder]);
+    void commitOrder(draft, nextTracks, draft.selected, tracks);
+  }, [draft, tracks, commitOrder, busy]);
 
   const handleUndo = useCallback(() => {
-    if (!draft?.undoTracks) return;
+    if (!draft?.undoTracks || busy) return;
     const targetTracks = draft.undoTracks;
     const nextSel = draft.selected && targetTracks.some(t => t.id === draft.selected) ? draft.selected : null;
     if (draft.unsavedLocal) {
       update({ ...draft, tracks: targetTracks, selected: nextSel, undoTracks: null });
       return;
     }
-    commitOrder(draft, targetTracks, nextSel, null);
-  }, [draft, update, commitOrder]);
+    void commitOrder(draft, targetTracks, nextSel, null);
+  }, [draft, update, commitOrder, busy]);
 
   const handleReset = useCallback(() => {
     if (!draft) return;
@@ -188,7 +194,7 @@ export function SetPlanView({
     if (inPlan >= 0) {
       const next = [...tracks];
       [next[selectedAt], next[inPlan]] = [next[inPlan]!, next[selectedAt]!];
-      commitOrder(draft, next, draft.selected, tracks);
+      await commitOrder(draft, next, draft.selected, tracks);
       setSwap(false);
       return;
     }
@@ -220,7 +226,7 @@ export function SetPlanView({
       if (drafts.get(id) !== draft) throw new Error("The order changed while the replacement was being read. Choose the swap again.");
       const next = [...tracks];
       next[selectedAt] = candidate;
-      commitOrder(draft, next, candidate.id, tracks);
+      await commitOrder(draft, next, candidate.id, tracks);
       setSwap(false);
     } catch (e) {
       setError(`Could not swap track: ${errorMessage(e)}`);

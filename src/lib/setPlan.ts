@@ -9,6 +9,7 @@ export interface Recipe {
   situations?: { place: { situation: string; from: number; to: number; require: boolean }[] };
 }
 export interface PlanTrack {
+  wall_clock?: string | null; section?: string;
   id: string; title: string; position: number; at: number; bpm: number | null; key: string;
   intensity: number | null; target_intensity: number | null; situations: string[]; genres: string[];
   /**
@@ -33,11 +34,12 @@ export interface PlanTransition {
   mix_out_seconds?: number; mix_in_seconds?: number;
 }
 export interface SetPlan {
+  run?: number;
   id: number; name: string; recipe: string; recipe_file: string | null; pool: string[];
   /** `intensity_version`: the method version of the plan's Intensity values; absent or null on a plan built under version 2. */
   plan: { tracks: PlanTrack[]; transitions: PlanTransition[]; intensity_version?: number | null };
 }
-export interface SetPlanListing { id: number; name: string; tracks: number }
+export interface SetPlanListing { run?: number; id: number; name: string; tracks: number }
 export interface SetPlanData {
   stored: SetPlan; recipe: Recipe; tracks: PlanTrack[]; pool: RowDto[];
   /** The method version the service measures Intensity with now; null when no answer named one. */

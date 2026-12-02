@@ -23,7 +23,6 @@ export function useSetPlanTreeActions({
   selectedPlanId,
   selectPlan,
   refreshPlans,
-  recordLinkedPlaylist,
   setSelectedNode,
   setPlaylistMode,
 }: {
@@ -37,7 +36,6 @@ export function useSetPlanTreeActions({
   selectedPlanId: number | null;
   selectPlan: (id: number | null) => void;
   refreshPlans: () => Promise<void>;
-  recordLinkedPlaylist: (playlistId: string) => void;
   setSelectedNode: (node: TreeNode) => void;
   setPlaylistMode: (playlistId: string, mode: PlaylistViewMode) => void;
 }) {
@@ -112,7 +110,7 @@ export function useSetPlanTreeActions({
     void (async () => {
       try {
         const backend = await getBackend();
-        const res = await runSetPlanChange<{ playlist_id?: string; id?: string; name?: string }>(
+        const res = await runSetPlanChange<{ playlist: string }>(
           backend,
           "setplans.to_playlist",
           { id: saveDialog.id, name, folder },
@@ -126,11 +124,10 @@ export function useSetPlanTreeActions({
           }
           return;
         }
-        const createdId = res.value.playlist_id ?? res.value.id ?? null;
+        const createdId = res.value.playlist;
         setSaveDialog(null);
         await refreshPlans();
         if (createdId) {
-          recordLinkedPlaylist(createdId);
           setPlaylistMode(createdId, "set");
           const existing = tree.find(n => n.id === createdId && n.kind === "playlist");
           if (existing) {
@@ -145,7 +142,7 @@ export function useSetPlanTreeActions({
         setSaveBusy(false);
       }
     })();
-  }, [saveDialog, readOnly, explainEditLock, refreshPlans, recordLinkedPlaylist, setPlaylistMode, tree, selectPlan, setSelectedNode, refuse, notify]);
+  }, [saveDialog, readOnly, explainEditLock, refreshPlans, setPlaylistMode, tree, selectPlan, setSelectedNode, refuse, notify]);
 
   const onPlanFromPlaylist = useCallback((playlistId: string, playlistName: string) => {
     void (async () => {
@@ -153,7 +150,7 @@ export function useSetPlanTreeActions({
       const res = await runSetPlanChange<SetPlan & { id?: number }>(
         backend,
         "setplans.from_playlist",
-        { playlist_id: playlistId, name: playlistName },
+        { playlist: playlistId, name: playlistName },
       );
       if (!res.ok) {
         refuse(res.message);

@@ -156,6 +156,8 @@ pub struct Listed {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct List {
     pub set_plans: Vec<Listed>,
+    #[serde(default)]
+    pub linked_playlists: Vec<wreckordbox_sidecar::set_plans::LinkedPlaylist>,
 }
 
 /// Whether `command` is one of this module's.
@@ -252,12 +254,13 @@ pub(crate) fn answer(
             to_value(&kept)
         }
         _ => {
-            let plans = inspect(stems, |store| match store {
-                Store::Open(sidecar) => sidecar.set_plans(),
-                Store::Snapshot(reader) => reader.set_plans(),
-                Store::Absent => Ok(Vec::new()),
+            let (plans, linked_playlists) = inspect(stems, |store| match store {
+                Store::Open(s) => Ok((s.set_plans()?, s.linked_playlists()?)),
+                Store::Snapshot(s) => Ok((s.set_plans()?, s.linked_playlists()?)),
+                Store::Absent => Ok((Vec::new(), Vec::new())),
             })?;
             to_value(&List {
+                linked_playlists,
                 set_plans: plans
                     .into_iter()
                     .map(|plan| Listed {

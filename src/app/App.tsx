@@ -3998,7 +3998,6 @@ function AppBody() {
     selectedPlanId: setPlans.selected,
     selectPlan,
     refreshPlans: setPlans.refresh,
-    recordLinkedPlaylist: setPlans.recordLinkedPlaylist,
     setSelectedNode,
     setPlaylistMode: playlistSetView.setPlaylistMode,
   });
@@ -4009,7 +4008,7 @@ function AppBody() {
     onSaveSetPlanAsPlaylist: setPlanActions.onSaveSetPlanAsPlaylist,
   }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist]);
   const shellTree = useShellTree({
-    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, count: p.tracks })),
+    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => ({ id: `set-plan:${p.id}`, name: p.name, saved: setPlans.savedPlanIds.has(p.id), count: p.tracks })),
     selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || (setPlans.error ? "error" : "empty")}`, onSelectPlan: openPlan,
     plannedPlaylistIds: setPlans.plannedPlaylistIds,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,
@@ -4346,6 +4345,7 @@ function AppBody() {
               key={setPlans.selected}
               active={shellView === "library"}
               id={setPlans.selected}
+              planRun={setPlans.plans.find(p => p.id === setPlans.selected)?.run}
               planName={setPlans.plans.find(p => p.id === setPlans.selected)?.name}
               listingError={setPlans.error}
               onRetry={setPlans.refresh}
@@ -4358,12 +4358,11 @@ function AppBody() {
               key={selectedNode.id}
               playlistId={selectedNode.id}
               playlistName={selectedNode.name}
-              linkedRecipeText={setPlans.linkedRecipes.get(selectedNode.id)}
               active={shellView === "library"}
               readOnly={readOnly}
               loadedTrackId={playerTrack?.id ?? null}
               onLoad={playPlanTrack}
-              onReorder={reorderPlaylist}
+              onReorder={reorderPlaylistEntries}
               onEditBlocked={readOnly ? explainEditLock : undefined}
               onSwitchToList={() => playlistSetView.setCurrentMode("list")}
               onPlanFromPlaylist={() => setPlanActions.onPlanFromPlaylist(selectedNode.id, selectedNode.name)}

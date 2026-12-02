@@ -66,7 +66,7 @@ describe("setPlanChange save, undo, and fallback logic", () => {
     };
 
     const result = await saveSetPlanOrder(backend, 1, data, nextOrder);
-    expect(backend.setPlanChange).toHaveBeenCalledWith("setplans.edit", { id: 1, order: ["b", "a"] });
+    expect(backend.setPlanChange).toHaveBeenCalledWith("setplans.edit", { id: 1, order: ["b", "a"], source: { kind: "dj", name: "dj" }, expected_run: undefined });
     expect(result.kind).toBe("saved");
     if (result.kind === "saved") {
       expect(result.tracks.map(t => t.id)).toEqual(["b", "a"]);

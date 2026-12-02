@@ -23,6 +23,8 @@ struct Edit {
     id: i64,
     #[serde(default)]
     operations: Vec<Operation>,
+    order: Option<Vec<String>>,
+    expected_run: Option<i64>,
     #[serde(default)]
     undo: bool,
     #[serde(default)]
@@ -88,11 +90,19 @@ pub(super) fn edit(
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
 ) -> Result<Value, ServiceError> {
     let args: Edit = facts::arguments(request)?;
-    if args.undo != args.operations.is_empty() {
-        return Err(invalid("give edit operations or --undo alone"));
+    let modes = [args.undo, !args.operations.is_empty(), args.order.is_some()];
+    if modes.into_iter().filter(|active| *active).count() != 1 {
+        return Err(invalid(
+            "give edit operations, a complete order, or --undo alone",
+        ));
     }
     let source = facts::source(&args.source)?;
     let before = changes::find(stems, args.id)?;
+    if args.expected_run.is_some_and(|run| run != before.run) {
+        return Err(invalid(
+            "The Set plan changed. Read its new order and try again.",
+        ));
+    }
     let plan = if args.undo {
         super::inspect(stems, |store| match store {
             super::Store::Open(s) => s.previous_plan_order(args.id),
@@ -163,6 +173,9 @@ pub(super) fn edit(
                     })
                     .collect()
             };
+        if let Some(order) = args.order {
+            ids = order;
+        }
         for op in &args.operations {
             apply(&mut ids, op, |ids, a, b| {
                 sequence::resequence(&recipe, &gather(ids)?, a, b, as_of).map_err(invalid)

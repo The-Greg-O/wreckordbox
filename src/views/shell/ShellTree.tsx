@@ -311,7 +311,9 @@ export function ShellTree({
         ) : null}
         {row.kind === "stick" ? <span className={styles.stickLabel} aria-hidden>{t("Stick")} ·</span> : null}
         {row.kind === "smartPlaylist" ? <SmartGlyph title={t("Intelligent playlist: its tracks follow a rule")} /> : null}
-        {row.kind === "setPlan" && row.id !== "set-plan:error" ? <DraftGlyph title={t("Draft Set plan (not a playlist yet)")} /> : null}
+        {row.kind === "setPlan" && row.id !== "set-plan:error" && (row.saved
+          ? <FromPlanGlyph title={t("Draft saved as a playlist")} />
+          : <DraftGlyph title={t("Draft Set plan (not a playlist yet)")} />)}
         {row.kind === "playlist" && row.fromPlan ? <FromPlanGlyph title={t("Created from a Set plan — opens in Set view")} /> : null}
         {act.rename(row, name) ?? <span className={styles.name} data-name>{name}</span>}
         {row.count !== undefined ? <span className={styles.count} aria-hidden>{row.count}</span> : null}

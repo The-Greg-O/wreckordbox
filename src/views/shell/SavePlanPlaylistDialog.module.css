@@ -51,6 +51,18 @@
   font: inherit;
 }
 
+.field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 22px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--role-text-dim) 50%) right 10px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--role-text-dim) 50%) right 5px center / 5px 5px no-repeat,
+    var(--role-ground);
+}
+
+.field option { background: var(--role-ground); color: var(--role-text); }
+
 .field input:focus-visible,
 .field select:focus-visible {
   outline: 2px solid var(--role-accent);

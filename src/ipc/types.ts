@@ -447,7 +447,7 @@ export interface Backend {
   /** Session-only escape hatch, available only when the native process opted in. */
   disableReadOnly(): Promise<void>;
   rememberScreenAssets(ids: string[], waveformKind: WaveformKind): Promise<void>;
-  setPlanRead(command: "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing", args: Record<string, unknown>): Promise<unknown>;
+  setPlanRead(command: "setplans.playlist" | "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing", args: Record<string, unknown>): Promise<unknown>;
   setPlanChange?(command: SetPlanChangeCommand, args: Record<string, unknown>): Promise<unknown>;
   onSetPlanBuilt(listener: () => void): () => void;
   setPlanRows(ids: string[]): Promise<RowDto[]>;

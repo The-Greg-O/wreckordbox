@@ -1059,6 +1059,19 @@ fn playlist_round_trip_preserves_order_provenance_and_protection() {
     let mut client =
         wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location()))
             .unwrap();
+    let listed: Value = client.call("setplans.list", serde_json::json!({})).unwrap();
+    assert_eq!(listed["linked_playlists"][0]["playlist_id"], other);
+    assert_eq!(listed["linked_playlists"][0]["plan_id"], draft["id"]);
+    let window_order = serde_json::json!({
+        "id": draft["id"], "expected_run": draft["run"],
+        "order": [order[2], order[0], order[1]], "source": {"kind":"dj","name":"dj"}
+    });
+    ok(&sandbox, &["--json", "protection", "on"]);
+    let edited: Value = client.call("setplans.edit", window_order.clone()).unwrap();
+    assert_eq!(edited["plan"]["tracks"][0]["id"], order[2]);
+    assert!(client.call::<Value>("setplans.edit", window_order).is_err());
+    ok(&sandbox, &["--json", "set-plan", "edit", &id, "--undo"]);
+    ok(&sandbox, &["--json", "protection", "off"]);
     let view: Value = client
         .call("setplans.playlist", serde_json::json!({"playlist":other}))
         .unwrap();

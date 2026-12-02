@@ -1,3 +1,4 @@
+import { planTracksFromRows } from "@/lib/setPlanLanes";
 import type { Backend, RowDto } from "./types";
 import { recipeTarget } from "@/lib/setPlanJourney";
 import type { Recipe, SetPlan } from "@/lib/setPlan";
@@ -110,6 +111,7 @@ export function createMockSetPlan(
   const held1 = curves1.map(curve => measurement(curve, 3));
 
   const stored1: SetPlan = {
+    run: 1,
     id: 1,
     name: "Friday · slow burn",
     recipe: `version = 1
@@ -210,6 +212,7 @@ max_moves = 2`,
   const curves2 = lateRows.map((row, at) => makeCurve(row.durationSec, lateLevels[at % lateLevels.length]!, at + 3, true));
   const held2 = curves2.map(curve => measurement(curve, lateVersion));
   const stored2: SetPlan = {
+    run: 2,
     id: 2,
     name: "Saturday · late room",
     recipe: `version = 1
@@ -267,6 +270,8 @@ max_moves = 2`,
   if (rows.length > 0) plans.set(stored1.id, stored1);
   if (lateRows.length >= lateCount) plans.set(stored2.id, stored2);
   let nextPlanId = 3;
+  const previousOrders = new Map<number, string[]>();
+  let run = 2;
   const linkedPlaylists = new Map<string, { plan_id: number; recipe: string }>();
   const builtListeners = new Set<() => void>();
   const notifyBuilt = () => { for (const fn of builtListeners) fn(); };
@@ -305,9 +310,11 @@ max_moves = 2`,
       }
       if (command === "setplans.edit") {
         const id = Number(args.id);
-        const order = Array.isArray(args.order) ? args.order.filter((x): x is string => typeof x === "string") : [];
+        const order = args.undo ? previousOrders.get(id) ?? [] : Array.isArray(args.order) ? args.order.filter((x): x is string => typeof x === "string") : [];
         const existing = plans.get(id);
         if (!existing) throw new Error("Set plan not found");
+        if (args.expected_run !== undefined && args.expected_run !== existing.run) throw new Error("The Set plan changed.");
+        previousOrders.set(id, existing.plan.tracks.map(t => t.id));
         const byId = new Map(existing.plan.tracks.map(t => [t.id, t]));
         const nextTracks = order.map((trackId, i) => {
           const prev = byId.get(trackId);
@@ -333,7 +340,7 @@ max_moves = 2`,
           return kept ?? { from_track: a.id, to_track: b.id, criteria: [] };
         });
         const updated: SetPlan = {
-          ...existing,
+          ...existing, run: ++run,
           pool: [...new Set([...existing.pool, ...order])],
           plan: { ...existing.plan, tracks: nextTracks, transitions: nextTransitions },
         };
@@ -347,17 +354,19 @@ max_moves = 2`,
         if (!name) throw new Error("Set plan name cannot be empty");
         const existing = plans.get(id);
         if (!existing) throw new Error("Set plan not found");
-        const updated: SetPlan = { ...existing, name };
+        const updated: SetPlan = { ...existing, name, run: ++run };
         plans.set(id, updated);
         notifyBuilt();
-        return { id, name };
+        return { id, name, previous_name: existing.name, tracks: existing.plan.tracks.length, run: updated.run, dry_run: false };
       }
       if (command === "setplans.delete") {
         const id = Number(args.id);
-        if (!plans.has(id)) throw new Error("Set plan not found");
+        const existing = plans.get(id);
+        if (!existing) throw new Error("Set plan not found");
         plans.delete(id);
         notifyBuilt();
-        return { id, deleted: true };
+        previousOrders.delete(id);
+        return { id, name: existing.name, previous_name: existing.name, tracks: existing.plan.tracks.length, run: ++run, dry_run: false };
       }
       if (command === "setplans.to_playlist") {
         const id = Number(args.id);
@@ -372,10 +381,10 @@ max_moves = 2`,
         const created = await playlistHooks.createPlaylistWithTracks(name, folder, existing.plan.tracks.map(t => t.id));
         linkedPlaylists.set(created.id, { plan_id: id, recipe: existing.recipe });
         notifyBuilt();
-        return { playlist_id: created.id, name: created.name, plan_id: id };
+        return { playlist: created.id, name: created.name, id, tracks: existing.plan.tracks.length, dry_run: false };
       }
       if (command === "setplans.from_playlist") {
-        const playlistId = typeof args.playlist_id === "string" ? args.playlist_id : typeof args.id === "string" ? args.id : "";
+        const playlistId = String(args.playlist);
         const source = playlistHooks?.readPlaylist(playlistId);
         if (!source) throw new Error("Playlist not found");
         const id = nextPlanId++;
@@ -399,7 +408,8 @@ max_moves = 2`,
         const created: SetPlan = {
           id,
           name,
-          recipe: `version = 1\nname = "${name.replace(/"/g, "")}"\ntracks = ${createdTracks.length}`,
+          recipe: "",
+          run: ++run,
           recipe_file: null,
           pool: [...new Set(trackIds)],
           plan: {
@@ -425,13 +435,23 @@ max_moves = 2`,
       if (command === "setplans.list") {
         if (flags.has("setPlanEmpty")) return { set_plans: [], linked_playlists: [] };
         return {
-          set_plans: [...plans.values()].map(p => ({ id: p.id, name: p.name, tracks: p.plan.tracks.length })),
+          set_plans: [...plans.values()].map(p => ({ id: p.id, run: p.run, name: p.name, tracks: p.plan.tracks.length })),
           linked_playlists: [...linkedPlaylists.entries()].map(([playlist_id, info]) => ({
             playlist_id,
             plan_id: info.plan_id,
-            recipe: info.recipe,
           })),
         };
+      }
+      if (command === "setplans.playlist") {
+        const playlist = String(args.playlist);
+        const source = playlistHooks?.readPlaylist(playlist);
+        if (!source) throw new Error("Playlist not found");
+        const link = linkedPlaylists.get(playlist);
+        const recipe = link?.recipe ?? null;
+        const criteria: Recipe = recipe?.includes("late room") ? recipe2 : recipe?.includes("[intensity]") ? recipe1 : {};
+        const tracks = source.trackIds.flatMap(id => all.find(row => row.id === id) ?? []);
+        return { playlist, name: source.name, recipe, criteria, origin: link ? { id: link.plan_id, recipe } : null,
+          plan: { tracks: planTracksFromRows(tracks), transitions: [], intensity_version: criteria.intensity?.version } };
       }
       if (command === "setplans.check") {
         const text = typeof args.recipe === "string" ? args.recipe : "";

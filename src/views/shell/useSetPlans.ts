@@ -1,31 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "@/lib/errorMessage";
 import { getBackend } from "@/ipc/client";
 import type { Backend, RowDto } from "@/ipc/types";
 import { planIntensityVersion, type PlanTrack, type Recipe, type SetPlan, type SetPlanData, type SetPlanListing, type TrackMeasurement } from "@/lib/setPlan";
 
-const PLANNED_KEY = "rbl.plannedPlaylists";
-
 interface LinkedPlaylistEntry {
   playlist_id: string;
-  plan_id?: number;
-  recipe?: string;
-}
-
-function loadSessionLinked(): string[] {
-  try {
-    const raw = sessionStorage.getItem(PLANNED_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveSessionLinked(ids: readonly string[]): void {
-  try {
-    sessionStorage.setItem(PLANNED_KEY, JSON.stringify([...new Set(ids)]));
-  } catch { /* ignore storage errors */ }
+  plan_id: number;
 }
 
 /**
@@ -38,28 +19,23 @@ function saveSessionLinked(ids: readonly string[]): void {
 export function useSetPlans(enabled: boolean) {
   const [plans, setPlans] = useState<SetPlanListing[]>([]);
   const [serviceLinked, setServiceLinked] = useState<LinkedPlaylistEntry[]>([]);
-  const [sessionLinked, setSessionLinked] = useState<string[]>(() => loadSessionLinked());
+  const request = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [selected, select] = useState<number | null>(null);
   const refresh = useCallback(async () => {
+    const current = ++request.current;
     try {
       const backend = await getBackend();
       const result = await backend.setPlanRead("setplans.list", {}) as {
         set_plans: SetPlanListing[];
         linked_playlists?: LinkedPlaylistEntry[];
       };
+      if (current !== request.current) return;
       setPlans(result.set_plans);
-      if (Array.isArray(result.linked_playlists)) setServiceLinked(result.linked_playlists);
+      select(id => id && !result.set_plans.some(p => p.id === id) ? null : id);
+      setServiceLinked(result.linked_playlists ?? []);
       setError(null);
-    } catch (e) { setError(errorMessage(e)); }
-  }, []);
-  const recordLinkedPlaylist = useCallback((playlistId: string) => {
-    setSessionLinked(prev => {
-      if (prev.includes(playlistId)) return prev;
-      const next = [...prev, playlistId];
-      saveSessionLinked(next);
-      return next;
-    });
+    } catch (e) { if (current === request.current) setError(errorMessage(e)); }
   }, []);
   useEffect(() => {
     if (!enabled) { setError(null); return; }
@@ -68,25 +44,15 @@ export function useSetPlans(enabled: boolean) {
     const visible = () => { if (!document.hidden) void refresh(); };
     void getBackend().then(backend => {
       if (!live) return;
-      stops.push(backend.onSetPlanBuilt(() => { void refresh(); }), backend.onLibraryReady(() => { void refresh(); }));
+      stops.push(backend.onSetPlanBuilt(() => { void refresh(); }), backend.onLibraryReady(() => { void refresh(); }), backend.onLibraryChanged(() => { void refresh(); }));
       void refresh();
     }).catch(e => { if (live) setError(errorMessage(e)); });
     document.addEventListener("visibilitychange", visible);
     return () => { live = false; stops.forEach(stop => stop()); document.removeEventListener("visibilitychange", visible); };
   }, [enabled, refresh]);
-  const plannedPlaylistIds = useMemo(() => {
-    const ids = new Set<string>(sessionLinked);
-    for (const entry of serviceLinked) ids.add(entry.playlist_id);
-    return ids;
-  }, [sessionLinked, serviceLinked]);
-  const linkedRecipes = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const entry of serviceLinked) {
-      if (entry.recipe) map.set(entry.playlist_id, entry.recipe);
-    }
-    return map;
-  }, [serviceLinked]);
-  return { plans, error: enabled ? error : null, selected, select, refresh, plannedPlaylistIds, linkedRecipes, recordLinkedPlaylist };
+  const plannedPlaylistIds = useMemo(() => new Set(serviceLinked.map(p => p.playlist_id)), [serviceLinked]);
+  const savedPlanIds = useMemo(() => new Set(serviceLinked.map(p => p.plan_id)), [serviceLinked]);
+  return { plans, error: enabled ? error : null, selected, select, refresh, plannedPlaylistIds, savedPlanIds };
 }
 
 interface IntensityShown {

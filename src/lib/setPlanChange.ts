@@ -75,6 +75,7 @@ export async function saveSetPlanOrder(
   id: number,
   currentData: SetPlanData,
   nextTracks: readonly PlanTrack[],
+  undo = false,
 ): Promise<SaveOrderResult> {
   if (typeof backend.setPlanChange !== "function") {
     return { kind: "fallback", tracks: [...nextTracks] };
@@ -82,7 +83,9 @@ export async function saveSetPlanOrder(
   try {
     const updated = await backend.setPlanChange("setplans.edit", {
       id,
-      order: nextTracks.map(t => t.id),
+      expected_run: currentData.stored.run,
+      source: { kind: "dj", name: "dj" },
+      ...(undo ? { undo: true } : { order: nextTracks.map(t => t.id) }),
     }) as SetPlan;
     const merged = reconcileSavedPlan(currentData, nextTracks, updated);
     return { kind: "saved", data: merged.data, tracks: merged.tracks };
@@ -111,7 +114,8 @@ export async function runSetPlanChange<T = unknown>(
     return { ok: false, unsupported: true, message: NOT_AVAILABLE_MESSAGE };
   }
   try {
-    const value = await backend.setPlanChange(command, args) as T;
+    const value = await backend.setPlanChange(command, command === "setplans.to_playlist"
+      ? args : { ...args, source: { kind: "dj", name: "dj" } }) as T;
     return { ok: true, value };
   } catch (err) {
     if (isUnsupportedSetPlanCommand(err)) {

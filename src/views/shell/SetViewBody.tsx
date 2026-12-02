@@ -583,7 +583,7 @@ export function SetViewBody({
             }
           }}
         >
-          <span className={styles.clock}>{slot ? formatClock(slot.slotStart) : "—"}</span>
+          <span className={styles.clock} title={[track.wall_clock, track.section].filter(Boolean).join(" · ") || undefined}>{slot ? formatClock(slot.slotStart) : "—"}</span>
           <span className={styles.number}>
             {isPlayingTrack ? "▶" : String(i + 1).padStart(2, "0")}
           </span>

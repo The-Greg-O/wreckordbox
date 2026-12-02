@@ -231,6 +231,7 @@ fn declared_commands() -> BTreeSet<String> {
                 let protocol = path.ends_with("protocol.rs")
                     && matches!(value, "status" | "subscribe" | "stop");
                 if protocol
+                    || (path.ends_with("whereabouts.rs") && value == "whereabouts")
                     || (value.contains('.')
                         && !std::path::Path::new(value)
                             .extension()

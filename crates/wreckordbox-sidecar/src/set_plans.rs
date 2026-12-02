@@ -27,8 +27,8 @@ CREATE TABLE set_plan (
 ";
 
 mod revisions;
-pub use revisions::PlanChange;
 pub(crate) use revisions::REVISION_SCHEMA;
+pub use revisions::{LinkedPlaylist, PlanChange};
 
 /// A plan to keep.
 pub struct NewSetPlan<'a> {

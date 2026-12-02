@@ -28,7 +28,7 @@ what changed since yours. Newest first:
   undo, rename and delete drafts, start one from a playlist and save one as
   a playlist. Saving changes the Library and keeps the Recipe in the Sidecar.
   Sections: `facts`, `status`, `set-plan`, `set-plan-2`, `set-plan-guide`,
-  `set-plan-build`, `set-plan-show`, `set-plan-edit`, `set-plan-rename`,
+  `set-plan-build`, `set-plan-show`, `set-plan-list`, `set-plan-edit`, `set-plan-rename`,
   `set-plan-delete`, `set-plan-from-playlist`, `set-plan-to-playlist`, `tools`.
 - **2** (2026-12-01): `status` says first which Library (by the window's
   name for it), build, window, Library Protection and guide version. The new
@@ -52,7 +52,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: f32ffed537741782 -->
+<!-- guide-content: e367adb2df2302f2 -->
 
 ## Rules that bind you
 
@@ -2230,7 +2230,8 @@ Edit a draft by position (first is 1). Combine and repeat operations in the orde
 
 ### `wreckordbox set-plan list`
 
-Reads the kept Set plans, newest first.
+Reads the kept Set plans, newest first. The JSON field `linked_playlists` pairs each saved
+playlist ID with its original draft ID. The link survives deletion of the draft.
 
 ### `wreckordbox lyrics`
 

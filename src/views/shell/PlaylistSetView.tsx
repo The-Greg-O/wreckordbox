@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBackend } from "@/ipc/client";
 import type { RowDto } from "@/ipc/types";
 import { errorMessage } from "@/lib/errorMessage";
-import { moveTrack, type PlanTrack, type Recipe } from "@/lib/setPlan";
+import { moveTrack, type PlanTrack, type Recipe, type SetPlan } from "@/lib/setPlan";
 import { planTracksFromRows } from "@/lib/setPlanLanes";
 import { PlaylistViewSwitch } from "./PlaylistViewSwitch";
 import { SetViewBody } from "./SetViewBody";
@@ -11,6 +11,12 @@ import { useTargetRows } from "./useTargetRows";
 import styles from "./SetPlanView.module.css";
 
 const CURVE_BATCH = 6;
+
+interface PlaylistSetData {
+  criteria: Recipe;
+  recipe: string | null;
+  plan: SetPlan["plan"];
+}
 
 interface MeasuredCacheEntry {
   measuredSummary?: number;
@@ -29,8 +35,6 @@ export function PlaylistSetView({
   active,
   readOnly,
   loadedTrackId = null,
-  recipe = null,
-  linkedRecipeText,
   onLoad,
   onReorder,
   onEditBlocked,
@@ -42,10 +46,8 @@ export function PlaylistSetView({
   active: boolean;
   readOnly: boolean;
   loadedTrackId?: string | null;
-  recipe?: Recipe | null;
-  linkedRecipeText?: string | undefined;
   onLoad: (row: RowDto, startSeconds?: number) => Promise<void>;
-  onReorder: (playlistId: string, trackIds: readonly string[]) => void;
+  onReorder: (playlistId: string, entryIds: readonly string[]) => Promise<boolean>;
   onEditBlocked?: (() => void) | undefined;
   onSwitchToList: () => void;
   onPlanFromPlaylist?: (() => void) | undefined;
@@ -56,21 +58,18 @@ export function PlaylistSetView({
   const [optimisticOrder, setOptimisticOrder] = useState<readonly string[] | null>(null);
   const [measurements, setMeasurements] = useState<Map<string, MeasuredCacheEntry>>(() => new Map());
   const [methodVersion, setMethodVersion] = useState<number>(3);
-  const [parsedRecipe, setParsedRecipe] = useState<Recipe | null>(null);
+  const [view, setView] = useState<PlaylistSetData | null>(null);
   const requestedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    if (!linkedRecipeText) { setParsedRecipe(null); return; }
+    if (!rows) return;
     let live = true;
     void getBackend()
-      .then(backend => backend.setPlanRead("setplans.check", { recipe: linkedRecipeText, stored: true }))
-      .then(res => {
-        const checked = res as { valid?: boolean; recipe?: Recipe };
-        if (live && checked.valid && checked.recipe) setParsedRecipe(checked.recipe);
-      })
-      .catch(() => { if (live) setParsedRecipe(null); });
+      .then(backend => backend.setPlanRead("setplans.playlist", { playlist: playlistId }))
+      .then(result => { if (live) setView(result as PlaylistSetData); })
+      .catch(e => { if (live) setError(errorMessage(e)); });
     return () => { live = false; };
-  }, [linkedRecipeText]);
+  }, [playlistId, rows]);
 
   // Reset per-playlist UI state when switching playlists.
   useEffect(() => {
@@ -86,26 +85,19 @@ export function PlaylistSetView({
 
   const orderedRows = useMemo(() => {
     if (!rows) return null;
-    if (!optimisticOrder) return rows.map(r => r.row);
-    const byId = new Map<string, RowDto[]>();
-    for (const item of rows) {
-      const list = byId.get(item.row.id);
-      if (list) list.push(item.row);
-      else byId.set(item.row.id, [item.row]);
-    }
-    const out: RowDto[] = [];
-    for (const id of optimisticOrder) {
-      const next = byId.get(id)?.shift();
-      if (next) out.push(next);
-    }
-    for (const rest of byId.values()) out.push(...rest);
-    return out;
+    if (!optimisticOrder) return rows.map(item => item.row);
+    const byEntry = new Map(rows.map(item => [item.entryId, item.row]));
+    return optimisticOrder.flatMap(id => byEntry.get(id) ?? []);
   }, [rows, optimisticOrder]);
 
   // Load Intensity curves progressively in small batches so playlists of hundreds of tracks stay responsive.
-  const trackIdsKey = useMemo(() => orderedRows?.map(r => r.id).join(",") ?? "", [orderedRows]);
+  const planVersion = view?.plan.intensity_version ?? view?.criteria.intensity?.version ?? null;
   useEffect(() => {
-    if (!orderedRows?.length || !active) return;
+    requestedRef.current.clear();
+    setMeasurements(new Map());
+  }, [planVersion]);
+  useEffect(() => {
+    if (!orderedRows?.length || !active || !view) return;
     let live = true;
     const pending = orderedRows.filter(row => !requestedRef.current.has(row.id));
     if (!pending.length) return;
@@ -115,15 +107,16 @@ export function PlaylistSetView({
         const backend = await getBackend();
         for (let i = 0; i < pending.length && live; i += CURVE_BATCH) {
           const batch = pending.slice(i, i + CURVE_BATCH);
-          for (const row of batch) requestedRef.current.add(row.id);
+
           const results = await Promise.all(
             batch.map(async row => {
               const base = planTracksFromRows([row])[0]!;
-              const done = await measured(backend, base, row, null);
+              const done = await measured(backend, base, row, planVersion);
               return [row.id, done] as const;
             }),
           );
           if (!live) return;
+          for (const row of batch) requestedRef.current.add(row.id);
           setMeasurements(prev => {
             const next = new Map(prev);
             for (const [id, done] of results) {
@@ -151,32 +144,32 @@ export function PlaylistSetView({
     })();
 
     return () => { live = false; };
-  }, [trackIdsKey, orderedRows, active]);
+  }, [orderedRows, active, planVersion, view]);
 
   const tracks = useMemo<PlanTrack[]>(() => {
     if (!orderedRows) return [];
     const base = planTracksFromRows(orderedRows);
+    const scored = new Map(view?.plan.tracks.map(t => [t.id, t]));
     return base.map(t => {
-      const m = measurements.get(t.id);
-      if (!m) return t;
+      const placed = scored.get(t.id);
+      const measurement = measurements.get(t.id);
       return {
-        ...t,
-        ...m,
-        intensity: m.measuredSummary ?? null,
+        ...t, ...placed, ...measurement,
+        intensity: measurement?.measuredSummary ?? placed?.intensity ?? null,
       };
     });
-  }, [orderedRows, measurements]);
+  }, [orderedRows, measurements, view]);
 
   const handleMove = useCallback((from: number, to: number) => {
     if (readOnly) {
       onEditBlocked?.();
       return;
     }
-    const nextTracks = moveTrack(tracks, from, to);
-    const nextIds = nextTracks.map(t => t.id);
+    if (!rows || failed || optimisticOrder) return;
+    const nextIds = moveTrack(rows, from, to).map(item => item.entryId);
     setOptimisticOrder(nextIds);
-    onReorder(playlistId, nextIds);
-  }, [readOnly, onEditBlocked, tracks, onReorder, playlistId]);
+    void onReorder(playlistId, nextIds).then(saved => { if (!saved) setOptimisticOrder(null); });
+  }, [readOnly, onEditBlocked, rows, failed, optimisticOrder, onReorder, playlistId]);
 
   if (orderedRows === null) {
     return (
@@ -215,9 +208,9 @@ export function PlaylistSetView({
         </button>
       ) : undefined}
       tracks={tracks}
-      recipe={recipe ?? parsedRecipe}
-      storedTransitions={[]}
-      intensityVersion={methodVersion}
+      recipe={view?.recipe ? view.criteria : null}
+      storedTransitions={view?.plan.transitions ?? []}
+      intensityVersion={planVersion ?? methodVersion}
       selectedTrackId={selectedId}
       onSelectTrackId={setSelectedId}
       active={active}

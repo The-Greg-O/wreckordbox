@@ -56,7 +56,41 @@ fn origin(db: &rusqlite::Connection, playlist: &str) -> Result<Option<Value>> {
         .transpose()
 }
 
+/// A playlist whose latest conversion still points to a Set plan.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct LinkedPlaylist {
+    pub playlist_id: String,
+    pub plan_id: i64,
+}
+
+fn linked_playlists(db: &rusqlite::Connection) -> Result<Vec<LinkedPlaylist>> {
+    let mut stmt = db.prepare(
+        "WITH origins AS (
+             SELECT json_extract(payload, '$.playlist') AS playlist,
+                    json_extract(payload, CASE action WHEN 'undo' THEN '$.previous_origin.id'
+                                               ELSE '$.origin.id' END) AS plan,
+                    row_number() OVER (PARTITION BY json_extract(payload, '$.playlist') ORDER BY id DESC) AS revision
+             FROM ledger WHERE kind = 'set_plan_playlist'
+         ) SELECT playlist, plan FROM origins WHERE revision = 1 AND plan IS NOT NULL ORDER BY playlist",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(LinkedPlaylist {
+            playlist_id: r.get(0)?,
+            plan_id: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 impl super::FactsReader {
+    /// Playlist origins for the Tree, including those whose draft has been deleted.
+    ///
+    /// # Errors
+    /// The Ledger could not be read.
+    pub fn linked_playlists(&self) -> Result<Vec<LinkedPlaylist>> {
+        linked_playlists(self.connection())
+    }
+
     /// The scored order before the most recent edit.
     ///
     /// # Errors
@@ -75,6 +109,14 @@ impl super::FactsReader {
 }
 
 impl Sidecar {
+    /// Playlist origins for the Tree, including those whose draft has been deleted.
+    ///
+    /// # Errors
+    /// The Ledger could not be read.
+    pub fn linked_playlists(&self) -> Result<Vec<LinkedPlaylist>> {
+        linked_playlists(&self.db())
+    }
+
     /// The Recipe associated with this playlist by its latest conversion or Undo.
     ///
     /// # Errors

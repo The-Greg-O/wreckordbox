@@ -56,12 +56,14 @@ export interface ShellTreeRow {
   open?: boolean;
   /** A playlist created from a Set plan: shows a small mark and opens in Set view by default. */
   fromPlan?: true;
+  saved?: boolean;
   /** A Stick's row: Stick Protection, once known (wbx-45.11). */
   protection?: "protected" | "unlocked";
 }
 
 /** A Set plan as the tree lists it. */
 export interface ShellSetPlan {
+  saved?: boolean;
   id: string;
   name: string;
   count?: number;
@@ -241,6 +243,7 @@ export function shellTreeRows({ library, sticks = [], setPlans = [], collapsed =
       for (const plan of setPlans) {
         out.push({
           id: plan.id, kind: "setPlan", name: plan.name, depth: 1,
+          ...(plan.saved ? { saved: true } : {}),
           ...(plan.count !== undefined ? { count: plan.count } : {}),
         });
       }
