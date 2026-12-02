@@ -36,22 +36,22 @@ test("the tree lists the Library's All Tracks, Intake and Problems, every playli
 
   const playlists = group(page, "Playlists");
   const listed = await names(playlists);
-  // Every folder, open whatever the old tree left closed, with its playlists
-  // and intelligent playlists under it.
-  expect(listed.slice(0, 5)).toEqual(["CURRENT", "Melodic Vox", "Hardstyle", "Drum and Bass", "Fresh 128s"]);
+  // Set plans sit at the top of Playlists as a collapsible group, followed by
+  // every folder, open whatever the old tree left closed.
+  expect(listed.slice(0, 8)).toEqual([
+    "Set plans", "Friday · slow burn", "Saturday · late room",
+    "CURRENT", "Melodic Vox", "Hardstyle", "Drum and Bass", "Fresh 128s",
+  ]);
   expect(listed).toContain("USB");
   expect(listed).toContain("TRIODE");
   expect(listed.at(-1)).toBe("DOWNLOADS");
+  await expect(playlists.getByRole("treeitem", { name: "Set plans", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await expect(playlists.getByRole("treeitem", { name: "Friday · slow burn", exact: true })).toHaveAttribute("aria-level", "2");
   await expect(playlists.getByRole("treeitem", { name: "CURRENT" })).toHaveAttribute("aria-level", "1");
   await expect(playlists.getByRole("treeitem", { name: "Melodic Vox" })).toHaveAttribute("aria-level", "2");
   await expect(playlists.getByRole("treeitem", { name: "Fresh 128s" })).toHaveAttribute("data-kind", "smartPlaylist");
   // Nothing from Histories or the Explorer: those are not places this tree opens.
   expect(listed).not.toContain("2026");
-
-  // The mock now seeds a Set plan (wbx-76).
-  const plans = group(page, "Set plans");
-  await expect(plans).toBeVisible();
-  await expect(plans.getByRole("treeitem", { name: "Friday · slow burn" })).toBeVisible();
 });
 
 test("a folder closes and opens, hiding and showing what is in it", async ({ page }) => {
