@@ -555,7 +555,7 @@ export function SetPlanLanes({
   );
 
   // Pointer interactions: crosshair, wheel zoom/pan, drag pan, click plays the track under the pointer from that place.
-  const updateCrosshair = useCallback((clientX: number, rect: DOMRect) => {
+  const updateCrosshair = useCallback((clientX: number, rect: DOMRect, pinTime?: string) => {
     const x = Math.max(PAD_L, Math.min(rect.width - PAD_R, clientX - rect.left));
     const t = toT(x);
     setHoverTime(t);
@@ -563,11 +563,14 @@ export function SetPlanLanes({
       crosshairLineRef.current.style.display = "block";
       crosshairLineRef.current.style.left = `${x.toFixed(1)}px`;
     }
-    if (crosshairClockRef.current) {
-      crosshairClockRef.current.style.display = "block";
-      const clampedX = Math.max(PAD_L + 22, Math.min(rect.width - 28, x));
-      crosshairClockRef.current.style.left = `${clampedX.toFixed(1)}px`;
-      crosshairClockRef.current.textContent = formatPrimaryTime(t);
+    const clock = crosshairClockRef.current;
+    if (clock) {
+      const now = formatPrimaryTime(t);
+      clock.textContent = pinTime ? `${now} · Pinned to ${pinTime}` : now;
+      clock.style.display = "block";
+      const halfWidth = pinTime ? clock.offsetWidth / 2 : 22;
+      const clampedX = Math.max(PAD_L + halfWidth, Math.min(rect.width - PAD_R - halfWidth, x));
+      clock.style.left = `${clampedX.toFixed(1)}px`;
     }
   }, [toT, formatPrimaryTime]);
 
@@ -621,11 +624,12 @@ export function SetPlanLanes({
       }
     }
     if (plot) {
-      updateCrosshair(e.clientX, plot.getBoundingClientRect());
+      const id = (e.target as Element).closest("[data-lane-track]")?.getAttribute("data-lane-track");
+      updateCrosshair(e.clientX, plot.getBoundingClientRect(), id ? pinTimes?.get(id) : undefined);
     } else {
       hideCrosshair();
     }
-  }, [zoomedIn, innerW, totalSec, onViewportChange, updateCrosshair, hideCrosshair]);
+  }, [zoomedIn, innerW, totalSec, onViewportChange, updateCrosshair, hideCrosshair, pinTimes]);
 
   const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
@@ -1338,7 +1342,7 @@ export function SetPlanLanes({
             <div className={styles.playheadCap} />
           </div>
           <div ref={crosshairLineRef} className={styles.crosshairLine} />
-          <div ref={crosshairClockRef} className={styles.crosshairClock} />
+          <div ref={crosshairClockRef} className={styles.crosshairClock} role="tooltip" />
         </div>
       </div>
 

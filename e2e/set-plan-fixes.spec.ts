@@ -63,7 +63,10 @@ test("1 & 2: one clock (plan overlap, wall-clock primary, running time tooltip, 
   await pin.hover();
   await expect(pin.getByRole("tooltip")).toHaveText("Pinned to 7:20 pm");
   await expect(pin.getByRole("tooltip")).toBeVisible();
-  await expect(view(page).locator("[data-lane-track]").nth(6).locator("title")).toContainText("7:20 pm");
+  const lanePin = view(page).locator("[data-lane-track]").nth(6);
+  await expect(lanePin.locator("title")).toContainText("7:20 pm");
+  await lanePin.hover();
+  await expect(view(page).getByRole("tooltip")).toContainText("Pinned to 7:20 pm");
   await expect(view(page).locator("[data-section-band]").first()).toContainText("Arrival");
   await expect(rows(page).first().locator("[data-section-start]")).toHaveText("Arrival");
   const arcRow = rows(page).nth(5);
