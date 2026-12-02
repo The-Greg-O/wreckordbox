@@ -1,6 +1,6 @@
 //! Pins and the clock: where each pin was asked and where it landed, said
-//! in the DJ's terms; a build's last pass that brings a clock pin within a
-//! minute of its time; and putting pinned tracks back after an edit.
+//! in the DJ's terms; a build's last pass that brings a clock pin within thirty
+//! seconds of its time; and putting pinned tracks back after an edit.
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Candidate, Limits, Plan, Recipe, Scorer};
 
 /// A clock pin further than this from its time is a problem, and said so.
-pub const PIN_TOLERANCE_SECONDS: f64 = 60.0;
+pub const PIN_TOLERANCE_SECONDS: f64 = 30.0;
 
 /// One pin of the Recipe: where it was asked, and where the track is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -28,7 +28,7 @@ pub struct PinReport {
     /// A clock pin's start minus its time: negative is early.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub off_seconds: Option<f64>,
-    /// Off its place: a clock pin by more than a minute, a position pin at
+    /// Off its place: a clock pin by more than thirty seconds, a position pin at
     /// all, or the track is not in the plan. Also among the plan's problems.
     pub off: bool,
     /// `Pin "Title": asked 8:45 pm, starts 8:42 pm (3 min early)`.
@@ -156,7 +156,7 @@ fn starts_of(recipe: &Recipe, durations: &[u32]) -> (Vec<f64>, f64) {
 }
 
 /// A build's last pass (the DJ said "right at 8:45"). While a clock pin
-/// starts more than a minute off its time, try the changes that move it:
+/// starts more than thirty seconds off its time, try the changes that move it:
 /// another usable track of the pool in the place of one before it, or two
 /// tracks changing places across it. A change is taken only when the order
 /// still keeps every hard limit, section, pin slot and the length, and the

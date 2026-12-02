@@ -45,6 +45,8 @@ pub struct EditArgs {
 struct Operations(Vec<Operation>);
 
 const FLAGS: &[(&str, &[&str])] = &[
+    ("pin", &["TRACK@TIME_OR_POSITION"]),
+    ("unpin", &["TRACK"]),
     ("move", &["FROM", "TO"]),
     ("swap", &["FROM", "TO"]),
     ("remove", &["POSITION"]),
@@ -101,6 +103,11 @@ impl FromArgMatches for Operations {
             for chunk in indexed.chunks_exact(values.len()) {
                 let (index, first) = chunk[0];
                 let op = match name {
+                    "pin" => {
+                        let (track, at) = first.rsplit_once('@').ok_or_else(|| invalid(first))?;
+                        Operation::Pin { track: track.into(), at: at.into() }
+                    }
+                    "unpin" => Operation::Unpin { track: first.into() },
                     "move" => Operation::Move {
                         from: number(first)?,
                         to: number(chunk[1].1)?,

@@ -66,8 +66,9 @@ pub(super) fn register(b: &mut Builder) {
              ("hold_pins", boolean("After the operations, put pinned tracks back in their places, moving only them.")),
              ("pool", pool("A refill draws from these tracks instead of the draft's own pool; `{}` is every track in the Library.")),
              ("dry_run",boolean("Score the edit without keeping it.")), ("operations",json!({"type":"array","items":{"type":"object","properties":{
-                "op":{"enum":["move","swap","remove","insert","replace","reverse","resequence","refill"]},
+                "op":{"enum":["pin","unpin","move","swap","remove","insert","replace","reverse","resequence","refill"]},
                 "from":{"type":"integer","minimum":1},"to":{"type":"integer","minimum":1},
+                "at":{"type":"string","description":"For pin: a position, wall clock or H:MM:SS into the set."},
                 "span":{"type":"string","description":"FROM..TO in positions or clock times, for resequence and refill."},
                 "position":{"type":"integer","minimum":1},"track":{"type":"string"}
              },"required":["op"],"additionalProperties":false},"description":"move/swap/reverse use from,to. resequence/refill use from,to or span. remove uses position. insert/replace use position,track."}))],

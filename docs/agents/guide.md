@@ -23,7 +23,7 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
-- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Sections: `set-plan-show`, `set-plan-edit`.
+- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Sections: `set-plan-show`, `set-plan-edit`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
@@ -79,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: cfe182eff48a2789 -->
+<!-- guide-content: 4dde96b20536ac44 -->
 
 ## Rules that bind you
 
@@ -2318,7 +2318,7 @@ Build, edit and show print one row per track and the Running time. Use `--full` 
 Every plan, built, edited or read (`setplans.show`, `setplans.playlist`), carries two things to read before anything else:
 
 - `plan.problems`: `{"count": N, "sentences": [...]}`. Everything the DJ should look at, in plain sentences: each transition that breaks a hard limit (`4 → 5, "A" into "B": breaks the key limit (key.max_moves 2): 8A to 2A, tritone.`), a length the Recipe asked for and the set misses, a track outside its section's selection, a track that lacks what the Recipe needs, and each pin off its place. The window's header shows `count`; the text answer lists `sentences`; they are the same list. `plan.violations` is the same findings in the terse form older clients read.
-- `plan.pins`: one entry per `[[pin]]` of the Recipe with where it was asked and where it landed: `{"track", "title", "asked": "8:45 pm", "position": 21, "starts": "8:42 pm", "off_seconds": -178.0, "off": true, "sentence": "Pin \"Title\": asked 8:45 pm, starts 8:42 pm (3 min early)"}`. `off` is true, and the sentence is among the problems, when a clock pin starts more than a minute from its time, a position pin is not at its position, or the track is not in the plan. A build first tries the choices of other tracks that bring a clock pin within a minute; when the pool has none, it says so here instead of failing.
+- `plan.pins`: one entry per `[[pin]]` of the Recipe with where it was asked and where it landed: `{"track", "title", "asked": "8:45 pm", "position": 21, "starts": "8:42 pm", "off_seconds": -178.0, "off": true, "sentence": "Pin \"Title\": asked 8:45 pm, starts 8:42 pm (3 min early)"}`. `off` is true, and the sentence is among the problems, when a clock pin starts more than 30 seconds from its time, a position pin is not at its position, or the track is not in the plan. A build first tries the choices of other tracks that bring a clock pin within 30 seconds; when the pool has none, it says so here instead of failing.
 
 The words a transition's `criteria[].reason` and `rough` use are defined in the set planning guide's [Words in answers](set-planning.md) (`wreckordbox guide --set-planning words`).
 
@@ -2339,6 +2339,7 @@ wreckordbox set-plan edit 2 --restore 31                        # go back to any
 - `--refill FROM..TO` fills every position of the span afresh from the draft's pool: the tracks in the span leave and other usable tracks of the pool come in, chosen and ordered as a build would (the Recipe's sections and hard limits applied, the transitions into and out of the span scored and checked, fewest problems first, then score). The tracks on either side of the span are held; a pinned track inside the span stays where it is; a track already elsewhere in the draft is never used. The answer names what left and what joined (`notes`, and `changes[] {op, from, to, left: [{id, title, position}], joined: [...]}`). The pool is the one the draft was built from (`pool` in the plan); a draft started from a playlist has only that playlist, so name a wider one: `--pool-all` (every track in the Library) or `--pool-playlist PLAYLIST`. When the pool has too few other usable tracks the edit is refused (`bad_request`) and says how many it has.
 - A refill by clock or with a Recipe length varies the number of tracks to reach the requested length, otherwise the previous end. It refuses a miss larger than half the last replacement track. Use `--keep-count` (MCP `keep_count`) for the previous fixed number of slots. The reply includes counts and the new end time.
 - A span is `FROM..TO` in positions (`22..27`), or in clock times, since the DJ speaks in time: `9:00pm..end`, `21:00..end` (the wall clock, measured from the Recipe's `start_clock`), `1:55:00..end` (time into the set, always `H:MM:SS`), with `start` and `end` for the two ends of the draft. A time as the start of a span is the first track that starts at or after it; as the end, the last track that starts at or before it (each with a minute's grace).
+- `--pin TRACK@WHEN` adds the track if needed and pins it at a one-based position, wall clock or elapsed H:MM:SS. `--unpin TRACK` releases it and keeps the track. Pins belong to the draft revision and follow Undo and restore. MCP operations are `{"op":"pin","track":"117","at":"8:45pm"}` and `{"op":"unpin","track":"117"}`.
 - `--hold-pins` puts pinned tracks back in their places after the operations, moving only the pinned tracks (a position pin to its position, a clock pin to the place where it starts nearest its time). It is off by default, because the DJ's edit wins: without it, an edit that moves a pinned track off its place keeps the edit and says so in `notes` and in the plan's problems (`Pin "Title": asked 8:45 pm, starts 8:41 pm (4 min early)`), with this flag as the fix. `--hold-pins` alone, with no operation, only puts the pins back.
 - `--dry-run` scores the whole edit and keeps nothing.
 - `--undo` takes back the latest edit and says which revision it undid (`undid: {revision, what}`). It is one step: a second `--undo` puts the edit back. To go back further, or to an earlier edit than the latest, use `set-plan history ID` and `--restore REVISION`.

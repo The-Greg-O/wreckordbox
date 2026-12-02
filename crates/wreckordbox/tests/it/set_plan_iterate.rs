@@ -682,3 +682,33 @@ fn set_plan_commands_take_a_playlist_by_name_and_name_the_candidates_when_two_sh
         refused.stderr
     );
 }
+
+#[test]
+fn draft_pin_joins_places_survives_refill_and_unpin_can_be_undone() {
+    let sandbox = Sandbox::new();
+    let (id, pool, built) = draft(&sandbox, "");
+    let track = pool.iter().find(|t| !order(&built).contains(t)).unwrap();
+    let pin = format!("{track}@7:09pm");
+    let edit = |ops: &[&str]| {
+        let mut args = vec!["--json", "set-plan", "edit", &id, "--source", "agent:fixture"];
+        args.extend_from_slice(ops);
+        ok(&sandbox, &args)
+    };
+    let preview = edit(&["--pin", &pin, "--dry-run"]);
+    assert_eq!(preview["plan"]["pins"][0]["asked"], "7:09 pm");
+    assert_eq!(order(&ok(&sandbox, &["--json","set-plan","show",&id])["plan"]), order(&built));
+    let placed = edit(&["--pin", &pin]);
+    assert_eq!(placed["plan"]["tracks"][2]["id"], track.as_str());
+    assert_eq!(order(&placed["plan"]).len(), 5);
+    let filled = edit(&["--refill", "2..4", "--hold-pins"]);
+    assert_eq!(filled["plan"]["pins"][0]["off"], false);
+    assert_eq!(filled["plan"]["tracks"][2]["id"], track.as_str());
+    let early = edit(&["--pin", &format!("{track}@0:09:42")]);
+    assert_eq!(early["plan"]["pins"][0]["off_seconds"], -42.0);
+    assert_eq!(early["plan"]["pins"][0]["off"], true);
+    let moved = edit(&["--pin", &format!("{track}@1")]);
+    assert_eq!(moved["plan"]["tracks"][0]["id"], track.as_str());
+    let removed = edit(&["--unpin", track]);
+    assert!(removed["plan"]["pins"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(edit(&["--undo"])["plan"]["pins"][0]["asked"], "position 1");
+}

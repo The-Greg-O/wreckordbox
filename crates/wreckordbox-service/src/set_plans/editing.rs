@@ -8,6 +8,8 @@ use wreckordbox_sidecar::set_plans::PlanChange;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    Pin { track: String, at: String },
+    Unpin { track: String },
     Move {
         from: usize,
         to: usize,
@@ -112,6 +114,9 @@ pub(super) fn recipe_of(
         source: source.clone(),
         selection: None,
     };
+    if let Some(pins) = kept.plan.get("draft_pins") {
+        recipe.pin = serde_json::from_value(pins.clone()).map_err(|e| invalid(format!("invalid draft pins: {e}")))?;
+    }
     super::resolve_sections(&mut recipe, &query, lookup)?;
     Ok(recipe)
 }
@@ -134,7 +139,7 @@ pub(super) fn ids_of(kept: &SetPlan) -> Result<Vec<String>, ServiceError> {
 pub(super) struct Gatherer<'a> {
     pub stems: &'a Stems,
     pub kept: &'a SetPlan,
-    pub recipe: &'a Recipe,
+    pub recipe: Recipe,
     pub source: &'a facts::SourceArg,
     pub lookup: &'a dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
 }
@@ -151,7 +156,7 @@ impl Gatherer<'_> {
     }
 
     fn seen(&self, rows: &[PoolTrack]) -> Result<Vec<Candidate>, ServiceError> {
-        let (mut found, _, _) = candidates(self.stems, self.recipe, rows)?;
+        let (mut found, _, _) = candidates(self.stems, &self.recipe, rows)?;
         // A draft built under an older Intensity version keeps its numbers.
         if self
             .recipe
@@ -205,7 +210,7 @@ impl Gatherer<'_> {
 /// Seconds into the set for a clock time as the DJ says it: `1:55:00` is
 /// time into the set; `9:00pm`, `9pm` and `21:00` are the wall clock,
 /// measured from the plan's start clock.
-fn clock_seconds(text: &str, start_clock: Option<&str>) -> Result<f64, ServiceError> {
+fn clock_seconds(text: &str, start_clock: Option<&str>) -> Result<u32, ServiceError> {
     let bad = || {
         invalid(format!(
             "cannot read {text:?} as a position or a time: give a position (from 1), `start`, `end`, a time into the set as H:MM:SS, or a wall-clock time such as 9:00pm or 21:00"
@@ -227,7 +232,7 @@ fn clock_seconds(text: &str, start_clock: Option<&str>) -> Result<f64, ServiceEr
         if numbers[1] >= 60 || numbers[2] >= 60 {
             return Err(bad());
         }
-        return Ok(f64::from(numbers[0] * 3600 + numbers[1] * 60 + numbers[2]));
+        return numbers[0].checked_mul(3600).and_then(|n| n.checked_add(numbers[1]*60 + numbers[2])).ok_or_else(bad);
     }
     let (hour, minute) = match (numbers.as_slice(), half) {
         ([h], Some(_)) => (*h, 0),
@@ -250,7 +255,7 @@ fn clock_seconds(text: &str, start_clock: Option<&str>) -> Result<f64, ServiceEr
                 "{text:?} is a wall-clock time and this plan has no start clock (the Recipe's start_clock): give the time into the set as H:MM:SS, or positions"
             ))
         })?;
-    Ok(f64::from((hour * 60 + minute + 1440 - started) % 1440) * 60.0)
+    Ok((hour * 60 + minute + 1440 - started) % 1440 * 60)
 }
 
 /// One end of a span against the draft's start times: `first` picks the
@@ -272,7 +277,7 @@ fn end_of(
     if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
         return index(text.parse().unwrap_or(0), starts.len());
     }
-    let at = clock_seconds(text, start_clock)?;
+    let at = f64::from(clock_seconds(text, start_clock)?);
     let found = if first {
         starts.iter().position(|s| *s >= at - 60.0)
     } else {
@@ -338,7 +343,7 @@ fn listed(ids: &[String], order: &[String], titles: &BTreeMap<String, String>) -
 }
 
 struct Editing<'a> {
-    gatherer: &'a Gatherer<'a>,
+    gatherer: Gatherer<'a>,
     as_of: Option<&'a str>,
     mixes: &'a [Value],
     keep_count: bool,
@@ -368,9 +373,9 @@ impl Editing<'_> {
         to: Option<usize>,
         span: Option<&str>,
     ) -> Result<(usize, usize, Vec<Candidate>), ServiceError> {
-        let recipe = self.gatherer.recipe;
         let tracks = self.gatherer.ordered(ids)?;
         self.learn(&tracks);
+        let recipe = &self.gatherer.recipe;
         let scored =
             sequence::rescore_with_mixes(recipe, &tracks, self.as_of.map(str::to_owned), self.mixes);
         let starts: Vec<f64> = scored.tracks.iter().map(|t| t.start_seconds).collect();
@@ -381,6 +386,33 @@ impl Editing<'_> {
     fn apply(&mut self, ids: &mut Vec<String>, op: &Operation) -> Result<(), ServiceError> {
         let n = ids.len();
         match op {
+            Operation::Pin { track, at } => {
+                if !ids.contains(track) { ids.push(track.clone()); }
+                let recipe = &mut self.gatherer.recipe;
+                let (position, clock) = if let Ok(pos) = at.parse::<usize>() {
+                    index(pos, ids.len())?;
+                    if recipe.pin.iter().any(|p| p.track != *track && p.position == Some(pos)) {
+                        return Err(invalid(format!("position {pos} already holds another pin")));
+                    }
+                    (Some(pos), None)
+                } else {
+                    let s = clock_seconds(at, recipe.start_clock.as_deref())?;
+                    (None, Some(format!("{}:{:02}:{:02}", s/3600, s/60%60, s%60)))
+                };
+                recipe.pin.retain(|p| p.track != *track);
+                recipe.pin.push(wreckordbox_setplan::recipe::Pin { track: track.clone(), position, clock, at: None });
+                let ordered = self.gatherer.ordered(ids)?;
+                *ids = sequence::hold_pins(&self.gatherer.recipe, &ordered);
+                self.told.what.push(format!("pin {track} at {at}"));
+            }
+            Operation::Unpin { track } => {
+                let pins = &mut self.gatherer.recipe.pin;
+                if !pins.iter().any(|p| p.track == *track) {
+                    return Err(invalid(format!("track {track} has no pin on this draft")));
+                }
+                pins.retain(|p| p.track != *track);
+                self.told.what.push(format!("unpin {track}"));
+            }
             Operation::Move { from, to } => {
                 let (a, b) = (index(*from, n)?, index(*to, n)?);
                 let id = ids.remove(a);
@@ -420,7 +452,7 @@ impl Editing<'_> {
             Operation::Resequence { from, to, span } => {
                 let (a, b, tracks) = self.span(ids, *from, *to, span.as_deref())?;
                 let next =
-                    sequence::resequence(self.gatherer.recipe, &tracks, a, b, self.as_of)
+                    sequence::resequence(&self.gatherer.recipe, &tracks, a, b, self.as_of)
                         .map_err(invalid)?;
                 let (from, to) = (a + 1, b + 1);
                 if next == *ids {
@@ -443,7 +475,7 @@ impl Editing<'_> {
                 let (a, b, tracks) = self.span(ids, *from, *to, span.as_deref())?;
                 let pool = self.gatherer.pool(self.wider)?;
                 self.learn(&pool);
-                let recipe = self.gatherer.recipe;
+                let recipe = &self.gatherer.recipe;
                 let time_span = span.as_deref().is_some_and(|s| s.contains(':') || s.to_ascii_lowercase().contains("pm") || s.to_ascii_lowercase().contains("am"));
                 let target = if self.keep_count { None } else if let Some(length) = recipe.length_seconds {
                     Some(f64::from(length))
@@ -620,7 +652,7 @@ pub(super) fn edit(
         told.what.push(format!("restore revision {revision}"));
         plan
     } else {
-        let mut recipe = recipe_of(stems, &before, &args.source, lookup)?;
+        let recipe = recipe_of(stems, &before, &args.source, lookup)?;
         let mut ids = ids_of(&before)?;
         let as_of = before.plan["recency_as_of"].as_str();
         let mixes = before.plan["transitions"]
@@ -629,12 +661,12 @@ pub(super) fn edit(
         let gatherer = Gatherer {
             stems,
             kept: &before,
-            recipe: &recipe,
+            recipe,
             source: &args.source,
             lookup,
         };
         let mut editing = Editing {
-            gatherer: &gatherer,
+            gatherer,
             as_of,
             mixes,
             keep_count: args.keep_count,
@@ -654,8 +686,9 @@ pub(super) fn edit(
         for op in &args.operations {
             editing.apply(&mut ids, op)?;
         }
-        let mut ordered = gatherer.ordered(&ids)?;
+        let mut ordered = editing.gatherer.ordered(&ids)?;
         editing.learn(&ordered);
+        let mut recipe = editing.gatherer.recipe.clone();
         if args.hold_pins {
             let held = sequence::hold_pins(&recipe, &ordered);
             let moved: Vec<String> = held
@@ -673,7 +706,7 @@ pub(super) fn edit(
             });
             editing.told.what.push("hold pins".to_owned());
             ids = held;
-            ordered = gatherer.ordered(&ids)?;
+            ordered = editing.gatherer.ordered(&ids)?;
         }
         told = editing.told;
         if before.recipe.is_empty() {
@@ -696,7 +729,11 @@ pub(super) fn edit(
                 ));
             }
         }
-        to_value(&scored)?
+        let mut plan = to_value(&scored)?;
+        if before.plan.get("draft_pins").is_some() || args.operations.iter().any(|op| matches!(op, Operation::Pin { .. } | Operation::Unpin { .. })) {
+            plan["draft_pins"] = to_value(&recipe.pin)?;
+        }
+        plan
     };
     let what = told.what.join("; ");
     let run = if args.dry_run {
@@ -774,7 +811,7 @@ pub(super) fn suggest(
     let gatherer = Gatherer {
         stems,
         kept: &kept,
-        recipe: &recipe,
+        recipe: recipe.clone(),
         source: &source,
         lookup,
     };

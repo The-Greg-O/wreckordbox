@@ -361,7 +361,7 @@ max_moves = 2`,
       const timing = size ? `${amount} ${(delta ?? 0) < 0 ? "early" : "late"}` : "on time";
       const landed = t ? `starts ${t.wall_clock} (${timing})` : "is not in the plan";
       const sentence = `Pin ${JSON.stringify(title)}: asked ${asked}, ${landed}`;
-      const off = delta === null || Math.abs(delta) > 60;
+      const off = delta === null || Math.abs(delta) > 30;
       if (off) {
         sentences.push(sentence);
         violations.push(sentence);
