@@ -23,6 +23,8 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
+  and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
   (other tracks from the pool for a span, where `--resequence` only
   reorders and now says when nothing changed), spans in clock times
@@ -76,7 +78,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 6048acc7c032faee -->
+<!-- guide-content: aa3ab3f5225af9f6 -->
 
 ## Rules that bind you
 
