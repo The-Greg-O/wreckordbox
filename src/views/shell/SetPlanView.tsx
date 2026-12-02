@@ -61,31 +61,27 @@ export function SetPlanView({
   const [measureUnavailable, setMeasureUnavailable] = useState<string | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
-  const refreshingRef = useRef(false);
+  const refreshNumber = useRef(0);
+  useEffect(() => () => { refreshNumber.current++; }, [id]);
 
   const applyExternalRefresh = useCallback(async () => {
-    if (!id || busyRef.current || refreshingRef.current) return;
     const held = drafts.get(id);
-    if (!held) return;
-    refreshingRef.current = true;
-    try {
-      const updated = await refreshSetPlan(id, held.data, held.tracks);
-      if (!updated) return;
+    if (!held || busyRef.current) return;
+    const request = refreshNumber.current;
+    const publish = (data: SetPlanData) => {
+      if (request !== refreshNumber.current || busyRef.current) return;
       const latest = drafts.get(id);
-      const keepSelected = latest?.selected && updated.tracks.some(t => t.id === latest.selected)
-        ? latest.selected
-        : null;
-      const next: PlanDraft = {
-        data: updated,
-        tracks: updated.tracks,
-        selected: keepSelected,
-      };
+      if ((latest?.data.stored.run ?? 0) > (data.stored.run ?? 0)) return;
+      const selected = latest?.selected && data.tracks.some(t => t.id === latest.selected) ? latest.selected : null;
+      const next = { data, tracks: data.tracks, selected };
       drafts.set(id, next);
       setDraft(next);
+    };
+    try {
+      const updated = await refreshSetPlan(id, held.data, held.tracks, publish);
+      if (updated) publish(updated);
     } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      refreshingRef.current = false;
+      if (request === refreshNumber.current) setError(errorMessage(e));
     }
   }, [id, drafts]);
 

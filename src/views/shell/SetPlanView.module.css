@@ -368,6 +368,7 @@
 }
 
 .list {
+  overflow-anchor: none;
   overflow-y: auto;
   overflow-x: hidden;
   flex: 1 1 auto;

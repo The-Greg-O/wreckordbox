@@ -36,6 +36,14 @@ describe("Set plan what-if", () => {
     expect(trackProblems({ ...track("a", "8A", 70), intensity: null }, recipe, 0, 12)).toHaveLength(3);
     expect(trackProblems(track("a", "8A", 62), { tempo: { min_bpm: 120, max_bpm: 130, fold: true } }, 1, 12)).toEqual([]);
   });
+  it("uses Energy for scoring when the Recipe allows it and the recording has no measurement", () => {
+    const first = { ...track("a"), intensity: null, energy: 4 };
+    const second = { ...track("b"), intensity: null, energy: 3 };
+    const recipe = { intensity: { missing: "energy" } };
+    expect(trackProblems(first, recipe, 0, 2)).toEqual([]);
+    expect(transition(first, second, recipe, 1, 2).step).toBe(-0.25);
+    expect(trackProblems(first, { intensity: { missing: "leave_out" } }, 0, 2)).toHaveLength(1);
+  });
   it("checks the key as heard with key lock off, and its remaining detune", () => {
     const checked = transition(track("a", "8A", 128), track("b", "8A", 120), { key: { key_lock: false, max_moves: 1, max_detune: 5 } }, 1, 2);
     expect(checked.heard).not.toBe("8A");

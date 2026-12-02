@@ -165,6 +165,7 @@ export async function refreshSetPlan(
   id: number,
   held: SetPlanData,
   heldTracks: readonly PlanTrack[],
+  onOrder: (data: SetPlanData) => void,
 ): Promise<SetPlanData | null> {
   const backend = await getBackend();
   const stored = await backend.setPlanRead("setplans.show", { id }) as SetPlan;
@@ -204,9 +205,9 @@ export async function refreshSetPlan(
   const tracks: PlanTrack[] = stored.plan.tracks.map((t, index) => {
     const prev = prevById.get(t.id);
     const row = poolById.get(t.id) ?? prev?.row;
-    if (prev && prevVersion === planVersion && !prev.unchecked && (prev.curve?.length || prev.otherVersion || prev.measuredSummary !== undefined)) {
+    if (prev && prevVersion === planVersion && !prev.unchecked && !prev.problem
+      && (prev.curve?.length || prev.otherVersion || prev.measuredSummary !== undefined)) {
       return {
-        ...prev,
         ...t,
         ...(row ? { row, duration: row.durationSec } : {}),
         ...(prev.measuredSummary !== undefined ? { measuredSummary: prev.measuredSummary } : {}),
@@ -222,6 +223,9 @@ export async function refreshSetPlan(
     return { ...t, ...(row ? { row, duration: row.durationSec } : {}) };
   });
 
+  // Publish the revision before fetching audio measurements for newly joined tracks.
+  // Keep the intermediate array immutable while each batch completes.
+  if (toFetch.length) onOrder({ stored, recipe, tracks: [...tracks], pool, methodVersion: held.methodVersion });
   let methodVersion = held.methodVersion;
   for (let i = 0; i < toFetch.length; i += 4) {
     const batch = toFetch.slice(i, i + 4);

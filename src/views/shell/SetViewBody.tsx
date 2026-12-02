@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AudioLines, CircleHelp, ListOrdered, RotateCcw, SkipBack, SkipForward, Undo2 } from "lucide-react";
 import { useCommands } from "@/store/useCommands";
@@ -132,7 +132,7 @@ export function SetViewBody({
 
   const [selectedTransition, setSelectedTransition] = useState<number | null>(null);
   const [chosenScale, setScaleMode] = useState<IntensityScaleMode | null>(null);
-  const [viewportState, setViewportState] = useState<LanesViewport | null>(null);
+  const [viewportState, setViewportState] = useState<{ start: number; zoom: number } | null>(null);
   const [playInOrder, setPlayInOrder] = useState(true);
   const [deckPlaying, setDeckPlaying] = useState(false);
   const [audition, setAudition] = useState<AuditionSpec | null>(null);
@@ -157,6 +157,10 @@ export function SetViewBody({
   }, [problemsOpen]);
 
   const list = useRef<HTMLDivElement>(null);
+  const listOffset = useRef(0);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = listOffset.current;
+  }, [tracks]);
   const dragged = useRef<number | null>(null);
 
   const scaleMode = chosenScale ?? defaultScaleMode(intensityVersion);
@@ -214,7 +218,7 @@ export function SetViewBody({
   const totalSec = Math.max(1, timeline.totalSec);
   const viewport = useMemo<LanesViewport>(() => {
     if (!viewportState) return fitViewport(totalSec);
-    const span = Math.min(totalSec, Math.max(10, viewportState.end - viewportState.start));
+    const span = Math.min(totalSec, Math.max(10, totalSec / viewportState.zoom));
     if (span >= totalSec - 0.5) return fitViewport(totalSec);
     const start = Math.max(0, Math.min(totalSec - span, viewportState.start));
     return { start, end: start + span };
@@ -225,7 +229,7 @@ export function SetViewBody({
 
   const setViewport = useCallback((next: LanesViewport) => {
     if (next.end - next.start >= totalSec - 0.5) setViewportState(null);
-    else setViewportState(next);
+    else setViewportState({ start: next.start, zoom: viewportZoom(next, totalSec) });
   }, [totalSec]);
 
   const revealSlot = useCallback((slotIndex: number) => {
@@ -236,7 +240,8 @@ export function SetViewBody({
 
   const virtualize = tracks.length > VIRTUALIZE_THRESHOLD;
   const rowVirtualizer = useVirtualizer({
-    count: virtualize ? tracks.length : 0,
+    enabled: virtualize,
+    count: tracks.length,
     getScrollElement: () => list.current,
     estimateSize: () => 25,
     overscan: 20,
@@ -949,7 +954,7 @@ export function SetViewBody({
         <span />
       </div>
 
-      <div className={styles.list} data-wall-clock={effectiveStartClock ? "true" : undefined} ref={list} role="list" aria-label="Set plan order">
+      <div className={styles.list} data-wall-clock={effectiveStartClock ? "true" : undefined} ref={list} onScroll={e => { listOffset.current = e.currentTarget.scrollTop; }} role="list" aria-label="Set plan order">
         {virtualize ? (
           <div style={{ height: rowVirtualizer.getTotalSize(), position: "relative", width: "100%" }}>
             {rowVirtualizer.getVirtualItems().map(vItem => {

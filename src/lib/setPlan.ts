@@ -11,6 +11,7 @@ export interface Recipe {
   situations?: { place: { situation: string; from: number; to: number; require: boolean }[] };
 }
 export interface PlanTrack {
+  energy?: number | null;
   start_seconds?: number;
   wall_clock?: string | null; section?: string;
   id: string; title: string; position: number; at: number; bpm: number | null; key: string;
@@ -44,7 +45,7 @@ export interface SetPlan {
   run?: number;
   id: number; name: string; recipe: string; recipe_file: string | null; pool: string[];
   /** Service-supplied Recipe problems (transitions, length, pins, sections). */
-  problems?: SetPlanProblems | null;
+  problems?: { count: number; sentences: string[] } | null;
   /** `intensity_version`: the method version of the plan's Intensity values; absent or null on a plan built under version 2. */
   plan: {
     tracks: PlanTrack[];
@@ -52,7 +53,7 @@ export interface SetPlan {
     intensity_version?: number | null;
     overlap_seconds?: number;
     start_clock?: string | null;
-    problems?: SetPlanProblems | null;
+    problems?: { count: number; sentences: string[] } | null;
   };
 }
 export interface SetPlanListing { run?: number; id: number; name: string; tracks: number }
@@ -128,10 +129,14 @@ export function keyMove(from: string, to: string): { name: string; cost: number 
   if (d === (minor ? 9 : 3)) return { name: "clash · tritone", cost: 6 };
   return { name: "clash · ring change", cost: Math.min(6, Math.min(d, 12 - d) + 1) };
 }
+function scoringIntensity(track: PlanTrack, recipe: Recipe): number | null {
+  const energy = track.energy ?? track.row?.rating ?? 0;
+  return track.intensity ?? (recipe.intensity?.missing === "energy" && energy > 0 ? (energy - 1) / 4 : null);
+}
 /** Pool eligibility and required Situations also apply to a locally swapped track. */
 export function trackProblems(track: PlanTrack, recipe: Recipe, index: number, length: number): string[] {
   const problems: string[] = [];
-  if (recipe.intensity && recipe.intensity.missing !== "allow" && track.intensity === null) problems.push("Recipe requires Intensity or its Energy fallback");
+  if (recipe.intensity && recipe.intensity.missing !== "allow" && scoringIntensity(track, recipe) === null) problems.push("Recipe requires Intensity or its Energy fallback");
   const bpm = track.bpm && track.bpm > 0 ? track.bpm : null;
   if (!bpm && (recipe.tempo?.max_change != null || recipe.tempo?.min_bpm != null || recipe.tempo?.max_bpm != null || recipe.key?.max_detune != null)) problems.push("Recipe requires a tempo");
   if (recipe.key?.max_moves != null && !toCamelot(track.key)) problems.push("Recipe requires a key");
@@ -145,7 +150,8 @@ export function trackProblems(track: PlanTrack, recipe: Recipe, index: number, l
 }
 export function transition(a: PlanTrack, b: PlanTrack, recipe: Recipe, index: number, length: number) {
   const broken = trackProblems(b, recipe, index, length), unknown: string[] = [];
-  const step = a.intensity === null || b.intensity === null ? null : b.intensity - a.intensity;
+  const before = scoringIntensity(a, recipe), after = scoringIntensity(b, recipe);
+  const step = before === null || after === null ? null : after - before;
   if (step === null) unknown.push("Intensity step unknown");
   else if (recipe.intensity?.max_step != null && Math.abs(step) > recipe.intensity.max_step + 1e-9) broken.push(`Intensity step exceeds ${recipe.intensity.max_step}`);
   let factor = 1;
