@@ -852,7 +852,7 @@ pub fn catalogue() -> Vec<Tool> {
         "read_set_plan",
         "setplans.show",
         "One kept Set plan: the ordered tracks and each transition's score and reasons (`wreckordbox set-plan show`).",
-        vec![("id", integer("The Set plan's identifier, from `read_set_plans`."))],
+        vec![("id", integer("The Set plan's identifier, from `read_set_plans`.")), ("full", boolean("Include the Recipe and every transition reason."))],
         vec!["id"],
     );
 
@@ -1198,7 +1198,7 @@ pub fn catalogue() -> Vec<Tool> {
     b.add(
         "change_set_plan_edit", "setplans.edit", Effect::Sidecar, Who::Starts,
         "Edit a draft in order. Positions are one-based, spans inclusive. Re-sequencing holds both endpoints (wreckordbox set-plan edit).",
-        vec![("id", integer("Set plan identifier.")), ("undo",boolean("Restore the previous scored order.")),
+        vec![("id", integer("Set plan identifier.")), ("full", boolean("Return the whole scored plan.")), ("undo",boolean("Restore the previous scored order.")),
              ("dry_run",boolean("Score the edit without keeping it.")), ("operations",json!({"type":"array","items":{"type":"object","properties":{
                 "op":{"enum":["move","swap","remove","insert","replace","reverse","resequence"]},
                 "from":{"type":"integer","minimum":1},"to":{"type":"integer","minimum":1},
@@ -1229,6 +1229,7 @@ pub fn catalogue() -> Vec<Tool> {
          keeps nothing. Name the pool by `ids`, `selection`, or both.",
         vec![
             ("recipe", text("The Recipe's text (TOML, `version = 1`).")),
+            ("full", boolean("Return the whole scored plan.")),
             ("recipe_file", text("Where the Recipe was read from, kept with the plan.")),
             ("ids", texts("Tracks of the pool by identifier.")),
             (

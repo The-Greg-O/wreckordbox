@@ -46,6 +46,7 @@ use crate::stems::{self, Stems};
 use crate::tracks::TrackSelection;
 
 mod changes;
+pub mod summary;
 pub mod editing;
 
 pub mod commands {
@@ -172,6 +173,8 @@ pub(crate) fn answers(command: &str) -> bool {
 
 /// One track of the pool as the Library has it.
 pub(crate) struct PoolTrack {
+    artist: String,
+    duration_seconds: u32,
     id: String,
     title: String,
     bpm: Option<f64>,
@@ -207,6 +210,8 @@ pub(crate) fn pool(library: &OpenLibrary, build: &Build) -> Result<Vec<PoolTrack
             let record = crate::tracks::record(&index, row);
             let found = stems::audio_at(&index, row);
             PoolTrack {
+                artist: record.artist,
+                duration_seconds: record.duration_seconds,
                 bpm: record.bpm,
                 key: Camelot::from_rank(rbl_index::key::camelot_rank(&record.key)),
                 genre: record.genre,
@@ -515,6 +520,8 @@ fn candidates(
             None
         };
         out.push(Candidate {
+            artist: track.artist.clone(),
+            duration_seconds: track.duration_seconds,
             id: track.id.clone(),
             title: track.title.clone(),
             bpm: track.bpm,

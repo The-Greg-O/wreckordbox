@@ -672,7 +672,7 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let recipe = "version = 1\nname = \"Agent's warm-up\"\ntracks = 3\n[tempo]\nmax_change = 2\n";
     let built = structured(&server.call(
         "change_set_plan_build",
-        json!({"recipe": recipe, "ids": ["10000", "10001", "10002", "10003"]}),
+        json!({"recipe": recipe, "full":true, "ids": ["10000", "10001", "10002", "10003"]}),
     ))
     .clone();
     assert_eq!(built["built"], true, "{built}");
@@ -688,10 +688,13 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
 
     let listed = structured(&server.call("read_set_plans", json!({}))).clone();
     assert_eq!(listed["set_plans"][0]["id"], plan["id"], "{listed}");
-    let shown = structured(&server.call("read_set_plan", json!({"id": plan["id"]}))).clone();
+    let shown = structured(&server.call("read_set_plan", json!({"id": plan["id"], "full": true}))).clone();
     assert_eq!(shown["plan"], plan["plan"]);
+    let compact = server.call("read_set_plan",json!({"id":plan["id"]}));
+    assert!(structured(&compact)["summary"].as_str().unwrap().contains("Running time"));
+    assert!(structured(&compact)["plan"].is_null());
 
-    let edited = server.call("change_set_plan_edit", json!({"id": plan["id"],"operations":[{"op":"reverse","from":1,"to":3}]}));
+    let edited = server.call("change_set_plan_edit", json!({"id": plan["id"],"full":true,"operations":[{"op":"reverse","from":1,"to":3}]}));
     assert_eq!(structured(&edited)["plan"]["tracks"][0]["id"],plan["plan"]["tracks"][2]["id"]);
     let renamed = server.call("change_set_plan_rename", json!({"id": plan["id"], "name": "Dusk"}));
     assert_eq!(structured(&renamed)["name"], "Dusk");

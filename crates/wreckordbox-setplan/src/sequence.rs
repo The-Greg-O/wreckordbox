@@ -55,6 +55,10 @@ pub const BEAM: usize = 48;
 /// One track of the pool, with what the sequencer needs to know of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub duration_seconds: u32,
     pub id: String,
     pub title: String,
     /// `None`, or zero, is no tempo.
@@ -98,6 +102,12 @@ pub struct Contribution {
 /// A track in its place in the plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub duration_seconds: u32,
+    #[serde(default)]
+    pub energy: Option<u8>,
     /// From 1.
     pub position: usize,
     pub id: String,
@@ -1364,6 +1374,9 @@ impl Scorer<'_> {
                 let c = pool[index];
                 let at = r.at(position);
                 Placed {
+                    artist: c.artist.clone(),
+                    duration_seconds: c.duration_seconds,
+                    energy: c.energy,
                     position: position + 1,
                     id: c.id.clone(),
                     title: c.title.clone(),
@@ -1421,6 +1434,8 @@ mod tests {
 
     fn candidate(id: &str, key: &str, intensity: f64) -> Candidate {
         Candidate {
+            artist: String::new(),
+            duration_seconds: 300,
             id: id.to_owned(),
             title: id.to_owned(),
             bpm: Some(120.0),

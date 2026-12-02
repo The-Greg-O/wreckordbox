@@ -781,7 +781,7 @@ fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_w
     assert_eq!(shown["plan"]["tracks"][0]["intensity"], 0.71);
     assert_eq!(shown["plan"]["tracks"][1]["target_intensity"], 0.87);
     assert!(shown["plan"]["intensity_version"].is_null(), "{shown}");
-    let text = sandbox.cli(&["set-plan", "show", &id]);
+    let text = sandbox.cli(&["set-plan", "show", &id, "--full"]);
     assert!(text.status.success(), "{}", text.stderr);
     assert!(
         text.stdout
@@ -855,4 +855,16 @@ fn edit_operations_are_ordered_rescored_and_undoable() {
     assert_eq!(edit["plan"]["transitions"][0]["to_track"],ids[5]);
     let undo = ok(&sandbox,&["--json","set-plan","edit",&id,"--undo"]);
     assert_eq!(undo["plan"],*before);
+}
+
+#[test]
+fn compact_answers_list_tracks_and_clocks_and_full_keeps_reasons() {
+    let sandbox = Sandbox::new();
+    let file = recipe(&sandbox, "clock.toml","version = 1\ntracks = 30\n[tempo]\n");
+    let compact = sandbox.cli(&["set-plan","build",file.to_str().unwrap(),"--all"]);
+    assert!(compact.status.success(),"{}",compact.stderr);
+    assert!(compact.stdout.contains("Running time") && compact.stdout.contains("Artist") && compact.stdout.len()<4000,"{}",compact.stdout);
+    assert!(!compact.stdout.contains("transition score"));
+    let full = sandbox.cli(&["set-plan","show","1","--full"]);
+    assert!(full.status.success() && full.stdout.contains("transition score"));
 }

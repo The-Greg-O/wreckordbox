@@ -279,6 +279,8 @@ impl Session {
                 json!({"generation":snapshot["generation"], "max":ceiling}),
             );
         }
+        let summarize = matches!(tool.command, "setplans.show" | "setplans.build" | "setplans.edit")
+            && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true);
         let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
@@ -291,6 +293,15 @@ impl Session {
                     tool.command,
                     "runs.unwind" | "library.rebuild_from_stick"
                 ));
+            }
+        }
+        if summarize {
+            let kept = if tool.command == "setplans.build" { &mut result["set_plan"] } else { &mut result };
+            if kept["plan"].is_object() {
+                kept["summary"] = json!(wreckordbox_service::set_plans::summary::compact(kept));
+                if let Some(obj) = kept.as_object_mut() {
+                    for key in ["plan","pool","recipe","recipe_file"] { obj.remove(key); }
+                }
             }
         }
         Ok(result)

@@ -33,10 +33,12 @@ pub enum SetPlanCommands {
     /// When no plan keeps the Recipe's limits, it says which criterion is
     /// in the way, keeps nothing and fails. The Library is not changed.
     Build(BuildArgs),
-    /// Show a kept Set plan; with `--json`, in full.
+    /// Show a kept Set plan. Use --full for every transition reason.
     Show {
         #[arg(value_name = "SET_PLAN_ID")]
         id: i64,
+        #[arg(long)]
+        full: bool,
     },
     /// Edit a draft. Positions are one-based and operations run left to right.
     Edit(editing::EditArgs),
@@ -66,6 +68,9 @@ pub enum SetPlanCommands {
 
 #[derive(Args)]
 pub struct BuildArgs {
+    /// Include every transition reason.
+    #[arg(long)]
+    full: bool,
     /// The Recipe file.
     #[arg(value_name = "RECIPE")]
     file: PathBuf,
@@ -164,7 +169,7 @@ pub fn run(
                 json!(built).to_string()
             } else {
                 let mut out = if let Some(plan) = &built.set_plan {
-                    plan_text(plan)
+                    display(plan, args.full)
                 } else if let Some(why) = &built.unsatisfiable {
                     let mut out = why.message.clone();
                     for out_track in &why.left_out {
@@ -189,13 +194,13 @@ pub fn run(
             };
             Ok((text, built.built))
         }
-        SetPlanCommands::Show { id } => {
+        SetPlanCommands::Show { id, full } => {
             let plan: SetPlan = client.call(commands::SETPLANS_SHOW, json!(Show { id: *id }))?;
             Ok((
                 if as_json {
                     json!(plan).to_string()
                 } else {
-                    plan_text(&plan)
+                    display(&plan, *full)
                 },
                 true,
             ))
@@ -242,6 +247,11 @@ pub fn run(
 
 /// A kept plan in words: the tracks in order, each transition's score and
 /// reasons beneath the track it leads to, and what was left out.
+fn display(kept: &SetPlan, full: bool) -> String {
+    let summary = wreckordbox_service::set_plans::summary::compact(&json!(kept));
+    if full { format!("{summary}\n{}",plan_text(kept)) } else { summary }
+}
+
 fn plan_text(kept: &SetPlan) -> String {
     let plan = &kept.plan;
     let mut out = format!(

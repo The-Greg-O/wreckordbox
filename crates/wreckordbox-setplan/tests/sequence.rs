@@ -15,6 +15,8 @@ fn recipe(text: &str) -> Recipe {
 
 fn track(id: u32, bpm: f64, key: &str, intensity: f64) -> Candidate {
     Candidate {
+        artist: String::new(),
+        duration_seconds: 300,
         id: id.to_string(),
         title: format!("Track {id}"),
         bpm: Some(bpm),

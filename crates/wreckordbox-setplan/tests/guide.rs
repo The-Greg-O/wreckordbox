@@ -427,6 +427,8 @@ fn pinned_scores(values: &[f64]) -> Vec<f64> {
         .iter()
         .enumerate()
         .map(|(i, v)| Candidate {
+            artist: String::new(),
+            duration_seconds: 300,
             id: format!("{i}"),
             title: format!("{i}"),
             bpm: None,
@@ -497,6 +499,8 @@ weight = 0.0
     .unwrap();
     let track = |id: &str, bpm: f64, key: &str, intensity: f64, situations: Option<Vec<String>>| {
         Candidate {
+            artist: String::new(),
+            duration_seconds: 300,
             id: id.into(),
             title: id.into(),
             bpm: Some(bpm),

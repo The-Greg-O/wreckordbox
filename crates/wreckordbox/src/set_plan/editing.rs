@@ -1,11 +1,13 @@
 use super::{commands, json, Args, Client, ServiceError, SourceArg};
-use std::fmt::Write as _;
 use clap::{Arg, ArgAction, ArgMatches, Command, FromArgMatches};
 use wreckordbox_service::set_plans::editing::Operation;
+use wreckordbox_service::set_plans::summary::compact;
 
 #[derive(Args)]
 pub struct EditArgs {
     id: i64,
+    #[arg(long)]
+    full: bool,
     #[command(flatten)]
     operations: Operations,
     /// Restore the previous scored order.
@@ -126,24 +128,13 @@ pub(super) fn run(
     if as_json {
         return Ok((result.to_string(), true));
     }
-    let mut text = format!(
-        "{} Set plan {}.",
-        if args.dry_run { "Preview of" } else { "Edited" },
-        args.id
-    );
-    for track in result["plan"]["tracks"].as_array().into_iter().flatten() {
-        let _ = write!(
-            text,
-            "\n{} {} {}",
-            track["position"], track["id"], track["title"]
-        );
+    let mut text = compact(&result);
+    if args.full {
+        text.push('\n');
+        text.push_str(&result["plan"].to_string());
     }
-    for why in result["plan"]["violations"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        let _ = write!(text, "\n{}", why.as_str().unwrap_or_default());
+    if args.dry_run {
+        text.insert_str(0, "Preview · ");
     }
     Ok((text, true))
 }

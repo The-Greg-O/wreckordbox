@@ -6,6 +6,7 @@
 //! plan in the Sidecar.
 mod camelot;
 pub mod guide;
+pub mod clock;
 pub mod recipe;
 pub mod sequence;
 
