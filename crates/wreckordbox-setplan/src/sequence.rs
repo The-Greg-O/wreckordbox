@@ -47,6 +47,7 @@ use crate::Camelot;
 pub const UNKNOWN: f64 = 0.5;
 
 mod editing;
+mod placement;
 pub use editing::{rescore, resequence};
 
 /// How many partial orders are kept at each position.
@@ -202,6 +203,7 @@ pub struct Plan {
 pub enum Blocker {
     /// Fewer usable tracks than the Recipe asks for.
     Tracks,
+    Placement,
     IntensityStep,
     KeyMoves,
     TempoChange,
@@ -246,7 +248,10 @@ pub struct Unsatisfiable {
 /// The Recipe cannot be satisfied from this pool; [`Unsatisfiable`] names
 /// the criterion in the way.
 pub fn plan(recipe: &Recipe, pool: &[Candidate]) -> Result<Plan, Box<Unsatisfiable>> {
-    plan_with(recipe, pool, BEAM)
+    plan_with(recipe, pool, BEAM).map_err(|mut why| {
+        if !recipe.pin.is_empty() { why.message = format!("Cannot place pins {}. {}", placement::pin_names(recipe), why.message); }
+        why
+    })
 }
 
 /// [`plan`] with a beam of `width` partial orders (tests force a beam miss).
@@ -303,6 +308,10 @@ fn plan_with(
             left_out: left_out.clone(),
         })
     };
+    if let Some(pin) = recipe.pin.iter().find(|p| !usable.iter().any(|c|c.id == p.track)) {
+        let reason=left_out.iter().find(|c|c.id==pin.track).map_or("track is absent",|l|l.message.as_str());
+        return Err(unsatisfiable(Blocker::Placement,Vec::new(),format!("pin {} cannot be used: {reason}",pin.track),None,Vec::new()));
+    }
     if usable.len() < recipe.tracks {
         let mut counts: BTreeMap<Lack, usize> = BTreeMap::new();
         for out in &left_out {
@@ -582,7 +591,7 @@ impl Limits {
             Blocker::TempoChange => self.change = None,
             Blocker::Situations => self.situations = false,
             Blocker::KeyDetune => self.detune = None,
-            Blocker::Tracks => {}
+            Blocker::Tracks | Blocker::Placement => {}
         }
         self
     }
@@ -736,6 +745,10 @@ fn beam_search(
     let mut refused: BTreeMap<Blocker, usize> = BTreeMap::new();
     let mut beam: Vec<State> = Vec::new();
     for (index, candidate) in pool.iter().enumerate() {
+        if !placement::allows(scorer.recipe, pool, &[], index) {
+            *refused.entry(Blocker::Placement).or_default() += 1;
+            continue;
+        }
         if limits.situations && !scorer.required_here(candidate, 0) {
             *refused.entry(Blocker::Situations).or_default() += 1;
             continue;
@@ -764,11 +777,15 @@ fn beam_search(
             return Err(stopped(position - 1, &refused));
         }
         refused.clear();
-        let mut next: BTreeMap<(usize, Vec<u64>), State> = BTreeMap::new();
+        let mut next = BTreeMap::new();
         for state in &beam {
             let last = pool[state.order[state.order.len() - 1]];
             for (index, candidate) in pool.iter().enumerate() {
                 if is_used(&state.used, index) {
+                    continue;
+                }
+                if !placement::allows(scorer.recipe, pool, &state.order, index) {
+                    *refused.entry(Blocker::Placement).or_default() += 1;
                     continue;
                 }
                 let broken = scorer.broken(last, candidate, position, limits);
@@ -798,7 +815,8 @@ fn beam_search(
                     used: used.clone(),
                     score: state.score + gained,
                 };
-                match next.entry((index, used)) {
+                let clock_order = placement::timed(scorer.recipe).then(|| grown.order.clone());
+                match next.entry((index, used, clock_order)) {
                     std::collections::btree_map::Entry::Vacant(slot) => {
                         slot.insert(grown);
                     }
@@ -855,7 +873,7 @@ fn complete_search(
             }
             let last = order.last().copied();
             if let Some(last) = last {
-                if self.dead.contains(&(last, used.clone())) {
+                if !placement::timed(self.scorer.recipe) && self.dead.contains(&(last, used.clone())) {
                     return Some(false);
                 }
             }
@@ -868,6 +886,7 @@ fn complete_search(
                 if self.checks > COMPLETE_SEARCH_BOUND {
                     return None;
                 }
+                if !placement::allows(self.scorer.recipe, self.pool, order, index) { continue; }
                 let gained: f64 = match last {
                     None => {
                         if self.limits.situations && !self.scorer.required_here(candidate, 0) {
@@ -914,7 +933,7 @@ fn complete_search(
                 order.pop();
                 used[index / 64] &= !(1 << (index % 64));
             }
-            if let Some(last) = last {
+            if let Some(last) = last.filter(|_| !placement::timed(self.scorer.recipe)) {
                 self.dead.insert((last, used.clone()));
             }
             Some(false)
@@ -953,6 +972,7 @@ impl Scorer<'_> {
     fn name(&self, limit: Blocker) -> String {
         let r = self.recipe;
         match limit {
+            Blocker::Placement => format!("the required placement ({})", placement::pin_names(r)),
             Blocker::Tracks => "the number of tracks".to_owned(),
             Blocker::IntensityStep => format!(
                 "the Intensity step limit (intensity.max_step {})",

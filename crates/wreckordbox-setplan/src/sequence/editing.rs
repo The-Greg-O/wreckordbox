@@ -20,6 +20,7 @@ pub fn rescore(recipe: &Recipe, tracks: &[Candidate], recency_as_of: Option<Stri
             tracks.len()
         ));
     }
+    plan.violations.extend(super::placement::violations(recipe, tracks));
     let limits = Limits::of(recipe);
     for (i, track) in tracks.iter().enumerate() {
         let missing = lacks(recipe, track);

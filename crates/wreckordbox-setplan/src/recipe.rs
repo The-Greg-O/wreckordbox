@@ -60,6 +60,8 @@
 //! There is no clock here: recency is measured to `as_of`, or to the
 //! newest date added in the pool, so the same Recipe and pool always give
 //! the same plan.
+mod placement;
+pub use placement::Pin;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -100,6 +102,7 @@ impl fmt::Display for Problem {
 pub struct Recipe {
     pub name: String,
     pub tracks: usize,
+    pub pin: Vec<Pin>,
     pub intensity: Option<Intensity>,
     pub tempo: Option<Tempo>,
     pub key: Option<Key>,
@@ -319,6 +322,8 @@ struct Raw {
     #[serde(default)]
     name: String,
     tracks: Option<Spanned<i64>>,
+    #[serde(default)]
+    pin: Vec<Spanned<Pin>>,
     intensity: Option<Spanned<RawIntensity>>,
     tempo: Option<Spanned<RawTempo>>,
     key: Option<Spanned<RawKey>>,
@@ -685,7 +690,9 @@ impl Check<'_> {
             None => None,
             Some(checked) => Some(checked?),
         };
+        let pin = self.pins(&raw.pin, tracks);
         Some(Recipe {
+            pin,
             name: raw.name,
             tracks: tracks?,
             intensity,

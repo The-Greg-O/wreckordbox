@@ -395,3 +395,18 @@ fn a_plan_says_which_intensity_version_its_numbers_are_of() {
     let old: Plan = serde_json::from_value(kept).unwrap();
     assert_eq!(old.intensity_version, None);
 }
+
+#[test]
+fn pins_hold_positions_and_the_nearest_running_clock() {
+    let pool:Vec<_>=(1..=7).map(|i|track(i,120.0,"8A",0.5)).collect();
+    let recipe=Recipe::parse("version=1\ntracks=5\n[[pin]]\ntrack='7'\nposition=1\n[[pin]]\ntrack='6'\nat=1.0\n[[pin]]\ntrack='5'\nclock='0:09:10'").unwrap();
+    let built=plan(&recipe,&pool).unwrap();
+    assert_eq!((&built.tracks[0].id,&built.tracks[2].id,&built.tracks[4].id),(&"7".into(),&"5".into(),&"6".into()));
+    let clash=Recipe::parse("version=1\ntracks=4\n[[pin]]\ntrack='7'\nat=1.0\n[[pin]]\ntrack='6'\nposition=4").unwrap_err();
+    assert!(clash.iter().any(|p|p.message.contains('6') && p.message.contains('7')));
+    let impossible=Recipe::parse("version=1\ntracks=3\n[key]\nmax_moves=0\n[[pin]]\ntrack='1'\nposition=1\n[[pin]]\ntrack='2'\nposition=2").unwrap();
+    let mut blocked=pool;
+    blocked[1].key=Camelot::parse("6B");
+    let why=plan(&impossible,&blocked).unwrap_err().message;
+    assert!(why.contains("pin") && why.contains("key.max_moves"),"{why}");
+}

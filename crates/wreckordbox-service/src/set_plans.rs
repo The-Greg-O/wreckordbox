@@ -237,7 +237,18 @@ pub(crate) fn answer(
         commands::SETPLANS_DELETE | commands::SETPLANS_RENAME => changes::change(stems, request),
         commands::SETPLANS_CHECK => {
             let check: Check = facts::arguments(request)?;
-            to_value(&checked(stems, &check.recipe, check.stored))
+            let mut answer = checked(stems, &check.recipe, check.stored);
+            if !check.stored && answer.valid && answer.recipe.as_ref().is_some_and(|r|r["pin"].as_array().is_some_and(|pins|!pins.is_empty())) {
+                let wanted = Build {recipe:check.recipe,recipe_file:None,ids:Vec::new(),selection:Some(TrackSelection::default()),source:facts::SourceArg {kind:facts::SourceKind::Dj,name:String::new()}};
+                let recipe = Recipe::parse(&wanted.recipe).map_err(|_| ServiceError::new(codes::RECIPE_INVALID,"invalid Recipe"))?;
+                let pool = lookup(&wanted)?;
+                let (candidates,_,_) = candidates(stems,&recipe,&pool)?;
+                if let Err(why) = sequence::plan(&recipe,&candidates) {
+                    answer.valid=false;
+                    answer.problems.push(Problem{line:None,message:why.message});
+                }
+            }
+            to_value(&answer)
         }
         commands::SETPLANS_BUILD => {
             let wanted: Build = facts::arguments(request)?;
@@ -361,7 +372,9 @@ fn build(
             "a source other than the DJ needs a name",
         ));
     }
-    let pool = lookup(wanted)?;
+    let mut with_pins = wanted.clone();
+    with_pins.ids.extend(recipe.pin.iter().map(|p| p.track.clone()));
+    let pool = lookup(&with_pins)?;
     let (candidates, why, waiting_remeasure) = candidates(stems, &recipe, &pool)?;
     let pool_ids: Vec<String> = pool.iter().map(|t| t.id.clone()).collect();
     let explain = |left_out: &mut Vec<sequence::LeftOut>| {
