@@ -274,9 +274,22 @@ impl Session {
         let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
         let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
         if let Some((count, true)) = affected {
-            return Ok(json!({"dry_run": true, "affected_count": count,
+            let mut preview = json!({"dry_run": true, "affected_count": count,
                 "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
-                "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."}));
+                "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."});
+            // Every check a recording makes, and whether the DJ already
+            // rejected a value (it would be recorded but never shown).
+            if tool.command == "facts.record" {
+                let mut asked = args.clone();
+                insert(&mut asked, "run", run.clone());
+                insert(&mut asked, "source", source.clone());
+                let said: Value = client.call(
+                    wreckordbox_service::fact_warnings::PREVIEW,
+                    Value::Object(asked),
+                )?;
+                preview["warnings"] = said["warnings"].clone();
+            }
+            return Ok(preview);
         }
         match tool.who {
             Who::Nobody => {}

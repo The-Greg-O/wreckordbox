@@ -710,12 +710,36 @@ pub fn catalogue() -> Vec<Tool> {
         "The Facts Projection held back, and the titles, artists, native Genre fields, tags and first beats agents proposed, for the DJ to decide \
          (`wreckordbox review waiting`). Show them to the \
          DJ: accepting or rejecting them is the DJ's decision and is not a tool. \
+         `stale` names each listed Fact that can no longer be accepted as it stands, with why \
+         (`grid changed since measured`): measure again and record the new value. \
          A proposed tag's `after.accept` is `add`, `remove`, or `replace` (a plain list adds to set tags in a multi-tag dimension \
          or replaces a single-tag one; `{\"add\": [...], \"remove\": [...]}` removes or replaces named terms).",
         vec![
             ("tracks", texts("Only these tracks.")),
             ("field", json!({"type": "string", "enum": ["energy", "prep_colour", "title", "artist", "genre_field", "tag", "first_beat"]})),
             ("at_least", number("Only at or above this confidence, 0 to 1.")),
+        ],
+        vec![],
+    );
+    b.read(
+        "read_facts_stale",
+        wreckordbox_service::fact_warnings::STALE,
+        "The Facts that can no longer be accepted or projected as they stand, with why and what to do: a \
+         first-beat proposal measured against a beat grid the DJ has since edited (`grid changed since \
+         measured`), or a Measurement of audio the track no longer has (`wreckordbox facts stale`). Pass \
+         your own source as `from` to list yours, and measure them again without being asked.",
+        vec![
+            ("from", json!({
+                "type": "object",
+                "description": "Only Facts from this source, as `{\"kind\": \"agent\", \"name\": \"NAME\"}`.",
+                "properties": {
+                    "kind": {"type": "string", "enum": ["agent", "tool", "web"]},
+                    "name": {"type": "string"}
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+            })),
+            ("tracks", texts("Only these tracks.")),
         ],
         vec![],
     );
@@ -1285,7 +1309,10 @@ pub fn catalogue() -> Vec<Tool> {
         Effect::Sidecar,
         Who::InArgs,
         "Records Facts about tracks, all or none, in one Run (`wreckordbox facts record`, `facts record-many`). \
-         A kind must be declared (`read_fact_kinds`) and its value of the kind's type.",
+         A kind must be declared (`read_fact_kinds`) and its value of the kind's type. `warnings` names \
+         each value the DJ already rejected from this source (`previously rejected on DATE: recorded but \
+         not shown`): propose a different value or ask the DJ. `dry_run` makes every check and gives the \
+         warnings before anything is recorded.",
         vec![
             (
                 "facts",

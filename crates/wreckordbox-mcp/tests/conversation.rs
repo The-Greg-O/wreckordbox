@@ -1733,3 +1733,42 @@ fn a_read_longer_than_one_answer_is_cut_and_says_how_to_go_on() {
         }
     }
 }
+
+#[test]
+fn a_value_the_dj_rejected_is_warned_about_before_and_after_it_is_recorded_again() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let track = structured(&server.call("read_tracks", json!({"limit": 1})))["tracks"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let propose = |stars: u64, dry_run: bool| {
+        json!({"facts": [{"track": track, "kind": "energy", "value": stars}], "confidence": 0.6, "dry_run": dry_run})
+    };
+    let first = structured(&server.call("change_record_facts", propose(4, false))).clone();
+    assert!(first.get("warnings").is_none(), "{first}");
+    // The DJ rejects it (through another client: it is not a tool).
+    let fact = first["facts"][0]["id"].as_i64().unwrap();
+    let _: Value = sandbox
+        .client()
+        .call("review.reject", json!({"facts": [fact], "source": {"kind": "dj"}}))
+        .unwrap();
+
+    let preview = structured(&server.call("change_record_facts", propose(4, true))).clone();
+    assert_eq!(preview["dry_run"], true);
+    let message = preview["warnings"][0]["message"].as_str().unwrap();
+    assert!(message.starts_with("previously rejected on 2") && message.contains("it would be recorded but not shown"), "{message}");
+    let other = structured(&server.call("change_record_facts", propose(3, true))).clone();
+    assert_eq!(other["warnings"].as_array().unwrap().len(), 0, "{other}");
+
+    let again = structured(&server.call("change_record_facts", propose(4, false))).clone();
+    assert_eq!(again["warnings"][0]["fact"], again["facts"][0]["id"], "{again}");
+    assert!(again["warnings"][0]["message"].as_str().unwrap().contains(": recorded but not shown; propose a different value or ask the DJ"));
+
+    // Nothing of this agent's is stale; the tool answers a list.
+    let stale = structured(&server.call("read_facts_stale", json!({"from": {"kind": "agent", "name": "test-agent"}}))).clone();
+    assert_eq!(stale["count"], 0, "{stale}");
+    let waiting = structured(&server.call("read_review_waiting", json!({}))).clone();
+    assert!(waiting.get("stale").is_none(), "{waiting}");
+}

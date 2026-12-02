@@ -277,6 +277,7 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
                 "after": h.after,
                 "source": source_text(&h.source),
                 "confidence": h.confidence,
+                "stale": listed.stale.get(&h.fact),
             })
         })
         .collect();
@@ -312,6 +313,12 @@ fn waiting_text(listed: &Waiting) -> String {
     let mut out = format!("{} Fact(s) waiting for the DJ:\n", listed.count);
     for h in &listed.waiting {
         line(&mut out, h);
+        if let Some(why) = listed.stale.get(&h.fact) {
+            let _ = writeln!(
+                out,
+                "    stale: {why}; accepting it would be refused (`wreckordbox facts stale` lists these)"
+            );
+        }
     }
     if listed.library_protected {
         out.push_str("Library Protection is on: accepting would be refused.\n");

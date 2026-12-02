@@ -8,6 +8,7 @@ mod assistants;
 mod backup;
 mod barriers;
 mod decisions;
+mod fact_warnings;
 mod facts;
 mod file_tags;
 mod grid;

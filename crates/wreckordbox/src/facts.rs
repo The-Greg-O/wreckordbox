@@ -98,6 +98,19 @@ pub enum FactCommands {
         #[arg(long)]
         check_audio: bool,
     },
+    /// List the Facts that can no longer be accepted or projected as they
+    /// stand, with why: a first-beat proposal measured against a beat grid
+    /// that has since been edited (`grid changed since measured`), or a
+    /// Measurement of audio the track no longer has. Writes nothing.
+    Stale {
+        /// Only Facts from this source (`agent:NAME`, `tool:NAME`, ...):
+        /// an agent's own, to measure again.
+        #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
+        source: Option<SourceArg>,
+        /// Only this track; repeat for more.
+        #[arg(long = "track", value_name = "TRACK_ID")]
+        tracks: Vec<String>,
+    },
     /// List the declared kinds of Fact: whether each is a Judgement or a
     /// Measurement, and the type of its value.
     ///
@@ -143,6 +156,11 @@ pub struct RecordOptions {
     /// Why this Fact is proposed (plain text, up to 500 characters), shown in Review.
     #[arg(long, value_name = "TEXT")]
     reason: Option<String>,
+    /// Record nothing: make every check, and say whether the DJ already
+    /// rejected this value from this source (it would be recorded but
+    /// never shown).
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Subcommand)]
@@ -301,6 +319,9 @@ pub fn facts(
             kind,
             wait_ms,
         } => crate::standing::show(client, as_json, track, kind, *wait_ms),
+        FactCommands::Stale { source, tracks } => {
+            crate::fact_warnings::stale(client, as_json, source.as_ref(), tracks)
+        }
         FactCommands::Kinds => {
             let kinds: DeclaredKinds = client.call(commands::FACTS_KINDS, json!({}))?;
             Ok(if as_json {
@@ -389,12 +410,22 @@ fn record(
     if let Some(reason) = &how.reason {
         args["reason"] = json!(reason);
     }
-    let recorded: Recorded = client.call(commands::FACTS_RECORD, args)?;
-    Ok(if as_json {
-        json!(recorded).to_string()
-    } else {
-        recorded_text(&recorded)
-    })
+    if how.dry_run {
+        return crate::fact_warnings::preview(client, as_json, args);
+    }
+    // As the service answered it, so its `warnings` are kept.
+    let answer: Value = client.call(commands::FACTS_RECORD, args)?;
+    if as_json {
+        return Ok(answer.to_string());
+    }
+    let warnings = crate::fact_warnings::warnings_text(&answer["warnings"]);
+    let recorded: Recorded = serde_json::from_value(answer).map_err(|e| {
+        ServiceError::new(
+            wreckordbox_service::codes::SERVICE_FAILED,
+            format!("the service's answer could not be read: {e}"),
+        )
+    })?;
+    Ok(format!("{}{warnings}", recorded_text(&recorded)))
 }
 
 /// The value the words on the command line mean for a kind declared as

@@ -24,16 +24,20 @@ N. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
 - **2** (2026-12-01): `status` says first which Library (by the window's
-  name for it), build, window, Library Protection and guide version; the new
+  name for it), build, window, Library Protection and guide version. The new
   `guide` command and the MCP tools `read_guide` and
   `read_set_planning_guide` read the guides in pieces; every MCP read is cut
-  to about 20,000 characters unless asked (`full`, `skip`). Sections:
-  `status`, `guide`, `what-changed`,
-  `where-you-are-the-guides-and-long-answers`.
+  to about 20,000 characters unless asked (`full`, `skip`). A proposal that
+  went stale is marked in `review waiting` and listed by the new `facts
+  stale`; `facts record` warns when the DJ already rejected the value, and
+  `--dry-run` says so first.
+  Sections: `status`, `guide`, `what-changed`,
+  `where-you-are-the-guides-and-long-answers`, `facts-record`,
+  `facts-record-many`, `facts-stale`, `review-waiting`.
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 1654ce7cfc6c1179 -->
+<!-- guide-content: 6304a114b78af740 -->
 
 ## Rules that bind you
 
@@ -1326,14 +1330,57 @@ with `--source dj`), `bad_request` (reason over 500 characters or control
 characters), `track_not_found`, a Tag schema with a mistake (every `facts.*`
 command is refused until it is fixed).
 
+**A value the DJ already rejected.** The DJ's rejection is of the suggestion
+(this track, field, value and source): the same value from the same source
+is recorded but never shown in Review again. The answer then carries
+`warnings`, and the text output a `Warning:` line:
+
+```json
+{"facts": [{"id": 9, ...}], "warnings": [{"fact": 9, "track": "10002", "kind": "energy", "value": 4,
+  "rejected_on": "2026-11-29", "rejection": 41,
+  "message": "previously rejected on 2026-11-29: recorded but not shown; propose a different value or ask the DJ"}]}
+```
+
+`--dry-run` records nothing: it makes every check a recording makes and
+answers `{"dry_run": true, "would_record": 1, "warnings": [...]}` (the
+message then reads `it would be recorded but not shown`). Use it before
+proposing again a value you proposed before. Do not get round a rejection
+with another source name: tell the DJ.
+
 ### `wreckordbox facts record-many`
 
 Changes the Sidecar: many Facts in one Run, all or none. Reads one JSON object
 per line (or a JSON array) from standard input or `--file PATH`:
 `{"track": "10003", "kind": "genre", "value": {"add": ["downtempo"], "remove": ["progressive"]}, "confidence": 0.8, "reason": "Downtempo rather than Progressive"}`.
 `--source`, `--confidence`, `--reason`, `--run`, `--description` apply to every
-line that does not say them. Fails: `bad_request` ("there are no Facts to
-record") and the `facts record` errors, naming the line.
+line that does not say them. `--dry-run` and `warnings` as for
+[`facts record`](#wreckordbox-facts-record). Fails: `bad_request` ("there are
+no Facts to record") and the `facts record` errors, naming the line.
+
+### `wreckordbox facts stale`
+
+Reads the Facts that can no longer be accepted or projected as they stand.
+Changes nothing. Options: `--source SOURCE` (only that source's: pass your
+own, and measure those again without being asked), `--track ID` (repeat).
+
+```sh
+wreckordbox --json facts stale --source agent:claude
+```
+```json
+{"count": 1, "stale": [{"fact": 12, "track": "10004", "title": "Fixture Track 4", "field": "first_beat",
+  "source": {"kind": "agent", "name": "claude"}, "why": "grid changed since measured", "waiting": true,
+  "remedy": "measure again against the grid as it is now (`wreckordbox grid first-beat 10004`) and record the new value; it replaces this Fact"}]}
+```
+
+- `grid changed since measured`: a `first_beat` proposal measured against a
+  beat grid the DJ has since edited. It still waits in Review (`waiting`),
+  where accepting it is refused; `review waiting` marks it too.
+- `audio changed since measured`: a Measurement (a kind `facts kinds` lists
+  as a measurement) of audio the track no longer has. It is never projected
+  and is not offered in Review.
+- Energy, Prep colour, titles, artists, the Genre field and tags are
+  compared with the Library as it is at each listing, so they do not go
+  stale.
 
 ### `wreckordbox facts show`
 
@@ -2379,6 +2426,13 @@ default `--json` keeps its full shape.
 {"count": 0, "waiting": [], "token": "7b7d.09612b07b5ecb5a5", "row_tokens": {}, "runs": [], "library_protected": true}
 ```
 
+`stale` (left out when empty) maps each listed Fact that can no longer be
+accepted as it stands to why, as `{"12": "grid changed since measured"}`:
+accepting it would be refused (`review_changed`). The text output adds a
+`stale:` line under the row, and `--compact` rows carry `stale` (null when
+not). Whoever proposed it measures again: see
+[`facts stale`](#wreckordbox-facts-stale).
+
 Show these to the DJ; their answer is theirs to give.
 
 The window can narrow this listing by field and minimum confidence, then
@@ -2620,7 +2674,7 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_decisions`, `read_decision`, `read_lookup_description`,
 `read_lookup_fetch` (queries MusicBrainz, Discogs and AcoustID; records nothing),
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
-`read_review_waiting`, `read_review_rejected`, `read_projection_barriers`,
+`read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
 `read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),

@@ -160,3 +160,158 @@ fn the_guide_answers_its_contents_one_section_a_search_and_what_changed_without_
                 .is_none()
     );
 }
+
+// A value the DJ rejected, proposed again, no longer vanishes without a word.
+
+fn ok(sandbox: &Sandbox, args: &[&str]) -> serde_json::Value {
+    let mut words = vec!["--json"];
+    words.extend_from_slice(args);
+    let run = sandbox.cli(&words);
+    assert!(
+        run.status.success(),
+        "{args:?}: {}{}",
+        run.stdout,
+        run.stderr
+    );
+    run.json()
+}
+
+fn first_track(sandbox: &Sandbox) -> String {
+    ok(sandbox, &["tracks", "list", "--limit", "1"])["tracks"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_rejected_value_proposed_again_is_recorded_with_a_plain_warning_and_a_dry_run_says_so_first() {
+    let sandbox = Sandbox::new();
+    let track = first_track(&sandbox);
+    let propose = |stars: &str, more: &[&str]| {
+        let mut args = vec![
+            "facts",
+            "record",
+            &track,
+            "energy",
+            stars,
+            "--source",
+            "agent:rater",
+            "--confidence",
+            "0.6",
+        ];
+        args.extend_from_slice(more);
+        args.iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<String>>()
+    };
+    let run = |args: &[String]| {
+        ok(
+            &sandbox,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+    };
+
+    // First time: no warning, and it waits for the DJ.
+    let first = run(&propose("4", &[]));
+    assert!(first.get("warnings").is_none(), "{first}");
+    let fact = first["facts"][0]["id"].as_i64().unwrap();
+    let waiting = ok(&sandbox, &["review", "waiting"]);
+    assert_eq!(waiting["count"], 1, "{waiting}");
+    ok(
+        &sandbox,
+        &["review", "reject", &fact.to_string(), "--source", "dj"],
+    );
+
+    // A dry run says it before anything is recorded.
+    let facts_before = ok(&sandbox, &["facts", "show", &track, "--all"])["facts"]
+        .as_array()
+        .unwrap()
+        .len();
+    let preview = run(&propose("4", &["--dry-run"]));
+    assert_eq!(preview["dry_run"], true);
+    assert_eq!(preview["would_record"], 1);
+    let message = preview["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("previously rejected on 2")
+            && message.ends_with(
+                ": it would be recorded but not shown; propose a different value or ask the DJ"
+            ),
+        "{message}"
+    );
+    assert_eq!(
+        ok(&sandbox, &["facts", "show", &track, "--all"])["facts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        facts_before,
+        "a dry run records nothing"
+    );
+
+    // Recorded again: the answer warns, in JSON and in text.
+    let again = run(&propose("4", &[]));
+    let warning = &again["warnings"][0];
+    assert_eq!(warning["fact"], again["facts"][0]["id"], "{again}");
+    assert_eq!(warning["track"], track.as_str());
+    assert_eq!(warning["kind"], "energy");
+    let message = warning["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("previously rejected on 2")
+            && message
+                .ends_with(": recorded but not shown; propose a different value or ask the DJ"),
+        "{message}"
+    );
+    assert_eq!(ok(&sandbox, &["review", "waiting"])["count"], 0);
+    let text = sandbox.cli(
+        &propose("4", &[])
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    assert!(text.stdout.contains("\nWarning: track "), "{}", text.stdout);
+    assert!(
+        text.stdout.contains("recorded but not shown"),
+        "{}",
+        text.stdout
+    );
+
+    // Another value, or the same from another source, is not warned about.
+    let other = run(&propose("3", &["--dry-run"]));
+    assert_eq!(other["warnings"].as_array().unwrap().len(), 0, "{other}");
+    let elsewhere = ok(
+        &sandbox,
+        &[
+            "facts",
+            "record",
+            &track,
+            "energy",
+            "4",
+            "--source",
+            "agent:another",
+            "--confidence",
+            "0.6",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(
+        elsewhere["warnings"].as_array().unwrap().len(),
+        0,
+        "{elsewhere}"
+    );
+
+    // A dry run makes the checks a recording makes.
+    let bad = sandbox.cli(&[
+        "--json",
+        "facts",
+        "record",
+        &track,
+        "no_such_kind",
+        "x",
+        "--source",
+        "agent:rater",
+        "--confidence",
+        "0.6",
+        "--dry-run",
+    ]);
+    assert!(!bad.status.success());
+    assert_eq!(bad.error_json()["error"]["code"], "kind_not_declared");
+}

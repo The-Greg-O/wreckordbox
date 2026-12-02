@@ -765,9 +765,26 @@ impl Shared {
                 let _facts = crate::review::exclude(&self.stems);
                 // The Sidecar's, not the Library's: the Library is only
                 // read, to find the track.
-                crate::facts::answer(&self.stems, request, &|id| {
+                let mut answer = crate::facts::answer(&self.stems, request, &|id| {
                     self.with_library(|library| crate::stems::parent(library, id))?
-                })
+                })?;
+                // A value the DJ already rejected from this source is
+                // recorded but never shown: say so.
+                if request.command == crate::facts::commands::FACTS_RECORD {
+                    self.with_library(|library| {
+                        crate::fact_warnings::annotate(library, &self.stems, &mut answer);
+                    })?;
+                }
+                Ok(answer)
+            }
+            warnings if crate::fact_warnings::answers(warnings) => {
+                // Before the Library, as Review takes them.
+                let _facts = crate::review::exclude(&self.stems);
+                self.with_library(|library| {
+                    crate::fact_warnings::answer(library, &self.stems, request, &|id| {
+                        crate::stems::parent(library, id)
+                    })
+                })?
             }
             lyrics if crate::lyrics::answers(lyrics) => {
                 let _facts = crate::review::exclude(&self.stems);
