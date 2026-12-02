@@ -601,7 +601,7 @@ impl Editing<'_> {
                 *ids = next;
             }
             Operation::Refill { from, to, span } => {
-                self.refill(ids, *from, *to, span.as_deref())?
+                self.refill(ids, *from, *to, span.as_deref())?;
             }
         }
         Ok(())
