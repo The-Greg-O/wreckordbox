@@ -74,6 +74,7 @@ test("selecting a playlist or All Tracks opens it in the Library view, from whic
 
   await tab(page, "Review").click();
   await expect(working(page).getByRole("grid")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the Tree" }).click();
   await item(page, "All Tracks").click();
   await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("browser-title")).toContainText("All Tracks");
@@ -286,7 +287,8 @@ test("a playlist deep in folders keeps a name that can be read and opened", asyn
   await enableViewShell(page);
   await page.goto("/?deepFolders=1");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
-  const label = tree(page).getByText("The Deep End", { exact: true });
+  await tree(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
+  const label = item(page, "The Deep End").locator("[data-name]");
   await expect(label).toBeVisible();
   expect((await label.boundingBox())?.width ?? 0).toBeGreaterThan(70);
   await expect(item(page, "The Deep End")).toHaveAttribute("aria-level", "17");

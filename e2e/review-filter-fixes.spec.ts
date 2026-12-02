@@ -1,23 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { seedShell, load, player, size, jumpForward, elapsedSeconds, engine } from "./compactPlayer";
 
-test("confidence keeps typed decimals, pasted comma decimals and arrow steps", async ({ page }) => {
-  await seedShell(page);
-  await page.goto("/?writable");
-  await page.getByRole("tab", { name: /Review/ }).click();
-  const input = page.getByRole("spinbutton", { name: /Confidence for Run 41/ });
-  await input.fill("");
-  await input.pressSequentially("0.85");
-  await expect(input).toHaveValue("0.85");
-  await input.fill("0,85");
-  await input.press("Tab");
-  await expect(input).toHaveValue("0.85");
-  await input.press("ArrowUp");
-  await expect(input).toHaveValue("0.90");
-  await input.press("ArrowDown");
-  await expect(input).toHaveValue("0.85");
-});
-
 test("large player exposes editable BPM and one-click tempo correction", async ({ page }) => {
   await load(page, "?writable");
   await page.getByRole("tab", { name: /Intake/ }).click();
@@ -30,7 +13,7 @@ test("large player exposes editable BPM and one-click tempo correction", async (
   await page.getByRole("button", { name: "Halve grid BPM", exact: true }).click();
   await expect(bpm).toHaveValue("70.50");
   await page.getByRole("tab", { name: /Library/ }).click();
-  await page.getByRole("button", { name: "Show detail waveform" }).click();
+  await expect(page.getByRole("button", { name: "Hide detail waveform" })).toBeVisible();
   await page.getByRole("button", { name: "Double grid BPM", exact: true }).click();
   await expect(bpm).toHaveValue("141.00");
   await page.evaluate(() => (window as unknown as { __menu: (id: string) => void }).__menu("undo"));
@@ -59,24 +42,15 @@ test("phrase label seeks exactly to its start", async ({ page }) => {
   await expect.poll(async () => (await engine(page)).a).toBeCloseTo(fraction * total, 1);
 });
 
-for (const verb of ["accept", "reject"] as const) test(`Review filters ${verb} by field and confidence and confirms the exact count`, async ({ page }) => {
+for (const verb of ["Accept", "Reject"] as const) test(`Review shows confidence and applies one ${verb} decision on the card`, async ({ page }) => {
   await seedShell(page);
   await page.goto("/?writable");
   await page.getByRole("tab", { name: /Review/ }).click();
-  await page.getByRole("combobox", { name: "Review field" }).selectOption("energy");
-  await page.getByRole("spinbutton", { name: "Minimum confidence" }).fill(verb === "accept" ? "0.85" : "0");
-  if (verb === "reject") await page.getByRole("spinbutton", { name: "Reject ceiling" }).fill("1");
-  const rows = page.getByTestId("review-view").locator('[role="row"][data-fact]');
-  const facts = await rows.evaluateAll(els => els.map(el => Number(el.getAttribute("data-fact"))));
-  expect(facts.length).toBeGreaterThan(0);
-  for (const row of await rows.all()) await expect(row.getByRole("cell").nth(2)).toHaveText("Energy");
-  await page.getByTestId("review-view").locator("[data-testid=review-filters]").getByRole("button", { name: new RegExp(`^${verb === "accept" ? "Accept" : "Reject"} \\d+ Energy suggestion`) }).click();
-  const dialog = page.getByRole("alertdialog", { name: "Confirm Review decision" });
-  await expect(dialog).toContainText(`${verb === "accept" ? "Accept" : "Reject"} ${facts.length} Energy suggestions`);
-  await page.evaluate(fact => (window as unknown as { __reviewChange: (id: number, value: number) => void }).__reviewChange(fact, 5), facts[0]!);
-  await dialog.getByRole("button", { name: `Confirm ${verb}` }).click();
-  await expect(page.getByTestId("review-outcome")).toContainText(`${verb === "accept" ? "Accepted" : "Rejected"} ${facts.length - 1} suggestion`);
-  await expect(page.getByTestId("review-outcome")).toContainText("Skipped 1");
+  const proposal = page.getByTestId("review-card-proposed").getByRole("row").first();
+  await expect(proposal.getByRole("cell").nth(2)).toContainText(/\d\.\d{2}/);
+  const decide = proposal.getByRole("button", { name: new RegExp(`^${verb} `) });
+  await decide.click();
+  await expect(page.getByTestId("review-outcome")).toContainText(`${verb}ed 1 suggestion.`);
 });
 
 test("missing audio is marked in the shell row and refused in its status line", async ({ page }) => {

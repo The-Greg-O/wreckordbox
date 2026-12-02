@@ -1,9 +1,9 @@
 /**
- * The view shell (ticket #50): one frame, four views.
+ * The view shell (ticket #50): one frame, five views.
  *
- * By default (`view.viewShell` in the stored preferences), the window draws a top bar with four view tabs
- * (Library, Intake, Review, Stick), a tree area, a player area, a working
- * area and a status line. Only the working area changes between views, so
+ * By default (`view.viewShell` in the stored preferences), the window draws a top bar with five view tabs
+ * (Library, Intake, Review, Tags, Stick), a tree area, a player area, a working
+ * area and a status line. Each view remembers its Tree visibility, and
  * playback, the loaded track and the tree's selection survive a switch.
  * With the switch off the window is upstream's layout, untouched: legacy-layout
  * specs explicitly store false to keep exercising it.
@@ -55,7 +55,7 @@ test("with the switch on the window shows the frame: view tabs, tree, player, wo
   await expect(tab(page, "Intake")).toBeVisible();
   await expect(tab(page, "Review")).toBeVisible();
   await expect(tab(page, "Stick")).toBeVisible();
-  await expect(tabs(page).getByRole("tab")).toHaveCount(4);
+  await expect(tabs(page).getByRole("tab")).toHaveCount(5);
   await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
 
   await expect(page.getByTestId("shell-tree").getByRole("tree")).toBeVisible();
@@ -85,7 +85,7 @@ test("clicking a tab switches the working area: Intake shows its queue, Stick th
     // Only the working area changed: no track list in it now.
     await expect(working(page).getByRole("grid")).toHaveCount(0);
     // The rest of the frame is still there.
-    await expect(page.getByTestId("shell-tree").getByRole("tree")).toBeVisible();
+    await expect(page.getByTestId("shell-tree").getByRole("tree")).toBeVisible({ visible: name !== "Review" });
     await expect(page.getByTestId("shell-player").getByRole("region", { name: "Preview player" })).toBeVisible();
     await expect(page.getByTestId("shell-status")).toBeVisible();
   }
@@ -96,7 +96,7 @@ test("clicking a tab switches the working area: Intake shows its queue, Stick th
   await expect(titles(page).first()).toBeVisible();
 });
 
-test("keys 1 to 4 switch views", async ({ page }) => {
+test("keys 1 to 5 switch views", async ({ page }) => {
   await enableViewShell(page);
   await open(page);
 
@@ -107,6 +107,8 @@ test("keys 1 to 4 switch views", async ({ page }) => {
   await expect(tab(page, "Review")).toHaveAttribute("aria-selected", "true");
   await expect(working(page).getByRole("heading", { name: "Review" })).toBeVisible();
   await page.keyboard.press("4");
+  await expect(tab(page, "Tags")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("5");
   await expect(tab(page, "Stick")).toHaveAttribute("aria-selected", "true");
   await expect(working(page).getByRole("heading", { name: "Stick" })).toBeVisible();
   await page.keyboard.press("1");
@@ -147,7 +149,8 @@ test("switching views does not stop playback, change the loaded track or lose th
     await expect(working(page).getByRole("heading", { name })).toBeVisible();
     await expect(deckTitle(page)).toContainText(loaded);
     await expect(player(page).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-    await expect(playlist).toHaveAttribute("aria-selected", "true");
+    if (name === "Review") await expect(page.getByRole("button", { name: "Show the Tree" })).toBeVisible();
+    else await expect(playlist).toHaveAttribute("aria-selected", "true");
     // Still running, not merely showing a pause button: the position moves on.
     await expect.poll(() => playhead(page), { timeout: 10_000 }).toBeGreaterThan(before);
   }
@@ -174,7 +177,7 @@ test("a digit typed into the search field is text, not a view switch", async ({ 
   await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
 });
 
-test("keys 1 to 4 are the views' and no longer set a hot cue or a beat loop on the deck", async ({ page }) => {
+test("keys 1 to 5 are the views' and no longer set a hot cue or a beat loop on the deck", async ({ page }) => {
   await enableViewShell(page);
   await page.goto("/?writable=1");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
@@ -189,7 +192,7 @@ test("keys 1 to 4 are the views' and no longer set a hot cue or a beat loop on t
   await expect(deckTitle(page)).toContainText(bare);
   await expect(cues).toHaveCount(0);
 
-  for (const key of ["1", "2", "3", "4", "1"]) await page.keyboard.press(key);
+  for (const key of ["1", "2", "3", "4", "5", "1"]) await page.keyboard.press(key);
   await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
   await expect(deckTitle(page)).toContainText(bare);
   // Give a cue write the time the old layout's takes to come back and draw.
@@ -203,7 +206,7 @@ test("keys 1 to 4 are the views' and no longer set a hot cue or a beat loop on t
   await expect(deckTitle(page)).toContainText(gridded);
   await expect.poll(() => cues.count()).toBeGreaterThan(0);
   await page.keyboard.press("4");
-  await expect(tab(page, "Stick")).toHaveAttribute("aria-selected", "true");
+  await expect(tab(page, "Tags")).toHaveAttribute("aria-selected", "true");
   await page.waitForTimeout(1000);
   await expect(activeLoop(page)).toHaveCount(0);
   await expect(player(page).getByRole("button", { name: "Exit loop" })).toHaveCount(0);
@@ -320,8 +323,8 @@ test("the layout follows the window's own width: the tree gives way at 800 and b
   // Half width: tabs, player, list and status line, the list the full width.
   await page.setViewportSize({ width: 640, height: 800 });
   await expect(tree).toBeHidden();
-  await expect(tabs(page).getByRole("tab")).toHaveCount(4);
-  for (const name of ["Library", "Intake", "Review", "Stick"]) await expect(tab(page, name)).toBeVisible();
+  await expect(tabs(page).getByRole("tab")).toHaveCount(5);
+  for (const name of ["Library", "Intake", "Review", "Tags", "Stick"]) await expect(tab(page, name)).toBeVisible();
   await expectNoOverlap(640, ["shell-top-bar", "shell-player", "shell-working", "shell-status"]);
   expect((await box("shell-working")).width).toBeCloseTo(640, 0);
   await expect(page.getByTestId("browser-title")).toContainText("Melodic Vox");
@@ -330,7 +333,7 @@ test("the layout follows the window's own width: the tree gives way at 800 and b
   // Narrow: still nothing over anything else.
   await page.setViewportSize({ width: 436, height: 800 });
   await expectNoOverlap(436, ["shell-top-bar", "shell-player", "shell-working", "shell-status"]);
-  for (const name of ["Library", "Intake", "Review", "Stick"]) await expect(tab(page, name)).toBeVisible();
+  for (const name of ["Library", "Intake", "Review", "Tags", "Stick"]) await expect(tab(page, name)).toBeVisible();
 
   // Wide again: the tree comes back with its selection.
   await page.setViewportSize({ width: 1280, height: 800 });
