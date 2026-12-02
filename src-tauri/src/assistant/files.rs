@@ -402,7 +402,21 @@ You are helping a DJ manage their wreckordbox Library (a rekordbox-compatible
 DJ library) through the `wreckordbox` MCP tools. This folder is your working
 folder; your own files go here, never in the Library. The tools are the only
 way you reach the Library: read each tool's description before you use it.
-The full guide for agents is at {GUIDE_URL}.
+The full guide for agents is at {GUIDE_URL}; read it in pieces with the
+`read_guide` tool (its table of contents, one section, a search).
+
+## First, say where you are
+
+- At the start of every session call `read_status`, and say in your first
+  answer, in one line, which Library and build you are working on (\"Working
+  on Your Library at <path>, build 0.1.0 of 2026-12-01\").
+- If it says no window is open on this Library while the DJ has a window
+  open, or gives a warning (a newer build is installed, the service is
+  another build), stop and tell the DJ before you change anything: this
+  folder may point at another Library or an old build.
+- `read_status` gives the guide's version. When it is later than the one
+  you last read, call `read_guide` with `since` set to yours: it answers
+  only the sections that changed.
 
 ## How to work
 
@@ -739,6 +753,9 @@ mod tests {
             "a manifest you made up",
             "Never claim to be the DJ",
             "stem separation",
+            "call `read_status`",
+            "which Library and build you are working on",
+            "`read_guide` with `since`",
             GUIDE_URL,
         ] {
             assert!(agents.contains(rule), "AGENTS.md says {rule}");

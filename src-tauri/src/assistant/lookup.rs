@@ -244,7 +244,28 @@ pub fn find(name: &str) -> Option<PathBuf> {
 /// where Tauri puts external binaries), else one found as [`find`] does.
 #[must_use]
 pub fn mcp_server() -> Option<PathBuf> {
-    beside_current_exe("wreckordbox-mcp").or_else(|| find("wreckordbox-mcp"))
+    beside_current_exe("wreckordbox-mcp")
+        .map(|beside| stable(&beside))
+        .or_else(|| find("wreckordbox-mcp"))
+}
+
+/// The path to write for `program` that does not go stale when a newer
+/// build is installed: where builds are kept side by side
+/// (`<root>/<build>/<program>`) with `<root>/current` a link to the one in
+/// use, and `program` is in that one, the path through `current`. Otherwise
+/// `program` itself. A folder set up with the pinned path would go on
+/// starting the old build's MCP server after the window moved to a new one.
+#[must_use]
+pub fn stable(program: &Path) -> PathBuf {
+    let through_current = || {
+        let name = program.file_name()?;
+        let folder = std::fs::canonicalize(program.parent()?).ok()?;
+        let current = folder.parent()?.join("current");
+        (std::fs::canonicalize(&current).ok()? == folder)
+            .then(|| current.join(name))
+            .filter(|path| is_executable(path))
+    };
+    through_current().unwrap_or_else(|| program.to_path_buf())
 }
 
 fn beside_current_exe(name: &str) -> Option<PathBuf> {
@@ -277,6 +298,30 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         path
+    }
+
+    #[test]
+    fn a_build_that_is_the_current_one_is_named_through_the_current_link() {
+        let root = tempfile::tempdir().unwrap();
+        let root_path = std::fs::canonicalize(root.path()).unwrap();
+        let old = root_path.join("aaa-debug");
+        let new = root_path.join("bbb-debug");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let pinned_old = executable(&old, "wreckordbox-mcp");
+        let pinned_new = executable(&new, "wreckordbox-mcp");
+        std::os::unix::fs::symlink("bbb-debug", root_path.join("current")).unwrap();
+        // The build in use: the path that follows the next build.
+        assert_eq!(
+            stable(&pinned_new),
+            root_path.join("current").join("wreckordbox-mcp")
+        );
+        // A build that is not the current one stays as it is.
+        assert_eq!(stable(&pinned_old), pinned_old);
+        // And so does a program installed where there is no `current`.
+        let alone = tempfile::tempdir().unwrap();
+        let only = executable(alone.path(), "wreckordbox-mcp");
+        assert_eq!(stable(&only), only);
     }
 
     #[test]

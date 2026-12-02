@@ -11,6 +11,7 @@ mod decisions;
 mod facts;
 mod file_tags;
 mod grid;
+mod guide;
 mod intake;
 mod intensity;
 mod intensity_reads;
@@ -30,6 +31,7 @@ mod set_plan_guide;
 mod sources;
 mod spills;
 mod unwind;
+mod whereabouts;
 use playlist_edits as edits;
 mod protection;
 mod reading;
@@ -268,6 +270,10 @@ enum Commands {
         #[command(subcommand)]
         command: sources::SourcesCommands,
     },
+    /// Read the guides for an agent in pieces: the table of contents, one
+    /// section, the paragraphs matching a search, or what changed since a
+    /// version. Needs no service and no Library.
+    Guide(guide::GuideArgs),
     /// Stop the Library service running by itself, if one is. The window's
     /// service stops only when the window closes.
     Stop,
@@ -383,6 +389,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         print(&set_plan_guide::render(cli.json));
         return Ok(ExitCode::SUCCESS);
     }
+    if let Commands::Guide(args) = &cli.command {
+        print(&guide::render(args, cli.json)?);
+        return Ok(ExitCode::SUCCESS);
+    }
     // Lookup sources live in the per-user configuration file: no service and
     // no Library needed.
     if let Commands::Sources { command } = &cli.command {
@@ -430,12 +440,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     }
     match &cli.command {
         Commands::Status => {
-            let status = connect(&config)?.status()?;
-            if cli.json {
-                print(&json!(status).to_string());
-            } else {
-                print(&status_text(&status));
-            }
+            print(&whereabouts::status(&mut connect(&config)?, cli.json)?);
         }
         Commands::Tracks {
             command:
@@ -641,7 +646,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             }
             service.wait();
         }
-        Commands::Sources { .. } => {}
+        Commands::Sources { .. } | Commands::Guide(_) => {}
     }
     Ok(ExitCode::SUCCESS)
 }

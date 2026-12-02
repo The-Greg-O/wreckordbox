@@ -13,6 +13,8 @@ workspace = true
 wreckordbox-lookup = { path = "../wreckordbox-lookup" }
 wreckordbox-service = { path = "../wreckordbox-service" }
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
+# The guides, read in pieces (`read_guide`, `read_set_planning_guide`).
+wreckordbox-guide = { path = "../wreckordbox-guide" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

@@ -533,6 +533,16 @@ impl Shared {
                 Ok(json!({"generation":library.generation(), "total":library.track_count()?}))
             })?,
             commands::STATUS => to_value(&self.status()?),
+            crate::whereabouts::COMMAND => {
+                let tracks = self.with_library(OpenLibrary::track_count)??;
+                let protection = self.with_library(OpenLibrary::protection)?;
+                to_value(&crate::whereabouts::Whereabouts::of(
+                    &self.master_db,
+                    tracks,
+                    self.hosted,
+                    protection.protect_library,
+                ))
+            }
             commands::SUBSCRIBE => {
                 let Some(connection) = connection else {
                     return Err(ServiceError::new(

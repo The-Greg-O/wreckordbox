@@ -61,6 +61,9 @@ pub struct Tool {
     pub required: Vec<&'static str>,
     /// Arguments always sent, whatever the tool was given.
     pub fixed: Map<String, Value>,
+    /// A read with no `full` of its own: it takes the answer budget's
+    /// `full` and `skip` (`crate::budget`).
+    pub cut_to_budget: bool,
 }
 
 impl Tool {
@@ -170,6 +173,39 @@ const WAIT_MS: &str = "How long to wait, in milliseconds, for the comparison wit
 /// Not a service command: the set planning guide, answered by this server
 /// from the document built into it, with no service and no Library.
 pub const SET_PLANNING_GUIDE: &str = "(the set planning guide, built in)";
+/// Not a service command: the agent guide, answered by this server from
+/// the document built into it.
+pub const GUIDE: &str = "(the agent guide, built in)";
+
+/// The arguments of the guide tools.
+fn guide_properties(with_since: bool) -> Vec<(&'static str, Value)> {
+    let mut properties = vec![
+        (
+            "section",
+            text("One section, by its id from the table of contents (or a command's name, as `tracks rate`). Left out: the table of contents."),
+        ),
+        (
+            "search",
+            text("Answer the paragraphs in which every word of this appears, each with its section."),
+        ),
+        (
+            "full",
+            boolean("Everything asked for, however long: the whole guide without `section`, a section with all its subsections."),
+        ),
+        ("limit", integer("The most matching paragraphs of a search (default 10).")),
+        (
+            "offset",
+            integer("Paragraphs of a search to skip, or characters of a long section (`next_offset`)."),
+        ),
+    ];
+    if with_since {
+        properties.push((
+            "since",
+            integer("Answer only what changed after this guide version, with the sections those changes touch."),
+        ));
+    }
+    properties
+}
 /// Client-side metadata fetch (ADR 0009): queries MusicBrainz, Discogs and
 /// AcoustID from the MCP server process without touching the Library service.
 #[allow(
@@ -225,6 +261,7 @@ impl Builder {
                 Value::Object(fixed) => fixed,
                 _ => Map::new(),
             },
+            cut_to_budget: false,
         });
     }
 
@@ -290,7 +327,12 @@ pub fn catalogue() -> Vec<Tool> {
     b.read(
         "read_status",
         "status",
-        "Whether the Library service is running and which Library it has open (`wreckordbox status`).",
+        "Where you are working: read it first in every session. `summary` says which Library is open (by \
+         the window's name for it, with its path, and whether it is a practice copy), this build's \
+         version and date, whether a window hosts the service (the DJ is looking at this Library), \
+         Library Protection, the guide's version, and a warning when a newer build is installed beside \
+         this one or the service is another build (`wreckordbox status`). Say in your first answer which \
+         Library and build you are on.",
         vec![],
         vec![],
     );
@@ -828,8 +870,19 @@ pub fn catalogue() -> Vec<Tool> {
         SET_PLANNING_GUIDE,
         "The set planning guide: harmonic mixing and the Camelot wheel, tempo and pitch, energy flow, \
          and how the Recipe and the Set plan's scores work, with example Recipes. Read it before \
-         writing a Recipe. In sections; needs no service (`wreckordbox set-plan guide`).",
+         writing a Recipe. Answers its table of contents; ask for one `section`, or `search`. Needs no \
+         service (`wreckordbox guide --set-planning`).",
+        guide_properties(false),
         vec![],
+    );
+    b.read(
+        "read_guide",
+        GUIDE,
+        "The guide for agents: every command and tool, what it reads or changes, recipes, and the DJ's \
+         own decisions. Answers its table of contents, its version and what changed lately; ask for one \
+         `section`, `search` for paragraphs, or `since` a version for only what changed after it \
+         (`read_status` says the version). Needs no service (`wreckordbox guide`).",
+        guide_properties(true),
         vec![],
     );
     b.read(
@@ -1462,6 +1515,20 @@ pub fn catalogue() -> Vec<Tool> {
             tool.properties.insert("offset".into(), integer(OFFSET));
             tool.properties.insert("limit".into(), json!({"type":"integer", "minimum":1, "maximum":200, "description":"The most rows to answer (1 to 200, default 20)."}));
             tool.description.push_str(" Compact rows by default: id, title, artist, BPM, key, Energy/rating, duration_seconds. Default page: 20; use next_offset until null. fields adds fields; full returns everything.");
+        }
+        if !tool.changes()
+            && !tool.properties.contains_key("full")
+            && !tool.properties.contains_key("skip")
+        {
+            tool.cut_to_budget = true;
+            tool.properties.insert(
+                "full".into(),
+                boolean("Answer everything, even when it is longer than about 20,000 characters. Left out: the longest list is cut to fit and `truncated` says how to go on."),
+            );
+            tool.properties.insert(
+                "skip".into(),
+                integer("Rows of the cut list to skip: `truncated.next_skip` of the answer before."),
+            );
         }
         if tool.changes() && (bulk_tracks(tool.command) || bulk_other(tool.command)) {
             tool.properties.insert(

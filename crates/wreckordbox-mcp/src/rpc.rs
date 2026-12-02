@@ -25,7 +25,8 @@ and the wreckordbox command use, honour Library Protection and are recorded in t
 piece of work in a Run (change_run_start, pass `run`, change_run_finish). Never claim to be the DJ. \
 Unlocking a Stick, clearing a Projection barrier, accepting, rejecting or reopening a waiting Fact, \
 restoring a backup are the DJ's own decisions: they are not tools. Only call change_protection_off when the DJ explicitly asked for exactly that. \
-Read docs/agents/guide.md in the wreckordbox repository for every command and recipe.";
+The guide for every command and recipe is read_guide: its table of contents, one section at a time, \
+or only what changed since the version you last read.";
 
 /// Serves one client: reads requests from `input` until it ends, writing
 /// each response to `output` on a line of its own.
@@ -113,7 +114,10 @@ impl Session {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "wreckordbox-mcp", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": INSTRUCTIONS,
+            // Where this server is working comes first: an agent started in
+            // a folder that points at another Library or an old build must
+            // see it before it writes.
+            "instructions": format!("{}\n\n{INSTRUCTIONS}", crate::whereabouts::at_start()),
         })
     }
 
@@ -163,8 +167,34 @@ impl Session {
         crate::schema::check(&tool.input_schema(), &Value::Object(arguments.clone()), "")
             .map_err(|why| bad_request(format!("{}: {why}", tool.name)))?;
         if tool.command == crate::tools::SET_PLANNING_GUIDE {
-            return Ok(wreckordbox_setplan::guide::sections());
+            return crate::guides::read(wreckordbox_guide::SET_PLANNING, &arguments);
         }
+        if tool.command == crate::tools::GUIDE {
+            return crate::guides::read(wreckordbox_guide::AGENT, &arguments);
+        }
+        if tool.cut_to_budget {
+            let asked = crate::budget::Asked::take(&mut arguments, false);
+            let mut result = self.read(tool, arguments)?;
+            crate::budget::fit(&mut result, asked);
+            return Ok(result);
+        }
+        self.run_checked(tool, arguments)
+    }
+
+    /// A read with no pages of its own, before the answer budget cuts it.
+    fn read(&self, tool: &Tool, arguments: Map<String, Value>) -> Result<Value, ServiceError> {
+        if tool.name == "read_status" {
+            return crate::whereabouts::read_status(&mut connect()?);
+        }
+        self.run_checked(tool, arguments)
+    }
+
+    /// The tool's command, its arguments already checked against its schema.
+    fn run_checked(
+        &self,
+        tool: &Tool,
+        mut arguments: Map<String, Value>,
+    ) -> Result<Value, ServiceError> {
         if tool.command == crate::tools::LOOKUP_FETCH {
             return crate::fetch::lookup_fetch(&mut connect()?, &arguments);
         }

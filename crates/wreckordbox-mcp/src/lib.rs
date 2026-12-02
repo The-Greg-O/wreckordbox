@@ -21,10 +21,13 @@
 //! waiting Fact, discarding a Ledger spill) are not tools; see
 //! `docs/agents/guide.md`.
 
+mod budget;
 mod fetch;
 mod guardrails;
+mod guides;
 mod rpc;
 mod schema;
 pub mod tools;
+mod whereabouts;
 
 pub use rpc::serve;

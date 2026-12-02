@@ -15,6 +15,26 @@ against a fixture Library. A test (`crates/wreckordbox/tests/it/agent_guide.rs`)
 fails when the CLI has a command this guide has no section for, so if you add a
 command, add its section here.
 
+## What changed
+
+The guide has a version: `wreckordbox status` and the MCP tool `read_status`
+say which one this build carries, and `wreckordbox guide --since N` (MCP:
+`read_guide` with `since`) answers only the sections changed after version
+N. Remember the version you read; when `status` says a later one, ask for
+what changed since yours. Newest first:
+
+- **2** (2026-12-01): `status` says first which Library (by the window's
+  name for it), build, window, Library Protection and guide version; the new
+  `guide` command and the MCP tools `read_guide` and
+  `read_set_planning_guide` read the guides in pieces; every MCP read is cut
+  to about 20,000 characters unless asked (`full`, `skip`). Sections:
+  `status`, `guide`, `what-changed`,
+  `where-you-are-the-guides-and-long-answers`.
+- **1** (2026-11-30): The guide as it stood before it had versions.
+  Sections: `rules-that-bind-you`.
+
+<!-- guide-content: 1654ce7cfc6c1179 -->
+
 ## Rules that bind you
 
 These come from the repository's `AGENTS.md` and from how the Library is
@@ -564,17 +584,82 @@ authoritative.
 ### `wreckordbox status`
 
 Reads: the service. Changes nothing (starts the service if none is running).
-Arguments: none.
+Arguments: none. **Run it first in every session, and say in your first
+answer, in one line, which Library and build you are working on.** Its
+first lines say where you are:
+
+```text
+Library: Your Library at /.../master.db (40 tracks)
+Build: 0.1.0, built 2026-12-01 (abc1234)
+Window: a window is open on this Library and hosts the service; the DJ sees every change at once.
+Library Protection: off.
+Guide: version 2 (`wreckordbox guide`; `wreckordbox guide --since N` for what changed).
+Library service is running (pid 1763103)
+Socket:  /run/user/1000/wreckordbox/03f4....sock
+```
+
+- **Library** is named as the window's status line names it: `Your Library`
+  (the rekordbox Library), `Copy of your Library` (a practice copy: a line
+  says nothing outside the copy is written), or `wreckordbox Library` (a copy
+  the DJ made their Library).
+- **Build** is this command's own: its version, its program file's date, and
+  the commit when the build was shipped with one.
+- **Window** says whether a window hosts the service. `no window is open on
+  this Library` while the DJ has a window open means you are on another
+  Library than the one the DJ is looking at: stop and say so.
+- **Guide** is the version of this guide built into the command (see
+  [What changed](#what-changed)).
+- A line starting `Warning:` follows when the service is another build than
+  this command, when a newer build is installed beside this one (the
+  folder's set-up points at an old build), or when the service is too old to
+  say where it is. Tell the DJ; do not work round it.
 
 ```sh
 wreckordbox --json status
 ```
 ```json
 {"running": true, "pid": 1763103, "version": "0.1.0", "protocol": 1,
- "library": {"path": "/.../master.db", "tracks": 40}, "socket": "/run/user/1000/wreckordbox/03f4....sock"}
+ "library": {"path": "/.../master.db", "tracks": 40, "name": "Your Library", "practice_copy": false},
+ "socket": "/run/user/1000/wreckordbox/03f4....sock",
+ "build": {"version": "0.1.0", "built": "2026-12-01", "commit": "abc1234", "program": "/.../wreckordbox"},
+ "service_build": {"version": "0.1.0", "built": "2026-12-01", "program": "/.../wreckordbox"},
+ "hosted_by_window": true, "library_protection": false, "guide_version": 2, "warnings": []}
 ```
 
-Fails: `library_missing`, `library_locked`, `library_damaged`, `service_failed`.
+`build.newer` (`{program, built}`) is there when a newer build is installed
+beside this one. Fails: `library_missing`, `library_locked`,
+`library_damaged`, `service_failed`.
+
+### `wreckordbox guide`
+
+Reads: this guide and the set planning guide, built into the command.
+Changes nothing; needs no service and no Library. Use it instead of opening
+the file: no answer is longer than about 20,000 characters unless you ask
+for more.
+
+```sh
+wreckordbox guide                         # the table of contents: `id: heading`, one line each
+wreckordbox guide tracks rate             # one section, by its id or its command's name
+wreckordbox guide --search "protection refused"   # the paragraphs with every word, with their sections
+wreckordbox guide --since 1               # what changed after version 1, and those sections
+wreckordbox guide --set-planning keys     # the same, over the set planning guide
+```
+
+- `SECTION`: an id from the table of contents (`tracks-rate`), or the
+  command's name (`tracks rate`). A name that matches no one section is
+  answered with the nearest ids (`bad_request`).
+- A section that is too long with its subsections (`command-reference`)
+  prints its own text and its subsections' ids; ask for those. `--full`
+  prints everything; `--offset N` goes on from where a cut answer stopped.
+- `--search TEXT`: every word must appear in the paragraph, in any case;
+  `--limit` (10) and `--offset` page through the matches.
+- `--since VERSION`: the entries of [What changed](#what-changed) after that
+  version and the text of the sections they name.
+- `--json`: `{guide, title, version, contents: [...], what_changed: [...]}`
+  for the contents; `{id, heading, markdown, subsections?, next_offset?}` for
+  a section; `{total, offset, next_offset, matches: [{section, heading, text}]}`
+  for a search; `{version, since, changes: [...], sections: [...], not_shown?}`
+  for `--since`.
 
 ### `wreckordbox tracks`
 
@@ -2496,6 +2581,33 @@ name (or `RBXPORT_OPTIONS`), `WRECKORDBOX_RUNTIME_DIR`,
   `source`: an agent's change never joins the DJ's Run, so it never inherits
   the DJ's attribution. Start a Run of your own with `change_run_start`.
 
+### Where you are, the guides, and long answers
+
+- **`read_status` first.** The server's `initialize` instructions start with
+  the same lines as `wreckordbox status` (see [`wreckordbox status`](#wreckordbox-status)):
+  the Library by the window's name for it and its path, the build, whether a
+  window hosts the service, Library Protection, the guide's version, and any
+  warning. `initialize` starts nothing, so with no service running it names
+  the Library this server's environment points at and says no window is open
+  on it. `read_status` answers the same text as `summary`, with the fields
+  of `status --json`. Say in your first answer, in one line, which Library
+  and build you are on; on a warning, or `no window is open` while the DJ
+  has one open, stop and say so.
+- **`read_guide`** answers this guide and **`read_set_planning_guide`** the
+  set planning guide, from the documents built into the server, with no
+  service: the table of contents with no arguments (and, for this guide, its
+  version and the latest entries of [What changed](#what-changed)); one
+  section with `section` (an id, or a command's name); the matching
+  paragraphs with `search` (`limit`, `offset`); and, for this guide, only
+  what changed after a version with `since`. `full` answers everything.
+- **No read answers more than about 20,000 characters unless you ask.** The
+  track reads page by `limit` (20, at most 200) and `offset` with compact
+  rows. Every other read tool takes `full` and `skip`: when its answer is
+  too long, its longest list is cut to fit and `truncated` says which list,
+  how many rows of how many are shown, and the `skip` that answers the next
+  ones (`next_skip`); `full: true` answers everything. A long text with no
+  list is cut and named in `truncated_text`.
+
 ### Tools
 
 Reads (each named after the CLI command it mirrors in its description):
@@ -2513,7 +2625,7 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
-`read_set_planning_guide` (answered by the server itself, with no service).
+`read_set_planning_guide` and `read_guide` (answered by the server itself, with no service).
 
 Changes to the Library: `change_track_rating`, `change_prep_colour`,
 `change_mytag_assign`, `change_mytag_unassign`, `change_mytag_create`,

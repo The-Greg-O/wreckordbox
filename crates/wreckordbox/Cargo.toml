@@ -15,6 +15,8 @@ wreckordbox-service = { path = "../wreckordbox-service" }
 wreckordbox-sources = { path = "../wreckordbox-sources" }
 wreckordbox-stick-protection = { path = "../wreckordbox-stick-protection" }
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
+# The guides for an agent, read in pieces (`wreckordbox guide`).
+wreckordbox-guide = { path = "../wreckordbox-guide" }
 clap = { version = "4", features = ["derive"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
