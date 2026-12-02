@@ -47,9 +47,13 @@ use crate::tracks::TrackSelection;
 
 mod changes;
 pub mod summary;
+pub(crate) mod playlists;
 pub mod editing;
 
 pub mod commands {
+    pub const SETPLANS_PLAYLIST: &str = "setplans.playlist";
+    pub const SETPLANS_TO_PLAYLIST: &str = "setplans.to_playlist";
+    pub const SETPLANS_FROM_PLAYLIST: &str = "setplans.from_playlist";
     pub const SETPLANS_EDIT: &str = "setplans.edit";
     pub const SETPLANS_RENAME: &str = "setplans.rename";
     pub const SETPLANS_DELETE: &str = "setplans.delete";
@@ -292,6 +296,7 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, ServiceError> {
 /// Reads a Recipe and checks the Situations it names against the Tag
 /// schema's `situation` dimension, when a valid schema has one.
 fn read_recipe(stems: &Stems, text: &str, stored: bool) -> Result<Recipe, Vec<Problem>> {
+    if stored && text.is_empty() { return Ok(Recipe::draft(0)); }
     let recipe = if stored {
         Recipe::parse_stored(text)?
     } else {
@@ -502,7 +507,7 @@ fn candidates(
 ) -> Result<Candidates, ServiceError> {
     let rules = Rules::load(stems.sidecar_dir())
         .map_err(|why| ServiceError::new(crate::standing::RULES_INVALID, why))?;
-    let wants_intensity = recipe.intensity.is_some();
+    let wants_intensity = recipe.intensity.as_ref().is_some_and(|i| i.version==Some(wreckordbox_setplan::recipe::INTENSITY_VERSION));
     // Facts first, through the open writer or a read-only snapshot; the
     // audio is read afterwards, with the Sidecar's slot free.
     let stored: Vec<(Vec<Fact>, Vec<Fact>, Vec<Fact>)> = inspect(stems, |store| {

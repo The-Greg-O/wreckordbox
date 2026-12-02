@@ -247,6 +247,11 @@ impl Intensity {
 }
 
 impl Recipe {
+    /// Default scoring for an ordered playlist with no Recipe target.
+    #[must_use]
+    pub fn draft(tracks:usize)->Self {
+        Self{name:String::new(),tracks,pin:Vec::new(),section:Vec::new(),length_seconds:None,overlap_seconds:30,start_clock:None,intensity:None,tempo:Some(Tempo {max_change:None,fold:false,min_bpm:None,max_bpm:None,weight:1.0}),key:Some(Key{max_moves:None,key_lock:true,max_detune:None,variety:0.0,weight:1.0}),situations:None,recency:None,genre:None}
+    }
     /// Reads and checks a Recipe. Every mistake found is reported, sorted
     /// by line.
     ///

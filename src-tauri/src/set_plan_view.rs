@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub fn read(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
     if !matches!(
         command,
-        "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing"
+        "setplans.playlist" | "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing"
     ) {
         return Err(AppError::new(ErrorKind::Internal, "Not a Set plan read"));
     }

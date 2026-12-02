@@ -868,3 +868,33 @@ fn compact_answers_list_tracks_and_clocks_and_full_keeps_reasons() {
     let full = sandbox.cli(&["set-plan","show","1","--full"]);
     assert!(full.status.success() && full.stdout.contains("transition score"));
 }
+
+#[test]
+fn playlist_round_trip_preserves_order_provenance_and_protection() {
+    let sandbox=Sandbox::new();
+    let playlist=sandbox.create_playlist("Amber",[2,0,3].as_slice());
+    let draft=ok(&sandbox,&["--json","set-plan","from-playlist",&playlist,"--name","Afterlight","--source","agent:fixture"]);
+    let id=draft["id"].to_string();
+    let order:Vec<_>=draft["plan"]["tracks"].as_array().unwrap().iter().map(|t|t["id"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(order,[2,0,3].map(rbl_db::fixture::track_id));
+    ok(&sandbox,&["--json","protection","on"]);
+    let refused=sandbox.cli(&["--json","set-plan","to-playlist",&id]);
+    assert_eq!(refused.error_json()["error"]["code"],"library_protected");
+    ok(&sandbox,&["--json","protection","off"]);
+    let made=ok(&sandbox,&["--json","set-plan","to-playlist",&id,"--name","Satellites","--source","agent:fixture"]);
+    let other=made["playlist"].as_str().unwrap();
+    let shown=ok(&sandbox,&["--json","playlists","tracks",other]);
+    assert_eq!(shown["set_plan"]["id"],draft["id"]);
+    let mut client=wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location())).unwrap();
+    let view:Value=client.call("setplans.playlist",serde_json::json!({"playlist":other})).unwrap();
+    assert_eq!(view["plan"]["tracks"],draft["plan"]["tracks"]);
+    ok(&sandbox,&["--json","set-plan","edit",&id,"--remove","1","--insert",&order[2],"2"]);
+    let preview=ok(&sandbox,&["--json","set-plan","to-playlist",&id,"--replace",other,"--dry-run"]);
+    assert_eq!(preview["leaves"],serde_json::json!([order[0]]));
+    assert_eq!(preview["joins"],serde_json::json!([order[2]]));
+    let changed=ok(&sandbox,&["--json","set-plan","to-playlist",&id,"--replace",other]);
+    assert!(changed["run"].is_object());
+    let changed=ok(&sandbox,&["--json","playlists","tracks",other]);
+    assert_eq!(changed["tracks"][1]["id"],order[2]);
+    assert_eq!(changed["tracks"][2]["id"],order[2]);
+}

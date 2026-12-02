@@ -568,7 +568,11 @@ fn steepest_step(recipe: &Recipe) -> f64 {
 #[test]
 fn example_recipes_are_valid_and_their_steps_fit() {
     let blocks = toml_blocks();
-    assert_eq!(blocks.len(), 3, "warm-up, peak-time hour, closing");
+    assert_eq!(blocks.len(), 4, "warm-up, peak-time hour, closing, sunset");
+    let sunset=Recipe::parse(blocks[3]).unwrap();
+    assert_eq!(sunset.length_seconds,Some(9000));
+    assert_eq!(sunset.pin[0].clock.as_deref(),Some("1:45:00"));
+    assert_eq!(sunset.section.len(),2);
     let rows = table("steepest-step");
     assert_eq!(rows.len(), 3);
     for (text, row) in blocks.iter().zip(rows) {

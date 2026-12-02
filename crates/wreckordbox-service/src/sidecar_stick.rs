@@ -51,6 +51,8 @@ pub(crate) const RECORDS: &[&str] = &[
     "runs.unwind",
     "schema.convert",
     "setplans.build",
+    "setplans.to_playlist",
+    "setplans.from_playlist",
     "setplans.delete",
     "setplans.edit",
     "setplans.rename",

@@ -349,6 +349,7 @@ pub mod stored {
             LibraryEdit::AddPlaylistTracks { .. } => "add_playlist_tracks",
             LibraryEdit::ReorderPlaylist(_) => "reorder_playlist",
             LibraryEdit::ReorderEntries(_) => "reorder_playlist_entries",
+            LibraryEdit::PlanPlaylist(_) => "set_plan_playlist",
             LibraryEdit::CopyPlaylist(_) => "copy_playlist",
             LibraryEdit::Track(_) => "track",
             LibraryEdit::KeyEdit { .. } => "key_edit",
@@ -379,6 +380,7 @@ pub mod stored {
                     .collect::<Vec<_>>());
                 Some(payload)
             }
+            LibraryEdit::PlanPlaylist(edit) => Some(json!(edit)),
             LibraryEdit::Track(edits) => Some(json!({ "edits": track_edits(edits) })),
             LibraryEdit::KeyEdit { tracks, files } => Some(json!({
                 "edits":track_edits(tracks),"files":files.ledger_values(),
@@ -748,7 +750,8 @@ pub mod stored {
 pub const TAG_ASSERTION_KIND: &str = wreckordbox_sidecar::mytag_projection::ASSERTION_KIND;
 
 pub(crate) fn takes_run(command: &str) -> bool {
-    command == crate::unwind::APPLY
+    command == crate::set_plans::commands::SETPLANS_TO_PLAYLIST
+        || command == crate::unwind::APPLY
         || command == crate::protocol::commands::TRACKS_RATE
         || command == crate::intake::commands::TRACKS_SET_PREP_COLOUR
         || command == crate::tag_panel::commands::INTAKE_SET_TAGS
@@ -2158,7 +2161,7 @@ impl Keeper {
             let at = now();
             // An assertion of MyTags changed nothing: nothing to take back.
             let reversible = draft.payload.is_some()
-                && !matches!(draft.kind, "key_edit" | "audio_key_tag_partial" | TAG_ASSERTION_KIND);
+                && !matches!(draft.kind, "key_edit" | "audio_key_tag_partial" | "set_plan_playlist" | TAG_ASSERTION_KIND);
             let (follow, unworked) = match draft.follow {
                 Ok(follow) => (follow, None),
                 Err(why) => (wreckordbox_sidecar::mutant_follow::Follow::default(), Some(why)),

@@ -377,7 +377,7 @@ line.
 |---|---|---|
 | `version` | 1 | |
 | `name` | for the DJ | |
-| `tracks` | how many tracks the plan holds, 2 to 200 | yes |
+| `tracks` | how many tracks the plan holds, 2 to 200. Choose either this or `length` | yes |
 | `intensity.version` | the Intensity method version the section's numbers are written for: `3`. Required with the section; a Recipe without it, or with an older one, is refused with how to convert (section 3) | |
 | `intensity.shape` | the curve of section 3 | |
 | `intensity.max_step` | most Intensity change between neighbours, above 0, at most 1 | yes |
@@ -450,7 +450,7 @@ review suggests `intensity.weight` about 1.3 to 1.6 times `key.weight`, so a
 same-key run does not override the curve, and modest recency and genre
 weights (0.3 to 0.6) (**convention**, a starting point to adjust).
 
-Hard limits are never broken in a returned plan. The search is a beam of
+A build keeps all hard limits. A draft edit reports any limits the new order breaks. The search is a beam of
 48 partial orders, so under very tight limits it can report a Recipe
 unsatisfiable when a plan exists; loosen the limit it names. Missing data
 is named: a track without Intensity (unless `missing = "allow"`, or
@@ -640,6 +640,44 @@ Intensity per unit of `at`; step = slope / (tracks - 1)):
 
 The warm-up's steepest segment is 0.45 to 0.8, the peak hour's the
 breather from 0.3 to 0.5, the closing set's the last, from 0.9 to 1.
+
+For a sunset set from 7:00 to 9:30 pm, choose a track for the 8:45 sunset and draw the early and late tracks from different playlists. Here “Amber Meridian” is track `41027`. Its neighbours come from the section that covers each position. Include it in the matching section playlist.
+
+```toml
+version = 1
+name = "Meridian dusk"
+length = "2:30:00"
+overlap_seconds = 45
+start_clock = "19:00"
+
+[[pin]]
+track = "41027"
+clock = "1:45:00"
+
+[[section]]
+name = "Golden hour"
+from = 0.0
+to = 0.65
+playlist = "Copper terraces"
+genre = "Progressive House"
+
+[[section]]
+name = "After sunset"
+from = 0.65
+to = 1.0
+playlist = "Violet terraces"
+genre = "Melodic House"
+
+[intensity]
+version = 3
+missing = "energy"
+shape = [{ at = 0.0, intensity = 0.35 }, { at = 0.70, intensity = 0.78 }, { at = 1.0, intensity = 0.52 }]
+
+[key]
+[tempo]
+```
+
+Build with `set-plan build sunset.toml --all --source agent:planner`. Check the actual sunset track start, iterate with `set-plan edit ID`, then save with `set-plan to-playlist ID`. To start from a playlist's existing order, use `set-plan from-playlist PLAYLIST [--recipe FILE]`.
 
 A `[[section]]` names a span by `from` and `to`. The start is inclusive. The end belongs to the following span except at 1. Gaps draw from the whole pool. Within a section, `playlist`, `genre`, `my_tags` and `energy` narrow the pool together using the Library track selectors. Each placed track keeps its section name.
 

@@ -102,6 +102,7 @@ impl Sidecar {
         )?;
         let id = tx.last_insert_rowid();
         let kept = set_plan_in(&tx, id)?;
+        revisions::revision(&tx,run,new.source,new.description,"create",&serde_json::json!({"id":id,"after":kept}))?;
         tx.commit()?;
         kept.ok_or_else(|| {
             crate::SidecarError::Invalid("the Set plan just kept is not there".to_owned())

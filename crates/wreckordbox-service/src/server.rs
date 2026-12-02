@@ -647,8 +647,15 @@ impl Shared {
                 }
                 Ok(answer)
             }
-            reading if crate::reading::answers(reading) => self
-                .with_library(|library| crate::reading::answer(library, reading, &request.args))?,
+            reading if crate::reading::answers(reading) => {
+                let mut result=self.with_library(|library| crate::reading::answer(library, reading, &request.args))??;
+                if reading==crate::reading::commands::PLAYLISTS_TRACKS {
+                    if let Some(id)=result["playlist"]["id"].as_str() {
+                        if let Some(origin)=crate::set_plans::playlists::origin(&self.stems,id)? { result["set_plan"]=origin; }
+                    }
+                }
+                Ok(result)
+            }
             edit if crate::mytag_edits::answers(edit) => {
                 let (result, changed) = self.with_library(|library| {
                     crate::mytag_edits::answer(library, edit, &request.args)
@@ -788,6 +795,13 @@ impl Shared {
                     self.with_library(|library| crate::first_beat::targets(library, ids))?
                 })
             }
+            crate::set_plans::commands::SETPLANS_TO_PLAYLIST => {
+                let (value,changed)=self.with_library(|library|crate::set_plans::playlists::save(library,&self.stems,request))??;
+                if let Some(changed)=changed {self.tell_host(&changed.event());}
+                Ok(value)
+            }
+            crate::set_plans::commands::SETPLANS_PLAYLIST | crate::set_plans::commands::SETPLANS_FROM_PLAYLIST =>
+                self.with_library(|library|crate::set_plans::playlists::view(library,&self.stems,request))?,
             plans if crate::set_plans::answers(plans) => {
                 // Only finding the pool takes the Library; a plan is kept
                 // in the Sidecar alone (wbx-39).

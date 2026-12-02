@@ -117,7 +117,9 @@ pub fn playlists(
         PlaylistCommands::Tracks { id, limit } => {
             let found: PlaylistTracks =
                 client.call(commands::PLAYLISTS_TRACKS, query(id, *limit))?;
-            Ok(shown(as_json, &json!(found), playlist_tracks_text(&found)))
+            let mut text=playlist_tracks_text(&found);
+            if let Some(origin)=&found.set_plan {text.push_str(&format!("\nFrom Set plan {} {}.",origin["id"],origin["name"]));}
+            Ok(shown(as_json, &json!(found), text))
         }
         PlaylistCommands::Edit(command) => crate::playlist_edits::run(client, as_json, command),
         PlaylistCommands::Make(command) => crate::playlist_making::run(client, as_json, command),

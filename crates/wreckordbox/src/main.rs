@@ -208,9 +208,7 @@ enum Commands {
         #[command(subcommand)]
         command: grid::GridCommands,
     },
-    /// Recipes and Set plans: check a Recipe, build a Set plan from one
-    /// and a pool of tracks, and read the plans kept in the Sidecar. Never
-    /// changes the Library.
+    /// Build and edit Sidecar drafts from Recipes, and convert between drafts and playlists.
     SetPlan {
         #[command(subcommand)]
         command: set_plan::SetPlanCommands,

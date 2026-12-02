@@ -328,7 +328,7 @@ pub(crate) fn matching(
 }
 
 /// The playlist as the window opens it from the tree.
-fn playlist_source(index: &rbl_index::Library, wanted: &str) -> Result<TrackSource, ServiceError> {
+pub(crate) fn playlist_source(index: &rbl_index::Library, wanted: &str) -> Result<TrackSource, ServiceError> {
     // Let go of the tree before the view takes it again.
     let playlists = index.playlists();
     let by_id = (0..playlists.len()).find(|&at| {

@@ -12,6 +12,7 @@ use wreckordbox_service::tracks::TrackSelection;
 use wreckordbox_service::{codes, Client, ServiceError};
 
 mod editing;
+mod playlists;
 
 #[derive(Subcommand)]
 pub enum SetPlanCommands {
@@ -42,6 +43,10 @@ pub enum SetPlanCommands {
     },
     /// Edit a draft. Positions are one-based and operations run left to right.
     Edit(editing::EditArgs),
+    /// Save a draft to the Library as an ordinary playlist.
+    ToPlaylist(playlists::Save),
+    /// Start a Sidecar draft in a playlist's current order.
+    FromPlaylist(playlists::FromPlaylist),
     /// Remove a kept draft from the Sidecar.
     Delete {
         id: i64,
@@ -209,6 +214,8 @@ pub fn run(
                 true,
             ))
         }
+        SetPlanCommands::ToPlaylist(args) => playlists::save(client,as_json,args),
+        SetPlanCommands::FromPlaylist(args) => playlists::from(client,as_json,args),
         SetPlanCommands::Edit(args) => editing::run(client, as_json, args),
         SetPlanCommands::Delete { id, dry_run, source } => {
             let result: serde_json::Value = client.call(commands::SETPLANS_DELETE, json!({ "id": id, "dry_run": dry_run, "source": source }))?;

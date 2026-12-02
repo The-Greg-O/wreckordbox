@@ -4,13 +4,8 @@ use serde_json::Value;
 use super::{now, Result, SetPlan, Sidecar, Source};
 
 pub(crate) const REVISION_SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS set_plan_revision (
-    run_id INTEGER PRIMARY KEY REFERENCES run(id),
-    plan_id INTEGER NOT NULL,
-    operation TEXT NOT NULL,
-    before_json TEXT NOT NULL
-) STRICT;
-CREATE INDEX IF NOT EXISTS set_plan_revision_plan ON set_plan_revision(plan_id, run_id);
+CREATE INDEX IF NOT EXISTS set_plan_edit_by_plan ON ledger(json_extract(payload,'$.id'),id) WHERE kind='set_plan_edit';
+CREATE INDEX IF NOT EXISTS set_plan_origin_by_playlist ON ledger(json_extract(payload,'$.playlist'),id) WHERE kind='set_plan_playlist';
 ";
 
 #[derive(Clone, Copy)]
@@ -20,14 +15,45 @@ pub enum PlanChange<'a> {
     Edit(&'a Value),
 }
 
+pub(super) fn revision(tx:&rusqlite::Transaction,run:super::RunId,source:&Source,label:&str,operation:&str,payload:&Value)->Result<()>{
+    use crate::ledger::{self,Action,NewEntry,Store};
+    ledger::append_in(tx,&NewEntry {
+        id:None,run,store:Store::Sidecar,source,at:None,action:Action::Edit,kind:&format!("set_plan_{operation}"),label,
+        command:None,reverses:None,part_of:None,reversible:false,format:1,payload:Some(payload),
+    })?;
+    Ok(())
+}
+
+fn origin(db:&rusqlite::Connection,playlist:&str)->Result<Option<Value>> {
+    let text:Option<Option<String>>=db.query_row(
+        "SELECT json_extract(payload, CASE action WHEN 'undo' THEN '$.previous_origin' ELSE '$.origin' END)
+         FROM ledger WHERE kind='set_plan_playlist' AND json_extract(payload,'$.playlist')=?1
+         ORDER BY id DESC LIMIT 1",[playlist],|row|row.get(0)).optional()?;
+    text.flatten().map(|s|serde_json::from_str(&s).map_err(|e|crate::SidecarError::Invalid(e.to_string()))).transpose()
+}
+
+impl super::FactsReader {
+    /// The Recipe associated with this playlist by its latest conversion or Undo.
+    ///
+    /// # Errors
+    /// The snapshot could not be read.
+    pub fn playlist_origin(&self,playlist:&str)->Result<Option<Value>> {origin(self.connection(),playlist)}
+}
+
 impl Sidecar {
+    /// The Recipe associated with this playlist by its latest conversion or Undo.
+    ///
+    /// # Errors
+    /// The Ledger could not be read.
+    pub fn playlist_origin(&self,playlist:&str)->Result<Option<Value>> {origin(&self.db(),playlist)}
+
     /// The previous scored order from the most recent edit, including one before a rename.
     ///
     /// # Errors
     /// The Sidecar could not be read.
     pub fn previous_plan_order(&self, id: i64) -> Result<Option<Value>> {
         let text: Option<String> = self.db().query_row(
-            "SELECT json_extract(before_json, '$.plan') FROM set_plan_revision WHERE plan_id=?1 AND operation='edit' ORDER BY run_id DESC LIMIT 1",
+            "SELECT json_extract(payload, '$.before.plan') FROM ledger WHERE json_extract(payload,'$.id')=?1 AND kind='set_plan_edit' ORDER BY id DESC LIMIT 1",
             [id], |r| r.get(0)).optional()?;
         text.map(|s| {
             serde_json::from_str(&s).map_err(|e| crate::SidecarError::Invalid(e.to_string()))
@@ -80,15 +106,8 @@ impl Sidecar {
                 "Set plan changed since it was read; read it again".into(),
             ));
         }
-        tx.execute(
-            "INSERT INTO set_plan_revision VALUES (?1,?2,?3,?4)",
-            params![
-                run,
-                before.id,
-                operation,
-                serde_json::json!(before).to_string()
-            ],
-        )?;
+        let after=super::set_plan_in(&tx,before.id)?;
+        revision(&tx,super::RunId(run),source,&description,operation,&serde_json::json!({"id":before.id,"before":before,"after":after}))?;
         tx.commit()?;
         Ok(run)
     }

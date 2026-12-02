@@ -96,7 +96,7 @@ pub(super) fn edit(
             .map_err(|e| stems::sidecar_error(&e))?
             .ok_or_else(|| invalid("this Set plan has no previous edit to undo"))?
     } else {
-        let mut recipe = read_recipe(stems, &before.recipe, false).map_err(|p| {
+        let mut recipe = read_recipe(stems, &before.recipe, before.recipe.is_empty()).map_err(|p| {
             ServiceError::new(
                 codes::RECIPE_INVALID,
                 p.iter()
@@ -144,9 +144,11 @@ pub(super) fn edit(
                 sequence::resequence(&recipe, &gather(ids)?, a, b, as_of).map_err(invalid)
             })?;
         }
+        let ordered=gather(&ids)?;
+        if before.recipe.is_empty() {recipe.tracks=ids.len();}
         to_value(&sequence::rescore(
             &recipe,
-            &gather(&ids)?,
+            &ordered,
             as_of.map(str::to_owned),
         ))?
     };

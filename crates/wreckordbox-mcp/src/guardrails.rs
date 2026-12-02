@@ -235,6 +235,16 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
                 .flatten()
         });
     result["run_id"] = json!(id);
+    if tool.command == "setplans.to_playlist" {
+        result["unwind"]=Value::Null;
+        result["unwind_note"]=json!(if id.is_some() {"Use Undo in the hosting window to reverse this playlist edit."} else {"Preview only."});
+        return;
+    }
+    if matches!(tool.command,"setplans.from_playlist" | "setplans.build") && id.is_some() {
+        result["unwind"]=Value::Null;
+        result["unwind_note"]=json!("Use set-plan delete to remove the draft.");
+        return;
+    }
     if tool.command == "setplans.edit" {
         result["unwind"] = if id.is_some() { json!(format!("wreckordbox set-plan edit {} --undo", args["id"])) } else { Value::Null };
         return;

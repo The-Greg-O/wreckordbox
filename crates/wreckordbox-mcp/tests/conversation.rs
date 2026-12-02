@@ -700,6 +700,12 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     assert_eq!(structured(&renamed)["name"], "Dusk");
     let preview = server.call("change_set_plan_delete", json!({"id": plan["id"], "dry_run": true}));
     assert!(structured(&preview)["run_id"].is_null());
+    let saved=server.call("change_set_plan_to_playlist",json!({"id":plan["id"],"name":"Apricot"}));
+    let playlist=&structured(&saved)["playlist"];
+    let view=server.call("read_playlist_set_view",json!({"playlist":playlist}));
+    assert_eq!(structured(&view)["origin"]["id"],plan["id"]);
+    let from=server.call("change_set_plan_from_playlist",json!({"playlist":playlist}));
+    assert_eq!(structured(&from)["plan"]["tracks"].as_array().unwrap().len(),3);
     let deleted = server.call("change_set_plan_delete", json!({"id": plan["id"]}));
     assert_eq!(structured(&deleted)["tracks"], 3);
 

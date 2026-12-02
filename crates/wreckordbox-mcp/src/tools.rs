@@ -1195,6 +1195,12 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["id"],
         json!({}),
     );
+    b.read("read_playlist_set_view","setplans.playlist","The playlist in Set view: current order, scored transitions, saved Recipe and its source Set plan.",
+        vec![("playlist",text("Playlist name or identifier."))],vec!["playlist"]);
+    b.add("change_set_plan_from_playlist","setplans.from_playlist",Effect::Sidecar,Who::Starts,"Start a draft in playlist order (wreckordbox set-plan from-playlist).",
+        vec![("playlist",text("Playlist name or identifier.")),("recipe",text("Optional Recipe TOML.")),("name",text("Draft name."))],vec!["playlist"],json!({}));
+    b.add("change_set_plan_to_playlist","setplans.to_playlist",Effect::Library,Who::OwnRun,"Save a Set plan in playlist order through Library Protection (wreckordbox set-plan to-playlist).",
+        vec![("id",integer("Set plan identifier.")),("name",text("New playlist name.")),("folder",text("Parent folder.")),("replace",text("Existing playlist to replace.")),("dry_run",boolean("Preview track occurrences that leave and join."))],vec!["id"],json!({}));
     b.add(
         "change_set_plan_edit", "setplans.edit", Effect::Sidecar, Who::Starts,
         "Edit a draft in order. Positions are one-based, spans inclusive. Re-sequencing holds both endpoints (wreckordbox set-plan edit).",
