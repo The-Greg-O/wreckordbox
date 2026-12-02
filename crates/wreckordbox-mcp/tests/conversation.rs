@@ -31,10 +31,14 @@ struct Sandbox {
 
 impl Sandbox {
     fn new() -> Self {
+        Self::with_shape(Shape::default())
+    }
+
+    fn with_shape(shape: Shape) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library = dir.path().join("library");
         std::fs::create_dir_all(&library).unwrap();
-        let location = fixture::build(&library, Shape::default()).unwrap();
+        let location = fixture::build(&library, shape).unwrap();
         fixture::write_options_json(
             &dir.path().join("options.json"),
             location.master_db.to_str().unwrap(),
@@ -1971,4 +1975,60 @@ fn a_read_that_loses_the_service_is_asked_once_more_and_a_change_is_not() {
         1,
         "{sent:?}"
     );
+}
+
+/// The audit of ticket n-agent-fit: on a Library of 5,000 tracks, with a
+/// playlist of 1,000 and long histories, no read tool that can be called
+/// with what a listing gives answers more than about one answer's worth
+/// (20,000 characters and the note that says it was cut) unless asked.
+#[test]
+fn no_read_answers_more_than_one_answers_worth_on_a_large_library() {
+    let sandbox = Sandbox::with_shape(Shape {
+        tracks: 5_000,
+        playlists: 3,
+        tracks_per_playlist: 1_000,
+        history_sessions: 30,
+        ..Shape::default()
+    });
+    let mut server = sandbox.server();
+    server.start();
+    let listed = server.request("tools/list", json!({}));
+    let playlists = structured(&server.call("read_playlists", json!({}))).to_string();
+    let track = fixture::track_id(0);
+
+    let mut sizes: Vec<(usize, String)> = Vec::new();
+    for tool in listed["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        if !name.starts_with("read_") {
+            continue;
+        }
+        let required: Vec<&str> = tool["inputSchema"]["required"]
+            .as_array()
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        // What a listing gives: a track; anything else is left to the
+        // tools' own tests.
+        let arguments = match required.as_slice() {
+            [] => json!({}),
+            ["id"] if name.contains("track") || name == "read_stems" || name == "read_lyrics" => {
+                json!({"id": track})
+            }
+            ["track"] => json!({"track": track}),
+            _ => continue,
+        };
+        let answer = server.call(name, arguments);
+        let text = answer["content"][0]["text"].as_str().unwrap_or("").len();
+        sizes.push((text, name.to_owned()));
+    }
+    sizes.sort_unstable();
+    sizes.reverse();
+    assert!(playlists.len() > 100);
+    assert!(sizes.len() >= 20, "{sizes:?}");
+    let over: Vec<&(usize, String)> = sizes.iter().filter(|(chars, _)| *chars > 21_000).collect();
+    assert!(
+        over.is_empty(),
+        "over one answer's worth: {over:?}\nall: {sizes:?}"
+    );
+    // Say the sizes when asked (`--nocapture`), largest first.
+    println!("{sizes:?}");
 }

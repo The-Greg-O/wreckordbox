@@ -52,6 +52,7 @@ const RECORDS: &[&str] = &[
 
 /// Ordinary Library edits (and the Runs they are attributed to): allowed.
 const LIBRARY_EDITS: &[&str] = &[
+    "cues.remove",
     "tracks.artwork.fill",
     "intake.set_tags",
     "library.rebuild_from_stick",
@@ -103,6 +104,16 @@ const OTHERS: &[&str] = &[
 fn reads(track: &str) -> Vec<(&'static str, Value)> {
     vec![
         ("mcp.snapshot", json!({})),
+        ("whereabouts", json!({})),
+        ("cues.list", json!({ "track": track })),
+        ("facts.stale", json!({})),
+        (
+            "facts.preview",
+            json!({
+                "facts": [{ "track": track, "kind": "mood", "value": "Bright" }],
+                "source": { "kind": "agent", "name": "tagger" },
+            }),
+        ),
         ("decisions.get", json!({ "id": 1 })),
         ("decisions.list", json!({})),
         ("facts.kinds", json!({})),
