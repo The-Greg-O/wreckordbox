@@ -47,8 +47,12 @@ use crate::Camelot;
 pub const UNKNOWN: f64 = 0.5;
 
 mod editing;
+mod pins;
 mod placement;
+mod refill;
 pub use editing::{rescore, rescore_with_mixes, resequence};
+pub use pins::{hold_pins, PinReport};
+pub use refill::{refill, suggest, Refill, Suggestion, Suggestions, Transit};
 
 /// How many partial orders are kept at each position.
 pub const BEAM: usize = 48;
@@ -208,6 +212,14 @@ pub struct Plan {
     pub opening: Vec<Contribution>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub violations: Vec<String>,
+    /// What the DJ should look at, as plain sentences, and how many: every
+    /// broken limit, missed length, section and pin. The window's count and
+    /// the CLI's list are both this.
+    #[serde(default)]
+    pub problems: Problems,
+    /// Each pin of the Recipe: where it was asked and where it landed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<PinReport>,
     pub transitions: Vec<Transition>,
     /// The whole set's score: the opening and every transition.
     pub score: f64,
@@ -223,6 +235,13 @@ pub struct Plan {
     /// numbers are not comparable with a later version's.
     #[serde(default)]
     pub intensity_version: Option<u32>,
+}
+
+/// The plan's problems in plain sentences, and how many there are.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Problems {
+    pub count: usize,
+    pub sentences: Vec<String>,
 }
 
 /// A hard limit (or the pool's size) that can stand in a plan's way.
@@ -294,6 +313,10 @@ pub fn plan(recipe: &Recipe, pool: &[Candidate]) -> Result<Plan, Box<Unsatisfiab
 }
 
 /// [`plan`] with a beam of `width` partial orders (tests force a beam miss).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass: sort the pool, name what is left out, search, and say why not"
+)]
 fn plan_with(
     recipe: &Recipe,
     pool: &[Candidate],
@@ -392,7 +415,13 @@ fn plan_with(
     }
     let limits = Limits::of(recipe);
     match search(&scorer, &usable, limits, width) {
-        Ok(order) => Ok(scorer.write(&order, &usable, pool_size, left_out, as_of)),
+        Ok(order) => Ok(pins::built(
+            &scorer,
+            &usable,
+            limits,
+            order,
+            (pool_size, left_out, as_of),
+        )),
         Err(stopped) => {
             let in_the_way: Vec<Blocker> = limits
                 .present()
@@ -574,7 +603,6 @@ struct Heard {
     key: Camelot,
     shift: i32,
     cents: f64,
-    percent: f64,
 }
 
 fn round4(x: f64) -> f64 {
@@ -1142,7 +1170,6 @@ impl Scorer<'_> {
             key: to.shifted(shift),
             shift,
             cents: (semitones - whole) * 100.0,
-            percent: (x / (y * factor) - 1.0) * 100.0,
         })
     }
 
@@ -1155,16 +1182,17 @@ impl Scorer<'_> {
             }
         }
         if let Some((x, y)) = tempo(a).zip(tempo(b)) {
-            let (_, _, factor) = tempo_step(x, y, self.fold());
-            let change = (y * factor / x - 1.0) * 100.0;
+            // The figure the tempo criterion and `tempo.max_change` use: the
+            // larger tempo over the smaller, signed by the direction.
+            let (stretch, sign, _) = tempo_step(x, y, self.fold());
             let limit = self
                 .recipe
                 .tempo
                 .as_ref()
                 .and_then(|t| t.max_change)
                 .unwrap_or(4.0);
-            if change.abs() >= 2.5_f64.min(limit * 0.75) && change.abs() > 1e-9 {
-                reasons.push(format!("tempo {change:+.1}%"));
+            if stretch >= 2.5_f64.min(limit * 0.75) && stretch > 1e-9 {
+                reasons.push(format!("tempo {:+.1}%", sign * stretch));
             }
         }
         if let Some((x, y)) = a.intensity.zip(b.intensity) {
@@ -1463,12 +1491,11 @@ impl Scorer<'_> {
         if let Some(h) = heard {
             let _ = write!(
                 notes,
-                ", heard as {} without key lock ({:+} semitone{}, {:+.0} cents, at {:+.1}%)",
+                ", heard as {} without key lock ({:+} semitone{}, {:+.0} cents)",
                 h.key,
                 h.shift,
                 if h.shift.abs() == 1 { "" } else { "s" },
-                h.cents,
-                h.percent
+                h.cents
             );
         }
         // An energy boost goes with a rising shape, a wind-down with a
@@ -1589,6 +1616,8 @@ impl Scorer<'_> {
             tracks,
             opening,
             violations: Vec::new(),
+            problems: Problems::default(),
+            pins: Vec::new(),
             transitions,
             score,
             pool: pool_size,
