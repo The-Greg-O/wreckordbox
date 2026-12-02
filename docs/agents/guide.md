@@ -23,7 +23,7 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
-- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Status includes backup and Welcome state. MCP previews builds, reports actual Unwind results, and offers tool calls. Playlist previews count moved occurrences. Set plan changes accept descriptions and default to the CLI tool source. Compare the mean score per transition across lengths. Request Recipe text on the first playlist page. Draft deletion is permanent. Set view marks pins and sections. Change notes list section names. Sections: `guide`, `tools`, `mcp-unwind-tools`, `set-plan-delete`, `set-plan-build`, `set-plan-to-playlist`, `playlists-tracks`, `status`, `set-plan-show`, `set-plan-edit`.
+- **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Status includes backup and Welcome state. MCP previews builds, reports actual Unwind results, and offers tool calls. Playlist previews count moved occurrences. Set plan changes accept descriptions and default to the CLI tool source. Compare the mean score per transition across lengths. Request Recipe text on the first playlist page. Draft deletion is permanent. Set view marks pins and sections. Change notes list section names. Sections: `guide`, `set-plan-build-2`, `tools`, `mcp-unwind-tools`, `set-plan-delete`, `set-plan-build`, `set-plan-to-playlist`, `playlists-tracks`, `status`, `set-plan-show`, `set-plan-edit`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
 - **4** (2026-12-02): Iterating on a draft. `set-plan edit` gains `--refill`
@@ -79,7 +79,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: e0eb085873febc3e -->
+<!-- guide-content: e154e70f53b61645 -->
 
 ## Rules that bind you
 
@@ -2355,7 +2355,7 @@ wreckordbox set-plan edit 2 --restore 31                        # go back to any
 
 An applied edit answers the scored plan with `run` (the new revision; send it back as `expected_run` to refuse a stale edit), `what` (one line, kept in the history), `notes` (plain lines for the DJ) and `changes`. A broken limit never refuses an edit: read `plan.problems`. Before a `--replace` or `--insert`, ask `set-plan suggest` which tracks fit.
 
-The MCP tool `change_set_plan_edit` takes ordered `operations` (`{"op": "refill", "span": "9:00pm..end"}`, `{"op": "resequence", "from": 22, "to": 27}`, `{"op": "replace", "position": 9, "track": "117"}`), or `undo`, or `restore`; and `hold_pins`, `pool` (a selection; `{}` is the whole Library), `dry_run`, `full`.
+Use `--expected-run REVISION` or MCP `expected_run` to reject an edit based on a stale revision. The MCP tool `change_set_plan_edit` takes ordered `operations` (`{"op": "refill", "span": "9:00pm..end"}`, `{"op": "resequence", "from": 22, "to": 27}`, `{"op": "replace", "position": 9, "track": "117"}`), or `undo`, or `restore`; and `hold_pins`, `pool` (a selection; `{}` is the whole Library), `dry_run`, `full`.
 
 ### `wreckordbox set-plan suggest`
 
@@ -2633,7 +2633,7 @@ shape against them instead of trusting the table alone.
 Changes the Sidecar (never the Library): builds a Set plan from `<RECIPE>` and a
 pool (`[TRACK_ID]...`, `--playlist`, `--search`, `--genre`, `--energy`,
 `--all`) and keeps it with the Recipe's text, in a Run of its own (`--source`,
-default `dj`; an agent passes `agent:NAME`). The same Recipe, pool and Facts
+default `tool:wreckordbox`; an agent passes `agent:NAME`). The same Recipe, pool and Facts
 always give the same plan. Tracks with no Intensity (or no tempo or key under a
 limit) are listed in `left_out` with why. A pool track whose Intensity is of an
 older method version is never used beside current ones: it is left out as
