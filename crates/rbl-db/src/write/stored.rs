@@ -209,3 +209,91 @@ mod tests {
         assert_eq!(TrackEdit::from_parts(parts), None);
     }
 }
+
+/// The `djmdCue` columns a [`CueRevision`] holds for each row, in the order
+/// of [`CueStepParts::before`] and [`CueStepParts::after`].
+pub const CUE_COLUMNS: &[&str] = &super::CUE_STATE;
+
+/// One cue row before and after a cue command: a value for each of
+/// [`CUE_COLUMNS`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CueStepParts {
+    /// The cue (`djmdCue.ID`).
+    pub id: String,
+    pub before: Vec<Value>,
+    pub after: Vec<Value>,
+}
+
+/// Everything a [`CueRevision`] holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CueRevisionParts {
+    /// The track (`djmdContent.ID`).
+    pub track: String,
+    pub steps: Vec<CueStepParts>,
+}
+
+impl super::CueRevision {
+    /// Everything the payload holds.
+    #[must_use]
+    pub fn parts(&self) -> CueRevisionParts {
+        CueRevisionParts {
+            track: self.content.clone(),
+            steps: self
+                .steps
+                .iter()
+                .map(|(before, after)| CueStepParts {
+                    id: after.id.clone(),
+                    before: before.values.clone(),
+                    after: after.values.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The payload these parts were read from. `None` when a row does not
+    /// hold a value for each of [`CUE_COLUMNS`].
+    #[must_use]
+    pub fn from_parts(parts: CueRevisionParts) -> Option<Self> {
+        let steps = parts
+            .steps
+            .into_iter()
+            .map(|step| {
+                (step.before.len() == CUE_COLUMNS.len() && step.after.len() == CUE_COLUMNS.len()).then(|| {
+                    (
+                        super::CueRow { id: step.id.clone(), values: step.before },
+                        super::CueRow { id: step.id, values: step.after },
+                    )
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { content: parts.track, steps })
+    }
+}
+
+/// What a [`super::PlaylistCreation`] made (read only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistCreationParts<'a> {
+    /// The row made (`djmdPlaylist.ID`).
+    pub id: &'a str,
+    pub parent: &'a str,
+    /// 0 a playlist, 1 a folder, 4 an intelligent playlist.
+    pub attribute: i64,
+    pub name: &'a str,
+}
+
+impl super::PlaylistCreation {
+    /// The row made and the values it was made with.
+    #[must_use]
+    pub fn parts(&self) -> PlaylistCreationParts<'_> {
+        PlaylistCreationParts { id: &self.id, parent: &self.parent, attribute: self.attribute, name: &self.name }
+    }
+}
+
+impl PlaylistTrackAddition {
+    /// The playlist's live membership rows with their `TrackNo`, in order,
+    /// before the add and after it.
+    #[must_use]
+    pub fn order(&self) -> (&[(String, i64)], &[(String, i64)]) {
+        (&self.before, &self.after)
+    }
+}

@@ -60,6 +60,9 @@ pub(crate) fn parts(kind: &str, payload: &Value) -> Option<Vec<Part>> {
                 after: payload["after"].clone(),
             });
         }
+        "set_plan_playlist" | "create_playlist" | "add_playlist_tracks" | "cues" => {
+            out.extend(crate::unwind_library::parts(kind, payload)?);
+        }
         // These live in the Fact effect journal, not native rows.
         "dj_judgements" => {}
         _ => return None,
@@ -75,6 +78,9 @@ fn sorted(value: &Value) -> Value {
 }
 
 pub(crate) fn current(db: &Connection, part: &Part) -> Result<Option<Value>, DbError> {
+    if let Some(ours) = crate::unwind_library::current(db, part) {
+        return ours;
+    }
     let shape = &part.shape;
     let value = match part.kind.as_str() {
         "track" => {
@@ -128,6 +134,9 @@ pub(crate) fn current(db: &Connection, part: &Part) -> Result<Option<Value>, DbE
 }
 
 pub(crate) fn edit(part: &Part) -> Option<LibraryEdit> {
+    if let Some(ours) = crate::unwind_library::edit(part) {
+        return ours;
+    }
     let mut shape = part.shape.clone();
     shape["before"] = part.before.clone();
     shape["after"] = part.after.clone();

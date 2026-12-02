@@ -30,6 +30,9 @@ struct Args {
 struct Planned {
     report: Value,
     edit: LibraryEdit,
+    /// For each playlist whose save from a Set plan is taken back: its
+    /// identifier and the Recipe link (`previous_origin`) it had before.
+    links: Vec<(String, Value)>,
 }
 
 pub(crate) fn answer(
@@ -62,11 +65,21 @@ pub(crate) fn answer(
         }
         let mut report = planned.report;
         let edit = planned.edit;
+        let planned_links = planned.links;
         let ((), changed) = library.recorded_edit(Touched::Tracks,"Unwind Run",move |writer| {
             edit.check(writer,false)?;
             edit.apply(writer,false)?;
             Ok(((),edit))
         })?;
+        // TODO(n-fix-core merge): append set_plan_link. For each (playlist,
+        // previous_origin) in `planned_links`, the playlist's Recipe link goes
+        // back to `previous_origin` (null: no link), as a Sidecar ledger entry
+        // of kind `set_plan_link` with payload {"playlist", "origin":
+        // previous_origin, "previous_origin": the link it has now}.
+        report["links_restored"] = json!(planned_links
+            .iter()
+            .map(|(playlist, origin)| json!({"playlist": playlist, "origin": origin}))
+            .collect::<Vec<_>>());
         report["dry_run"] = json!(false);
         // The Ledger may have accepted the write into a spill. Never hide that.
         report["ledger_entry"] = json!(library.latest_ledger_entry());
@@ -103,6 +116,7 @@ fn plan(
     let mut reports = Vec::new();
     let mut reversed = Vec::new();
     let mut reversed_native = Vec::new();
+    let mut links = Vec::new();
     for entry in entries.into_iter().rev() {
         let mut report = json!({"id":entry.id,"store":entry.store,"kind":entry.kind,"status":"cannot_reverse","values":[],"reason":null});
         if sidecar.is_reversed(&entry).map_err(|e| sidecar_error(&e))? {
@@ -123,6 +137,10 @@ fn plan(
             continue;
         }
         let mut parts = raw.unwrap_or_default();
+        for part in &mut parts {
+            crate::unwind_library::hydrate(db, part)
+                .map_err(|e| ServiceError::new("service_failed", e.to_string()))?;
+        }
         if entry.action == Action::Undo {
             for part in &mut parts {
                 std::mem::swap(&mut part.before, &mut part.after);
@@ -203,6 +221,20 @@ fn plan(
             if entry.fact.is_none() {
                 reversed_native.push(entry.id);
             }
+            if entry.kind == "set_plan_playlist" {
+                if let Some(payload) = &entry.payload {
+                    // An entry that was itself an Undo left `origin` standing.
+                    let back = if entry.action == Action::Undo {
+                        "origin"
+                    } else {
+                        "previous_origin"
+                    };
+                    links.push((
+                        payload["playlist"].as_str().unwrap_or_default().to_owned(),
+                        payload[back].clone(),
+                    ));
+                }
+            }
             reversed.push(json!({"id":entry.id,"fact":entry.fact.is_some()}));
         }
         reports.push(report);
@@ -224,6 +256,7 @@ fn plan(
     Ok(Planned {
         report: json!({"original_run":args.id,"dry_run":true,"reversed":count,"entries":reports}),
         edit: LibraryEdit::Unwind(rbl_library::unwind::Unwind { edits, metadata }),
+        links,
     })
 }
 

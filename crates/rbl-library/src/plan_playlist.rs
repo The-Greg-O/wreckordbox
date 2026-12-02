@@ -15,10 +15,23 @@ pub struct Member {
     number: Option<i64>,
 }
 
+impl Member {
+    /// An entry (`djmdSongPlaylist.ID`) of `track` at `number` (`TrackNo`).
+    #[must_use]
+    pub fn new(id: String, track: String, number: Option<i64>) -> Self {
+        Self { id, track, number }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Edit {
     pub playlist: String,
     pub created: bool,
+    /// An Unwind's step that takes a playlist away (with `created`): it
+    /// runs the creation's steps the other way round, so forward tombstones
+    /// the playlist with the entries in `after`, and Undo brings them back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removes: bool,
     name: String,
     parent: String,
     pub before: Vec<Member>,
@@ -105,6 +118,7 @@ pub fn save(writer: &mut Writer, save: Save<'_>) -> Result<Edit, DbError> {
     Ok(Edit {
         playlist: id,
         created: save.replace.is_none(),
+        removes: false,
         name: save.name.into(),
         parent: save.parent.into(),
         before,
@@ -164,12 +178,38 @@ fn write_members(
 }
 
 impl Edit {
+    /// The step from one state of a playlist to another, for an Unwind:
+    /// `None` is "not there". Both `None` is nothing to do.
+    #[must_use]
+    pub fn between(playlist: &str, from: Option<Vec<Member>>, to: Option<Vec<Member>>) -> Option<Self> {
+        let (created, removes, before, after) = match (from, to) {
+            (Some(from), Some(to)) => (false, false, from, to),
+            (Some(from), None) => (true, true, Vec::new(), from),
+            (None, Some(to)) => (true, false, Vec::new(), to),
+            (None, None) => return None,
+        };
+        Some(Self {
+            playlist: playlist.to_owned(),
+            created,
+            removes,
+            // Empty: the row's own name and folder are not compared.
+            name: String::new(),
+            parent: String::new(),
+            before,
+            after,
+            previous_origin: Value::Null,
+            origin: Value::Null,
+        })
+    }
+
     /// # Errors
     /// A changed playlist, missing track, or failed transaction leaves the order intact.
     pub fn step(&self, writer: &mut Writer, undo: bool) -> Result<(), DbError> {
         refuse_while_rekordbox_runs(writer)?;
         let db = writer.library().connection();
         let tx = Immediate::begin(db)?;
+        // A removal runs the creation's steps the other way round.
+        let undo = undo != self.removes;
         let (from, to) = if undo {
             (&self.after, &self.before)
         } else {
@@ -181,13 +221,22 @@ impl Edit {
         let mut usn = next_usn(db)?;
         let stamp = rbl_core::time::now();
         if self.created {
-            if !undo {
-                check_folder(db, &self.parent)?;
-            }
-            let expected = Some((self.name.clone(), self.parent.clone(), !undo));
-            let found=db.query_row("SELECT Name,ParentID,rb_local_deleted FROM djmdPlaylist WHERE ID=? AND Attribute=0",[&self.playlist],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-            if found != expected {
+            let found: Option<(String, String, bool)> = db
+                .query_row(
+                    "SELECT Name,ParentID,rb_local_deleted FROM djmdPlaylist WHERE ID=? AND Attribute=0",
+                    [&self.playlist],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((name, parent, deleted)) = found else {
                 return Err(conflict());
+            };
+            // Undo expects it there, a step forward expects it taken away.
+            if deleted == undo || (!self.name.is_empty() && (name != self.name || parent != self.parent)) {
+                return Err(conflict());
+            }
+            if !undo {
+                check_folder(db, &parent)?;
             }
             db.execute(
                 "UPDATE djmdPlaylist SET rb_local_deleted=?,rb_local_usn=?,updated_at=? WHERE ID=?",
