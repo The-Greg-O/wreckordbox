@@ -1,9 +1,12 @@
 use super::{commands, json, Args, Client, ServiceError, SourceArg, TrackSelection};
+use std::fmt::Write as _;
+
 use clap::{Arg, ArgAction, ArgMatches, Command, FromArgMatches};
 use wreckordbox_service::set_plans::editing::Operation;
 use wreckordbox_service::set_plans::summary::compact;
 
 #[derive(Args)]
+#[allow(clippy::struct_excessive_bools, reason = "each is a command-line flag")]
 pub struct EditArgs {
     id: i64,
     #[arg(long)]
@@ -199,16 +202,18 @@ pub struct SuggestArgs {
     playlist: Option<String>,
 }
 
+/// The strings of a JSON list.
+fn list(v: &serde_json::Value) -> Vec<&str> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect()
+}
+
 fn transit(label: &str, t: &serde_json::Value) -> String {
     if t.is_null() {
         return String::new();
-    }
-    fn list(v: &serde_json::Value) -> Vec<&str> {
-        v.as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .collect()
     }
     let mut out = format!(
         "\n     {label} {:?}: score {}; {}",
@@ -218,7 +223,7 @@ fn transit(label: &str, t: &serde_json::Value) -> String {
     );
     let breaks = list(&t["breaks"]);
     if !breaks.is_empty() {
-        out.push_str(&format!("; BREAKS {}", breaks.join(" and ")));
+        let _ = write!(out, "; BREAKS {}", breaks.join(" and "));
     }
     out
 }
@@ -239,7 +244,7 @@ fn suggestion(rank: &str, s: &serde_json::Value) -> String {
     out.push_str(&transit("into", &s["to_next"]));
     for (label, key) in [("adds", "new_problems"), ("clears", "cleared_problems")] {
         for problem in s[key].as_array().into_iter().flatten() {
-            out.push_str(&format!("\n     {label}: {}", problem.as_str().unwrap_or_default()));
+            let _ = write!(out, "\n     {label}: {}", problem.as_str().unwrap_or_default());
         }
     }
     out
@@ -277,7 +282,7 @@ pub(super) fn suggest(
         out.push_str(&suggestion(&format!("{:>3}", i + 1), s));
     }
     if let Some(note) = answer["note"].as_str() {
-        out.push_str(&format!("\n{note}"));
+        let _ = write!(out, "\n{note}");
     }
     Ok((out, true))
 }
@@ -308,8 +313,7 @@ pub(super) fn history(
         let mp = (5 * doy + 2) / 153;
         let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
         let y = yoe + era * 400 + i64::from(m <= 2);
-        out.push_str(&format!(
-            "\n{}{}  {y:04}-{m:02}-{d:02} {:02}:{:02}  {}  {}  {}  {}",
+        let _ = write!(out, "\n{}{}  {y:04}-{m:02}-{d:02} {:02}:{:02}  {}  {}  {}  {}",
             r["revision"],
             if r["current"] == true { " (now)" } else { "" },
             second / 3600,
@@ -318,7 +322,7 @@ pub(super) fn history(
             r["tracks"],
             r["score"],
             r["what"].as_str().unwrap_or_default()
-        ));
+        );
     }
     Ok((out, true))
 }

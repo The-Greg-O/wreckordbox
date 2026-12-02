@@ -2206,19 +2206,78 @@ keeps nothing and exits 1.
 Reads a kept Set plan (`<SET_PLAN_ID>`): the tracks in order and each
 transition's score and reasons; `--json` in full.
 
-Build, edit and show print one row per track and the Running time. Use `--full` for every transition reason. CLI `--json` keeps the complete machine-readable plan. The corresponding MCP tools return a compact `summary` unless passed `full: true`.
+Build, edit and show print one row per track and the Running time. Use `--full` for every transition reason. CLI `--json` keeps the complete machine-readable plan. The MCP tools (`change_set_plan_build`, `change_set_plan_edit`, `change_set_plan_from_playlist`, `read_set_plan`, `read_playlist_set_view`) return a compact `summary` with `problems` and `pins` beside it unless passed `full: true`.
+
+Every plan, built, edited or read (`setplans.show`, `setplans.playlist`), carries two things to read before anything else:
+
+- `plan.problems`: `{"count": N, "sentences": [...]}`. Everything the DJ should look at, in plain sentences: each transition that breaks a hard limit (`4 → 5, "A" into "B": breaks the key limit (key.max_moves 2): 8A to 2A, tritone.`), a length the Recipe asked for and the set misses, a track outside its section's selection, a track that lacks what the Recipe needs, and each pin off its place. The window's header shows `count`; the text answer lists `sentences`; they are the same list. `plan.violations` is the same findings in the terse form older clients read.
+- `plan.pins`: one entry per `[[pin]]` of the Recipe with where it was asked and where it landed: `{"track", "title", "asked": "8:45 pm", "position": 21, "starts": "8:42 pm", "off_seconds": -178.0, "off": true, "sentence": "Pin \"Title\": asked 8:45 pm, starts 8:42 pm (3 min early)"}`. `off` is true, and the sentence is among the problems, when a clock pin starts more than a minute from its time, a position pin is not at its position, or the track is not in the plan. A build first tries the choices of other tracks that bring a clock pin within a minute; when the pool has none, it says so here instead of failing.
+
+The words a transition's `criteria[].reason` and `rough` use are defined in the set planning guide's [Words in answers](set-planning.md) (`wreckordbox guide --set-planning words`).
 
 ### `wreckordbox set-plan edit`
 
-Edit a draft by position (first is 1). Combine and repeat operations in the order they should happen. Each position refers to the result of the preceding operation. For example, `set-plan edit 2 --move 4 1 --swap 2 3 --remove 4 --insert 109 4 --replace 2 117 --reverse 2..4 --source agent:NAME`. Use `--resequence FROM..TO` to choose a new order inside the span while holding both endpoints. Preview with `--dry-run` or restore the previous edit with `--undo`. An applied edit records one Run. Its answer includes the scored order and any broken Recipe limits. The MCP tool `change_set_plan_edit` takes ordered `operations` with `op` and one-based positions.
+Changes the Sidecar, never the Library: edits a draft by position (first is 1), in one Run. Combine and repeat operations in the order they should happen; each position refers to the result of the preceding operation.
+
+```sh
+wreckordbox set-plan edit 2 --move 4 1 --swap 2 3 --remove 4 --insert 109 4 --replace 2 117 --reverse 2..4 --source agent:NAME
+wreckordbox set-plan edit 2 --resequence 22..27 --dry-run      # a better order of the same tracks
+wreckordbox set-plan edit 2 --refill 9:00pm..end --dry-run      # other tracks for the last half hour
+wreckordbox set-plan edit 2 --swap 5 6 --hold-pins              # and put pinned tracks back
+wreckordbox set-plan edit 2 --undo                              # take back the latest edit
+wreckordbox set-plan edit 2 --restore 31                        # go back to any revision
+```
+
+- `--resequence FROM..TO` chooses a new order of the tracks inside the span, holding both end tracks. It cannot bring in other tracks. When nothing is better it says so in one line (`Resequence 22..27 changed nothing: this is already the best order of these tracks under the Recipe.`) and keeps the order.
+- `--refill FROM..TO` fills every position of the span afresh from the draft's pool: the tracks in the span leave and other usable tracks of the pool come in, chosen and ordered as a build would (the Recipe's sections and hard limits applied, the transitions into and out of the span scored and checked, fewest problems first, then score). The tracks on either side of the span are held; a pinned track inside the span stays where it is; a track already elsewhere in the draft is never used. The answer names what left and what joined (`notes`, and `changes[] {op, from, to, left: [{id, title, position}], joined: [...]}`). The pool is the one the draft was built from (`pool` in the plan); a draft started from a playlist has only that playlist, so name a wider one: `--pool-all` (every track in the Library) or `--pool-playlist PLAYLIST`. When the pool has too few other usable tracks the edit is refused (`bad_request`) and says how many it has.
+- A span is `FROM..TO` in positions (`22..27`), or in clock times, since the DJ speaks in time: `9:00pm..end`, `21:00..end` (the wall clock, measured from the Recipe's `start_clock`), `1:55:00..end` (time into the set, always `H:MM:SS`), with `start` and `end` for the two ends of the draft. A time as the start of a span is the first track that starts at or after it; as the end, the last track that starts at or before it (each with a minute's grace).
+- `--hold-pins` puts pinned tracks back in their places after the operations, moving only the pinned tracks (a position pin to its position, a clock pin to the place where it starts nearest its time). It is off by default, because the DJ's edit wins: without it, an edit that moves a pinned track off its place keeps the edit and says so in `notes` and in the plan's problems (`Pin "Title": asked 8:45 pm, starts 8:41 pm (4 min early)`), with this flag as the fix. `--hold-pins` alone, with no operation, only puts the pins back.
+- `--dry-run` scores the whole edit and keeps nothing.
+- `--undo` takes back the latest edit and says which revision it undid (`undid: {revision, what}`). It is one step: a second `--undo` puts the edit back. To go back further, or to an earlier edit than the latest, use `set-plan history ID` and `--restore REVISION`.
+- `--restore REVISION` puts the draft back as that revision left it (a revision is the `run` an edit answered with). It is itself a new revision, so nothing is lost.
+
+An applied edit answers the scored plan with `run` (the new revision; send it back as `expected_run` to refuse a stale edit), `what` (one line, kept in the history), `notes` (plain lines for the DJ) and `changes`. A broken limit never refuses an edit: read `plan.problems`. Before a `--replace` or `--insert`, ask `set-plan suggest` which tracks fit.
+
+The MCP tool `change_set_plan_edit` takes ordered `operations` (`{"op": "refill", "span": "9:00pm..end"}`, `{"op": "resequence", "from": 22, "to": 27}`, `{"op": "replace", "position": 9, "track": "117"}`), or `undo`, or `restore`; and `hold_pins`, `pool` (a selection; `{}` is the whole Library), `dry_run`, `full`.
+
+### `wreckordbox set-plan suggest`
+
+Reads only: `set-plan suggest ID POSITION [--count 5]` answers the best other tracks for one position of a draft, best first, so a replacement is not made blind. The tracks come from the draft's pool (`--all` for every track in the Library, `--playlist PLAYLIST` for one playlist), leaving out those already in the draft and those that lack what the Recipe needs. Each is measured as the whole draft would be with it in the position:
+
+```json
+{"id": 5, "position": 9, "considered": 304,
+ "current": {"id": "112", "title": "...", "score": 1.41, "problem_count": 2, "...": "..."},
+ "suggestions": [
+  {"id": "117", "title": "...", "artist": "...", "bpm": 122.0, "key": "8A", "intensity": 0.52,
+   "score": 1.87, "plan_score": 93.6, "plan_score_change": 0.37,
+   "from_previous": {"track": "108", "title": "...", "score": 0.94, "reasons": ["key: 8A to 8A, same key", "tempo: 122.00 to 122.00 BPM, +0.0%"], "rough": [], "breaks": []},
+   "to_next": {"track": "121", "title": "...", "score": 0.93, "reasons": ["..."], "rough": [], "breaks": []},
+   "problem_count": 1, "new_problems": [], "cleared_problems": ["8 → 9, ..."], "fits": true}]}
+```
+
+`score` is the sum of its two transitions; `plan_score_change` what the whole draft gains or loses; `from_previous` and `to_next` the two transitions with their reasons and, in `breaks`, any hard limit they would break (`the key limit (key.max_moves 2)`); `new_problems` the problems the draft would gain (a broken limit, the section's selection, the length, a clock pin moved by a longer or shorter track) and `cleared_problems` the ones it would lose; `fits` is true when it adds none. Tracks that fit are listed before tracks that do not. Then apply the one chosen with `set-plan edit ID --replace POSITION TRACK_ID`. Fails with `set_plan_not_found`, or `bad_request` for a position outside the draft. The MCP tool is `read_set_plan_suggest` (`id`, `position`, `count`, `pool`).
+
+### `wreckordbox set-plan history`
+
+Reads a draft's revisions, newest first: its build, every edit, undo, restore and rename.
+
+```json
+{"id": 5, "name": "Saturday sunset", "revision": 34,
+ "revisions": [
+  {"revision": 34, "at": 1796204235936, "source": "agent:NAME", "operation": "edit", "what": "refill 22..27 (5 out, 5 in)", "tracks": 27, "score": 93.2, "current": true},
+  {"revision": 31, "at": 1796204200100, "source": "dj", "operation": "edit", "what": "swap 5 and 6", "tracks": 27, "score": 92.8, "current": false},
+  {"revision": 22, "at": 1796204100000, "source": "agent:NAME", "operation": "create", "what": "built a Set plan of 27 tracks, score 93.23", "tracks": 27, "score": 93.23, "current": false}]}
+```
+
+`revision` is the Run that made it; `set-plan edit ID --restore REVISION` goes back to the draft as that revision left it. The whole history is kept for as long as the draft is. When the DJ says "undo that swap" and it was not the latest edit, find it here and restore the revision before it, or make the opposite edit; `--undo` only ever takes back the latest. The MCP tool is `read_set_plan_history`.
 
 ### `wreckordbox set-plan from-playlist`
 
-`set-plan from-playlist PLAYLIST [--recipe FILE] [--name NAME] --source agent:NAME` keeps the playlist's exact order in a new Sidecar draft. Without a Recipe it scores key and tempo with default weights and draws no target. The MCP tool is `change_set_plan_from_playlist`.
+`set-plan from-playlist PLAYLIST [--recipe FILE] [--name NAME] --source agent:NAME` keeps the playlist's exact order in a new Sidecar draft. Without a Recipe it scores key and tempo with default weights and draws no target. The draft's pool is the playlist's own tracks, so `suggest` and `--refill` need a wider pool named. The MCP tool is `change_set_plan_from_playlist`.
 
 ### `wreckordbox set-plan to-playlist`
 
-`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, Recipe text and criteria, and the saved origin.
+`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, problems, Recipe text and criteria, and the saved origin.
 
 ### `wreckordbox set-plan rename`
 
@@ -2226,12 +2285,23 @@ Edit a draft by position (first is 1). Combine and repeat operations in the orde
 
 ### `wreckordbox set-plan delete`
 
-`wreckordbox set-plan delete ID --dry-run` previews the draft's name and track count. Omit `--dry-run` to remove it from the Sidecar. Pass `--source agent:NAME` to attribute the Run. Both commands refresh the window's Set plan list. MCP tools are `change_set_plan_rename` and `change_set_plan_delete`.
+`wreckordbox set-plan delete ID --dry-run` says what would be deleted and what stays behind; omit `--dry-run` to delete the draft from the Sidecar (`--source agent:NAME` attributes the Run). The Library is never changed. A playlist saved from the draft keeps the draft's Recipe, so its Set view still draws the Recipe's target; the answer says so and where:
+
+```json
+{"id": 3, "name": "Saturday sunset", "deleted": true, "tracks": 26, "run": 41,
+ "linked_playlists": [{"playlist_id": "1453978463", "name": "Saturday Sunset"}],
+ "message": "Deleted the draft \"Saturday sunset\" (Set plan 3, 26 tracks). The Library is not changed. Its Recipe stays on the playlist \"Saturday Sunset\" (1453978463), whose Set view still draws the Recipe's target: `wreckordbox set-plan unlink 1453978463` removes it."}
+```
+
+Rename and delete refresh the window's Set plan list. MCP tools are `change_set_plan_rename` and `change_set_plan_delete`.
+
+### `wreckordbox set-plan unlink`
+
+Changes the Sidecar, never the Library: `set-plan unlink PLAYLIST [--dry-run] --source agent:NAME` removes the Recipe a playlist remembers from the Set plan it was saved from. The playlist and its tracks are untouched; its Set view then scores key and tempo with default weights and draws no target, like any hand-built playlist. Works with Library Protection on. Fails with `bad_request` when the playlist has no Recipe. To link it again, save a draft over it (`set-plan to-playlist ID --replace PLAYLIST`). The MCP tool is `change_set_plan_unlink`.
 
 ### `wreckordbox set-plan list`
 
-Reads the kept Set plans, newest first. The JSON field `linked_playlists` pairs each saved
-playlist ID with its original draft ID. The link survives deletion of the draft.
+Reads the kept Set plans, newest first. The JSON field `linked_playlists` lists each playlist that remembers a Recipe: `{"playlist_id", "plan_id", "plan_exists", "plan_name"}`. The link survives deletion of the draft: `plan_exists` is then `false`, and `plan_id` no longer names a draft that `set-plan show` can read.
 
 ### `wreckordbox lyrics`
 
@@ -2801,6 +2871,7 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_playlist_set_view`, `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
+`read_set_plan_suggest`, `read_set_plan_history`,
 `read_set_planning_guide` and `read_guide` (answered by the server itself, with no service).
 
 Changes to the Library: `change_set_plan_to_playlist`, `change_track_rating`, `change_prep_colour`, `change_cues_remove`,
@@ -2812,7 +2883,7 @@ Changes to the Library: `change_set_plan_to_playlist`, `change_track_rating`, `c
 `change_playlist_remove_tracks`, `change_playlist_reorder`, `change_project` (needs the `plan` of
 `read_projection_plan`).
 
-Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`,
+Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`, `change_set_plan_unlink`,
 `change_set_plan_rename`, `change_set_plan_from_playlist`, `change_run_start`, `change_run_finish`,
 `change_record_facts`, `change_decision_create`, `change_decision_answer`,
 `change_lookup_check` (takes `run` only: the check's Decider and the Facts'

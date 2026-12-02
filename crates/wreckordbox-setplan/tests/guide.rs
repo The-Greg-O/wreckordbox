@@ -617,3 +617,50 @@ fn shapes_table_points_match_the_examples() {
         assert!(line.contains(&points.join(", ")), "{line} vs {points:?}");
     }
 }
+
+// ---- The words answers use ----
+
+/// Every name the scorer can give a key move, and every other word a
+/// transition's reason or rough note uses, has a row of its own in the
+/// guide's "Words in answers" table: an agent must never have to guess one.
+#[test]
+fn every_reason_word_the_scorer_can_emit_is_defined() {
+    let defined: BTreeSet<String> = table("words").into_iter().map(|row| row[0].clone()).collect();
+    let keys: Vec<Camelot> = (1..=12)
+        .flat_map(|n| ["A", "B"].map(|ring| format!("{n}{ring}")))
+        .map(|code| Camelot::parse(&code).unwrap())
+        .collect();
+    assert_eq!(keys.len(), 24);
+    let mut names = BTreeSet::new();
+    for from in &keys {
+        for to in &keys {
+            names.insert(from.step_to(*to).name().to_owned());
+        }
+    }
+    assert!(names.contains("ring change") && names.contains("tritone ring flip"));
+    for name in &names {
+        assert!(
+            defined.contains(name),
+            "the key move {name:?} has no row in Words in answers"
+        );
+    }
+    for word in [
+        "rough",
+        "heard as",
+        "with the shape",
+        "against the shape",
+        "the Recipe wants variety",
+        "standing in for Intensity",
+        "breaks",
+        "problem",
+    ] {
+        assert!(
+            defined.contains(word),
+            "{word:?} has no row in Words in answers"
+        );
+    }
+    // Each defined row says something.
+    for row in table("words") {
+        assert!(row.len() == 2 && row[1].len() > 10, "{row:?}");
+    }
+}

@@ -2,6 +2,7 @@ use super::{
     codes, commands, events, facts, inspect, json, service_codes, stems, Deserialize, Request,
     ServiceError, SetPlan, Stems, Store, Value,
 };
+use std::fmt::Write as _;
 use wreckordbox_sidecar::set_plans::PlanChange;
 
 #[derive(Deserialize)]
@@ -162,10 +163,13 @@ pub(super) fn change(
         );
         for link in &linked {
             let playlist = link["playlist_id"].as_str().unwrap_or_default();
-            message.push_str(&format!(
-                " Its Recipe stays on the playlist {} ({playlist}), whose Set view still draws the Recipe's target: `wreckordbox set-plan unlink {playlist}` removes it.",
-                link["name"].as_str().map_or_else(|| "saved from it".to_owned(), |n| format!("{n:?}"))
-            ));
+            let name = link["name"]
+                .as_str()
+                .map_or_else(|| "saved from it".to_owned(), |n| format!("{n:?}"));
+            let _ = write!(
+                message,
+                " Its Recipe stays on the playlist {name} ({playlist}), whose Set view still draws the Recipe's target: `wreckordbox set-plan unlink {playlist}` removes it."
+            );
         }
         result["deleted"] = json!(!dry_run);
         result["linked_playlists"] = json!(linked);

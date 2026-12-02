@@ -744,19 +744,115 @@ fn a_set_plan_is_built_through_tools_as_the_agents_own_and_read_back() {
     let playlist = &structured(&saved)["playlist"];
     let view = server.call("read_playlist_set_view", json!({"playlist":playlist}));
     assert_eq!(structured(&view)["origin"]["id"], plan["id"]);
+    assert!(
+        structured(&view)["plan"].is_null() && structured(&view)["summary"].is_string(),
+        "a playlist's Set view answers compactly unless asked in full"
+    );
+    assert_eq!(structured(&view)["problems"]["count"], 0);
+    // Every Set plan answer is compact by default, `full` on request.
     let from = server.call(
         "change_set_plan_from_playlist",
         json!({"playlist":playlist}),
     );
+    assert!(structured(&from)["plan"].is_null(), "{from}");
+    assert!(structured(&from)["summary"]
+        .as_str()
+        .unwrap()
+        .contains("Running time"));
+    let full = server.call(
+        "change_set_plan_from_playlist",
+        json!({"playlist":playlist, "full": true}),
+    );
     assert_eq!(
-        structured(&from)["plan"]["tracks"]
+        structured(&full)["plan"]["tracks"]
             .as_array()
             .unwrap()
             .len(),
         3
     );
+    let draft = structured(&from)["id"].clone();
+
+    // Iterating: what else could go here, do it, see the history, go back.
+    let ideas = structured(&server.call(
+        "read_set_plan_suggest",
+        json!({"id": plan["id"], "position": 2, "count": 3}),
+    ))
+    .clone();
+    assert_eq!(ideas["suggestions"][0]["id"], "10003", "{ideas}");
+    assert!(ideas["suggestions"][0]["to_next"]["reasons"].is_array());
+    let none = structured(&server.call(
+        "read_set_plan_suggest",
+        json!({"id": draft, "position": 2}),
+    ))
+    .clone();
+    assert!(none["note"].as_str().unwrap().contains("wider pool"), "{none}");
+    let wider = structured(&server.call(
+        "read_set_plan_suggest",
+        json!({"id": draft, "position": 2, "count": 2, "pool": {}}),
+    ))
+    .clone();
+    assert_eq!(wider["suggestions"].as_array().unwrap().len(), 2, "{wider}");
+    let refilled = structured(&server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"], "operations": [{"op": "refill", "span": "2..2"}]}),
+    ))
+    .clone();
+    assert!(refilled["plan"].is_null(), "{refilled}");
+    assert_eq!(refilled["changes"][0]["joined"][0]["id"], "10003");
+    assert!(
+        refilled["notes"][0].as_str().unwrap().starts_with("Refill 2..2: out "),
+        "{refilled}"
+    );
+    let same = structured(&server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"], "dry_run": true, "operations": [{"op": "resequence", "from": 1, "to": 3}, {"op": "resequence", "from": 1, "to": 3}]}),
+    ))
+    .clone();
+    assert!(
+        same["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n.as_str().unwrap().contains("changed nothing")),
+        "{same}"
+    );
+    let history =
+        structured(&server.call("read_set_plan_history", json!({"id": plan["id"]}))).clone();
+    // The build, the reverse and the rename above, and the refill.
+    assert_eq!(history["revisions"].as_array().unwrap().len(), 4, "{history}");
+    assert_eq!(history["revisions"][3]["operation"], "create");
+    assert_eq!(history["revisions"][0]["what"], "refill 2..2 (1 out, 1 in)");
+    assert_eq!(history["revisions"][0]["source"], "agent:test-agent");
+    let restored = structured(&server.call(
+        "change_set_plan_edit",
+        json!({"id": plan["id"], "full": true, "restore": history["revisions"][3]["revision"]}),
+    ))
+    .clone();
+    assert_eq!(restored["plan"]["tracks"], plan["plan"]["tracks"]);
+
+    let preview = structured(&server.call(
+        "change_set_plan_delete",
+        json!({"id": plan["id"], "dry_run": true}),
+    ))
+    .clone();
+    assert_eq!(preview["linked_playlists"][0]["name"], "Apricot", "{preview}");
     let deleted = server.call("change_set_plan_delete", json!({"id": plan["id"]}));
     assert_eq!(structured(&deleted)["tracks"], 3);
+    assert!(structured(&deleted)["message"]
+        .as_str()
+        .unwrap()
+        .contains("Its Recipe stays on the playlist \"Apricot\""));
+    let listed = structured(&server.call("read_set_plans", json!({}))).clone();
+    assert_eq!(listed["linked_playlists"][0]["plan_exists"], false, "{listed}");
+    let unlinked = structured(&server.call(
+        "change_set_plan_unlink",
+        json!({"playlist": "Apricot"}),
+    ))
+    .clone();
+    assert_eq!(unlinked["unlinked"], true, "{unlinked}");
+    assert!(unlinked["unwind"].is_null());
+    let listed = structured(&server.call("read_set_plans", json!({}))).clone();
+    assert!(listed["linked_playlists"].as_array().unwrap().is_empty());
 
     // The DJ is never the source of an agent's plan.
     let refused = refused(&server.call(

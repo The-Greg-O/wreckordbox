@@ -330,7 +330,11 @@ impl Session {
         }
         let summarize = matches!(
             tool.command,
-            "setplans.show" | "setplans.build" | "setplans.edit"
+            "setplans.show"
+                | "setplans.build"
+                | "setplans.edit"
+                | "setplans.from_playlist"
+                | "setplans.playlist"
         ) && args.remove("full").as_ref().and_then(Value::as_bool) != Some(true);
         let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {

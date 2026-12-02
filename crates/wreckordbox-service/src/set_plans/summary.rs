@@ -55,10 +55,16 @@ pub fn compact(kept: &Value) -> String {
     for note in kept["notes"].as_array().into_iter().flatten() {
         let _ = writeln!(out, "{}", note.as_str().unwrap_or_default());
     }
+    // A playlist read in Set view is headed as the playlist it is.
+    let (what, id) = if kept["playlist"].is_string() {
+        ("Playlist", &kept["playlist"])
+    } else {
+        ("Set plan", &kept["id"])
+    };
     let _ = write!(
         out,
-        "Set plan {} · {}\n#  Start  ID  Title  Artist  BPM  Key  Energy  Intensity",
-        kept["id"],
+        "{what} {} · {}\n#  Start  ID  Title  Artist  BPM  Key  Energy  Intensity",
+        cell(id),
         cell(&kept["name"])
     );
     for (i, t) in tracks.iter().enumerate() {

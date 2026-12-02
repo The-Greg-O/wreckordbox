@@ -12,6 +12,8 @@ pub fn read(state: &AppState, command: &str, args: Value) -> AppResult<Value> {
         "setplans.playlist"
             | "setplans.list"
             | "setplans.show"
+            | "setplans.history"
+            | "setplans.suggest"
             | "setplans.check"
             | "intensity.show"
             | "facts.standing"
@@ -30,6 +32,7 @@ pub fn change(state: &AppState, command: &str, args: Value) -> AppResult<Value> 
         "setplans.edit"
             | "setplans.delete"
             | "setplans.rename"
+            | "setplans.unlink"
             | "setplans.to_playlist"
             | "setplans.from_playlist"
     ) {

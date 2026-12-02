@@ -268,6 +268,11 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
         };
         return;
     }
+    if tool.command == "setplans.unlink" {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] = json!("To link the playlist again, save a draft over it (set-plan to-playlist --replace).");
+        return;
+    }
     if matches!(tool.command, "setplans.rename" | "setplans.delete") {
         result["unwind"] = Value::Null;
         result["unwind_note"] =

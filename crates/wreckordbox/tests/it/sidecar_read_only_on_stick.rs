@@ -52,6 +52,7 @@ const RECORDS: &[&str] = &[
     "setplans.delete",
     "setplans.edit",
     "setplans.rename",
+    "setplans.unlink",
     "stems.separate",
 ];
 
@@ -171,6 +172,8 @@ fn reads(track: &str) -> Vec<(&'static str, Value)> {
             json!({"playlist": rbl_db::fixture::playlist_id(0)}),
         ),
         ("setplans.show", json!({ "id": 1 })),
+        ("setplans.history", json!({ "id": 1 })),
+        ("setplans.suggest", json!({ "id": 1, "position": 1 })),
         ("stems.show", json!({ "id": track })),
         ("stems.status", json!({ "id": track })),
         ("sticks.list", json!({})),
