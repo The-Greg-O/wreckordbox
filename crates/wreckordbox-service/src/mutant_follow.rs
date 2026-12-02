@@ -224,26 +224,15 @@ pub(crate) fn of_edit(
                 Step::Redo => returned(&mut follow, owned(&parts.moved), parts.playlist),
             }
         }
-        LibraryEdit::PlanPlaylist(edit) => {
-            let (from, to) = if undo {
-                (&edit.after, &edit.before)
-            } else {
-                (&edit.before, &edit.after)
-            };
-            let from_ids: std::collections::BTreeSet<_> = from.iter().map(|m| &m.id).collect();
-            let to_ids: std::collections::BTreeSet<_> = to.iter().map(|m| &m.id).collect();
-            follow
-                .left
-                .extend(from_ids.difference(&to_ids).map(|id| (*id).clone()));
-            if step != Step::Edit {
-                returned(
-                    &mut follow,
-                    to_ids
-                        .difference(&from_ids)
-                        .map(|id| (*id).clone())
-                        .collect(),
-                    &edit.playlist,
-                );
+        LibraryEdit::PlanPlaylist(edit) => plan_playlist(&mut follow, step, edit),
+        // An Unwind puts a playlist's entries back, or takes them away: the
+        // ones that come back return with their Mutants, as after a Redo.
+        LibraryEdit::Unwind(unwind) => {
+            for child in &unwind.edits {
+                if let LibraryEdit::PlanPlaylist(edit) = child {
+                    let step = if step == Step::Edit { Step::Redo } else { step };
+                    plan_playlist(&mut follow, step, edit);
+                }
             }
         }
         LibraryEdit::CopyPlaylist(copy) => {
@@ -332,6 +321,31 @@ pub(crate) fn of_edit(
         _ => {}
     }
     Ok(follow)
+}
+
+fn plan_playlist(follow: &mut Follow, step: Step, edit: &rbl_library::plan_playlist::Edit) {
+    // A removal runs the other way round.
+    let back = (step == Step::Undo) != edit.removes;
+    let (from, to) = if back {
+        (&edit.after, &edit.before)
+    } else {
+        (&edit.before, &edit.after)
+    };
+    let from_ids: std::collections::BTreeSet<_> = from.iter().map(|m| &m.id).collect();
+    let to_ids: std::collections::BTreeSet<_> = to.iter().map(|m| &m.id).collect();
+    follow
+        .left
+        .extend(from_ids.difference(&to_ids).map(|id| (*id).clone()));
+    if step != Step::Edit {
+        returned(
+            follow,
+            to_ids
+                .difference(&from_ids)
+                .map(|id| (*id).clone())
+                .collect(),
+            &edit.playlist,
+        );
+    }
 }
 
 fn left_or_returned(follow: &mut Follow, undo: bool, entries: Vec<String>, playlists: &[&str]) {

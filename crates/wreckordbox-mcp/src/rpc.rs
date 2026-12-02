@@ -283,6 +283,9 @@ impl Session {
             let mut preview = json!({"dry_run": true, "affected_count": count,
                 "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
                 "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."});
+            if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
+                preview["unwind_note"] = json!(format!("Preview only; nothing changed. {note}"));
+            }
             // Every check a recording makes, and whether the DJ already
             // rejected a value (it would be recorded but never shown).
             if tool.command == "facts.record" {
@@ -342,6 +345,7 @@ impl Session {
         }
         if tool.changes() {
             crate::guardrails::receipt(tool, &args, &mut result);
+            crate::unwind_hint::settle(&mut client, tool.command, &mut result);
             if let Some((count, _)) = affected {
                 result["affected_count"] = json!(count);
                 result["count_is_upper_bound"] = json!(matches!(

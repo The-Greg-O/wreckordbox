@@ -205,6 +205,15 @@ A finished Run can be reversed later and out of order with `runs unwind`.
 Start with `--dry-run`: values changed since are kept and reported with the
 expected and current values. Kinds without a durable inverse are named plainly.
 An Unwind is a new Run and one window Undo step; you can unwind that Run too.
+You cannot press Undo in the window, so `runs unwind` is your way back. It
+takes back a playlist saved from a Set plan (`set-plan to-playlist`, new or
+`--replace`), a playlist made and the tracks added to it, and removed cues,
+as well as track fields, MyTags and playlist order. Over MCP, a change's
+answer carries `unwind` (the command) only when it works for that Run. When
+it does not, `unwind` is null and `unwind_note` begins "This cannot be undone
+by an agent" and says what a hand needs to put it back; the tool's description
+and its dry run say the same before anything is changed. Tell the DJ, who can
+press Undo.
 Partial Unwind is not available yet (wbx-24).
 
 ### Where things are
@@ -855,8 +864,10 @@ the DJ asked for those cues to go. Arguments: `<TRACK_ID> <CUE_ID>...`
 `--description` as on every edit. All of the cues named are removed or,
 when one is not a cue of that track, none (`cue_not_found`). Answers
 the cues `removed` (as they were), those `remaining`, and `run`. It is one step of the window's Undo
-history ("Remove cues"), and that is how it is taken back: `runs unwind`
-answers `cannot_reverse` for cue edits, so tell the DJ to press Undo. The
+history ("Remove cues"), and `runs unwind` of its Run puts the removed cues
+back as they were: position, colour, name, hot-cue slot and loop. A pad that
+another cue has taken since refuses the whole Unwind ("Hot Cue A has been set
+since"); a cue changed since is kept as `changed_since`. The
 window is told to read the track's cues again. There is no proposal kind
 for cues: a cue removal is not held for Review, and it is refused while
 "Assistants may only propose" is on.
@@ -1550,15 +1561,29 @@ values in the new Run. Use force only when the DJ explicitly asked for those
 conflicts to be replaced. Missing native rows cannot be forced.
 
 Supported native kinds: track fields, track MyTags with their comments, MyTag
-order, playlist entry order, and Sidecar-only DJ judgements. Facts and native DJ Fact effects retain their
+order, playlist entry order, a playlist saved from a Set plan
+(`set_plan_playlist`), a playlist made (`create_playlist`), tracks added to a
+playlist (`add_playlist_tracks`), cue edits (`cues`), and Sidecar-only DJ
+judgements. The three playlist kinds are compared as one value, the
+playlist's state (`playlist:ID`: whether it exists, and its entries in order):
+a replaced playlist gets back the order and contents it had, with the entries
+that stayed keeping their identifiers; a playlist made, or saved new from a
+Set plan, is deleted, with the tracks added to it in the same Run; a playlist
+whose entries changed since is kept as `changed_since` (`--force` puts back
+the earlier state all the same). A playlist made and a later `playlists
+reorder` of it are separate values: unwind the reorder's Run first. Cue rows
+come back column for column. Entries recorded before this version keep the
+`cannot_reverse` they were written with. Facts and native DJ Fact effects retain their
 original rows, sources and Runs when restored. Named-only edits, analysis/audio
 file writes, and other kinds lacking a supported durable inverse are reported
 as `cannot_reverse`; inspect these instead of claiming the whole Run was undone.
 Named-only history kinds include `delete_playlist`, `rename_playlist`,
 `move_playlist`, `replace_playlist`, `replace_playlist_contents`, `sort_playlists`,
-`remove_playlist_tracks`, `add_playlist_tracks`, `reorder_playlist`, `copy_playlist`,
-`cues`, `create_playlist`, `playlist_edit`, `relocate`, `list_removal`, and
-`window_grid`. `unrecorded`, `permanent`, and `unconfirmed` cannot be reversed
+`remove_playlist_tracks`, `reorder_playlist`, `copy_playlist`,
+`create_playlist` for a folder or an intelligent playlist, `playlist_edit`,
+`relocate`, `list_removal`, and `window_grid`. To put one of these back by hand:
+rename or move the playlist again, add the removed tracks again at their
+positions, or ask the DJ to press Undo or delete the copy or folder. `unrecorded`, `permanent`, and `unconfirmed` cannot be reversed
 either. Audio key-tag edits (`key_edit`) retain values but have no durable inverse.
 Other Sidecar writes without a supported inverse (including Decisions and Mutants)
 are also reported by kind; this command does not silently undo only their Facts.
@@ -2277,7 +2302,7 @@ Reads a draft's revisions, newest first: its build, every edit, undo, restore an
 
 ### `wreckordbox set-plan to-playlist`
 
-`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, problems, Recipe text and criteria, and the saved origin.
+`set-plan to-playlist ID [--name NAME] [--folder FOLDER] --source agent:NAME` saves the draft as an ordinary playlist in one Undo step. Library Protection must allow the edit. `runs unwind` of the answer's `run` takes it back: a new playlist is deleted, a replaced one gets the order and contents it had. `--replace PLAYLIST --dry-run` shows which track occurrences leave and join. Omit `--dry-run` to apply. Repeated tracks retain their own entries. The MCP tool is `change_set_plan_to_playlist`. `playlists tracks` includes the saved plan reference, even after the draft is deleted. The window read `setplans.playlist {playlist}` and MCP `read_playlist_set_view` return the current order, transition scores, problems, Recipe text and criteria, and the saved origin.
 
 ### `wreckordbox set-plan rename`
 

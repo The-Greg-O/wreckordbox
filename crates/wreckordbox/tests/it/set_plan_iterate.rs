@@ -47,7 +47,11 @@ fn draft(sandbox: &Sandbox, extra: &str) -> (String, Vec<String>, Value) {
 
 /// As [`draft`], with one track of the pool (`clash`) a tritone away, so
 /// it can never be in a plan that keeps the key limit.
-fn draft_with(sandbox: &Sandbox, extra: &str, clash: Option<usize>) -> (String, Vec<String>, Value) {
+fn draft_with(
+    sandbox: &Sandbox,
+    extra: &str,
+    clash: Option<usize>,
+) -> (String, Vec<String>, Value) {
     for i in 0..10 {
         let key = if clash == Some(i) { "2A" } else { "8A" };
         sandbox.describe_track(i, &format!("Lantern {i}"), "Fixture Artist", key, 3);
@@ -84,7 +88,15 @@ fn a_resequence_that_changes_nothing_says_so_and_a_refill_brings_other_tracks_in
     );
     let again = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--resequence", "1..4", "--dry-run"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--resequence",
+            "1..4",
+            "--dry-run",
+        ],
     );
     assert_eq!(order(&again["plan"]), order(&first["plan"]));
     let notes = texts(&again["notes"]);
@@ -101,10 +113,25 @@ fn a_resequence_that_changes_nothing_says_so_and_a_refill_brings_other_tracks_in
     let current = order(&first["plan"]);
     let preview = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--refill", "7:09pm..end", "--dry-run"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--refill",
+            "7:09pm..end",
+            "--dry-run",
+        ],
     );
     let change = &preview["changes"][0];
-    assert_eq!((change["op"].as_str(), change["from"].as_u64(), change["to"].as_u64()), (Some("refill"), Some(3), Some(4)));
+    assert_eq!(
+        (
+            change["op"].as_str(),
+            change["from"].as_u64(),
+            change["to"].as_u64()
+        ),
+        (Some("refill"), Some(3), Some(4))
+    );
     let after = order(&preview["plan"]);
     assert_eq!(after[..2], current[..2], "outside the span stays");
     for (left, at) in change["left"].as_array().unwrap().iter().zip(2..) {
@@ -118,7 +145,11 @@ fn a_resequence_that_changes_nothing_says_so_and_a_refill_brings_other_tracks_in
     }
     assert_eq!(change["joined"].as_array().unwrap().len(), 2);
     assert!(texts(&preview["notes"])[0].starts_with("Refill 3..4: out \"Lantern"));
-    assert_eq!(preview["plan"]["problems"]["count"], 0, "{}", preview["plan"]["problems"]);
+    assert_eq!(
+        preview["plan"]["problems"]["count"], 0,
+        "{}",
+        preview["plan"]["problems"]
+    );
     assert_eq!(
         order(&ok(&sandbox, &["--json", "set-plan", "show", &id])["plan"]),
         current,
@@ -126,15 +157,43 @@ fn a_resequence_that_changes_nothing_says_so_and_a_refill_brings_other_tracks_in
     );
     let by_time = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--refill", "0:09:00..0:13:30", "--dry-run"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--refill",
+            "0:09:00..0:13:30",
+            "--dry-run",
+        ],
     );
-    assert_eq!(order(&by_time["plan"]), after, "time into the set names the same span");
+    assert_eq!(
+        order(&by_time["plan"]),
+        after,
+        "time into the set names the same span"
+    );
     let kept = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--refill", "3..4", "--source", "agent:fixture"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--refill",
+            "3..4",
+            "--source",
+            "agent:fixture",
+        ],
     );
     assert_eq!(order(&kept["plan"]), after);
-    let bad = sandbox.cli(&["--json", "set-plan", "edit", &id, "--refill", "teatime..end"]);
+    let bad = sandbox.cli(&[
+        "--json",
+        "set-plan",
+        "edit",
+        &id,
+        "--refill",
+        "teatime..end",
+    ]);
     assert!(
         bad.error_json()["error"]["message"]
             .as_str()
@@ -151,24 +210,53 @@ fn a_refill_with_nothing_else_in_the_pool_says_so_and_a_wider_pool_fills_it() {
     let playlist = sandbox.create_playlist("Paper boats", &[0, 1, 2]);
     let made = ok(
         &sandbox,
-        &["--json", "set-plan", "from-playlist", "Paper boats", "--source", "agent:fixture"],
+        &[
+            "--json",
+            "set-plan",
+            "from-playlist",
+            "Paper boats",
+            "--source",
+            "agent:fixture",
+        ],
     );
     let id = made["id"].to_string();
     let refused = sandbox.cli(&["--json", "set-plan", "edit", &id, "--refill", "2..3"]);
-    let message = refused.error_json()["error"]["message"].as_str().unwrap().to_owned();
+    let message = refused.error_json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(
-        message.contains("Cannot refill 2..3") && message.contains("0 other usable tracks") && message.contains("--pool-all"),
+        message.contains("Cannot refill 2..3")
+            && message.contains("0 other usable tracks")
+            && message.contains("--pool-all"),
         "{message}"
     );
     let filled = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--refill", "2..3", "--pool-all", "--dry-run"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--refill",
+            "2..3",
+            "--pool-all",
+            "--dry-run",
+        ],
     );
     assert_eq!(filled["changes"][0]["joined"].as_array().unwrap().len(), 2);
     let none = ok(&sandbox, &["--json", "set-plan", "suggest", &id, "2"]);
     assert!(none["suggestions"].as_array().unwrap().is_empty());
-    assert!(none["note"].as_str().unwrap().contains("--all or --playlist"));
-    let some = ok(&sandbox, &["--json", "set-plan", "suggest", &id, "2", "--all", "--count", "3"]);
+    assert!(none["note"]
+        .as_str()
+        .unwrap()
+        .contains("--all or --playlist"));
+    let some = ok(
+        &sandbox,
+        &[
+            "--json", "set-plan", "suggest", &id, "2", "--all", "--count", "3",
+        ],
+    );
     assert_eq!(some["suggestions"].as_array().unwrap().len(), 3);
     let _ = playlist;
 }
@@ -180,7 +268,10 @@ fn suggestions_come_with_their_two_transitions_and_what_they_break() {
     let (id, ids, built) = draft_with(&sandbox, "", Some(9));
     let clash = rbl_db::fixture::track_id(9);
     assert!(ids.contains(&clash) && !order(&built).contains(&clash));
-    let answer = ok(&sandbox, &["--json", "set-plan", "suggest", &id, "2", "--count", "10"]);
+    let answer = ok(
+        &sandbox,
+        &["--json", "set-plan", "suggest", &id, "2", "--count", "10"],
+    );
     assert_eq!(answer["position"], 2);
     assert_eq!(answer["current"]["id"], order(&built)[1].as_str());
     assert_eq!(answer["considered"], 6);
@@ -190,18 +281,31 @@ fn suggestions_come_with_their_two_transitions_and_what_they_break() {
     assert_eq!(first["fits"], true, "{first}");
     assert_eq!(first["from_previous"]["track"], order(&built)[0].as_str());
     assert_eq!(first["to_next"]["track"], order(&built)[2].as_str());
-    assert!(first["from_previous"]["reasons"][0].as_str().unwrap().starts_with("key: 8A to 8A"));
+    assert!(first["from_previous"]["reasons"][0]
+        .as_str()
+        .unwrap()
+        .starts_with("key: 8A to 8A"));
     let last = all.last().unwrap();
-    assert_eq!(last["id"], clash.as_str(), "the one that breaks a limit is last");
+    assert_eq!(
+        last["id"],
+        clash.as_str(),
+        "the one that breaks a limit is last"
+    );
     assert_eq!(last["fits"], false);
-    assert!(last["from_previous"]["breaks"][0].as_str().unwrap().contains("key.max_moves 1"));
+    assert!(last["from_previous"]["breaks"][0]
+        .as_str()
+        .unwrap()
+        .contains("key.max_moves 1"));
     assert!(texts(&last["new_problems"])
         .iter()
         .any(|p| p.contains("1 \u{2192} 2") && p.contains("key.max_moves 1")));
     let said = sandbox.cli(&["set-plan", "suggest", &id, "2", "--count", "10"]);
     assert!(said.status.success());
     assert!(
-        said.stdout.contains("fits") && said.stdout.contains("BREAKS the key limit (key.max_moves 1)"),
+        said.stdout.contains("fits")
+            && said
+                .stdout
+                .contains("BREAKS the key limit (key.max_moves 1)"),
         "{}",
         said.stdout
     );
@@ -223,33 +327,59 @@ fn a_pin_is_said_where_asked_and_where_it_landed_and_hold_pins_puts_it_back() {
         &format!("[[pin]]\ntrack = '{pinned}'\nclock = '0:09:00'\n"),
     );
     let pin = &built["pins"][0];
-    assert_eq!(pin["sentence"], "Pin \"Lantern 4\": asked 7:09 pm, starts 7:09 pm (on time)");
-    assert_eq!((pin["position"].as_u64(), pin["off"].as_bool()), (Some(3), Some(false)));
+    assert_eq!(
+        pin["sentence"],
+        "Pin \"Lantern 4\": asked 7:09 pm, starts 7:09 pm (on time)"
+    );
+    assert_eq!(
+        (pin["position"].as_u64(), pin["off"].as_bool()),
+        (Some(3), Some(false))
+    );
     assert_eq!(built["problems"]["count"], 0);
     let shown = sandbox.cli(&["set-plan", "show", &id]);
     assert!(
-        shown.stdout.contains("Pin \"Lantern 4\": asked 7:09 pm, starts 7:09 pm (on time)"),
+        shown
+            .stdout
+            .contains("Pin \"Lantern 4\": asked 7:09 pm, starts 7:09 pm (on time)"),
         "{}",
         shown.stdout
     );
     // The DJ's edit wins: the pinned track moves, and the answer says so.
-    let edited = ok(&sandbox, &["--json", "set-plan", "edit", &id, "--remove", "1"]);
+    let edited = ok(
+        &sandbox,
+        &["--json", "set-plan", "edit", &id, "--remove", "1"],
+    );
     let moved = "Pin \"Lantern 4\": asked 7:09 pm, starts 7:04 pm (5 min early)";
     assert_eq!(edited["plan"]["pins"][0]["sentence"], moved);
     assert_eq!(edited["plan"]["pins"][0]["off"], true);
     assert!(texts(&edited["plan"]["problems"]["sentences"]).contains(&moved.to_owned()));
     let note = &texts(&edited["notes"])[0];
     assert!(
-        note.starts_with("This edit moved a pinned track off its place.") && note.contains(moved) && note.contains("--hold-pins"),
+        note.starts_with("This edit moved a pinned track off its place.")
+            && note.contains(moved)
+            && note.contains("--hold-pins"),
         "{note}"
     );
     let extra = rbl_db::fixture::track_id(9);
     let held = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--insert", &extra, "4", "--hold-pins"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--insert",
+            &extra,
+            "4",
+            "--hold-pins",
+        ],
     );
     let pin = &held["plan"]["pins"][0];
-    assert_eq!((pin["position"].as_u64(), pin["off"].as_bool()), (Some(3), Some(false)), "{pin}");
+    assert_eq!(
+        (pin["position"].as_u64(), pin["off"].as_bool()),
+        (Some(3), Some(false)),
+        "{pin}"
+    );
     assert!(texts(&held["notes"])[0].starts_with("Hold pins: moved \"Lantern 4\" to position 3"));
 }
 
@@ -260,22 +390,48 @@ fn a_draft_keeps_its_history_and_any_revision_can_be_restored() {
     let start = order(&built);
     let first = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--swap", "1", "2", "--source", "agent:fixture"],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--swap",
+            "1",
+            "2",
+            "--source",
+            "agent:fixture",
+        ],
     );
-    let second = ok(&sandbox, &["--json", "set-plan", "edit", &id, "--swap", "3", "4"]);
-    let third = ok(&sandbox, &["--json", "set-plan", "edit", &id, "--remove", "4"]);
+    let second = ok(
+        &sandbox,
+        &["--json", "set-plan", "edit", &id, "--swap", "3", "4"],
+    );
+    let third = ok(
+        &sandbox,
+        &["--json", "set-plan", "edit", &id, "--remove", "4"],
+    );
     let history = ok(&sandbox, &["--json", "set-plan", "history", &id]);
     let revisions = history["revisions"].as_array().unwrap();
     assert_eq!(revisions.len(), 4);
     assert_eq!(history["revision"], third["run"]);
-    let what: Vec<&str> = revisions.iter().map(|r| r["what"].as_str().unwrap()).collect();
+    let what: Vec<&str> = revisions
+        .iter()
+        .map(|r| r["what"].as_str().unwrap())
+        .collect();
     assert_eq!(
         what[0],
-        format!("remove 4 (\"Lantern {}\")", title_number(&second["plan"], 3))
+        format!(
+            "remove 4 (\"Lantern {}\")",
+            title_number(&second["plan"], 3)
+        )
     );
     assert_eq!(what[1], "swap 3 and 4");
     assert_eq!(what[2], "swap 1 and 2");
-    assert!(what[3].starts_with("built a Set plan of 4 tracks"), "{}", what[3]);
+    assert!(
+        what[3].starts_with("built a Set plan of 4 tracks"),
+        "{}",
+        what[3]
+    );
     assert_eq!(revisions[0]["current"], true);
     assert_eq!(revisions[2]["revision"], first["run"]);
     assert_eq!(revisions[2]["source"], "agent:fixture");
@@ -283,27 +439,49 @@ fn a_draft_keeps_its_history_and_any_revision_can_be_restored() {
     assert_eq!(revisions[0]["tracks"], 3);
     assert!(revisions[0]["at"].as_i64().unwrap() > 1_600_000_000_000);
     let said = sandbox.cli(&["set-plan", "history", &id]);
-    assert!(said.stdout.contains("swap 1 and 2") && said.stdout.contains("(now)"), "{}", said.stdout);
+    assert!(
+        said.stdout.contains("swap 1 and 2") && said.stdout.contains("(now)"),
+        "{}",
+        said.stdout
+    );
 
     // Undo is the latest edit, and says which it was.
     let undone = ok(&sandbox, &["--json", "set-plan", "edit", &id, "--undo"]);
     assert_eq!(undone["undid"]["revision"], third["run"]);
     assert_eq!(order(&undone["plan"]), order(&second["plan"]));
-    assert!(texts(&undone["notes"])[0].starts_with(&format!("Undid revision {}: remove 4", third["run"])));
+    assert!(texts(&undone["notes"])[0]
+        .starts_with(&format!("Undid revision {}: remove 4", third["run"])));
     // The earlier one, by its revision.
     let restored = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--restore", &first["run"].to_string()],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--restore",
+            &first["run"].to_string(),
+        ],
     );
     assert_eq!(order(&restored["plan"]), order(&first["plan"]));
     assert_eq!(restored["restored"], first["run"]);
     let back = ok(
         &sandbox,
-        &["--json", "set-plan", "edit", &id, "--restore", &revisions[3]["revision"].to_string()],
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--restore",
+            &revisions[3]["revision"].to_string(),
+        ],
     );
     assert_eq!(order(&back["plan"]), start, "back to the build");
     assert_eq!(
-        ok(&sandbox, &["--json", "set-plan", "history", &id])["revisions"].as_array().unwrap().len(),
+        ok(&sandbox, &["--json", "set-plan", "history", &id])["revisions"]
+            .as_array()
+            .unwrap()
+            .len(),
         7,
         "an undo and a restore are revisions too"
     );
@@ -311,7 +489,9 @@ fn a_draft_keeps_its_history_and_any_revision_can_be_restored() {
     assert!(missing.error_json()["error"]["message"]
         .as_str()
         .unwrap()
-        .contains(&format!("has no revision 987654: `set-plan history {id}` lists them")));
+        .contains(&format!(
+            "has no revision 987654: `set-plan history {id}` lists them"
+        )));
 }
 
 fn title_number(plan: &Value, position: usize) -> u32 {
@@ -331,49 +511,107 @@ fn deleting_a_draft_says_what_stays_linked_and_unlink_removes_the_recipe() {
     let (id, _, _) = draft(&sandbox, "");
     let saved = ok(
         &sandbox,
-        &["--json", "set-plan", "to-playlist", &id, "--name", "Harbour lights", "--source", "agent:fixture"],
+        &[
+            "--json",
+            "set-plan",
+            "to-playlist",
+            &id,
+            "--name",
+            "Harbour lights",
+            "--source",
+            "agent:fixture",
+        ],
     );
     let playlist = saved["playlist"].as_str().unwrap().to_owned();
-    let preview = ok(&sandbox, &["--json", "set-plan", "delete", &id, "--dry-run"]);
+    let preview = ok(
+        &sandbox,
+        &["--json", "set-plan", "delete", &id, "--dry-run"],
+    );
     assert_eq!(preview["deleted"], false);
-    assert!(preview.get("previous_name").is_none(), "a deletion is not a rename");
-    assert_eq!(preview["linked_playlists"][0]["playlist_id"], playlist.as_str());
+    assert!(
+        preview.get("previous_name").is_none(),
+        "a deletion is not a rename"
+    );
+    assert_eq!(
+        preview["linked_playlists"][0]["playlist_id"],
+        playlist.as_str()
+    );
     assert_eq!(preview["linked_playlists"][0]["name"], "Harbour lights");
     let message = preview["message"].as_str().unwrap();
     assert!(
         message.starts_with("Would delete the draft \"Lanterns\"")
             && message.contains("Its Recipe stays on the playlist \"Harbour lights\"")
-            && message.contains(&format!("`wreckordbox set-plan unlink {playlist}` removes it")),
+            && message.contains(&format!(
+                "`wreckordbox set-plan unlink {playlist}` removes it"
+            )),
         "{message}"
     );
     let listed = ok(&sandbox, &["--json", "set-plan", "list"]);
     assert_eq!(listed["linked_playlists"][0]["plan_exists"], true);
     let deleted = sandbox.cli(&["set-plan", "delete", &id, "--source", "agent:fixture"]);
-    assert!(deleted.stdout.starts_with("Deleted the draft \"Lanterns\""), "{}", deleted.stdout);
+    assert!(
+        deleted.stdout.starts_with("Deleted the draft \"Lanterns\""),
+        "{}",
+        deleted.stdout
+    );
     let listed = ok(&sandbox, &["--json", "set-plan", "list"]);
     let link = &listed["linked_playlists"][0];
     assert_eq!(link["playlist_id"], playlist.as_str());
-    assert_eq!(link["plan_exists"], false, "a link to a deleted draft is not listed as if it were kept");
+    assert_eq!(
+        link["plan_exists"], false,
+        "a link to a deleted draft is not listed as if it were kept"
+    );
     assert_eq!(link["plan_name"], "Lanterns");
     assert!(ok(&sandbox, &["--json", "playlists", "tracks", &playlist])["set_plan"].is_object());
 
     ok(&sandbox, &["--json", "protection", "on"]);
-    let would = ok(&sandbox, &["--json", "set-plan", "unlink", "Harbour lights", "--dry-run"]);
-    assert_eq!((would["unlinked"].as_bool(), would["set_plan"]["kept"].as_bool()), (Some(false), Some(false)));
+    let would = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "unlink",
+            "Harbour lights",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(
+        (
+            would["unlinked"].as_bool(),
+            would["set_plan"]["kept"].as_bool()
+        ),
+        (Some(false), Some(false))
+    );
     let unlinked = ok(
         &sandbox,
-        &["--json", "set-plan", "unlink", "Harbour lights", "--source", "agent:fixture"],
+        &[
+            "--json",
+            "set-plan",
+            "unlink",
+            "Harbour lights",
+            "--source",
+            "agent:fixture",
+        ],
     );
     assert_eq!(unlinked["playlist"], playlist.as_str());
     assert_eq!(unlinked["unlinked"], true);
-    assert!(unlinked["run"].as_i64().is_some(), "a Sidecar change in its own Run, with Library Protection on");
-    assert!(ok(&sandbox, &["--json", "set-plan", "list"])["linked_playlists"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert!(
+        unlinked["run"].as_i64().is_some(),
+        "a Sidecar change in its own Run, with Library Protection on"
+    );
+    assert!(
+        ok(&sandbox, &["--json", "set-plan", "list"])["linked_playlists"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let shown = ok(&sandbox, &["--json", "playlists", "tracks", &playlist]);
     assert!(shown.get("set_plan").is_none(), "{}", shown["set_plan"]);
-    assert_eq!(shown["tracks"].as_array().unwrap().len(), 4, "the playlist keeps its tracks");
+    assert_eq!(
+        shown["tracks"].as_array().unwrap().len(),
+        4,
+        "the playlist keeps its tracks"
+    );
     let again = sandbox.cli(&["--json", "set-plan", "unlink", &playlist]);
     assert!(again.error_json()["error"]["message"]
         .as_str()

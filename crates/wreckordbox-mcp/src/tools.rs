@@ -975,8 +975,9 @@ pub fn catalogue() -> Vec<Tool> {
         wreckordbox_service::cues::REMOVE,
         "Removes cues (memory cues, hot cues, loops) from a track, by the ids `read_cues` lists: all of them \
          or, when one is not a cue of that track, none. Only when the DJ asked for those cues to go. One \
-         Undo step in the window (\"Remove cues\"), which is how it is taken back: Unwind does not reverse \
-         cue edits (`wreckordbox cues remove`).",
+         Undo step in the window (\"Remove cues\"), and `change_run_unwind` of its Run puts the cues back \
+         with their positions, colours, names and hot-cue slots; a pad taken by another cue since refuses \
+         the Unwind (`wreckordbox cues remove`).",
         vec![
             ("track", text(TRACK_ID)),
             ("cues", texts("The ids of the cues to remove, as `read_cues` lists them.")),
@@ -1594,6 +1595,10 @@ pub fn catalogue() -> Vec<Tool> {
                     "Rows of the cut list to skip: `truncated.next_skip` of the answer before.",
                 ),
             );
+        }
+        if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
+            tool.description.push(' ');
+            tool.description.push_str(&note);
         }
         if tool.changes() && (bulk_tracks(tool.command) || bulk_other(tool.command)) {
             tool.properties.insert(

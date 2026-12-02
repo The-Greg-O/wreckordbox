@@ -416,8 +416,7 @@ fn cues_are_listed_and_removed_as_one_undoable_edit_in_the_agents_run_and_the_wi
         .expect("cues_changed");
     assert_eq!(told.data["track_id"], track.as_str());
 
-    // Unwind does not reverse cue edits (it says so and changes nothing);
-    // the DJ takes them back with Undo in the window.
+    // Unwind puts the removed cues back (an agent cannot press Undo).
     let unwound = ok(
         &sandbox,
         &[
@@ -428,15 +427,12 @@ fn cues_are_listed_and_removed_as_one_undoable_edit_in_the_agents_run_and_the_wi
             "agent:cue-tidier",
         ],
     );
-    assert_eq!(unwound["reversed"], 0, "{unwound}");
+    assert_eq!(unwound["reversed"], 1, "{unwound}");
     assert_eq!(
-        unwound["entries"][0]["status"], "cannot_reverse",
+        unwound["entries"][0]["status"], "will_reverse",
         "{unwound}"
     );
-    assert_eq!(
-        cue_ids(&ok(&sandbox, &["cues", "list", &track])),
-        [ids[1].clone()]
-    );
+    assert_eq!(cue_ids(&ok(&sandbox, &["cues", "list", &track])), ids);
 }
 
 fn json_of(value: &serde_json::Value, key: &str) -> serde_json::Value {

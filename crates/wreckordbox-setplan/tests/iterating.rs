@@ -208,7 +208,10 @@ fn a_pin_no_choice_can_bring_within_a_minute_is_a_problem_in_the_djs_terms() {
         pin.sentence,
         "Pin \"Track 2\": asked 7:07 pm, starts 7:09 pm (2 min late)"
     );
-    assert_eq!(built.problems.sentences, std::slice::from_ref(&pin.sentence));
+    assert_eq!(
+        built.problems.sentences,
+        std::slice::from_ref(&pin.sentence)
+    );
     assert_eq!(built.problems.count, 1);
     assert!(built.violations.contains(&pin.sentence));
 }

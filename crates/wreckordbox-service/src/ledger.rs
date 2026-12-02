@@ -433,7 +433,7 @@ pub mod stored {
                         .collect::<Vec<Value>>(),
                 }))
             }
-            _ => None,
+            other => crate::unwind_library::store(other),
         }
     }
 
@@ -537,7 +537,7 @@ pub mod stored {
                     rbl_library::judgements::Judgements { changes },
                 ))
             }
-            _ => None,
+            _ => crate::unwind_library::restore(kind, payload),
         }
     }
 
@@ -641,7 +641,7 @@ pub mod stored {
                     after: field(change, "after"),
                 }
             })),
-            _ => {}
+            _ => values.extend(crate::unwind_library::values(kind, payload)),
         }
         if undone {
             for value in &mut values {
@@ -707,7 +707,7 @@ pub mod stored {
         }
     }
 
-    fn json_sql(value: &Value) -> Option<Sql> {
+    pub(crate) fn json_sql(value: &Value) -> Option<Sql> {
         match value {
             Value::Null => Some(Sql::Null),
             Value::Number(number) => number.as_i64().map(Sql::Integer),
@@ -2162,7 +2162,7 @@ impl Keeper {
             let at = now();
             // An assertion of MyTags changed nothing: nothing to take back.
             let reversible = draft.payload.is_some()
-                && !matches!(draft.kind, "key_edit" | "audio_key_tag_partial" | "set_plan_playlist" | TAG_ASSERTION_KIND);
+                && !matches!(draft.kind, "key_edit" | "audio_key_tag_partial" | TAG_ASSERTION_KIND);
             let (follow, unworked) = match draft.follow {
                 Ok(follow) => (follow, None),
                 Err(why) => (wreckordbox_sidecar::mutant_follow::Follow::default(), Some(why)),
