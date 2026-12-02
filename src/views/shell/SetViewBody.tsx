@@ -91,6 +91,14 @@ export interface SetViewBodyProps {
   measureUnavailable?: string | null | undefined;
 }
 
+/** A drag picture of nothing: the row in hand is drawn by the list itself. */
+const EMPTY_DRAG_IMAGE: HTMLImageElement | HTMLCanvasElement = (() => {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  return canvas;
+})();
+
 export function SetViewBody({
   title,
   titleTooltip,
@@ -172,6 +180,49 @@ export function SetViewBody({
   const dragged = useRef<number | null>(null);
   /** The gap a dragged row would land in: the row under the pointer and which side of it. */
   const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
+  /** The row in hand: a copy of the row at its own size that follows the pointer. */
+  const inHand = useRef<{ node: HTMLElement; follow: (e: DragEvent) => void } | null>(null);
+  const putDownRow = useCallback(() => {
+    const held = inHand.current;
+    if (held) {
+      document.removeEventListener("dragover", held.follow, true);
+      held.node.remove();
+      inHand.current = null;
+    }
+    setDraggingIndex(null);
+  }, []);
+  useEffect(() => putDownRow, [putDownRow]);
+  const pickUpRow = (e: React.DragEvent<HTMLElement>) => {
+    putDownRow();
+    const row = e.currentTarget;
+    const box = row.getBoundingClientRect();
+    // The engine's own drag picture is drawn larger than the row on some
+    // displays, so it is replaced by nothing and the copy is ours.
+    e.dataTransfer.setDragImage(EMPTY_DRAG_IMAGE, 0, 0);
+    const node = row.cloneNode(true) as HTMLElement;
+    node.removeAttribute("data-plan-row");
+    node.removeAttribute("data-drop");
+    node.removeAttribute("data-dragging");
+    node.setAttribute("data-in-hand", "");
+    node.setAttribute("aria-hidden", "true");
+    const grab = e.clientY - box.top;
+    Object.assign(node.style, {
+      position: "fixed",
+      transform: "none",
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+    });
+    document.body.appendChild(node);
+    const follow = (ev: DragEvent) => {
+      if (ev.clientX === 0 && ev.clientY === 0) return;
+      node.style.top = `${ev.clientY - grab}px`;
+    };
+    document.addEventListener("dragover", follow, true);
+    inHand.current = { node, follow };
+  };
   const [columnPrefs, setColumnPrefs] = useState<SetViewColumnPrefs>(loadSetViewColumns);
   const [columnMenu, setColumnMenu] = useState<{ x: number; y: number } | null>(null);
   const listColumns = useMemo(() => shownSetViewColumns(columnPrefs), [columnPrefs]);
@@ -668,10 +719,13 @@ export function SetViewBody({
           style={{ ...style, ...gridVars }}
           draggable
           data-drop={dropAt?.index === i ? (dropAt.after ? "after" : "before") : undefined}
+          data-dragging={draggingIndex === i || undefined}
           onDragStart={e => {
             dragged.current = i;
             e.dataTransfer.setData("application/x-wreckordbox-plan", String(i));
             e.dataTransfer.effectAllowed = "move";
+            pickUpRow(e);
+            setDraggingIndex(i);
           }}
           onDragOver={e => {
             if (dragged.current === null) return;
@@ -693,8 +747,9 @@ export function SetViewBody({
             if (to !== null) move(dragged.current, to);
             dragged.current = null;
             setDropAt(null);
+            putDownRow();
           }}
-          onDragEnd={() => { dragged.current = null; setDropAt(null); }}
+          onDragEnd={() => { dragged.current = null; setDropAt(null); putDownRow(); }}
           onClick={() => choose(track, false, true)}
           onDoubleClick={() => { void load(track, 0); }}
           onKeyDown={e => {
