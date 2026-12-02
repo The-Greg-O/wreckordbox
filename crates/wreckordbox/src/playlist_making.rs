@@ -24,7 +24,8 @@ pub enum PlaylistMakeCommands {
         /// Its first tracks, in order: the ID column of `tracks list`.
         #[arg(value_name = "TRACK_ID")]
         tracks: Vec<String>,
-        /// The folder to make it in: an ID of `playlists tree`. Left out,
+        /// The folder to make it in: an ID of `playlists tree` or its exact
+        /// name. Left out,
         /// the top level.
         #[arg(long, value_name = "FOLDER_ID")]
         parent: Option<String>,

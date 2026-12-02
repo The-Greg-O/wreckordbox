@@ -408,6 +408,12 @@ fn a_change_under_library_protection_is_refused_and_changes_nothing() {
     server.start();
     let error = refused(&server.call("change_track_rating", json!({"id": "10003", "rating": 5})));
     assert_eq!(error["code"], "library_protected", "{error}");
+    // An agent is told whose decision the switch is, never to turn it.
+    assert_eq!(
+        error["message"],
+        "Library Protection is on. Turning it off is the DJ's decision: ask him to turn it off in Preferences, then try again.",
+        "{error}"
+    );
     let error = refused(&server.call(
         "change_mytag_assign",
         json!({"id": fixture::MY_TAG_PEAK, "tracks": ["10003"]}),
@@ -2290,5 +2296,204 @@ fn no_read_answers_more_than_one_answers_worth_on_a_large_library() {
     assert!(
         over.is_empty(),
         "over one answer's worth: {over:?}\nall: {sizes:?}"
+    );
+}
+
+/// Generated audio, known by construction (the Intensity crate's own).
+#[path = "../../wreckordbox-intensity/tests/common/mod.rs"]
+mod signals;
+
+/// Adds a track with generated audio to the fixture Library, before any
+/// service starts, and answers its identifier.
+fn import_audio(sandbox: &Sandbox, name: &str, samples: &[f32]) -> String {
+    let path = sandbox.path("audio").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    signals::write_wav(&path, signals::RATE, 1, samples, false);
+    let mut writer =
+        rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+    writer.disable_automatic_backups();
+    writer.import_file(&path).unwrap()
+}
+
+#[test]
+fn intensity_is_measured_a_batch_at_a_time_and_found_through_the_track_query() {
+    let sandbox = Sandbox::new();
+    let hard = import_audio(&sandbox, "Glass Tide.wav", &signals::loud_busy(4.0));
+    let soft = import_audio(&sandbox, "Low Lantern.wav", &signals::quiet_sparse(4.0));
+    let between = import_audio(
+        &sandbox,
+        "Salt Road.wav",
+        &signals::loud_busy_at(4.0, 110.0, 0.4),
+    );
+    // A fixture track has no audio file: it cannot be measured.
+    let missing = fixture::track_id(3);
+    {
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        let playlist = writer.create_playlist("Dune Session", "root").unwrap();
+        writer
+            .add_tracks(
+                &playlist,
+                &[missing.clone(), hard.clone(), soft.clone(), between.clone()],
+            )
+            .unwrap();
+        writer.add_cue(&hard, 0, 1_000).unwrap();
+        writer.add_cue(&hard, 0, 2_000).unwrap();
+        writer.add_cue(&hard, 1, 3_000).unwrap();
+        writer.add_cue(&soft, 0, 1_000).unwrap();
+    }
+    let mut server = sandbox.server();
+    server.start();
+
+    // The first batch: two tracks tried, one cannot be measured.
+    let result = server.call(
+        "change_intensity_measure",
+        json!({"playlist": "Dune Session", "max": 2}),
+    );
+    let first = structured(&result).clone();
+    assert_eq!(first["total"], 4, "{first}");
+    assert_eq!(first["already_measured"], 0, "{first}");
+    assert_eq!(first["measured"], 1, "{first}");
+    assert_eq!(first["failed"], 1, "{first}");
+    assert_eq!(first["remaining"], 2, "{first}");
+    assert_eq!(first["done"], false, "{first}");
+    assert_eq!(first["next"], json!({"skip": 1}), "{first}");
+    assert_eq!(first["tracks"][0]["status"], "failed", "{first}");
+    assert!(first["tracks"][0]["error"].is_string(), "{first}");
+    assert!(first["tracks"][1]["intensity"].is_number(), "{first}");
+    // The Run is the agent's own; the Measurement is the tool's.
+    let run = first["run"].as_i64().unwrap();
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": run, "limit": 1}))
+        .unwrap();
+    assert_eq!(shown["run"]["source"]["kind"], "agent", "{shown}");
+
+    // The next batch passes over the track that failed, and finishes.
+    let result = server.call(
+        "change_intensity_measure",
+        json!({"playlist": "Dune Session", "max": 2, "skip": 1}),
+    );
+    let second = structured(&result).clone();
+    assert_eq!(second["already_measured"], 1, "{second}");
+    assert_eq!(second["measured"], 2, "{second}");
+    assert_eq!(second["remaining"], 0, "{second}");
+    assert_eq!(second["done"], true, "{second}");
+    assert!(second.get("next").is_none(), "{second}");
+
+    // Asked again, nothing is measured twice.
+    let result = server.call(
+        "change_intensity_measure",
+        json!({"ids": [hard, soft, between]}),
+    );
+    let again = structured(&result).clone();
+    assert_eq!(again["already_measured"], 3, "{again}");
+    assert_eq!(again["measured"], 0, "{again}");
+    assert_eq!(again["done"], true, "{again}");
+    assert!(again["run"].is_null(), "{again}");
+
+    // One track in a few numbers; the curve only when asked for.
+    let result = server.call("read_intensity", json!({"id": hard}));
+    let compact = structured(&result).clone();
+    assert_eq!(compact["measured"], true, "{compact}");
+    let hardest = compact["intensity"].as_f64().unwrap();
+    assert!(compact["mean"].as_f64().unwrap() <= hardest, "{compact}");
+    assert!(compact["low"].as_f64().unwrap() <= hardest, "{compact}");
+    assert_eq!(compact["version"], compact["method_version"], "{compact}");
+    assert!(compact["audio"].is_string(), "{compact}");
+    assert!(compact.to_string().len() < 1_000, "{compact}");
+    let result = server.call("read_intensity", json!({"id": hard, "curve": true}));
+    let whole = structured(&result).clone();
+    assert_eq!(
+        whole["intensity"]["value"]["summary"]["intensity"], compact["intensity"],
+        "{whole}"
+    );
+    assert!(
+        whole["intensity"]["value"]["curve"]["intensity"].is_array(),
+        "{whole}"
+    );
+    let result = server.call("read_intensity", json!({"id": missing, "wait_ms": 0}));
+    let none = structured(&result).clone();
+    assert_eq!(none["measured"], false, "{none}");
+    assert!(none["intensity"].is_null(), "{none}");
+
+    // The track query answers Intensity and the cue counts, and filters on them.
+    let result = server.call(
+        "read_tracks_query",
+        json!({"playlist": "Dune Session", "fields": ["intensity", "memory_cues", "hot_cues"]}),
+    );
+    let page = structured(&result).clone();
+    let row = |id: &str| {
+        page["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|track| track["id"] == id)
+            .unwrap_or_else(|| panic!("{id} in {page}"))
+            .clone()
+    };
+    assert_eq!(row(&hard)["intensity"], compact["intensity"], "{page}");
+    assert_eq!(row(&hard)["memory_cues"], 2, "{page}");
+    assert_eq!(row(&hard)["hot_cues"], 1, "{page}");
+    assert_eq!(row(&soft)["memory_cues"], 1, "{page}");
+    assert!(row(&missing)["intensity"].is_null(), "{page}");
+    assert!(row(&missing).get("intensity").is_some(), "{page}");
+    assert!(
+        row(&hard)["intensity"].as_f64() > row(&soft)["intensity"].as_f64(),
+        "{page}"
+    );
+    let ids = |arguments: Value| -> Vec<String> {
+        let mut server = sandbox.server();
+        server.start();
+        let result = server.call("read_tracks_query", arguments);
+        structured(&result)["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|track| track["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(ids(json!({"memory_cues": "2.."})), vec![hard.clone()]);
+    assert_eq!(
+        ids(json!({"hot_cues": "1..", "limit": 200})),
+        vec![hard.clone()]
+    );
+    assert_eq!(
+        ids(json!({"playlist": "Dune Session", "intensity": "none"})),
+        vec![missing.clone()]
+    );
+    let threshold = (row(&hard)["intensity"].as_f64().unwrap()
+        + row(&soft)["intensity"].as_f64().unwrap())
+        / 2.0;
+    let above = ids(json!({"intensity": format!("{threshold:.3}..")}));
+    assert!(above.contains(&hard) && !above.contains(&soft), "{above:?}");
+    let below = ids(json!({"intensity": format!("..{threshold:.3}")}));
+    assert!(below.contains(&soft) && !below.contains(&hard), "{below:?}");
+}
+
+#[test]
+fn an_unknown_track_field_is_refused_with_the_valid_ones() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let error = refused(&server.call("read_tracks_query", json!({"fields": ["mytags"]})));
+    assert_eq!(error["code"], "bad_request", "{error}");
+    let message = error["message"].as_str().unwrap();
+    for field in ["my_tags", "intensity", "memory_cues", "hot_cues", "genre"] {
+        assert!(message.contains(field), "{message}");
+    }
+    // Intensity is the query's to answer: said, not silently left out.
+    let error = refused(&server.call(
+        "read_playlist_tracks",
+        json!({"id": "1", "fields": ["intensity"]}),
+    ));
+    assert_eq!(error["code"], "bad_request", "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("read_tracks_query"),
+        "{error}"
     );
 }

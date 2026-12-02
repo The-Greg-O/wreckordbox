@@ -71,7 +71,10 @@ protected. They are not suggestions.
   Run and kind the Ledger already recorded; never substitute the DJ or guess.
 - **Never turn Library Protection off** (`protection off`) unless the DJ asked
   you to. While it is on, every change you try is refused; that is the DJ
-  saying "not now". Turning it back on (`protection on`) is always safe.
+  saying "not now". The refusal an agent gets says so: "Library Protection is
+  on. Turning it off is the DJ's decision: ask him to turn it off in
+  Preferences, then try again." Tell the DJ that and wait; do not turn it off
+  yourself. Turning it back on (`protection on`) is always safe.
 - **Never turn "Assistants may only propose" off** (`assistants propose-only off`)
   unless the DJ asked you to. While it is on, every Library edit from an
   `agent:*` source is refused with `propose_only`; record Facts for Review
@@ -242,9 +245,12 @@ wreckordbox --json tracks query --key 8A --key 9A --bpm 124..128 --limit 100
 wreckordbox --json tracks query --mytag "Peak" --energy 4..5
 wreckordbox --json tracks query --mytag-in Situation "Peak time" --prep-colour none
 wreckordbox --json tracks query --playlist "Friday" --analysed yes
+wreckordbox --json tracks query --playlist "Friday" --memory-cues 0 --intensity 0.6..
+wreckordbox --json tracks query --intensity none --compact --fields intensity,hot_cues
 ```
 
-Every option must hold. Page with `--offset`: each page's `next_offset` is
+Every option must hold. `--memory-cues`, `--hot-cues` and `--intensity` find
+tracks by their cue counts and stored Intensity (`none`: not measured yet). Page with `--offset`: each page's `next_offset` is
 the offset of the next page, `null` on the last. `tracks list --filter TEXT` is
 the window's search box, six columns only. `mytags list` gives the tag
 identifiers and names to filter by.
@@ -743,6 +749,7 @@ wreckordbox --json tracks show 10001 10002 --fields id,title,energy,prep_colour
  "bpm": 128.01, "key": "", "rating": 0, "energy": null, "colour_id": 0, "colour": null, "prep_colour": null,
  "comment": "", "year": null, "date_added": null, "duration_seconds": 2, "play_count": 0, "analysed": true,
  "file_name": "Fixture Track 1.wav", "location": "/.../Fixture Track 1.wav",
+ "memory_cues": 0, "hot_cues": 2,
  "my_tags": [], "playlists": [{"id": "900000", "name": "Playlist 0"}]}
 ```
 
@@ -787,8 +794,20 @@ hold. Options: `--search`, `--title`, `--artist`, `--album`, `--genre`,
 (1 to 5, 0 for none, repeatable), `--bpm-range` (repeatable), `--prep-colour`
 (repeatable, or `none`), `--analysed yes|no`, `--mytag NAME` (repeatable: all
 of), `--mytag-in CATEGORY TAG` with `--mytag-any CATEGORY`, `--playlist NAME|ID`,
+`--memory-cues`/`--hot-cues` (a count or a range: `0` none, `2..` two or
+more; memory loops count as memory cues), `--intensity` (`0.6..`, `..0.4`,
+`0.5..0.7`, or `none` for tracks with no current Intensity),
 `--limit` (50), `--offset` (0), `--compact` (requires `--json`),
 `--fields genre,album` (additional fields; requires `--compact`).
+
+Every record carries `memory_cues` and `hot_cues`. `intensity` is in a record
+when `--intensity` or `--fields intensity` asks for it: the track at its
+hardest (0 to 1) as last recorded by the method version in use, `null` when
+there is none (never measured, or waiting to be measured again). It comes
+from the Sidecar; no audio is read. `--fields` also takes `memory_cues`,
+`hot_cues` and `intensity`; a field it does not know is refused
+(`bad_request`) with the list of valid ones. MCP `read_tracks_query` takes the
+same three as arguments and as `fields`.
 
 ```sh
 wreckordbox --json tracks query --bpm 128..128.05 --limit 2
@@ -797,8 +816,10 @@ wreckordbox --json tracks query --bpm 128..128.05 --limit 2
 {"total": 6, "offset": 0, "limit": 2, "next_offset": 2, "tracks": [ /* full records, as tracks show */ ]}
 ```
 
-Fails: `bad_request` for a range or value it cannot read; a MyTag or category
-the Library no longer has is left out and said so.
+Fails: `bad_request` for a range, value or field it cannot read, and for a
+playlist name more than one playlist carries (the message lists each one's
+identifier and folder); a MyTag or category the Library no longer has is left
+out and said so.
 
 ### `wreckordbox tracks rate`
 
@@ -996,6 +1017,16 @@ and result as `mytags assign`.
 
 The group for the playlist tree. Takes the Run options.
 
+**Naming a playlist.** Everywhere a command takes a playlist or a folder
+(`playlists ...`, `--parent`, `tracks query --playlist`,
+`intensity measure --playlist`, `mutants create|list --playlist`,
+`stick dry-run|load`, and the MCP tools that mirror them) give its
+identifier or its exact name. An identifier is tried first. A name more than
+one list carries is refused (`bad_request`) with the candidates:
+`2 playlists are named "Warm-up"; name one by its identifier: 900004
+(playlist in Gigs / Friday), 900009 (playlist at the top level)`. Answers and
+the Ledger always carry identifiers.
+
 ### `wreckordbox playlists tree`
 
 Reads folders, playlists and intelligent playlists (with their rule).
@@ -1007,7 +1038,7 @@ Reads folders, playlists and intelligent playlists (with their rule).
 ### `wreckordbox playlists tracks`
 
 Reads a playlist's tracks in order (an intelligent playlist: what its rule
-admits now; a folder: every playlist in it). Arguments: `<ID>`, `--limit` (50).
+admits now; a folder: every playlist in it). Arguments: `<ID|NAME>`, `--limit` (50).
 
 ```json
 {"playlist": {"id": "900000", "name": "Playlist 0", "kind": "playlist"}, "total": 5,
@@ -1149,6 +1180,12 @@ off), which is recorded with the turn; the tool is marked as one a person
 should confirm (`destructiveHint`). Never call it to get past a
 `library_protected` refusal.
 
+What a `library_protected` refusal says depends on who is told. A change under
+an `agent:*` source, or joined to an agent's Run, is told: "Library Protection
+is on. Turning it off is the DJ's decision: ask him to turn it off in
+Preferences, then try again." Pass that on and stop. The DJ's own hand (the
+window, `--source dj`, or no source) is told how to turn it off.
+
 ### `wreckordbox assistants`
 
 The group for how AI assistants may interact with the Library. Takes `--source`
@@ -1231,8 +1268,8 @@ its place. Ask again in a moment.
 ### `wreckordbox stick dry-run`
 
 Reads the Library and the Stick and writes nothing: what loading these
-playlists would do. Arguments: `<STICK> <PLAYLIST_ID>...` (a folder stands for
-everything in it).
+playlists would do. Arguments: `<STICK> <PLAYLIST_ID>...` (identifiers or
+exact names; a folder stands for everything in it).
 
 ```sh
 wreckordbox --json stick dry-run /run/media/dj/SPARE 900000
@@ -1822,7 +1859,7 @@ inheriting it from the track again. Arguments: `[ID]` or `--entry`, `<EDIT>`.
 ### `wreckordbox mutants create`
 
 Changes the Sidecar: makes a Mutant of one playlist entry. Arguments:
-`[ENTRY_ID]` or `--playlist ID --position N`. Nothing audible changes until it
+`[ENTRY_ID]` or `--playlist ID|NAME --position N`. Nothing audible changes until it
 is edited. Answers `{"created_run", "mutant": {...}, "run"}`.
 
 ### `wreckordbox mutants show`
@@ -2090,7 +2127,18 @@ and `intensity calibration` counts it apart.
 Changes the Sidecar: measures tracks (`[TRACK_ID]...`, or `--playlist`,
 `--search`, `--genre`, `--location`, `--energy`, `--all`), skipping current
 Measurements unless `--force`. One Run. Reads audio: about half a second a
-track, a few tracks at once.
+track, a few tracks at once. `--source agent:NAME` says who asked: it is the
+source of that Run (left out, the Run is the measuring tool's own); the
+Measurements are the tool's either way.
+
+MCP: `change_intensity_measure` measures a bounded batch and answers its
+progress. Arguments: `ids` or `playlist` (identifier or exact name), `max`
+(tracks to measure in this call: 20, at most 50), `skip`, `force`. It answers
+`total`, `already_measured`, `measured`, `reused`, `failed`, `remaining`,
+`done`, a row per track measured (`id`, `title`, `status`, `intensity`,
+`error`) and, while `done` is false, `next` with the `skip` for the next call:
+call again with it until `done`. Tracks that failed are passed over by that
+`skip`, not tried again.
 
 A track whose stored Measurement is of an older method version is **waiting to
 be measured again**, and this command measures it again (no `--force` needed).
@@ -2112,6 +2160,11 @@ from.
 ### `wreckordbox intensity show`
 
 Reads a track's Intensity. Argument: `<TRACK_ID>`. Option: `--wait-ms N`.
+
+MCP `read_intensity` answers the short form by default: `intensity` (the
+track at its hardest), `mean`, `low`, `version`, `needs_remeasure`, `audio`,
+tempo and loudness, and how many `points` the curve has. Pass `curve: true`
+for the whole Measurement with its curve, as the CLI prints it.
 
 ```json
 {"track": {"id": "10001", "title": "..."}, "intensity": null, "previous": [], "audio": "checked",
@@ -2893,7 +2946,7 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
 `read_cues`, `read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
-`read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
+`read_stems`, `read_intensity` (short by default; `curve: true` for the curve), `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_playlist_set_view`, `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
 `read_set_plan_suggest`, `read_set_plan_history`,
@@ -2914,6 +2967,7 @@ Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`, `chang
 `change_lookup_check` (takes `run` only: the check's Decider and the Facts'
 web source are the service's),
 `change_mutant_create`, `change_mutant_edit`, `change_mutant_remove`,
+`change_intensity_measure` (`intensity measure`, a batch of at most 50 a call),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_lyrics_fetch` (fetches from LRCLIB and records via `lyrics.set`; never returns lyric text),
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).

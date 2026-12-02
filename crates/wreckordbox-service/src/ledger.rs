@@ -1401,10 +1401,26 @@ impl Keeper {
             Ok(Some(target)) => target,
             Ok(None) => {
                 drop(ledger);
-                return (answer(), None);
+                let result = answer();
+                return if crate::protection::agent_in_arguments(&request.args) {
+                    (result.map_err(crate::protection::said_to_agent), None)
+                } else {
+                    (result, None)
+                };
             }
             Err(refused) => return (Err(refused), None),
         };
+        // An agent is never told to turn Library Protection off (the one
+        // place the refusal's words depend on who is asking).
+        let by_agent = match &target {
+            Target::Window => false,
+            Target::Joined {
+                source,
+                run_is_agent,
+                ..
+            } => *run_is_agent || source.kind == SourceKind::Agent,
+            Target::Own { source, .. } => source.kind == SourceKind::Agent,
+        } || crate::protection::agent_in_arguments(&request.args);
         let admitted = match &target {
             Target::Joined { run, .. } => Some(*run),
             _ => None,
@@ -1419,7 +1435,11 @@ impl Keeper {
         };
         CURRENT.with(|current| *current.borrow_mut() = Some(scope));
         drop(ledger);
-        let result = answer();
+        let result = if by_agent {
+            answer().map_err(crate::protection::said_to_agent)
+        } else {
+            answer()
+        };
         let _ledger = crate::sidecar_stick::ledger_scope();
         let scope = CURRENT.with(|current| current.borrow_mut().take());
         if let Some(run) = admitted {

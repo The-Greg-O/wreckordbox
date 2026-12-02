@@ -90,6 +90,12 @@ pub struct MeasureArgs {
     /// Measure again even where a current Measurement exists.
     #[arg(long)]
     force: bool,
+    /// Who asked for the measuring: `dj`, `agent:NAME` or `tool:NAME`. It
+    /// is the source of the Run the measuring is recorded in; the
+    /// Measurements are the measuring tool's whoever asked. Left out, the
+    /// Run is the tool's own.
+    #[arg(long, value_name = "SOURCE", value_parser = crate::facts::parse_source)]
+    source: Option<wreckordbox_service::facts::SourceArg>,
 }
 
 impl MeasureArgs {
@@ -111,6 +117,7 @@ impl MeasureArgs {
                 ..TrackSelection::default()
             }),
             force: self.force,
+            source: self.source.clone(),
         }
     }
 }

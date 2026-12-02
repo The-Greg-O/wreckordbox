@@ -84,6 +84,32 @@ pub fn refusal() -> ServiceError {
     ServiceError::new(LIBRARY_PROTECTED, MESSAGE)
 }
 
+/// What an agent is told when a change is refused: turning the switch is
+/// the DJ's decision, so the refusal must not read as an instruction to
+/// turn it.
+pub const AGENT_MESSAGE: &str = "Library Protection is on. Turning it off is the DJ's decision: ask him to turn it off in Preferences, then try again.";
+
+/// The refusal as an agent is told it: the same code, with
+/// [`AGENT_MESSAGE`] in place of the DJ's [`MESSAGE`]. Any other error is
+/// answered as it is.
+#[must_use]
+pub fn said_to_agent(mut error: ServiceError) -> ServiceError {
+    if error.code == LIBRARY_PROTECTED && error.message.contains(MESSAGE) {
+        error.message = error.message.replace(MESSAGE, AGENT_MESSAGE);
+    }
+    error
+}
+
+/// Whether a request's own arguments say its source is an agent: the
+/// commands that take no Run on the request carry `source` there.
+#[must_use]
+pub fn agent_in_arguments(args: &serde_json::Value) -> bool {
+    args.get("source")
+        .and_then(|source| source.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        == Some("agent")
+}
+
 /// Whether Library Protection is on in `state_dir`: on unless the file
 /// says off.
 #[must_use]
