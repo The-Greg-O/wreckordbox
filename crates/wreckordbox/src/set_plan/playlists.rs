@@ -32,10 +32,14 @@ pub(super) fn save(
     as_json: bool,
     a: &Save,
 ) -> Result<(String, bool), ServiceError> {
+    let description = match &a.replace {
+        Some(playlist) => format!("Replace playlist {playlist} with Set plan {}", a.id),
+        None => format!("Save Set plan {} as playlist", a.id),
+    };
     client.in_run(Some(wreckordbox_service::ledger::RunArg {
         id: None,
         source: a.source.clone(),
-        description: Some(format!("Save Set plan {} as playlist", a.id)),
+        description: Some(description),
     }));
     let mut answer: Value = client.call(
         commands::SETPLANS_TO_PLAYLIST,

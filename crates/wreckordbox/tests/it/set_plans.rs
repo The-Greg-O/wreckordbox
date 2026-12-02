@@ -1101,6 +1101,11 @@ fn playlist_round_trip_preserves_order_provenance_and_protection() {
         &["--json", "set-plan", "to-playlist", &id, "--replace", other],
     );
     assert!(changed["run"].is_object());
+    let runs = ok(&sandbox, &["--json", "runs", "list", "--limit", "1"]);
+    assert_eq!(
+        runs["runs"][0]["description"],
+        format!("Replace playlist {other} with Set plan {id}")
+    );
     let changed = ok(&sandbox, &["--json", "playlists", "tracks", other]);
     assert_eq!(changed["tracks"][1]["id"], order[2]);
     assert_eq!(changed["tracks"][2]["id"], order[2]);
