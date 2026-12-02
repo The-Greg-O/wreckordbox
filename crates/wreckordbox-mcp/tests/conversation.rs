@@ -2029,6 +2029,4 @@ fn no_read_answers_more_than_one_answers_worth_on_a_large_library() {
         over.is_empty(),
         "over one answer's worth: {over:?}\nall: {sizes:?}"
     );
-    // Say the sizes when asked (`--nocapture`), largest first.
-    println!("{sizes:?}");
 }
