@@ -36,6 +36,9 @@ pub fn rescore(recipe: &Recipe, tracks: &[Candidate], recency_as_of: Option<Stri
         .extend(super::placement::violations(recipe, tracks));
     let limits = Limits::of(recipe);
     for (i, track) in tracks.iter().enumerate() {
+        if let Some(s)=recipe.section.iter().find(|s|s.covers(positioned.at(i)) && !s.members.contains(&track.id)) {
+            plan.violations.push(format!("Position {} ({}): outside section {:?}",i+1,track.id,s.name));
+        }
         let missing = lacks(recipe, track);
         if !missing.is_empty() {
             plan.violations.push(format!(
@@ -96,7 +99,9 @@ pub fn resequence(
                 if (position == end) != (i == end) || order.contains(&i) {
                     continue;
                 }
-                let violations = scorer.broken(last, candidate, position, limits).len();
+                let violations = scorer.broken(last, candidate, position, limits).len()
+                    + usize::from(recipe.section.iter().any(|s|s.covers(positioned.at(position)) && !s.members.contains(&candidate.id)))
+                    + recipe.pin.iter().filter(|p|p.slot(tracks.len()).is_some_and(|slot|(slot==position+1)!=(candidate.id==p.track))).count();
                 let gain: f64 = scorer
                     .transition(last, candidate, position)
                     .iter()

@@ -90,6 +90,7 @@ pub(super) fn timed(recipe: &Recipe) -> bool {
 pub(super) fn allows(recipe: &Recipe, pool: &[&Candidate], prefix: &[usize], index: usize) -> bool {
     let pos = prefix.len() + 1;
     let here = pool[index];
+    if recipe.section.iter().any(|s|s.covers(recipe.at(pos-1)) && !s.members.contains(&here.id)) {return false;}
     for p in &recipe.pin {
         if p.slot(recipe.tracks)
             .is_some_and(|s| (s == pos) != (here.id == p.track))

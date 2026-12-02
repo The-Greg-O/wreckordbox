@@ -61,7 +61,7 @@
 //! newest date added in the pool, so the same Recipe and pool always give
 //! the same plan.
 mod placement;
-pub use placement::Pin;
+pub use placement::{Pin, Section};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,7 @@ pub struct Recipe {
     pub name: String,
     pub tracks: usize,
     pub pin: Vec<Pin>,
+    pub section: Vec<Section>,
     pub length_seconds: Option<u32>,
     pub overlap_seconds: u32,
     pub start_clock: Option<String>,
@@ -330,6 +331,8 @@ struct Raw {
     start_clock: Option<Spanned<String>>,
     #[serde(default)]
     pin: Vec<Spanned<Pin>>,
+    #[serde(default)]
+    section: Vec<Spanned<Section>>,
     intensity: Option<Spanned<RawIntensity>>,
     tempo: Option<Spanned<RawTempo>>,
     key: Option<Spanned<RawKey>>,
@@ -714,6 +717,7 @@ impl Check<'_> {
         let pin = self.pins(&raw.pin, tracks.filter(|n|*n>0));
         Some(Recipe {
             pin,
+            section: self.sections(raw.section),
             length_seconds,
             overlap_seconds,
             start_clock,

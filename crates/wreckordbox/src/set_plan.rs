@@ -89,6 +89,9 @@ pub struct BuildArgs {
     /// Every track with this Energy (the star rating), or a range `3..5`.
     #[arg(long, value_name = "ENERGY")]
     energy: Option<String>,
+    /// Require each MyTag in the pool selection (repeat for multiple tags).
+    #[arg(long="my-tag")]
+    my_tags: Vec<String>,
     /// Every track in the Library.
     #[arg(long)]
     all: bool,
@@ -140,7 +143,7 @@ pub fn run(
         }
         SetPlanCommands::Build(args) => {
             let (recipe, recipe_file) = read(&args.file)?;
-            let selects = args.all
+            let selects = args.all || !args.my_tags.is_empty()
                 || args.playlist.is_some()
                 || args.search.is_some()
                 || args.genre.is_some()
@@ -160,6 +163,7 @@ pub fn run(
                     playlist: args.playlist.clone(),
                     genre: args.genre.clone(),
                     energy: args.energy.clone(),
+                    my_tags: args.my_tags.clone(),
                     ..TrackSelection::default()
                 }),
                 source: args.source.clone(),

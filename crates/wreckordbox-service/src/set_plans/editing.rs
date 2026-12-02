@@ -96,7 +96,7 @@ pub(super) fn edit(
             .map_err(|e| stems::sidecar_error(&e))?
             .ok_or_else(|| invalid("this Set plan has no previous edit to undo"))?
     } else {
-        let recipe = read_recipe(stems, &before.recipe, false).map_err(|p| {
+        let mut recipe = read_recipe(stems, &before.recipe, false).map_err(|p| {
             ServiceError::new(
                 codes::RECIPE_INVALID,
                 p.iter()
@@ -117,6 +117,8 @@ pub(super) fn edit(
             })
             .collect::<Result<_, _>>()?;
         let as_of = before.plan["recency_as_of"].as_str();
+        let query=Build{ids:Vec::new(),recipe:before.recipe.clone(),recipe_file:None,source:args.source.clone(),selection:None};
+        super::resolve_sections(&mut recipe,&query,lookup)?;
         let gather = |ids: &[String]| -> Result<Vec<Candidate>, ServiceError> {
             let wanted = Build {
                 ids: ids.into(),

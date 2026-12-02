@@ -240,7 +240,8 @@ pub(crate) fn answer(
             let mut answer = checked(stems, &check.recipe, check.stored);
             if !check.stored && answer.valid && answer.recipe.as_ref().is_some_and(|r|r["pin"].as_array().is_some_and(|pins|!pins.is_empty())) {
                 let wanted = Build {recipe:check.recipe,recipe_file:None,ids:Vec::new(),selection:Some(TrackSelection::default()),source:facts::SourceArg {kind:facts::SourceKind::Dj,name:String::new()}};
-                let recipe = Recipe::parse(&wanted.recipe).map_err(|_| ServiceError::new(codes::RECIPE_INVALID,"invalid Recipe"))?;
+                let mut recipe = Recipe::parse(&wanted.recipe).map_err(|_| ServiceError::new(codes::RECIPE_INVALID,"invalid Recipe"))?;
+                resolve_sections(&mut recipe,&wanted,lookup)?;
                 let pool = lookup(&wanted)?;
                 let (candidates,_,_) = candidates(stems,&recipe,&pool)?;
                 if let Err(why) = sequence::plan(&recipe,&candidates) {
@@ -348,12 +349,22 @@ fn checked(stems: &Stems, text: &str, stored: bool) -> Checked {
     }
 }
 
+fn resolve_sections(recipe:&mut Recipe, wanted:&Build, lookup:&dyn Fn(&Build)->Result<Vec<PoolTrack>,ServiceError>)->Result<(),ServiceError> {
+    for section in &mut recipe.section {
+        let query=Build {ids:Vec::new(),selection:Some(TrackSelection {
+            playlist:section.playlist.clone(),genre:section.genre.clone(),my_tags:section.my_tags.clone(),energy:section.energy.clone(),..TrackSelection::default()
+        }),..wanted.clone()};
+        section.members=lookup(&query)?.into_iter().map(|t|t.id).collect();
+    }
+    Ok(())
+}
+
 fn build(
     stems: &Stems,
     wanted: &Build,
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
 ) -> Result<Built, ServiceError> {
-    let recipe = read_recipe(stems, &wanted.recipe, false).map_err(|problems| {
+    let mut recipe = read_recipe(stems, &wanted.recipe, false).map_err(|problems| {
         let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
         ServiceError::new(
             codes::RECIPE_INVALID,
@@ -372,6 +383,7 @@ fn build(
             "a source other than the DJ needs a name",
         ));
     }
+    resolve_sections(&mut recipe, wanted, lookup)?;
     let mut with_pins = wanted.clone();
     with_pins.ids.extend(recipe.pin.iter().map(|p| p.track.clone()));
     let pool = lookup(&with_pins)?;

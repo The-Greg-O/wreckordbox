@@ -1241,7 +1241,8 @@ pub fn catalogue() -> Vec<Tool> {
                         "search": {"type": "string"},
                         "playlist": {"type": "string"},
                         "genre": {"type": "string"},
-                        "energy": {"type": "string"}
+                        "energy": {"type": "string"},
+                        "my_tags": {"type":"array","items":{"type":"string"}}
                     },
                     "additionalProperties": false
                 }),

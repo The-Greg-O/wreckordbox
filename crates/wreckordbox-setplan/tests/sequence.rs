@@ -425,3 +425,19 @@ fn length_uses_real_durations_and_overlap() {
     let why=Recipe::parse("version=1\ntracks=3\nlength='0:15:00'").unwrap_err();
     assert!(why.iter().any(|p|p.message.contains("tracks")&&p.message.contains("length")));
 }
+
+#[test]
+fn sections_hold_members_at_each_position_and_report_shortages() {
+    let text="version=1\ntracks=4\n[[section]]\nfrom=0.0\nto=0.5\nname='Opening'\nplaylist='Opener pool'\n[[section]]\nfrom=0.5\nto=1.0\nname='Closing'\nenergy='3..5'";
+    let mut r=recipe(text);
+    r.section[0].members=["3".into(),"4".into()].into_iter().collect();
+    r.section[1].members=["1".into(),"2".into()].into_iter().collect();
+    let pool:Vec<_>=(1..=5).map(|i|track(i,120.0,"8A",0.5)).collect();
+    let built=plan(&r,&pool).unwrap();
+    assert_eq!(built.tracks[0].id,"3");
+    assert_eq!(built.tracks[2].section.as_deref(),Some("Closing"));
+    r.section[1].members.remove("2");
+    let why=plan(&r,&pool).unwrap_err().message;
+    assert!(why.contains("Closing") && why.contains("needs 2") && why.contains("has 1"),"{why}");
+    assert!(Recipe::parse(&text.replace("from=0.5","from=0.4")).unwrap_err().iter().any(|p|p.message.contains("overlap")));
+}

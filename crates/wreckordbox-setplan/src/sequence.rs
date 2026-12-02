@@ -103,6 +103,8 @@ pub struct Contribution {
 /// A track in its place in the plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placed {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub section: Option<String>,
     #[serde(default)]
     pub start_seconds: f64,
     #[serde(default)]
@@ -326,6 +328,11 @@ fn plan_with(
     if let Some(pin) = recipe.pin.iter().find(|p| !usable.iter().any(|c|c.id == p.track)) {
         let reason=left_out.iter().find(|c|c.id==pin.track).map_or("track is absent",|l|l.message.as_str());
         return Err(unsatisfiable(Blocker::Placement,Vec::new(),format!("pin {} cannot be used: {reason}",pin.track),None,Vec::new()));
+    }
+    for section in &recipe.section {
+        let need=(0..recipe.tracks).filter(|&i|section.covers(recipe.at(i))).count();
+        let have=usable.iter().filter(|t|section.members.contains(&t.id)).count();
+        if need>have { return Err(unsatisfiable(Blocker::Placement,Vec::new(),format!("Section {:?} needs {need} tracks and has {have} usable matches in this pool",section.name),None,Vec::new())); }
     }
     if usable.len() < recipe.tracks {
         let mut counts: BTreeMap<Lack, usize> = BTreeMap::new();
@@ -1411,6 +1418,7 @@ impl Scorer<'_> {
                 let c = pool[index];
                 let at = r.at(position);
                 Placed {
+                    section:r.section.iter().find(|s|s.covers(at)).map(|s|s.name.clone()),
                     start_seconds:clock.starts[position],
                     wall_clock:crate::clock::wall_time(r.start_clock.as_deref(),clock.starts[position]),
                     artist: c.artist.clone(),
