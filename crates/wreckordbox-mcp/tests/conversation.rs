@@ -1772,3 +1772,34 @@ fn a_value_the_dj_rejected_is_warned_about_before_and_after_it_is_recorded_again
     let waiting = structured(&server.call("read_review_waiting", json!({}))).clone();
     assert!(waiting.get("stale").is_none(), "{waiting}");
 }
+
+#[test]
+fn an_agent_reads_a_tracks_cues_and_removes_the_ones_the_dj_named() {
+    let sandbox = Sandbox::new();
+    let track = fixture::track_id(0);
+    {
+        // The cues are in the Library before the service reads it.
+        let mut writer = rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        writer.add_cue(&track, 0, 1_000).unwrap();
+        writer.add_cue(&track, 1, 9_000).unwrap();
+    }
+    let mut server = sandbox.server();
+    server.start();
+
+    let listed = structured(&server.call("read_cues", json!({"track": track}))).clone();
+    let cues = listed["cues"].as_array().unwrap();
+    assert_eq!(cues.len(), 2, "{listed}");
+    assert_eq!(cues[1]["kind"], "hot");
+    let memory = cues[0]["id"].as_str().unwrap().to_owned();
+
+    // A cue that is not this track's: refused, and nothing is removed.
+    let wrong = refused(&server.call("change_cues_remove", json!({"track": track, "cues": [memory, "no-such-cue"]})));
+    assert_eq!(wrong["code"], "cue_not_found", "{wrong}");
+
+    let removed = structured(&server.call("change_cues_remove", json!({"track": track, "cues": [memory]}))).clone();
+    assert_eq!(removed["removed"].as_array().unwrap().len(), 1, "{removed}");
+    let left = structured(&server.call("read_cues", json!({"track": track}))).clone();
+    assert_eq!(left["cues"].as_array().unwrap().len(), 1, "{left}");
+    assert_eq!(left["cues"][0]["kind"], "hot");
+}

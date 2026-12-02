@@ -758,6 +758,7 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || command == crate::review::commands::REVIEW_ACCEPT
         || crate::stick_rebuild::answers(command)
         || command == crate::artwork::TRACKS_ARTWORK_FILL
+        || command == crate::cues::REMOVE
         // Settings that decide how the Library is treated: recorded with
         // their caller's source in a Run (review 1.2, 2.4).
         || command == crate::protection::commands::SET

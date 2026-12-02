@@ -1584,6 +1584,9 @@ mod key_evidence;
 #[path = "service_host/analysis_lock_ledger.rs"]
 mod analysis_lock_ledger;
 
+#[path = "service_host/cue_removal.rs"]
+mod cue_removal;
+
 #[test]
 fn unwind_updates_the_window_and_is_one_undo_step() {
     let window = window();

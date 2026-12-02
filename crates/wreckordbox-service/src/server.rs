@@ -777,6 +777,9 @@ impl Shared {
                 }
                 Ok(answer)
             }
+            cues if crate::cues::answers(cues) => {
+                self.with_library(|library| crate::cues::answer(library, &self.stems, request))?
+            }
             warnings if crate::fact_warnings::answers(warnings) => {
                 // Before the Library, as Review takes them.
                 let _facts = crate::review::exclude(&self.stems);

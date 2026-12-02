@@ -955,6 +955,29 @@ pub fn catalogue() -> Vec<Tool> {
     let comments = boolean(
         "Also rewrite the tracks' comments with their MyTags: when the DJ's rekordbox adds My Tags to Comments.",
     );
+    b.read(
+        "read_cues",
+        wreckordbox_service::cues::LIST,
+        "A track's memory cues, hot cues and loops, in the order the player shows them, each with the `id` \
+         `change_cues_remove` takes, its kind, hot-cue slot, position and time (`wreckordbox cues list`).",
+        vec![("track", text(TRACK_ID))],
+        vec!["track"],
+    );
+    library(
+        &mut b,
+        "change_cues_remove",
+        wreckordbox_service::cues::REMOVE,
+        "Removes cues (memory cues, hot cues, loops) from a track, by the ids `read_cues` lists: all of them \
+         or, when one is not a cue of that track, none. Only when the DJ asked for those cues to go. One \
+         Undo step in the window (\"Remove cues\"), which is how it is taken back: Unwind does not reverse \
+         cue edits (`wreckordbox cues remove`).",
+        vec![
+            ("track", text(TRACK_ID)),
+            ("cues", texts("The ids of the cues to remove, as `read_cues` lists them.")),
+        ],
+        vec!["track", "cues"],
+        json!({}),
+    );
     library(
         &mut b,
         "change_track_rating",

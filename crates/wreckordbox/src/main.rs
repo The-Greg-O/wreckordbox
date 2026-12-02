@@ -7,6 +7,7 @@
 mod assistants;
 mod backup;
 mod barriers;
+mod cues;
 mod decisions;
 mod fact_warnings;
 mod facts;
@@ -271,6 +272,14 @@ enum Commands {
         #[command(subcommand)]
         command: sources::SourcesCommands,
     },
+    /// List a track's memory cues, hot cues and loops, and remove some of
+    /// them.
+    Cues {
+        #[command(flatten)]
+        run: ledger::RunOptions,
+        #[command(subcommand)]
+        command: cues::CueCommands,
+    },
     /// Read the guides for an agent in pieces: the table of contents, one
     /// section, the paragraphs matching a search, or what changed since a
     /// version. Needs no service and no Library.
@@ -411,6 +420,11 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     | Commands::Playlists { run, .. } = &cli.command
     {
         ledger::begin(run, cli.json);
+    }
+    if let Commands::Cues { run, command } = &cli.command {
+        if command.edits() {
+            ledger::begin(run, cli.json);
+        }
     }
     // Turning Library Protection is recorded with its source; reading it
     // takes no Run.
@@ -602,6 +616,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         }
         Commands::Intensity { command } => {
             print(&intensity::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Cues { command, .. } => {
+            print(&cues::run(&mut connect(&config)?, cli.json, command)?);
         }
         Commands::Grid { command } => {
             print(&grid::run(&mut connect(&config)?, cli.json, command)?);

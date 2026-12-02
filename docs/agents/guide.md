@@ -30,14 +30,16 @@ what changed since yours. Newest first:
   to about 20,000 characters unless asked (`full`, `skip`). A proposal that
   went stale is marked in `review waiting` and listed by the new `facts
   stale`; `facts record` warns when the DJ already rejected the value, and
-  `--dry-run` says so first.
+  `--dry-run` says so first. The new `cues list` and `cues remove` read
+  and remove a track's cues.
   Sections: `status`, `guide`, `what-changed`,
   `where-you-are-the-guides-and-long-answers`, `facts-record`,
-  `facts-record-many`, `facts-stale`, `review-waiting`.
+  `facts-record-many`, `facts-stale`, `review-waiting`, `cues`, `cues-list`,
+  `cues-remove`.
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 6304a114b78af740 -->
+<!-- guide-content: 9cb286f66d151f33 -->
 
 ## Rules that bind you
 
@@ -798,6 +800,55 @@ wreckordbox --json tracks remove 10039
 ```
 
 Fails: `track_not_found`, `library_protected`, `write_refused`.
+
+### `wreckordbox cues`
+
+A track's memory cues, hot cues and loops: `list` reads them, `remove`
+takes some away. Adding and moving cues is done in the window.
+
+### `wreckordbox cues list`
+
+Reads only. Argument: `<TRACK_ID>`. The track's cues in the player's order
+(by position), each with the `id` that `cues remove` takes, `kind`
+(`memory` or `hot`), the hot cue's `slot` letter, `position_ms`, `time`,
+and for a loop `loop_out_ms` and `active_loop`.
+
+```sh
+wreckordbox --json cues list 10001
+```
+```json
+{"track": "10001", "title": "Glass Harbour", "cues": [
+  {"id": "c41", "kind": "memory", "position_ms": 1000, "time": "0:01.00"},
+  {"id": "c42", "kind": "hot", "slot": "A", "position_ms": 17000, "time": "0:17.00"}]}
+```
+
+Fails: `track_not_found`.
+
+### `wreckordbox cues remove`
+
+**Changes the Library.** Removes the cues named from one track, only when
+the DJ asked for those cues to go. Arguments: `<TRACK_ID> <CUE_ID>...`
+(ids as `cues list` prints them), with `--run`, `--source` and
+`--description` as on every edit. All of the cues named are removed or,
+when one is not a cue of that track, none (`cue_not_found`). Answers
+the cues `removed` (as they were), those `remaining`, and `run`. It is one step of the window's Undo
+history ("Remove cues"), and that is how it is taken back: `runs unwind`
+answers `cannot_reverse` for cue edits, so tell the DJ to press Undo. The
+window is told to read the track's cues again. There is no proposal kind
+for cues: a cue removal is not held for Review, and it is refused while
+"Assistants may only propose" is on.
+
+```sh
+wreckordbox --json cues remove 10001 c41 --source agent:cue-tidier
+```
+```json
+{"track": "10001", "title": "Glass Harbour", "removed": [{"id": "c41", "kind": "memory", "position_ms": 1000, "time": "0:01.00"}],
+ "remaining": [{"id": "c42", "kind": "hot", "slot": "A", "position_ms": 17000, "time": "0:17.00"}],
+ "run": {"id": 21}}
+```
+
+Fails: `track_not_found`, `cue_not_found`, `library_protected`,
+`write_refused`.
 
 ### `wreckordbox mytags`
 
@@ -2674,14 +2725,14 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_decisions`, `read_decision`, `read_lookup_description`,
 `read_lookup_fetch` (queries MusicBrainz, Discogs and AcoustID; records nothing),
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
-`read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
+`read_cues`, `read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
 `read_stems`, `read_intensity`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
 `read_set_planning_guide` and `read_guide` (answered by the server itself, with no service).
 
-Changes to the Library: `change_track_rating`, `change_prep_colour`,
+Changes to the Library: `change_track_rating`, `change_prep_colour`, `change_cues_remove`,
 `change_mytag_assign`, `change_mytag_unassign`, `change_mytag_create`,
 `change_mytag_rename`, `change_mytag_move`, `change_track_tags`,
 `change_playlist_create`, `change_playlist_create_folder`,

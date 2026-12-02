@@ -315,3 +315,188 @@ fn a_rejected_value_proposed_again_is_recorded_with_a_plain_warning_and_a_dry_ru
     assert!(!bad.status.success());
     assert_eq!(bad.error_json()["error"]["code"], "kind_not_declared");
 }
+
+// Cues can be listed and removed: "get rid of the old first cue point".
+
+/// Gives `track` a memory cue at 1 s, another at 9 s and a hot cue A at 17 s.
+fn three_cues(sandbox: &Sandbox, track: &str) {
+    sandbox.edit(|writer| {
+        writer.add_cue(track, 0, 1_000).unwrap();
+        writer.add_cue(track, 0, 9_000).unwrap();
+        writer.add_cue(track, 1, 17_000).unwrap();
+    });
+}
+
+fn cue_ids(list: &serde_json::Value) -> Vec<String> {
+    list["cues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cue| cue["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn cues_are_listed_and_removed_as_one_undoable_edit_in_the_agents_run_and_the_window_is_told() {
+    let sandbox = Sandbox::new();
+    // The fixture's first track; its cues are made before the service starts.
+    let track = "10000".to_owned();
+    three_cues(&sandbox, &track);
+
+    let list = ok(&sandbox, &["cues", "list", &track]);
+    assert_eq!(list["track"], track.as_str());
+    let cues = list["cues"].as_array().unwrap();
+    assert_eq!(cues.len(), 3, "{list}");
+    assert_eq!(
+        (
+            cues[0]["kind"].as_str(),
+            cues[0]["position_ms"].as_u64(),
+            cues[0]["time"].as_str()
+        ),
+        (Some("memory"), Some(1_000), Some("0:01.00"))
+    );
+    assert_eq!(
+        (cues[2]["kind"].as_str(), cues[2]["slot"].as_str()),
+        (Some("hot"), Some("A"))
+    );
+    let text = sandbox.cli(&["cues", "list", &track]);
+    assert!(
+        text.stdout.contains("3 cue(s)") && text.stdout.contains("hot A"),
+        "{}",
+        text.stdout
+    );
+    let ids = cue_ids(&list);
+
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+    let removed = ok(
+        &sandbox,
+        &[
+            "cues",
+            "remove",
+            &track,
+            &ids[0],
+            &ids[2],
+            "--source",
+            "agent:cue-tidier",
+            "--description",
+            "Remove the old first cue",
+        ],
+    );
+
+    assert_eq!(removed["removed"].as_array().unwrap().len(), 2, "{removed}");
+    assert_eq!(cue_ids(&json_of(&removed, "remaining")), [ids[1].clone()]);
+    assert_eq!(
+        cue_ids(&ok(&sandbox, &["cues", "list", &track])),
+        [ids[1].clone()]
+    );
+    // One Run, the agent's, with the change in it.
+    let run = removed["run"]["id"].as_i64().expect("the edit is in a Run");
+    let shown = ok(&sandbox, &["runs", "show", &run.to_string()]);
+    assert_eq!(shown["run"]["source"]["kind"], "agent", "{shown}");
+    assert_eq!(shown["run"]["source"]["name"], "cue-tidier");
+    assert_eq!(shown["run"]["description"], "Remove the old first cue");
+    assert!(!shown["entries"].as_array().unwrap().is_empty(), "{shown}");
+    // The window and every client are told which track's cues to read
+    // again, as after the window's own cue edits.
+    let mut events = common::barrier::events_before(&mut watcher);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !events.iter().any(|e| e.event == "cues_changed") && std::time::Instant::now() < deadline
+    {
+        if let Some(event) = watcher
+            .next_event(std::time::Duration::from_millis(200))
+            .unwrap()
+        {
+            events.push(event);
+        }
+    }
+    let told = events
+        .iter()
+        .find(|e| e.event == "cues_changed")
+        .expect("cues_changed");
+    assert_eq!(told.data["track_id"], track.as_str());
+
+    // Unwind does not reverse cue edits (it says so and changes nothing);
+    // the DJ takes them back with Undo in the window.
+    let unwound = ok(
+        &sandbox,
+        &[
+            "runs",
+            "unwind",
+            &run.to_string(),
+            "--source",
+            "agent:cue-tidier",
+        ],
+    );
+    assert_eq!(unwound["reversed"], 0, "{unwound}");
+    assert_eq!(
+        unwound["entries"][0]["status"], "cannot_reverse",
+        "{unwound}"
+    );
+    assert_eq!(
+        cue_ids(&ok(&sandbox, &["cues", "list", &track])),
+        [ids[1].clone()]
+    );
+}
+
+fn json_of(value: &serde_json::Value, key: &str) -> serde_json::Value {
+    serde_json::json!({ "cues": value[key] })
+}
+
+#[test]
+fn removing_cues_honours_library_protection_and_removes_all_or_none() {
+    let sandbox = Sandbox::new();
+    // The fixture's first track; its cues are made before the service starts.
+    let track = "10000".to_owned();
+    three_cues(&sandbox, &track);
+    let other = "10001".to_owned();
+    sandbox.edit(|writer| {
+        writer.add_cue(&other, 0, 2_000).unwrap();
+    });
+    let ids = cue_ids(&ok(&sandbox, &["cues", "list", &track]));
+    let others = cue_ids(&ok(&sandbox, &["cues", "list", &other]));
+
+    // One cue named is another track's: nothing is removed.
+    let wrong = sandbox.cli(&[
+        "--json",
+        "cues",
+        "remove",
+        &track,
+        &ids[0],
+        &others[0],
+        "--source",
+        "agent:cue-tidier",
+    ]);
+    assert!(!wrong.status.success());
+    assert_eq!(
+        wrong.error_json()["error"]["code"],
+        "cue_not_found",
+        "{}",
+        wrong.stderr
+    );
+    assert_eq!(cue_ids(&ok(&sandbox, &["cues", "list", &track])).len(), 3);
+    assert_eq!(cue_ids(&ok(&sandbox, &["cues", "list", &other])).len(), 1);
+
+    // Library Protection refuses it; listing is still answered.
+    sandbox.protect(true);
+    let refused = sandbox.cli(&[
+        "--json",
+        "cues",
+        "remove",
+        &track,
+        &ids[0],
+        "--source",
+        "agent:cue-tidier",
+    ]);
+    assert!(!refused.status.success());
+    assert_eq!(
+        refused.error_json()["error"]["code"],
+        "library_protected",
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(cue_ids(&ok(&sandbox, &["cues", "list", &track])).len(), 3);
+
+    let missing = sandbox.cli(&["--json", "cues", "list", "no-such-track"]);
+    assert_eq!(missing.error_json()["error"]["code"], "track_not_found");
+}
