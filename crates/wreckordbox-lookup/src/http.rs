@@ -48,6 +48,17 @@ impl SourceId {
     }
 }
 
+/// How many more times a request is made after a source says it is being
+/// asked too fast.
+pub const RATE_LIMIT_RETRIES: u32 = 3;
+
+/// The longest wait before asking again, whatever the source asks for.
+pub const MAX_RETRY_WAIT: Duration = Duration::from_secs(20);
+
+/// The first wait before asking again when the source names none; each
+/// further wait is twice the last.
+pub const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(2);
+
 /// Shared HTTP client with per-source rate limiting and safe error mapping.
 pub struct HttpLayer {
     client: Client,
@@ -55,6 +66,9 @@ pub struct HttpLayer {
     last_request: Mutex<HashMap<SourceId, Instant>>,
     app_version: String,
     musicbrainz_contact: Option<String>,
+    /// How many more times a rate-limited request is made: none when no
+    /// interval is configured (a local test server answers once).
+    retries: u32,
 }
 
 impl HttpLayer {
@@ -74,6 +88,11 @@ impl HttpLayer {
             last_request: Mutex::new(HashMap::new()),
             app_version: config.app_version.clone(),
             musicbrainz_contact: config.credentials.musicbrainz_contact.clone(),
+            retries: if config.rate_limits == RateLimits::none() {
+                0
+            } else {
+                RATE_LIMIT_RETRIES
+            },
         })
     }
 
@@ -152,19 +171,21 @@ impl HttpLayer {
         treat_503_as_rate_limit: bool,
     ) -> Result<T, LookupError> {
         let ua = self.user_agent(source)?;
-        self.wait_turn(source);
-        let mut req = self
-            .client
-            .get(url.clone())
-            .header(USER_AGENT, ua)
-            .header(ACCEPT, "application/json");
-        for &(name, value) in extra_headers {
-            req = req.header(name, value);
-        }
-        let response = req
-            .send()
-            .map_err(|err| map_transport_error(source, &err))?;
-        decode_json_response(source, response, treat_503_as_rate_limit)
+        with_retries(self.retries, DEFAULT_RETRY_WAIT, || {
+            self.wait_turn(source);
+            let mut req = self
+                .client
+                .get(url.clone())
+                .header(USER_AGENT, ua.as_str())
+                .header(ACCEPT, "application/json");
+            for &(name, value) in extra_headers {
+                req = req.header(name, value);
+            }
+            let response = req
+                .send()
+                .map_err(|err| map_transport_error(source, &err))?;
+            decode_json_response(source, response, treat_503_as_rate_limit)
+        })
     }
 
     /// Sends an HTTP POST with `application/x-www-form-urlencoded` fields and
@@ -177,20 +198,49 @@ impl HttpLayer {
         extra_headers: &[(&str, &str)],
     ) -> Result<T, LookupError> {
         let ua = self.user_agent(source)?;
-        self.wait_turn(source);
-        let mut req = self
-            .client
-            .post(url.clone())
-            .header(USER_AGENT, ua)
-            .header(ACCEPT, "application/json")
-            .form(form);
-        for &(name, value) in extra_headers {
-            req = req.header(name, value);
+        with_retries(self.retries, DEFAULT_RETRY_WAIT, || {
+            self.wait_turn(source);
+            let mut req = self
+                .client
+                .post(url.clone())
+                .header(USER_AGENT, ua.as_str())
+                .header(ACCEPT, "application/json")
+                .form(form);
+            for &(name, value) in extra_headers {
+                req = req.header(name, value);
+            }
+            let response = req
+                .send()
+                .map_err(|err| map_transport_error(source, &err))?;
+            decode_json_response(source, response, false)
+        })
+    }
+}
+
+/// Runs `request`, and when the source answers that it is being asked too
+/// fast, waits and asks again: up to `retries` more times, each after the
+/// source's own `Retry-After` (never longer than [`MAX_RETRY_WAIT`]) or,
+/// when it gives none, a wait that starts at `first_wait` and doubles.
+/// Only a rate limit is retried; every other answer is returned as is.
+fn with_retries<T>(
+    retries: u32,
+    first_wait: Duration,
+    mut request: impl FnMut() -> Result<T, LookupError>,
+) -> Result<T, LookupError> {
+    let mut attempt = 0;
+    loop {
+        match request() {
+            Err(LookupError::RateLimited {
+                retry_after_secs, ..
+            }) if attempt < retries => {
+                let wait = retry_after_secs
+                    .map_or(first_wait * 2_u32.pow(attempt), Duration::from_secs)
+                    .min(MAX_RETRY_WAIT);
+                std::thread::sleep(wait);
+                attempt += 1;
+            }
+            other => return other,
         }
-        let response = req
-            .send()
-            .map_err(|err| map_transport_error(source, &err))?;
-        decode_json_response(source, response, false)
     }
 }
 
@@ -271,4 +321,51 @@ pub fn endpoint_url(source: SourceId, base: Option<&str>, path: &str) -> Result<
         source_name: source.display_name(),
         reason: format!("invalid base URL: {e}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limited(retry_after_secs: Option<u64>) -> LookupError {
+        LookupError::RateLimited {
+            source_name: "MusicBrainz",
+            retry_after_secs,
+        }
+    }
+
+    #[test]
+    fn a_rate_limited_request_is_asked_again_until_it_answers() {
+        let mut asked = 0;
+        let answer = with_retries(3, Duration::from_millis(1), || {
+            asked += 1;
+            if asked < 3 {
+                Err(limited(None))
+            } else {
+                Ok(asked)
+            }
+        });
+        assert!(matches!(answer, Ok(3)), "asked {asked} times");
+    }
+
+    #[test]
+    fn it_gives_up_after_the_allowed_retries_and_retries_nothing_else() {
+        let mut asked = 0;
+        let answer: Result<(), _> = with_retries(2, Duration::from_millis(1), || {
+            asked += 1;
+            Err(limited(None))
+        });
+        assert!(matches!(answer, Err(LookupError::RateLimited { .. })));
+        assert_eq!(asked, 3);
+
+        let mut asked = 0;
+        let answer: Result<(), _> = with_retries(2, Duration::from_millis(1), || {
+            asked += 1;
+            Err(LookupError::NotFound {
+                source_name: "MusicBrainz",
+            })
+        });
+        assert!(matches!(answer, Err(LookupError::NotFound { .. })));
+        assert_eq!(asked, 1);
+    }
 }

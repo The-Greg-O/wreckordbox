@@ -46,7 +46,7 @@ pub const DISCOGS_TOKEN_ENV: &str = "WRECKORDBOX_DISCOGS_TOKEN";
 /// - LRCLIB: 200–500 ms recommended delay between requests (`https://lrclib.net/docs`)
 /// - Discogs: 60 req/min authenticated (`https://www.discogs.com/developers/`)
 /// - AcoustID: 3 req/s (`https://acoustid.org/webservice`)
-pub const DEFAULT_MUSICBRAINZ_INTERVAL: Duration = Duration::from_millis(1000);
+pub const DEFAULT_MUSICBRAINZ_INTERVAL: Duration = Duration::from_millis(1100);
 pub const DEFAULT_LRCLIB_INTERVAL: Duration = Duration::from_millis(500);
 pub const DEFAULT_DISCOGS_INTERVAL: Duration = Duration::from_millis(1000);
 pub const DEFAULT_ACOUSTID_INTERVAL: Duration = Duration::from_millis(350);

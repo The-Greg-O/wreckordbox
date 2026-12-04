@@ -8,12 +8,12 @@
 //! | Field | Same | Held for review | Rejected |
 //! |---|---|---|---|
 //! | title | the same | | different |
-//! | artists | the same names, in any order (a catalogue's number after a name, "Name (2)", is not part of it) | some names shared, not all | no name shared |
+//! | artists | the same names, in any order (a catalogue's number or country after a name, "Name (2)" or "Name (US)", is not part of it) | some names shared, not all | no name shared |
 //! | mix name | the same; none and "Original Mix" are the same | different, or one side has none and the other is not the original | |
 //! | remaster | neither is one, or both are (of the same year when both say) | only one is, or of another year | |
 //! | duration | within the tolerance | outside it, or either side does not say | |
 //! | release year | the same, or either side does not say | different | |
-//! | label | the same, or either side does not say | different | |
+//! | label | the same, or either side does not say; a parent or distributor in brackets at the end ("Lowfield (Harbour Music)") is not part of the name | different | |
 //!
 //! The verdict is the worst finding: one rejection rejects, otherwise one
 //! hold holds, otherwise the candidate is accepted. A mix name written at
@@ -358,9 +358,10 @@ fn compare_title(track: &str, candidate: &str) -> Finding {
     }
 }
 
-/// A name without the number a catalogue puts after it to tell two
-/// artists of one name apart ("Vane (2)" is "Vane"). Only a whole
-/// bracketed number at the very end is dropped.
+/// A name without what a catalogue puts after it to tell two artists of
+/// one name apart: a number ("Vane (2)" is "Vane") or a country's two or
+/// three capital letters ("Vane (US)" is "Vane"). Only a whole bracketed
+/// number or country at the very end is dropped.
 #[must_use]
 pub fn without_catalogue_number(name: &str) -> &str {
     let trimmed = name.trim_end();
@@ -370,11 +371,32 @@ pub fn without_catalogue_number(name: &str) -> &str {
     let Some((before, number)) = inside.rsplit_once('(') else {
         return trimmed;
     };
-    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) || before.trim().is_empty()
-    {
+    if !catalogue_mark(number) || before.trim().is_empty() {
         return trimmed;
     }
     before.trim_end()
+}
+
+/// Whether the text inside a name's last brackets is a catalogue's mark
+/// and not part of the name: digits only, or two or three capital letters.
+fn catalogue_mark(inside: &str) -> bool {
+    let digits = !inside.is_empty() && inside.chars().all(|c| c.is_ascii_digit());
+    let country = (2..=3).contains(&inside.len()) && inside.chars().all(|c| c.is_ascii_uppercase());
+    digits || country
+}
+
+/// A label without a parent or distributor in brackets at its end:
+/// "Lowfield (Harbour Music)" is "Lowfield". A label that is only
+/// brackets is left as written.
+fn label_key(label: &str) -> String {
+    let trimmed = label.trim();
+    let bare = trimmed
+        .strip_suffix(')')
+        .and_then(|inside| inside.rsplit_once('('))
+        .map(|(before, _)| before.trim())
+        .filter(|before| !before.is_empty())
+        .unwrap_or(trimmed);
+    normalise(bare)
 }
 
 /// A credit with each name's catalogue number dropped
@@ -560,8 +582,8 @@ fn compare_year(track: Option<u16>, candidate: Option<u16>) -> Finding {
 }
 
 fn compare_label(track: &str, candidate: &str) -> Finding {
-    let ours = normalise(track);
-    let theirs = normalise(candidate);
+    let ours = label_key(track);
+    let theirs = label_key(candidate);
     if ours.is_empty() || theirs.is_empty() {
         finding(
             "label",
@@ -672,6 +694,34 @@ mod tests {
         assert_eq!(found.verdict, Verdict::Accepted, "{}", found.message);
         // A number that is the name is still the name.
         assert_eq!(compare_artists("Vane 2", "Vane").verdict, Verdict::Rejected);
+    }
+
+    #[test]
+    fn a_catalogues_country_after_an_artists_name_is_not_part_of_the_name() {
+        assert_eq!(without_catalogue_number("Vane (US)"), "Vane");
+        assert_eq!(without_catalogue_number("Vane (Us)"), "Vane (Us)");
+        assert_eq!(without_catalogue_number("Vane (LIVE)"), "Vane (LIVE)");
+        let found = compare_artists("Kessler, Ode, Lark, vane (US)", "Ode, Lark, Kessler & Vane");
+        assert_eq!(found.verdict, Verdict::Accepted, "{}", found.message);
+    }
+
+    #[test]
+    fn a_parent_label_in_brackets_does_not_make_another_label() {
+        for (ours, theirs) in [
+            ("Lowfield (Harbour Music)", "Lowfield"),
+            ("Lowfield", "LOWFIELD (Harbour Music)"),
+        ] {
+            let found = compare_label(ours, theirs);
+            assert_eq!(found.verdict, Verdict::Accepted, "{}", found.message);
+        }
+        assert_eq!(
+            compare_label("Lowfield", "Harbour Music").verdict,
+            Verdict::Held
+        );
+        assert_eq!(
+            compare_label("(Lowfield)", "Lowfield").verdict,
+            Verdict::Accepted
+        );
     }
 
     #[test]
