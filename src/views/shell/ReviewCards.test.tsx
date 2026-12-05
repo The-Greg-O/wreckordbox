@@ -88,9 +88,11 @@ describe("ReviewCards cardLines", () => {
       fact: 11, field: "label", before: deck.label, after: "Cloudloom",
       confidence: 0.4, source: { kind: "web", name: "https://catalogue.example/release/1" }, factReason: why,
     });
-    const { now, proposed } = cardLines(deck, deck.title, [row], "alphanumeric", null);
+    const another = makeRow({ fact: 12, field: "label", before: deck.label, after: "Cloud Loom Records" });
+    const { now, proposed } = cardLines(deck, deck.title, [another, row], "alphanumeric", null);
     expect(now.find(line => line.key === "label")).toMatchObject({ label: "Label", value: "Cloud Loom", changed: true });
-    expect(proposed.find(line => line.key === "label")).toMatchObject({ label: "Label", value: "Cloudloom", reason: why, row });
+    expect(proposed.filter(line => line.label === "Label").map(line => line.value)).toEqual(["Cloud Loom Records", "Cloudloom"]);
+    expect(proposed.find(line => line.row === row)).toMatchObject({ label: "Label", value: "Cloudloom", reason: why, row });
   });
 
   it("draws tag removal with removed chip struck on Now and absent with a removes note on Proposed", () => {

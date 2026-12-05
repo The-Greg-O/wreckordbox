@@ -184,10 +184,14 @@ export function cardLines(
       proposed.push(will);
     }
   };
-  for (const field of ["title", "artist", "label", "genre_field", "energy"] as const) {
+  for (const field of ["title", "artist", "genre_field", "energy"] as const) {
     const fact = one(field);
     if (fact) put(field, fieldText(field), shown(field, fact.before), shown(field, fact.after), fact);
   }
+  by("label").forEach((fact, at) => {
+    const key = at === 0 ? "label" : `label:${fact.fact}`;
+    put(key, "Label", shown("label", fact.before), shown("label", fact.after), fact);
+  });
   const colour = one("prep_colour");
   if (colour) put("prep_colour", "Prep colour", shown("prep_colour", colour.before), shown("prep_colour", colour.after), colour);
   // A proposed tag change is a dimension's line: added chips marked on the right, removed ones struck on the left and noted on the right.
