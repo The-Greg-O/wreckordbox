@@ -344,6 +344,7 @@ pub(crate) fn waiting(
                     confidence: fact.confidence,
                     reason: REASON.to_owned(),
                     threshold: None,
+                    held: crate::review_text::lookup_held(fact.reason.as_deref()),
                     fact_reason: fact.reason,
                 })
             })

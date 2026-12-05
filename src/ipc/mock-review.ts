@@ -454,6 +454,7 @@ export function createMockReview(source: MockReviewSource) {
       track: h.track, title: source.all.find((r) => r.id === h.track)?.title ?? h.track, field: h.field,
       before: beforeOf(h), after: afterOf(h), fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
       ...(h.threshold === undefined ? {} : { threshold: h.threshold }),
+      ...(h.fact_reason?.startsWith("held by lookup check") ? { held: true } : {}),
       ...(h.fact_reason === undefined ? {} : { fact_reason: h.fact_reason }),
     }));
     const used = runs.filter((r) => shown.some((h) => h.run === r.id));

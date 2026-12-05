@@ -38,6 +38,7 @@ export interface WaitingFact {
   threshold: number | undefined;
   /** Optional plain-text reason from whoever proposed the Fact. */
   factReason?: string | undefined;
+  held?: boolean;
 }
 
 /** A Run some waiting Facts were recorded in. */
@@ -92,6 +93,7 @@ export function fromServiceListing(answer: unknown): ReviewListing {
         after: w.after ?? null,
         source: source(w.source),
         confidence: num(w.confidence),
+        ...(w.held === true ? { held: true } : {}),
         reason: str(w.reason),
         threshold: typeof w.threshold === "number" ? w.threshold : undefined,
         ...(typeof w.fact_reason === "string" && w.fact_reason.trim() !== "" ? { factReason: w.fact_reason } : {}),
@@ -117,6 +119,25 @@ export function fromServiceListing(answer: unknown): ReviewListing {
   };
 }
 
+/** Compare alternatives for one track and field, including alternatives from different Runs. */
+export function surestFirst(a: WaitingFact, b: WaitingFact): number {
+  return b.confidence - a.confidence || b.fact - a.fact;
+}
+
+/** Keep other rows in place while ranking alternative spellings within a Run. */
+function rankSpellings(facts: WaitingFact[]): WaitingFact[] {
+  const alternatives = new Map<string, WaitingFact[]>();
+  const key = (f: WaitingFact) => `${f.track}:${f.field}`;
+  for (const fact of facts) {
+    if (!["title", "artist", "genre_field", "label"].includes(fact.field)) continue;
+    const group = alternatives.get(key(fact));
+    if (group) group.push(fact);
+    else alternatives.set(key(fact), [fact]);
+  }
+  for (const group of alternatives.values()) group.sort((a, b) => surestFirst(b, a));
+  return facts.map(fact => alternatives.get(key(fact))?.pop() ?? fact);
+}
+
 /** A Run's waiting Facts; `run` is `null` for Facts whose Run was not named. */
 export interface RunGroup {
   run: ReviewRun | null;
@@ -138,10 +159,10 @@ export function groupByRun(listing: ReviewListing): RunGroup[] {
       .filter((f): f is WaitingFact => f !== undefined && !placed.has(f.fact))
       .sort((a, b) => a.fact - b.fact);
     for (const f of facts) placed.add(f.fact);
-    if (facts.length > 0) groups.push({ run, facts });
+    if (facts.length > 0) groups.push({ run, facts: rankSpellings(facts) });
   }
   const rest = listing.facts.filter((f) => !placed.has(f.fact)).sort((a, b) => a.fact - b.fact);
-  if (rest.length > 0) groups.push({ run: null, facts: rest });
+  if (rest.length > 0) groups.push({ run: null, facts: rankSpellings(rest) });
   return groups;
 }
 

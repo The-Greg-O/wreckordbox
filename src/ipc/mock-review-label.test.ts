@@ -9,6 +9,7 @@ it("a label acceptance edits the mock Library and one Undo restores its previous
   const listing = await backend.reviewWaiting();
   const [label] = listing.facts;
   expect(label?.field).toBe("label");
+  expect(label).toMatchObject({ held: true });
   if (!label) throw new Error("missing label proposal");
   const readLabel = async () => (await backend.trackDetails(label.track)).label;
   expect(await readLabel()).toBe(label.before);

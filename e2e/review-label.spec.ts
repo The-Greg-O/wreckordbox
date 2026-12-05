@@ -11,7 +11,7 @@ for (const verb of ["Accept", "Reject"] as const) {
     await expect(proposal).toContainText("held by lookup check: the candidate gives no duration");
     const confidence = proposal.getByRole("cell").nth(2);
     await expect(confidence).toContainText("0.40");
-    await expect(confidence).toContainText("low");
+    await expect(confidence).toContainText("held");
     await expect(confidence).toHaveAttribute("title", /catalogue\.example/);
     await proposal.getByRole("button", { name: new RegExp(`^${verb} `) }).click();
     await expect(page.getByTestId("review-outcome")).toContainText(`${verb}ed 1 suggestion.`);

@@ -228,3 +228,26 @@ fn accepting_a_spelling_reuses_its_label_row_and_keeps_the_old_row_for_unwind() 
     ok(&s, &["runs", "unwind", &accepted["run"]["id"].to_string()]);
     assert_eq!(label_id(TRACK), old_id);
 }
+
+#[test]
+fn text_competitors_are_surest_then_newest_and_held_is_explicit() {
+    let s = Sandbox::new();
+    for field in ["title", "artist", "genre_field", "label"] {
+        let first = fact(&s, TRACK, field, "First", "agent:first", "0.9");
+        let second = fact(&s, TRACK, field, "Second", "agent:second", "0.9");
+        let held = ok(&s, &["facts","record",TRACK,field,"Third","--source","agent:third","--confidence","0.4","--reason",REASON])["facts"][0]["id"].as_i64().unwrap();
+        for compact in [false,true] {
+            let mut args = vec!["review","waiting","--field",field];
+            if compact { args.push("--compact"); }
+            let listed = ok(&s,&args);
+            let rows = listed["waiting"].as_array().unwrap();
+            assert_eq!(rows.iter().map(|r| r["fact"].as_i64().unwrap()).collect::<Vec<_>>(), [second,first,held]);
+            assert_eq!(rows[2]["held"],true);
+            assert_ne!(rows[0]["held"],true);
+        }
+        let text = s.cli(&["review","waiting","--field",field]).stdout;
+        let rows: Vec<_> = text.lines().filter(|line| line.trim_start().starts_with("Fact ")).collect();
+        for (row,id) in rows.iter().zip([second,first,held]) { assert!(row.contains(&format!("Fact {id}:"))); }
+        assert!(rows[2].split_whitespace().any(|w| w=="held"));
+    }
+}

@@ -37,6 +37,10 @@ pub(crate) const FIELDS: [Field; 4] =
 /// Why every such row waits: only the DJ decides.
 pub(crate) const REASON: &str = "waits_for_dj";
 
+pub(crate) fn lookup_held(reason: Option<&str>) -> bool {
+    reason.is_some_and(|why| why.starts_with("held by lookup check"))
+}
+
 /// The suggestions standing rejected.
 pub(crate) type Rejected = HashSet<Suggestion>;
 
@@ -71,7 +75,7 @@ pub(crate) fn native(index: &rbl_index::Library, row: u32, field: Field) -> Stri
 }
 
 /// The waiting rows among one track's Facts of the text `field` (any
-/// order), newest first; `held` is the Library's text and `title` the
+/// order), surest then newest first; `held` is the Library's text and `title` the
 /// track's title as shown.
 pub(crate) fn of_track(
     facts: &[Fact],
@@ -112,16 +116,17 @@ pub(crate) fn of_track(
                 confidence: f.confidence,
                 reason: REASON.to_owned(),
                 threshold: None,
+                held: crate::review_text::lookup_held(f.reason.as_deref()),
                 fact_reason: f.reason.clone(),
             })
         })
         .collect();
-    rows.sort_by_key(|h| std::cmp::Reverse(h.fact));
+    rows.sort_by(|a, b| b.confidence.total_cmp(&a.confidence).then(b.fact.cmp(&a.fact)));
     rows
 }
 
 /// Waiting text proposals for `tracks` (every track when empty), in the
-/// Library's track order, then field order, newest first.
+/// Library's track order, then field order, surest then newest first.
 /// A read: no Sidecar made, migrated or tidied.
 pub(crate) fn waiting(
     library: &OpenLibrary,

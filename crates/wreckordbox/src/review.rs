@@ -280,6 +280,9 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
                 "confidence": h.confidence,
                 "stale": listed.stale.get(&h.fact),
             });
+            if h.held {
+                row["held"] = json!(true);
+            }
             if let Some(why) = &h.fact_reason {
                 row["fact_reason"] = json!(why);
             }
@@ -296,7 +299,7 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
 fn line(out: &mut String, h: &Held) {
     let _ = writeln!(
         out,
-        "  Fact {}: {} {:?}  {}  {} → {}  {}  {}",
+        "  Fact {}: {} {:?}  {}  {} → {}  {}  {}{}",
         h.fact,
         h.track,
         h.title,
@@ -305,6 +308,7 @@ fn line(out: &mut String, h: &Held) {
         crate::project::shown(&h.after),
         source_text(&h.source),
         h.confidence,
+        if h.held { "  held" } else { "" },
     );
     if let Some(why) = &h.fact_reason {
         let _ = writeln!(out, "    reason: {why}");

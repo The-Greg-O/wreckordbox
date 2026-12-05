@@ -397,6 +397,9 @@ pub struct Held {
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
+    /// The lookup check held this candidate for the DJ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
     /// Optional plain-text reason from whoever recorded this Fact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fact_reason: Option<String>,
@@ -1022,6 +1025,7 @@ fn decide(
         confidence: winner.confidence,
         reason: reason.into(),
         threshold,
+        held: crate::review_text::lookup_held(winner.reason.as_deref()),
         fact_reason: winner.reason.clone(),
     };
     match policy.rule(field).apply {

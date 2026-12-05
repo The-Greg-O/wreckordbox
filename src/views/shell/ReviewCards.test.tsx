@@ -73,6 +73,8 @@ describe("ReviewCards cardLines", () => {
     const { now, proposed } = cardLines(deck, deck.title, [row], "alphanumeric", null);
     expect(now.map((line) => line.key)).toEqual(proposed.map((line) => line.key));
 
+    expect(now.some(line => line.key === "label")).toBe(false);
+    expect(renderToStaticMarkup(<>{now.find(line => line.key === "album")?.value}</>)).toContain(deck.label);
     const nowGenre = now.find((line) => line.key === "genre_field");
     const proposedGenre = proposed.find((line) => line.key === "genre_field");
     expect(nowGenre).toMatchObject({ label: "Genre", changed: true, reason: why });
@@ -93,6 +95,14 @@ describe("ReviewCards cardLines", () => {
     expect(now.find(line => line.key === "label")).toMatchObject({ label: "Label", value: "Cloud Loom", changed: true });
     expect(proposed.filter(line => line.label === "Label").map(line => line.value)).toEqual(["Cloud Loom Records", "Cloudloom"]);
     expect(proposed.find(line => line.row === row)).toMatchObject({ label: "Label", value: "Cloudloom", reason: why, row });
+  });
+
+  it.each(["title", "artist", "genre_field", "label"])("lists all %s spellings surest then newest", (field) => {
+    const deck = makeDeck();
+    const rows = [0.4, 0.9, 0.9].map((confidence, i) =>
+      makeRow({ fact: i + 1, field, before: "", after: String(i), confidence }));
+    const { proposed } = cardLines(deck, deck.title, rows, "alphanumeric", null);
+    expect(proposed.filter(line => line.row).map(line => line.row?.fact.fact)).toEqual([3, 2, 1]);
   });
 
   it("draws tag removal with removed chip struck on Now and absent with a removes note on Proposed", () => {
