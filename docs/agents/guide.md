@@ -24,6 +24,21 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **10** (2026-12-05): The Name style, and a check for it. New command
+  `names check [TRACK_ID...]` finds every departure from the one way names
+  are written in the Library (a name written two ways, artists joined
+  otherwise than by a comma and a space, stray spaces, a mix name not
+  capitalised, a country suffix, the same artists in another order, labels
+  that may be one), for the whole Library or for some tracks against it,
+  and writes nothing; `names check --propose` records each certain fix as a
+  `title` or `artist` Fact that waits in Review. New MCP tools
+  `read_names_check` and `change_names_propose`. The recipe for a newly
+  imported track runs it after the import. Review now shows, and accepts, a
+  proposed title or artist whose only difference from the Library's text
+  is a space at the end of the Library's text.
+  Sections: `name-style`, `add-a-downloaded-file-and-prepare-it`,
+  `check-the-library-against-the-name-style`, `names`, `names-check`,
+  `review-waiting`, `tools`.
 - **9** (2026-12-05): Import from the command line. New command
   `tracks import <PATH>... [--dry-run]` adds audio files to the Library where
   they stand and answers per file (`imported` with the new track's id,
@@ -102,7 +117,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 5bde2c007a233b43 -->
+<!-- guide-content: 6666f6d1ec4ac3a9 -->
 
 ## Rules that bind you
 
@@ -284,6 +299,34 @@ tell the DJ to open the window and choose. The Sidecar is a folder beside the
 Library (`WRECKORDBOX_SIDECAR_DIR` overrides). `wreckordbox status` names the
 Library.
 
+## Name style
+
+The one way names are written in the Library. On a player each spelling of
+an artist or a label is an entry of its own, so the same name is never
+written two ways. Write every title, artist and label you record or propose
+in this style, and check with [`names check`](#wreckordbox-names-check).
+
+1. **Artist**: every credited artist as that artist writes the name,
+   separated by `, ` (a comma and a space). No other joiner between separate
+   artists: not `&`, `x`, `feat.`, `ft.` or `vs`. An act's own name may hold
+   one (`Hill & Dale` is one act), so a joiner alone proves nothing.
+2. **Title**: single spaces, none at either end; a mix name in round
+   brackets with its words capitalised: `(Extended Mix)`, `(Original Mix)`,
+   `(Cy Moth Remix)` with the remixer as the remixer writes the name.
+3. **Label**: the label's name, in one spelling.
+4. **One spelling for each name** across the whole Library: for each artist
+   (each name of a credit, split at `, `) and each label. Two spellings are
+   the same name when they differ only in letter case, accents, spaces or
+   punctuation, or by a country suffix such as ` (UK)` at the end.
+5. **No stray spaces** in title, artist, label or album: none at either end,
+   none doubled, no non-breaking spaces.
+
+Which spelling of a name is right is the artist's or the label's to say, and
+the Library cannot know it: `names check` proposes the spelling on the most
+tracks, and proposes nothing on a tie. When you know better (the release
+page, the file's own tags), propose that spelling yourself with
+`facts record` and say where it is from in `--reason`.
+
 ## Recipes
 
 Each recipe assumes `--json` and that you parse the result. Track identifiers
@@ -373,7 +416,11 @@ wreckordbox --json tracks import /music/new/night-signal.flac --dry-run
 wreckordbox --json tracks import /music/new/night-signal.flac --run 21
 # -> {"files": [{"outcome": "imported", "id": "24215896", "title": "Night Signal", ...}], ...}
 
-# 4. What it still needs (it is in Intake: no Prep colour yet)
+# 4. Its names against the Name style and the whole Library, then the
+#    certain fixes proposed for Review (see below for each finding)
+wreckordbox --json names check 24215896
+wreckordbox --json names check 24215896 --propose --run 21
+#    What it still needs (it is in Intake: no Prep colour yet)
 wreckordbox --json intake list
 # 5. Label, release date and the right spelling, from the named sources
 wreckordbox --json lookup fetch 24215896 --check
@@ -395,6 +442,44 @@ proposed, in Review; hot cues; and removing a track imported by mistake
 (`tracks remove`). If `likely_copies` names a track, tell the DJ before going
 on: the file was still imported, and which copy to keep is theirs to say.
 Then go on with [Work through Intake](#work-through-intake).
+
+What to do with each finding of step 4's `names check`:
+
+- `stray_spaces`, `mix_name_case`: certain. `--propose` records the fix.
+- `two_spellings` with `proposed`: the new track writes a name another way
+  than the tracks already in the Library (`written` says how many write it
+  which way). `--propose` records the Library's spelling for the new track.
+  If the new file's spelling is the right one (the release page says so),
+  say that to the DJ instead: the fix is then to the older tracks.
+- `two_spellings` without `proposed` (a tie): look the name up
+  (`lookup fetch`, the file's tags) and propose the right spelling for the
+  tracks that depart with `facts record`, or ask the DJ.
+- `joiner`: `--propose` records the credit split at `, `. It is found only
+  when each part is credited by itself on another track; a joiner the check
+  did not flag may still join two artists new to the Library, so read the
+  credit yourself and propose the split when the release names two artists.
+- `country_suffix` with `proposed`: `--propose` records the bare name.
+  Without: reported only; leave it unless the DJ says.
+- `same_artists_other_order`, `maybe_same_label`: reported only. Tell the DJ
+  in your summary; propose nothing.
+
+`intake list` does not count Name style findings; each proposed fix is one of
+the track's `suggestions` there, as it is a row of `review waiting`.
+
+### Check the Library against the Name style
+
+```sh
+wreckordbox --json names check                        # every finding, most certain first, with counts
+wreckordbox --json names check --propose --dry-run    # what would be proposed
+wreckordbox --json names check --propose --source agent:claude --description "Name style: the certain fixes"
+wreckordbox --json review waiting --field artist      # what now waits for the DJ
+```
+
+Nothing here changes the Library: each fix is a Fact that waits in Review,
+and accepting is the DJ's. Run it again after the DJ has decided: an accepted
+fix is gone from the findings, a rejected one is reported still and never
+proposed again. Report the findings that have no `proposed` to the DJ in
+words; they need a person's knowledge of the name.
 
 ### Work through Intake
 
@@ -2251,6 +2336,101 @@ MyTags save without a Tag schema. If their separate Fact cannot be recorded,
 Library tags. The window reports that partial outcome once in its status line;
 `intake list` computes missing tag dimensions from the Library, not Facts.
 
+### `wreckordbox names`
+
+The group for the [Name style](#name-style). One command.
+
+### `wreckordbox names check`
+
+`wreckordbox names check [TRACK_ID...] [--limit N] [--offset N]` reads every
+track's title, artist, label and album and answers each departure from the
+Name style. It writes nothing, to the Library or the Sidecar, and works with
+Library Protection on. With identifiers it answers only what those tracks
+depart in, still checked against the whole Library (a track that already
+writes a name the proposed way is not told of the tracks that do not).
+
+```json
+{"scope": "tracks", "library_tracks": 331, "total": 2,
+ "counts": {"stray_spaces": 1, "mix_name_case": 0, "two_spellings": 1, "joiner": 0,
+            "country_suffix": 0, "same_artists_other_order": 0, "maybe_same_label": 0},
+ "findings": [
+   {"code": "stray_spaces", "field": "title", "tracks": ["10007"], "tracks_total": 1,
+    "value": "Quiet  Room ", "proposed": "Quiet Room", "why": "stray spaces: at the end, doubled"},
+   {"code": "two_spellings", "field": "artist", "tracks": ["10007"], "tracks_total": 1,
+    "written": [{"value": "ARIA VEX", "count": 5, "tracks": ["10001", "10002", "..."]},
+                {"value": "Aria Vex", "count": 1, "tracks": ["10007"]}],
+    "proposed": "ARIA VEX", "why": "one name, written ARIA VEX on 5 tracks, Aria Vex on 1 track"}],
+ "offset": 0, "limit": 100,
+ "proposals": [
+   {"track": "10007", "field": "title", "value": "Quiet  Room ", "proposed": "Quiet Room",
+    "codes": ["stray_spaces"], "why": "stray spaces: at the end, doubled", "confidence": 1.0},
+   {"track": "10007", "field": "artist", "value": "Aria Vex", "proposed": "ARIA VEX",
+    "codes": ["two_spellings"], "why": "written ARIA VEX on 5 other tracks, Aria Vex here", "confidence": 0.8}],
+ "proposals_total": 2, "label_kind": false}
+```
+
+A finding is about one track's field (`value` is the field as the Library
+holds it, `proposed` its new text) or about a name (`written` is each way it
+is written with its count and tracks, `proposed` the one spelling, `tracks`
+the tracks that depart). `proposed` is left out when the finding is reported
+only. `tracks` (and a spelling's `tracks`) names at most 25; `tracks_total`
+and `count` say how many there are. Findings come most certain first, those
+with a fix before those without; `total` and `counts` cover all of them
+whatever `--limit` (100, at most 500) is, and `next_offset` is given while
+there are more.
+
+| Code | What it finds | Proposed |
+|---|---|---|
+| `stray_spaces` | Spaces at either end, doubled, or non-breaking, in title, artist, label or album | The text tidied |
+| `mix_name_case` | A bracketed mix name whose generic words (mix, remix, edit, extended, original, radio, club, dub, version, instrumental, VIP) are not capitalised | Those words capitalised, the others untouched |
+| `two_spellings` | An artist's name (each name of a credit) or a label written more than one way | The spelling on the most tracks; none on a tie, and `why` says so |
+| `joiner` | An artist field joined by `&`, `x`, `feat.`, `ft.`, `featuring`, `vs`, `+`, or a comma without its space, whose parts are each credited by themselves on another track | The parts joined by `, `, in the order written |
+| `country_suffix` | An artist's name or a label ending in a bracketed two- or three-letter code in capitals, as ` (UK)` | The bare name, only when it is also written without the suffix |
+| `same_artists_other_order` | The same artists credited in different orders on different tracks | Never: the order of a credit is the release's |
+| `maybe_same_label` | Labels that differ only by a trailing `Records`, `Recordings` or `Music` | Never: they may be two labels |
+
+`proposals` is what `--propose` would record: one value for each track's
+field with every certain fix to it made together (a stray space, a joiner
+and a spelling in one artist field are one proposal, since two proposals for
+one field could not both be accepted). At most 200 are listed;
+`proposals_total` counts all.
+
+A label is the Library's Label field. Where a text kind `label` is declared
+(`facts kinds`; `label_kind` says), a track whose Label field is empty is
+given its standing `label` Fact instead.
+
+**`--propose`** (`[--dry-run] [--run N] [--source ...] [--description ...]`)
+records each proposal as a Fact of the kind `title` or `artist`, with the
+rule and the evidence as its reason (`Name style: written ARIA VEX on 5 other
+tracks, Aria Vex here`) and a confidence of 1 for spaces, 0.95 for a mix
+name and 0.8 for the rest (the least sure of a proposal's fixes). The Facts
+wait in Review ([`review waiting`](#wreckordbox-review-waiting)); nothing is
+written to the Library, so Library Protection and "Assistants may only
+propose" do not refuse it. Without `--run` it is one Run of its own, by
+`tool:names` unless `--source` names you.
+
+```json
+{"run": {"id": 4, "source": {"kind": "tool", "name": "names"}, "description": "Name style: propose 2 fixes", "...": "..."},
+ "created_run": true, "dry_run": false,
+ "proposed": [{"track": "10007", "field": "title", "value": "Quiet  Room ", "proposed": "Quiet Room",
+               "codes": ["stray_spaces"], "confidence": 1.0,
+               "reason": "Name style: stray spaces: at the end, doubled", "fact": 31}],
+ "skipped": [{"track": "10003", "field": "label", "proposed": "Tin Owl", "because": "no_kind"}],
+ "remaining": 0, "label_kind": false,
+ "note": "1 label fix was reported and not proposed: no text kind `label` is declared, so there is no Fact to record it as"}
+```
+
+`skipped` names each proposal not recorded and why: `already_proposed` (the
+same value already waits for that track, from any source), `rejected` (the
+DJ rejected that value for that track, from any source: it is never proposed
+again, though `names check` still reports the finding), `no_kind` (an album
+fix always; a label fix while no text kind `label` is declared: reported
+only). So proposing twice proposes nothing new, and with nothing new to
+record no Run is made (`run` is null). At most 500 Facts are recorded a
+call; `remaining` counts what the next call will propose. An unknown track
+is refused (`track_not_found`), and so is a Library hosted on a Stick
+(`sidecar_on_stick`), with nothing recorded.
+
 ### `wreckordbox grid`
 
 The group for beat-grid inspection commands.
@@ -3141,6 +3321,11 @@ not). Whoever proposed it measures again: see
 
 Show these to the DJ; their answer is theirs to give.
 
+A proposed title or artist is compared with the Library's text as it is
+stored. `before` is that text untouched, so a row whose `before` and `after`
+look alike differs by a space at the end of `before` (or a non-breaking
+one): a real difference, which accepting removes.
+
 The window can narrow this listing by field and minimum confidence, then
 confirm the exact count. Its bulk decision sends `rows: [{fact, token}]`
 with `skip_changed: true` to `review.accept` or `review.reject`. The service
@@ -3371,7 +3556,7 @@ name (or `RBXPORT_OPTIONS`), `WRECKORDBOX_RUNTIME_DIR`,
 ### Tools
 
 Reads (each named after the CLI command it mirrors in its description):
-`read_status`, `read_tracks`, `read_track`, `read_tracks_file_tags`, `read_tracks_query`, `read_mytags`,
+`read_status`, `read_tracks`, `read_track`, `read_tracks_file_tags`, `read_names_check`, `read_tracks_query`, `read_mytags`,
 `read_track_mytags`, `read_mytag_tracks`, `read_playlists`,
 `read_playlist_tracks`, `read_history`, `read_history_tracks`,
 `read_protection`, `read_intake`, `read_problems`, `read_intake_counts`,
@@ -3400,7 +3585,8 @@ Changes to the Library: `change_set_plan_to_playlist`, `change_track_rating`, `c
 
 Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`, `change_set_plan_unlink`,
 `change_set_plan_rename`, `change_set_plan_from_playlist`, `change_run_start`, `change_run_finish`,
-`change_record_facts`, `change_decision_create`, `change_decision_answer`,
+`change_record_facts`, `change_names_propose` (`names check --propose`; takes `dry_run`),
+`change_decision_create`, `change_decision_answer`,
 `change_lookup_check` (takes `run` only: the check's Decider and the Facts'
 web source are the service's),
 `change_mutant_create`, `change_mutant_edit`, `change_mutant_remove`,

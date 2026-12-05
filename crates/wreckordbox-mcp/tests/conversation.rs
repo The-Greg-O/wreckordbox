@@ -1841,6 +1841,63 @@ fn read_tracks_file_tags_is_compact_by_default_and_supports_raw() {
     assert!(!full["tracks"][0]["raw"].as_array().unwrap().is_empty());
 }
 
+/// The Name style check is a read; proposing its fixes records Facts as
+/// the agent's, under Library Protection too, once.
+#[test]
+fn names_are_checked_as_a_read_and_the_fixes_proposed_as_the_agents_facts() {
+    let sandbox = Sandbox::new();
+    {
+        use rbl_db::write::TrackField;
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        for (id, artist) in [("10001", "ARIA VEX"), ("10002", "ARIA VEX"), ("10003", "Aria Vex")] {
+            writer.set_field(id, TrackField::Artist, artist).unwrap();
+        }
+        writer
+            .set_field("10004", TrackField::Title, "Glass Hours (extended mix)")
+            .unwrap();
+    }
+    sandbox.protect(true);
+    let mut server = sandbox.server();
+    server.start();
+
+    let checked = structured(&server.call("read_names_check", json!({"ids": ["10003", "10004"]})))
+        .clone();
+    assert_eq!(checked["scope"], "tracks", "{checked}");
+    assert_eq!(checked["counts"]["two_spellings"], 1, "{checked}");
+    assert_eq!(checked["counts"]["mix_name_case"], 1, "{checked}");
+    assert_eq!(checked["proposals_total"], 2, "{checked}");
+
+    let dry = structured(&server.call(
+        "change_names_propose",
+        json!({"ids": ["10003", "10004"], "dry_run": true}),
+    ))
+    .clone();
+    assert_eq!(dry["proposed"].as_array().unwrap().len(), 2, "{dry}");
+    assert!(dry["run"].is_null(), "{dry}");
+
+    let proposed = structured(&server.call(
+        "change_names_propose",
+        json!({"ids": ["10003", "10004"]}),
+    ))
+    .clone();
+    assert_eq!(proposed["proposed"].as_array().unwrap().len(), 2, "{proposed}");
+    assert_eq!(
+        proposed["run"]["source"],
+        json!({"kind": "agent", "name": "test-agent"}),
+        "{proposed}"
+    );
+    let waiting = structured(&server.call("read_review_waiting", json!({}))).clone();
+    assert_eq!(waiting["count"], 2, "{waiting}");
+    let shown = structured(&server.call("read_track", json!({"id": "10003"}))).clone();
+    assert_eq!(shown["artist"], "Aria Vex", "the Library is unchanged: {shown}");
+
+    let again = structured(&server.call("change_names_propose", json!({}))).clone();
+    assert_eq!(again["proposed"], json!([]), "{again}");
+    assert!(again["run"].is_null(), "{again}");
+}
+
 // What an outside agent tripped over (n-agent-fit).
 
 #[test]

@@ -138,6 +138,10 @@ _Avoid_: Variant, edit, version, copy
 Preparing a newly added track for playing: correcting its title and artist, tagging it, checking its beat grid and cues, and marking it done with the chosen Prep colour. A track is waiting for Intake while it has no Prep colour.
 _Avoid_: Import (import means adding audio files to the Library), prep queue, inbox
 
+**Name style**:
+The one way names are written in the Library, so that no artist or label is listed twice on a player under two spellings. Artist: every credited artist as that artist writes the name, separated by `, ` (a comma and a space), with no other joiner between separate artists (an act's own name may hold one). Title: single spaces, a mix name in round brackets with its words capitalised and the remixer as the remixer writes the name. Label: the label's name. One spelling for each artist's name and each label across the whole Library, where two spellings are the same name when they differ only in letter case, accents, spaces or punctuation, or by a country suffix such as ` (UK)` at the end. No stray spaces in title, artist, label or album. A departure from it is found by `names check` and its certain fix proposed as a Fact for Review.
+_Avoid_: Naming convention, tag format, normalisation
+
 **Recipe**:
 The DJ's written criteria for a journey through a set: how Intensity should move, how far tempo and key may shift, which Situations belong where, how much to favour recent additions. A plain-text file the DJ versions and refines.
 _Avoid_: Rules, template, preset
