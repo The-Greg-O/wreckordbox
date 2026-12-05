@@ -24,6 +24,11 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **11** (2026-12-05): A lookup can propose the Library's Label field. A
+  `label` Fact waits in Review until the DJ decides its row. Existing text
+  Judgements declared as `label` keep their provenance.
+  Sections: `fill-in-a-track-s-label-release-and-lyrics`, `facts-record`,
+  `facts-kinds`, `facts-stale`, `lookup-check`, `review`, `review-waiting`, `review-accept`.
 - **9** (2026-12-05): Import from the command line. New command
   `tracks import <PATH>... [--dry-run]` adds audio files to the Library where
   they stand and answers per file (`imported` with the new track's id,
@@ -102,7 +107,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 5bde2c007a233b43 -->
+<!-- guide-content: 44157936786a415d -->
 
 ## Rules that bind you
 
@@ -694,7 +699,10 @@ wreckordbox --json lookup check 10001 \
   --candidate '<candidate JSON from lookup fetch>' \
   --address '<address from lookup fetch>' \
   --date '<date from lookup fetch>' \
-  --run 14
+  --fields label,release_date --run 14
+
+# A differing label from an accepted match waits here for the DJ, even for an empty Label field.
+wreckordbox --json review waiting --track 10001 --field label
 
 # 4. Import any embedded lyrics first, then fetch from LRCLIB (never prints lyric text;
 #    skips tracks that already have DJ-supplied or embedded lyrics unless --replace is given)
@@ -1668,7 +1676,7 @@ removing or replacing named terms without disturbing unrelated tags the DJ set
 in that dimension (only for non-DJ proposals; plain positional terms remain
 add-only in multi-tag dimensions). For the Library's native Genre text column
 (rekordbox's Genre column, separate from the Tag schema's `genre` tree), use
-the built-in `genre_field` kind.
+the built-in `genre_field` kind. Use `label` for the native Label field.
 
 ```sh
 # With a reason shown in Review:
@@ -1751,7 +1759,7 @@ wreckordbox --json facts stale --source agent:claude
 - `audio changed since measured`: a Measurement (a kind `facts kinds` lists
   as a measurement) of audio the track no longer has. It is never projected
   and is not offered in Review.
-- Energy, Prep colour, titles, artists, the Genre field and tags are
+- Energy, Prep colour, titles, artists, the Genre and Label fields, and tags are
   compared with the Library as it is at each listing, so they do not go
   stale.
 
@@ -1769,6 +1777,10 @@ Measurements against the audio; still records nothing).
 ### `wreckordbox facts kinds`
 
 Reads the declared kinds: Judgement or Measurement, and the value type.
+`label` is a built-in text Judgement. An older `[kinds.label]` in
+`kinds.toml` may stay if it declares a text Judgement without choices or
+bounds. Its existing Facts keep their ids, sources, confidences and reasons.
+A conflicting declaration must be corrected before the file can be used.
 
 ```json
 {"file": "/.../kinds.toml", "kinds": [{"name": "energy", "nature": "judgement", "value": "integer", "min": 1.0, "max": 5.0,
@@ -2058,6 +2070,11 @@ address and the date; fields whose kind is not declared are listed in
 `not_recorded`. A `mix_name` and a `version` that disagree are refused
 (`invalid_candidate`); a bad address or date is `invalid_lookup`.
 
+An accepted candidate's `label` becomes a built-in text Fact. If the
+Library's Label field differs, the proposal waits in Review for the DJ.
+A held label recorded with `--propose-held` waits with its source,
+confidence 0.4 and the lookup's reason.
+
 An accepted candidate's `title` and `artist` are Facts too, and Review
 offers them to the DJ as a rename, also where the source only spells the
 same names its own way ("A & B" for "A, B", no "(Original Mix)"). When you
@@ -2077,9 +2094,8 @@ mix, master or release: the one exception is with `--fields`, for a field
 the two share, as when the source lists only the original and the track is
 the extended mix of the same release (its label, its release date). A
 remix is often another label's release; do not take its label from the
-original. Projection leaves them waiting (its default is to
-wait; a policy threshold above 0.4 also holds them), so only the DJ's
-acceptance writes them. Try it with `--dry-run` first.
+original. Only the DJ's acceptance writes the Label field, at any
+confidence. Try the lookup with `--dry-run` first.
 
 ```sh
 wreckordbox --json lookup check 10001 --candidate '{"artist":"Kessler","title":"Day Signal"}' --address https://shop.example.test/1 --date 2026-11-10
@@ -3110,12 +3126,12 @@ asked for that barrier. Not an MCP tool.
 ### `wreckordbox review`
 
 The group for Facts Projection held back for the DJ, and for the titles,
-artists, native Genre fields (`genre_field`), tags and first-beat fixes agents
+artists, native Genre (`genre_field`) and Label (`label`) fields, tags and first-beat fixes agents
 proposed (never projected: they wait for the DJ, and the Intake queue shows
 proposed titles, artists and tags). Each waiting row also carries
 `fact_reason` when the Fact was recorded with `--reason`. Filters on every
 subcommand: `--track`,
-`--field energy|prep_colour|title|artist|genre_field|tag|first_beat`,
+`--field energy|prep_colour|title|artist|genre_field|label|tag|first_beat`,
 `--from SOURCE`,
 `--at-least CONFIDENCE`.
 
@@ -3125,8 +3141,9 @@ Reads the waiting Facts and a `token` for the listing. Default text output is
 one compact line per waiting Fact (fact id, track id, title, field,
 `before → after`, source, confidence). Pass `--json --compact` to drop
 window-only `runs`, `row_tokens`, `library_protected`, and per-row `reason` /
-`threshold` while keeping `count`, `token`, and the compact `waiting` rows;
-default `--json` keeps its full shape.
+`threshold`. The compact answer includes `count`, `token` and `waiting`.
+Each row keeps `fact_reason` when supplied, including the reason a lookup
+was held. Default `--json` keeps its full shape.
 
 ```json
 {"count": 0, "waiting": [], "token": "7b7d.09612b07b5ecb5a5", "row_tokens": {}, "runs": [], "library_protected": true}
@@ -3155,9 +3172,9 @@ selection. Library Protection and Stick-hosted refusals still apply.
 **Changes the Library** as the DJ's own hand set. `--source dj` and
 `--token` (from the listing the DJ decided from) are required; `[FACT]...` or
 `--all`. Refused with `review_not_the_djs` for any other source. A proposed
-title, artist, native Genre (`genre_field`) or first beat is accepted only by
+title, artist, native Genre (`genre_field`), Label (`label`) or first beat is accepted only by
 naming its Fact: `--all` and a filter or confidence never take one, and
-`--field title|artist|genre_field|first_beat` is refused. Accepting a `first_beat` Fact applies the Downbeat grid edit and adds a plain
+`--field title|artist|genre_field|label|first_beat` is refused. Accepting a `first_beat` Fact applies the Downbeat grid edit and adds a plain
 memory cue on the accepted beat (when none already sits within 20 ms) as one
 edit through the shared edit path — one Undo step taking back both, same grid
 lock, Library Protection and analysis journal as the window's Wave editor — and
