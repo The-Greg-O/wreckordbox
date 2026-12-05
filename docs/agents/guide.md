@@ -101,7 +101,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 3c25b52752657294 -->
+<!-- guide-content: 474af7365eaf483b -->
 
 ## Rules that bind you
 
@@ -1033,7 +1033,7 @@ nothing is replaced. A file with no artist in its tags matches nothing.
 artist, album, genre, label, year, comment, a key the tag names), its length,
 bitrate and sample rate, and today as its date added. It is **not analysed**:
 no tempo, beat grid, waveform or analysed key, and no artwork. The window
-does that (Track > Analyze, or its offer at launch when Auto Analysis is on);
+does that (Track > Analyze Track, or its offer at launch when Auto Analysis is on);
 a track imported in the window with Auto Analysis on is analysed at once,
 one imported here is not. `tracks artwork fill ID --apply` takes the cover
 from the file. With no Prep colour, the track is in Intake.

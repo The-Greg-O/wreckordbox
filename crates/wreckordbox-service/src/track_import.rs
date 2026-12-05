@@ -69,7 +69,7 @@ const SAME_LENGTH_SECONDS: f64 = 2.0;
 /// What a new track lacks, said with every answer that imports.
 pub const NOT_ANALYSED: &str = "Not analysed: a new track has what its file's tags say (title, artist, \
      album, genre, label, year, comment, a key the tag names) and its length, and no tempo, beat grid, \
-     waveform, analysed key or artwork. The window analyses it (Track > Analyze, or its offer at launch \
+     waveform, analysed key or artwork. The window analyses it (Track > Analyze Track, or its offer at launch \
      when Auto Analysis is on); `tracks artwork fill` takes the cover from the file.";
 
 /// How an import is taken back, said with every answer that imports.
