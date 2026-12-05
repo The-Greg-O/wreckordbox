@@ -20,9 +20,11 @@
 //!
 //! A frozen connection must not outlive the Stick's lock: once the DJ
 //! unlocks the Stick the Library may be written, and SQLite does not
-//! notice a change under an immutable connection. Whoever reads here opens
-//! for the one read and closes again ([`open`] decides afresh each time),
-//! and a long read checks that nothing moved while it ran ([`read_whole`]).
+//! notice a change under an immutable connection. Nor may an ordinary one
+//! outlive the unlock: used after the DJ locks the Stick again it would
+//! write as any other. So whoever reads a Library on a Stick opens for the
+//! one read and closes again ([`open`] decides afresh each time), and a
+//! long read checks that nothing moved while it ran ([`read_whole`]).
 //!
 //! Everywhere else (no Stick, or an unlocked one) a read is opened as it
 //! always was.
@@ -44,6 +46,15 @@ pub fn locked_stick(state_dir: &Path, location: &LibraryLocation) -> Option<Path
     wreckordbox_stick_protection::status(state_dir, folder)
         .protected
         .then_some(root)
+}
+
+/// Whether the Library is kept on a Stick, locked or not. A connection to
+/// one is not kept open between reads: the DJ may lock or unlock the Stick
+/// at any moment, and what a read may do there changes with it.
+#[must_use]
+pub fn on_a_stick(location: &LibraryLocation) -> bool {
+    let folder = location.master_db.parent().unwrap_or(&location.master_db);
+    wreckordbox_stick_protection::stick_root(folder).is_some()
 }
 
 fn beside(master_db: &Path, suffix: &str) -> PathBuf {

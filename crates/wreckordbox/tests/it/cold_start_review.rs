@@ -87,6 +87,39 @@ fn a_library_in_write_ahead_mode_on_a_locked_stick_gets_no_file_beside_it() {
     }
 }
 
+/// Started while the Stick was unlocked, in write-ahead mode, then the DJ
+/// locks the Stick: the service keeps no connection that would go on
+/// writing SQLite's files there, and its reads leave it as it is.
+#[test]
+fn a_service_started_on_an_unlocked_stick_writes_nothing_once_the_stick_is_locked() {
+    let rig = crate::tracks_import::Rig::new();
+    let sandbox = &rig.sandbox;
+    let file = rig.file("closing-time.wav", "Closing Time", "Ada Wren");
+    {
+        let db = writable(sandbox);
+        let mode: String = db
+            .connection()
+            .query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+    let stick = on_a_locked_stick(sandbox);
+    unlock(sandbox, &stick);
+    let first = sandbox.status();
+    let rated = sandbox.cli(&["--json", "tracks", "rate", "10003", "4"]);
+    assert!(rated.status.success(), "{}", rated.stderr);
+    rig.ok(&["tracks", "import", &file, "--dry-run"]);
+
+    let relocked = sandbox.cli(&["stick", "lock", stick.to_str().unwrap()]);
+    assert!(relocked.status.success(), "{}", relocked.stderr);
+    let before = everything_under(&stick);
+    rig.ok(&["tracks", "list"]);
+    rig.ok(&["tracks", "import", &file, "--dry-run"]);
+    assert_eq!(sandbox.status()["pid"], first["pid"], "the same service");
+    let changed = differences(&before, &everything_under(&stick));
+    assert!(changed.is_empty(), "{changed:?}");
+}
+
 /// Leaves the fixture Library as a write that never finished leaves one:
 /// the database holding the new rating, and beside it the journal that
 /// undoes it. Answers the journal's path.

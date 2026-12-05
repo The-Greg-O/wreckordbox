@@ -33,7 +33,7 @@ pub(crate) struct OpenLibrary {
     core: Arc<LibraryCore>,
     /// A read-only connection a service by itself keeps open; every write
     /// opens its own inside the core and closes it again. None is kept for
-    /// a Library that was on a Stick not unlocked when the service started.
+    /// a Library on a Stick.
     db: Option<rbl_db::Library>,
     /// What the core borrows for an edit: nothing for a service by itself,
     /// the window's recovery and edit history when the window hosts.
@@ -81,6 +81,7 @@ impl OpenLibrary {
             })
             .map_err(|e| open_error(&e))?;
         let load_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let keep = !frozen && !rbl_library::locked_stick_read::on_a_stick(&location);
         let core = LibraryCore::new(recovery_dir);
         core.set_library(
             &NoHost,
@@ -92,11 +93,13 @@ impl OpenLibrary {
         );
         Ok(Self {
             core: Arc::new(core),
-            // A frozen connection is not kept: it would not see what is
-            // written once the DJ unlocks the Stick. Each read then opens
-            // its own, as for a service the window hosts, frozen or not as
-            // the Stick is at that moment.
-            db: (!frozen).then_some(db),
+            // No connection is kept to a Library on a Stick: a frozen one
+            // would not see what is written once the DJ unlocks the Stick,
+            // and an ordinary one would write (SQLite's own files) once
+            // the DJ locks it again. Each read there opens its own, as for
+            // a service the window hosts, frozen or not as the Stick is at
+            // that moment.
+            db: keep.then_some(db),
             host: Arc::new(NoHost),
         })
     }
