@@ -77,6 +77,9 @@ pub enum ReviewCommands {
         /// Every waiting Fact.
         #[arg(long)]
         all: bool,
+        /// An open Run of the DJ’s to record the decision in.
+        #[arg(long, value_name = "RUN_ID")]
+        run: Option<i64>,
         /// Who rejects: must be `dj`.
         #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
         source: Option<SourceArg>,
@@ -103,6 +106,9 @@ pub enum ReviewCommands {
         /// Ledger entry.
         #[arg(long, value_name = "ENTRY")]
         rejection: Option<i64>,
+        /// An open Run of the DJ’s to record the decision in.
+        #[arg(long, value_name = "RUN_ID")]
+        run: Option<i64>,
         /// Who reopens: must be `dj`.
         #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
         source: Option<SourceArg>,
@@ -135,12 +141,14 @@ pub fn run(
     as_json: bool,
     command: &ReviewCommands,
 ) -> Result<String, ServiceError> {
-    // Only an accept edits the Library, so only it takes a Run; a
-    // rejection names its own source.
+    // An accept uses the Library edit path and its Run options.
     if let ReviewCommands::Accept { run, .. } = command {
         crate::ledger::begin(run, as_json);
     }
     let client = &mut crate::connect(config)?;
+    if let ReviewCommands::Reject { run: Some(id), .. } | ReviewCommands::Reopen { run: Some(id), .. } = command {
+        client.in_run(Some(wreckordbox_service::ledger::RunArg { id: Some(*id), ..Default::default() }));
+    }
     match command {
         ReviewCommands::Waiting { filter, compact } => {
             if *compact && !as_json {
@@ -182,6 +190,7 @@ pub fn run(
             filter,
             all,
             source,
+            ..
         } => {
             let done: Decided = client.call(
                 commands::REVIEW_REJECT,
@@ -233,6 +242,7 @@ pub fn run(
             all,
             rejection,
             source,
+            ..
         } => {
             let mut asked = selection(facts, filter, *all, source.as_ref());
             asked.rejection = *rejection;

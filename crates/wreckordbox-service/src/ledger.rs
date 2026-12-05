@@ -1503,7 +1503,10 @@ impl Keeper {
     /// Where `request`'s changes go. `None` for a command that changes
     /// nothing in the Library: it takes no Run.
     fn target(&self, from_client: bool, request: &Request) -> Result<Option<Target>, ServiceError> {
-        if !takes_run(&request.command) {
+        use crate::review::commands::{REVIEW_ACCEPT, REVIEW_REJECT, REVIEW_REOPEN};
+        let joining_review = matches!(request.command.as_str(), REVIEW_REJECT | REVIEW_REOPEN)
+            && request.run.as_ref().is_some_and(|run| run.id.is_some());
+        if !joining_review && !takes_run(&request.command) {
             return match &request.run {
                 Some(_) => Err(ServiceError::new(
                     service_codes::BAD_REQUEST,
@@ -1553,6 +1556,13 @@ impl Keeper {
             {
                 self.leave(run.id);
                 return Err(refused);
+            }
+            if matches!(request.command.as_str(), REVIEW_ACCEPT | REVIEW_REJECT | REVIEW_REOPEN)
+                && (run.source.kind != SourceKind::Dj
+                    || source.as_ref().is_some_and(|s| s.kind != SourceKind::Dj))
+            {
+                self.leave(run.id);
+                return Err(crate::review::not_the_dj("deciding a Fact in Review"));
             }
             let run_is_agent = run.source.kind == SourceKind::Agent;
             return Ok(Some(Target::Joined {

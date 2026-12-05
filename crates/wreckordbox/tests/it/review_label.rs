@@ -251,3 +251,27 @@ fn text_competitors_are_surest_then_newest_and_held_is_explicit() {
         assert!(rows[2].split_whitespace().any(|w| w=="held"));
     }
 }
+
+#[test]
+fn review_decisions_only_join_an_open_dj_run() {
+    let s = Sandbox::new();
+    let start = |source| ok(&s,&["runs","start","--source",source,"--description","Review spellings"])["id"].to_string();
+    let agent = start("agent:catalogue");
+    let dj = start("dj");
+    for field in ["title","label"] {
+        let id = fact(&s,TRACK,field,LABEL,"agent:catalogue","0.9").to_string();
+        let token = super::review::token(&s);
+        assert_eq!(refused(&s,&["review","accept",&id,"--source","dj","--run",&agent,"--token",&token])["code"],"review_not_the_djs");
+        for verb in ["reject","reopen","accept"] {
+            let token = super::review::token(&s);
+            let mut args = vec!["review",verb,&id,"--source","dj","--run",&agent];
+            if verb=="accept" { args.extend(["--token",&token]); }
+            assert_eq!(refused(&s,&args)["code"],"review_not_the_djs");
+            args[6]=&dj;
+            let success = ok(&s,&args);
+            let run = match verb { "reject"=> &success["rejection"]["run"], "reopen"=> &success["reopening"]["run"], _=> &success["run"]["id"] };
+            assert_eq!(run.to_string(),dj);
+        }
+    }
+    assert_eq!(ok(&s,&["runs","show",&agent])["entries"],json!([]));
+}

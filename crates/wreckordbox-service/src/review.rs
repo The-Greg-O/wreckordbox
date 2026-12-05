@@ -382,7 +382,7 @@ fn bad_request(why: &str) -> ServiceError {
     ServiceError::new(service_codes::BAD_REQUEST, why)
 }
 
-fn not_the_dj(what: &str) -> ServiceError {
+pub(crate) fn not_the_dj(what: &str) -> ServiceError {
     ServiceError::new(
         codes::NOT_THE_DJ,
         format!(
@@ -1370,7 +1370,9 @@ fn reject(
     let sidecar = stems
         .sidecar_if_made()?
         .ok_or_else(|| failed("there is no Sidecar to record the rejection in"))?;
-    match sidecar.reject(&rows, &source, &command).map_err(failed)? {
+    match sidecar
+        .reject_in_run(&rows, &source, &command, crate::ledger::joined_run())
+        .map_err(failed)? {
         Ok(rejection) => {
             let facts: Vec<i64> = chosen.iter().map(|h| h.fact).collect();
             crate::review_runs::decided(stems, "rejected", &facts);
@@ -1482,7 +1484,9 @@ fn reopen(stems: &Stems, request: &Request, asked: &Selection) -> Result<Value, 
     let sidecar = stems
         .sidecar_if_made()?
         .ok_or_else(|| failed("there is no Sidecar to record the reopening in"))?;
-    match sidecar.reopen(&rows, &source, &command).map_err(failed)? {
+    match sidecar
+        .reopen_in_run(&rows, &source, &command, crate::ledger::joined_run())
+        .map_err(failed)? {
         Ok(reopening) => {
             let facts: Vec<i64> = chosen.iter().map(|r| r.offered.fact).collect();
             crate::review_runs::decided(stems, "reopened", &facts);
