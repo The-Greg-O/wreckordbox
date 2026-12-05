@@ -21,8 +21,8 @@
 //! choices = ["90s", "00s", "10s", "20s"]
 //! ```
 //!
-//! The file adds kinds; it cannot declare a built-in one again. It is read
-//! each time it is needed, so a new kind is usable as soon as it is saved.
+//! The file adds kinds. A compatible declaration for a formerly custom
+//! native text field is ignored on upgrade. The file is read on each use.
 //!
 //! The value types are few and plain ([`ValueType`]); `choices` narrows
 //! text, and `min` and `max` narrow a number.
@@ -479,6 +479,7 @@ impl Kinds {
                 ValueType::Text,
                 "The native Genre text field in the Library (rekordbox's Genre column, distinct from the Tag schema's genre tree).",
             ),
+            judgement("label", ValueType::Text, "The native Label field in the Library."),
             Declaration {
                 reserved: true,
                 ..judgement(
@@ -664,14 +665,19 @@ impl Kinds {
             }
             // Before native edits recorded these kinds, DJs declared them
             // themselves. Keep compatible declarations readable on upgrade.
-            if matches!(name.as_str(), "title" | "artist" | "genre_field")
-                && entry.nature == Nature::Judgement
-                && entry.value == ValueType::Text
-                && entry.choices.is_empty()
-                && entry.min.is_none()
-                && entry.max.is_none()
-            {
-                continue;
+            if matches!(name.as_str(), "title" | "artist" | "genre_field" | "label") {
+                if entry.nature == Nature::Judgement
+                    && entry.value == ValueType::Text
+                    && entry.choices.is_empty()
+                    && entry.min.is_none()
+                    && entry.max.is_none()
+                {
+                    continue;
+                }
+                return Err(refused(
+                    &file,
+                    format!("{name} is a built-in text Judgement with no choices or bounds. Its declaration conflicts ({} taking {}).", entry.nature, entry.value.name()),
+                ));
             }
             if declared.iter().any(|kind| kind.name == name) {
                 return Err(refused(
