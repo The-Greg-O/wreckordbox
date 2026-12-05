@@ -84,11 +84,11 @@ use std::time::Duration;
 use rbl_db::LibraryLocation;
 
 pub use client::{Client, Launcher, DEFAULT_LOADING_WAIT, LOADING_RETRY};
+pub use library_lock::{LibraryLock, Shared as SharedLibraryLock};
 pub use protocol::{
     codes, events, ChangeKind, Event, LibraryChanged, RateTrack, RatedTrack, ServiceError, Status,
     Track, TrackList, TrackQuery, DEFAULT_TRACK_LIMIT,
 };
-pub use library_lock::{LibraryLock, Shared as SharedLibraryLock};
 pub use server::{serve_spawned, Caller, Service, Stopped};
 
 /// Names the directory the socket goes in, instead of the user's runtime
