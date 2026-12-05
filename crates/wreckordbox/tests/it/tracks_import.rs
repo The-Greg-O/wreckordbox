@@ -181,7 +181,11 @@ fn a_folder_is_walked_and_each_file_answered_while_a_bad_one_does_not_fail_the_o
     let rig = Rig::new();
     let folder = rig.downloads.path().join("bought");
     audio(&folder.join("b-side.wav"), "Tin Roof", "Marlow Finch");
-    audio(&folder.join("deeper/a-side.wav"), "Low Tide", "Marlow Finch");
+    audio(
+        &folder.join("deeper/a-side.wav"),
+        "Low Tide",
+        "Marlow Finch",
+    );
     // Beside the tracks, not audio: a walked folder leaves it out unsaid.
     std::fs::write(folder.join("cover.jpg"), b"not a picture").unwrap();
     // Hidden: not walked.
@@ -481,7 +485,10 @@ fn the_text_answer_says_each_file_and_what_the_new_tracks_still_need() {
     let text = &run.stdout;
     assert!(text.contains("Imported 1 of 2 files"), "{text}");
     assert!(text.contains("\"Said\" by Ada Wren"), "{text}");
-    assert!(text.contains("notes.txt") && text.contains("not_audio"), "{text}");
+    assert!(
+        text.contains("notes.txt") && text.contains("not_audio"),
+        "{text}"
+    );
     assert!(text.contains("Not analysed"), "{text}");
     assert!(text.contains("tracks remove"), "{text}");
     assert!(text.contains("Run "), "{text}");

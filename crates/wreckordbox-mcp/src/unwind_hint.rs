@@ -88,6 +88,10 @@ pub const BY_HAND: &[(&str, &str)] = &[
         "playlists.create_folder",
         "the folder stays until the DJ deletes it",
     ),
+    (
+        "tracks.import",
+        "the new tracks stay until the DJ removes them (`wreckordbox tracks remove ID --confirm`, the DJ's decision; the audio files stay where they are)",
+    ),
 ];
 
 /// What to say before `command` changes anything, when an agent cannot

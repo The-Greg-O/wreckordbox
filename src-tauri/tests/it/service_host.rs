@@ -424,6 +424,56 @@ fn a_rating_set_from_the_command_shows_in_the_window_as_a_library_change() {
     assert_eq!(*window.changes.lock().unwrap(), [before + 1]);
 }
 
+/// Import from the command (`tracks import`): the new track is in the
+/// window's own index at once, and the interface is told once, as for any
+/// other change, so its list shows the track with no reload by hand.
+#[test]
+fn a_file_imported_from_the_command_is_in_the_windows_index_with_no_reload() {
+    let window = window();
+    window.host().unwrap();
+    // A second of silence, 8 kHz mono 16-bit, in a folder of its own.
+    let file = window.dir.path().join("downloads").join("low-tide.wav");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let (rate, data_len): (u32, u32) = (8_000, 16_000);
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0);
+    std::fs::write(&file, wav).unwrap();
+    let before = window.generation();
+    let tracks = window.state().library().unwrap().len();
+
+    let imported = window.cli(&["--json", "tracks", "import", file.to_str().unwrap()]).json();
+
+    assert_eq!(imported["files"][0]["outcome"], "imported", "{imported}");
+    let id = imported["files"][0]["id"].as_str().unwrap();
+    let index = window.state().library().unwrap();
+    assert_eq!(index.len(), tracks + 1, "the window's own index has the new track, with no reload");
+    let row = index.row_of(id).expect("the new track by the id the command answered");
+    assert_eq!(index.title.get(row as usize), "low-tide");
+    assert_eq!(imported["generation"], window.generation(), "one generation for both");
+    eventually("library:changed", || !window.changes.lock().unwrap().is_empty());
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*window.changes.lock().unwrap(), [before + 1]);
+    // And refused, with nothing added, while the window's protection is on.
+    window.protect(true);
+    let other = file.with_file_name("high-tide.wav");
+    std::fs::copy(&file, &other).unwrap();
+    let refused = window.cli(&["--json", "tracks", "import", other.to_str().unwrap()]);
+    assert!(refused.stderr.contains("library_protected"), "{}", refused.stderr);
+    assert_eq!(window.state().library().unwrap().len(), tracks + 1);
+}
+
 #[test]
 fn a_mytag_put_on_a_track_from_the_command_shows_in_the_window_as_a_library_change() {
     let window = window();

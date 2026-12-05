@@ -1323,6 +1323,10 @@ fn review_read_tools_refuse_a_caller_supplied_write_switch() {
             "read_lyrics_embedded",
             json!({"tracks":["10001"], "dry_run":false}),
         ),
+        (
+            "read_import",
+            json!({"paths":["/nowhere-at-all/one.wav"], "dry_run":false}),
+        ),
     ] {
         assert_eq!(refused(&server.call(tool, args))["code"], "bad_request");
     }
@@ -2695,4 +2699,122 @@ fn sound_profiles_are_measured_a_batch_at_a_time_and_similar_tracks_are_ranked()
         windowed["results"][0]["window_start_seconds"].is_number(),
         "{windowed}"
     );
+}
+
+/// A second of silence with a title and an artist in its RIFF tags.
+fn tagged_audio(path: &std::path::Path, title: &str, artist: &str) {
+    use lofty::{
+        config::WriteOptions,
+        prelude::{Accessor, TagExt},
+        tag::{Tag, TagType},
+    };
+    let rate: u32 = 8_000;
+    let data_len = rate * 2;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&16_u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.resize(44 + data_len as usize, 0);
+    std::fs::write(path, out).unwrap();
+    let mut tag = Tag::new(TagType::RiffInfo);
+    tag.set_title(title.to_owned());
+    tag.set_artist(artist.to_owned());
+    tag.save_to_path(path, WriteOptions::default()).unwrap();
+}
+
+/// Import through the tools: the read is the dry run, the change imports as
+/// the agent's own Run, is refused under Library Protection, and says that
+/// an agent cannot take it back.
+#[test]
+fn an_agent_imports_a_downloaded_file_and_goes_on_by_its_id() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.path("paper-lanterns.wav");
+    tagged_audio(&file, "Paper Lanterns", "Quiet Harbour");
+    let notes = sandbox.path("notes.txt");
+    std::fs::write(&notes, b"words").unwrap();
+    let paths = json!([file, notes]);
+    let mut server = sandbox.server();
+    server.start();
+    // The first tool call is what starts the service a second client joins.
+    structured(&server.call("read_status", json!({})));
+    let mut client = sandbox.client();
+    let total = |client: &mut Client| -> Value {
+        client
+            .call::<Value>("tracks.list", json!({"limit": 1}))
+            .unwrap()["total"]
+            .clone()
+    };
+    let before = total(&mut client);
+
+    let read = structured(&server.call("read_import", json!({"paths": paths}))).clone();
+    assert_eq!(read["dry_run"], true, "{read}");
+    assert_eq!(read["files"][0]["outcome"], "would_import", "{read}");
+    assert_eq!(read["files"][0]["title"], "Paper Lanterns", "{read}");
+    assert_eq!(read["files"][1]["code"], "not_audio", "{read}");
+    assert_eq!(total(&mut client), before, "a read imports nothing");
+
+    structured(&server.call("change_protection_on", json!({})));
+    assert_eq!(
+        refused(&server.call("change_import", json!({"paths": paths})))["code"],
+        "library_protected"
+    );
+    structured(&server.call("change_protection_off", json!({"dj_asked": true})));
+    assert_eq!(total(&mut client), before);
+
+    let done = structured(&server.call("change_import", json!({"paths": paths}))).clone();
+    assert_eq!(done["imported"], 1, "{done}");
+    assert_eq!(done["files"][0]["outcome"], "imported", "{done}");
+    assert_eq!(done["files"][0]["artist"], "Quiet Harbour", "{done}");
+    assert_eq!(done["files"][1]["outcome"], "skipped", "{done}");
+    let id = done["files"][0]["id"].as_str().unwrap().to_owned();
+    // The agent's own Run, and no command that would not work.
+    let run = done["run_id"].as_i64().unwrap_or_else(|| panic!("{done}"));
+    let shown: Value = client.call("runs.show", json!({"id": run})).unwrap();
+    assert_eq!(shown["run"]["source"]["kind"], "agent", "{shown}");
+    assert!(done["unwind"].is_null(), "{done}");
+    let note = done["unwind_note"].as_str().unwrap_or_default();
+    assert!(
+        note.starts_with("This cannot be undone by an agent") && note.contains("tracks remove"),
+        "{done}"
+    );
+    let plan = structured(&server.call("read_run_unwind", json!({"id": run}))).clone();
+    assert_eq!(plan["reversed"], 0, "{plan}");
+    // Straight on to Intake by the id.
+    let track = structured(&server.call("read_track", json!({"id": id}))).clone();
+    assert_eq!(track["title"], "Paper Lanterns", "{track}");
+
+    // Again: the Library holds it, nothing changes and there is no Run.
+    let again = structured(&server.call("change_import", json!({"paths": [file]}))).clone();
+    assert_eq!(
+        again["files"][0]["outcome"], "already_in_library",
+        "{again}"
+    );
+    assert_eq!(again["files"][0]["id"], id.as_str(), "{again}");
+    assert!(again["run_id"].is_null(), "{again}");
+
+    // The tool that changes says beforehand that an agent cannot undo it;
+    // the read does not.
+    let tools = server.request("tools/list", json!({}));
+    let described = |name: &str| -> String {
+        tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("no tool {name}"))["description"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(described("change_import").contains("This cannot be undone by an agent"));
+    assert!(!described("read_import").contains("cannot be undone"));
 }

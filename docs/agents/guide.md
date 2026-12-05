@@ -24,6 +24,15 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **9** (2026-12-05): Import from the command line. New command
+  `tracks import <PATH>... [--dry-run]` adds audio files to the Library where
+  they stand and answers per file (`imported` with the new track's id,
+  `already_in_library`, or `skipped` with a code), naming a likely other copy
+  already in the Library. New MCP tools `read_import` (the dry run) and
+  `change_import`. A new track is not analysed, and `runs unwind` does not
+  reverse an import. New recipe from a downloaded file to a prepared track.
+  Sections: `add-a-downloaded-file-and-prepare-it`, `tracks-import`, `undo`,
+  `tools`.
 - **8** (2026-12-05): `lookup check` takes `--fields` (MCP: `fields`): only
   the fields named become Facts, so a match can give its label and release
   date without also proposing the source's spelling of the title and artist
@@ -92,7 +101,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 2cdf14be46c48076 -->
+<!-- guide-content: 3c25b52752657294 -->
 
 ## Rules that bind you
 
@@ -239,8 +248,10 @@ take back your most recent changes from the window. **Not all of them:**
   window brings them back; a restore from a backup is the only way. Ask the DJ
   first, every time.
 - **Outside the Undo history** (they are not Undo steps, and they end the
-  window's Redo): `mytags create` and `mytags rename`. To take one back, delete
-  the new tag or rename it again.
+  window's Redo): `mytags create`, `mytags rename` and `tracks import`. To take
+  one back, delete the new tag or rename it again. An imported track is taken
+  back out with `tracks remove ID --confirm`, which is permanent and the DJ's
+  to ask for; `runs unwind` does not reverse an import.
 
 Every other Library change (ratings, Prep colours, MyTag assign and unassign,
 `mytags move`, `intake tag`, playlist edits, Projection) is an Undo step.
@@ -341,6 +352,48 @@ Each is one of the window's own steps, so the DJ can Undo it there. A playlist
 made with tracks is two steps (Create Playlist, then Add Tracks to Playlist),
 and so is an add at a position (Add Tracks, then Reorder Playlist). To start
 from an existing playlist instead, `playlists copy` it.
+
+### Add a downloaded file and prepare it
+
+The DJ buys the track and downloads the file; you take it from there. Import
+adds the file to the Library where it stands (nothing is copied or moved, so
+it should already be where the DJ keeps music), and the new track's `id`
+carries every step after it.
+
+```sh
+# 1. A Run for the whole job
+wreckordbox --json runs start --source agent:claude --description "Add and prepare a downloaded track"
+# -> {"id": 21, ...}
+
+# 2. Look first: what would be imported, what the Library already holds,
+#    and whether it looks like another copy of a track already there
+wreckordbox --json tracks import /music/new/night-signal.flac --dry-run
+# 3. Import. Take files[].id of each "imported" file
+wreckordbox --json tracks import /music/new/night-signal.flac --run 21
+# -> {"files": [{"outcome": "imported", "id": "24215896", "title": "Night Signal", ...}], ...}
+
+# 4. What it still needs (it is in Intake: no Prep colour yet)
+wreckordbox --json intake list
+# 5. Label, release date and the right spelling, from the named sources
+wreckordbox --json lookup fetch 24215896 --check
+wreckordbox --json lookup check 24215896 --candidate '<candidate JSON>' --address '<address>' --date '<date>' --run 21
+# 6. Its Sound profile (a Run of its own) and its cover from the file
+wreckordbox --json sound measure 24215896 --source agent:claude
+wreckordbox --json tracks artwork fill 24215896 --apply --run 21
+# 7. Lyrics: embedded first, then LRCLIB
+wreckordbox --json lyrics import-embedded --tracks 24215896 --run 21
+wreckordbox --json lyrics fetch 24215896 --run 21
+
+wreckordbox --json runs finish 21 --outcome "Imported and looked up; waiting for analysis and Review"
+```
+
+The DJ's steps, not yours: buying and downloading; analysing the track in the
+window (tempo, key, beat grid and waveform: an import does not analyse, so
+`intake list` shows `grid` not analysed until then); accepting what the lookup
+proposed, in Review; hot cues; and removing a track imported by mistake
+(`tracks remove`). If `likely_copies` names a track, tell the DJ before going
+on: the file was still imported, and which copy to keep is theirs to say.
+Then go on with [Work through Intake](#work-through-intake).
 
 ### Work through Intake
 
@@ -928,6 +981,78 @@ wreckordbox --json tracks remove 10039
 ```
 
 Fails: `track_not_found`, `library_protected`, `write_refused`.
+
+### `wreckordbox tracks import`
+
+**Changes the Library** (not with `--dry-run`): adds audio files to the
+Library where they stand. This is Import; Intake is what comes after it.
+Arguments: `<PATH>...` (files, or folders walked for the audio files under
+them, hidden entries left out; at most 200 files), `--dry-run`, and the Run
+options (`--run`, `--source`, `--description`). Nothing is copied, moved or
+renamed: the Library keeps each file's own path. No network. One bad file
+does not fail the others.
+
+```sh
+wreckordbox --json tracks import /music/new/night-signal.flac /music/new/notes.txt --source agent:claude
+```
+```json
+{"dry_run": false, "imported": 1, "would_import": 0, "already_in_library": 0, "skipped": 1, "generation": 3,
+ "files": [
+  {"path": "/music/new/night-signal.flac", "outcome": "imported", "id": "24215896", "title": "Night Signal",
+   "artist": "Vela & Orrin", "duration_seconds": 372,
+   "likely_copies": [{"id": "10007", "title": "Night Signal", "artist": "Orrin, Vela", "mix_name": "Radio Edit",
+                      "duration_seconds": 201, "same_mix": false}]},
+  {"path": "/music/new/notes.txt", "outcome": "skipped", "code": "not_audio", "reason": "not an audio file rekordbox plays (...)"}],
+ "analysed": false, "not_analysed": "...", "take_back": "...", "run": {"id": 21, ...}}
+```
+
+Each file's `outcome`:
+
+- `imported`: the new track's `id`, `title` and `artist` (the title is the
+  file's name when its tags give none). Use the `id` for everything after.
+- `would_import`: the same in a dry run, without an `id`.
+- `already_in_library`: a track already holds this path; its `id`. Nothing
+  is changed or replaced. "Already" means the same path, compared as text
+  after `.` and `..` are taken out: the same audio under another path, or
+  through a link, is a new track.
+- `skipped`, with `reason` and a `code`: `not_audio` (not mp3, m4a, aac,
+  flac, wav, aiff, aif, ogg or opus), `missing`, `unreadable` (its tags
+  could not be read), `not_a_file`, `no_audio_files` (a folder with none
+  under it), `not_absolute` (only from MCP or the service: the CLI resolves
+  a relative path itself).
+
+`likely_copies`, on an `imported` or `would_import` file, lists tracks the
+Library already held under other paths with the same title (a mix name at
+its end set aside) and the same artists in any order, by the comparison
+`lookup check` makes: each with `id`, `title`, `artist`, `mix_name`,
+`duration_seconds`, and `same_mix` (the same mix name and length to two
+seconds). It is information only: the file is imported all the same and
+nothing is replaced. A file with no artist in its tags matches nothing.
+
+**What a new track has and lacks.** It has what the file's tags say (title,
+artist, album, genre, label, year, comment, a key the tag names), its length,
+bitrate and sample rate, and today as its date added. It is **not analysed**:
+no tempo, beat grid, waveform or analysed key, and no artwork. The window
+does that (Track > Analyze, or its offer at launch when Auto Analysis is on);
+a track imported in the window with Auto Analysis on is analysed at once,
+one imported here is not. `tracks artwork fill ID --apply` takes the cover
+from the file. With no Prep colour, the track is in Intake.
+
+**Taking it back.** An import is outside the window's Undo history, and
+`runs unwind` does not reverse it (the Ledger records the import by name, in
+your Run, with the paths; `runs show` lists it as not reversible). To take a
+track back out: `tracks remove ID --confirm`, which is permanent and the
+DJ's to ask for. The audio file stays where it is, so it can be imported
+again.
+
+With `--dry-run` the answer is the same with `would_import` in place of
+`imported`, and nothing is written anywhere: no Run, no Ledger entry, no
+event. A dry run is not refused under Library Protection. An import that
+adds nothing (every file already held or skipped) changes nothing and makes
+no Run. MCP: `read_import` (the dry run), `change_import`.
+
+Fails: `library_protected`, `write_refused`, `too_many_files` (more than
+200; nothing imported), `bad_request` (no path).
 
 ### `wreckordbox cues`
 
@@ -3240,6 +3365,10 @@ web source are the service's),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_lyrics_fetch` (fetches from LRCLIB and records via `lyrics.set`; never returns lyric text),
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).
+
+Import: `read_import` (`tracks import --dry-run`) and `change_import`
+(`tracks import`), which take `paths` as absolute paths. `change_import`
+answers `unwind: null`: an agent cannot take an import back.
 
 Artwork: `read_artwork_fill` (`tracks artwork fill`, the dry run) and
 `change_artwork_fill` (`tracks artwork fill --apply`), a bulk Library edit

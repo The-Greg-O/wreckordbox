@@ -597,11 +597,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         Commands::Tracks {
             command: TrackCommands::Import(args),
             ..
-        } => print(&track_import::run(
-            &mut connect(&config)?,
-            cli.json,
-            args,
-        )?),
+        } => print(&track_import::run(&mut connect(&config)?, cli.json, args)?),
         Commands::Stick { command } if stick_load::uses_service(command) => {
             let (text, ok) = stick_load::run(&mut connect(&config)?, cli.json, command)?;
             print(&text);

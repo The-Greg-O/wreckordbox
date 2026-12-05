@@ -479,13 +479,13 @@ fn settle(
         row.reason = None;
         if let Some(existing) = held.at(&file.path) {
             let known = crate::library::track(&index, existing);
-            row.outcome = outcomes::ALREADY_IN_LIBRARY.to_owned();
+            outcomes::ALREADY_IN_LIBRARY.clone_into(&mut row.outcome);
             row.id = Some(known.id);
             row.title = Some(known.title);
             row.artist = Some(known.artist);
             continue;
         }
-        row.outcome = outcomes::WOULD_IMPORT.to_owned();
+        outcomes::WOULD_IMPORT.clone_into(&mut row.outcome);
         row.title = Some(file.tags.title.clone());
         row.artist = Some(file.tags.artist.clone());
         row.duration_seconds = Some(file.tags.duration_sec);
@@ -514,12 +514,12 @@ fn settle(
         };
         match outcome {
             ImportOutcome::Added(id) => {
-                row.outcome = outcomes::IMPORTED.to_owned();
+                outcomes::IMPORTED.clone_into(&mut row.outcome);
                 read_back(&id, row);
             }
             // Added by someone else between the read and the write.
             ImportOutcome::Existing(id) => {
-                row.outcome = outcomes::ALREADY_IN_LIBRARY.to_owned();
+                outcomes::ALREADY_IN_LIBRARY.clone_into(&mut row.outcome);
                 row.duration_seconds = None;
                 row.likely_copies.clear();
                 read_back(&id, row);
@@ -544,7 +544,10 @@ mod tests {
             cleaned(Path::new("/music/./new/../bought/one.wav")),
             PathBuf::from("/music/bought/one.wav")
         );
-        assert_eq!(cleaned(Path::new("../one.wav")), PathBuf::from("../one.wav"));
+        assert_eq!(
+            cleaned(Path::new("../one.wav")),
+            PathBuf::from("../one.wav")
+        );
     }
 
     #[test]
@@ -565,9 +568,9 @@ mod tests {
         for at in 0..=MAX_FILES {
             std::fs::write(dir.path().join(format!("{at}.wav")), b"").unwrap();
         }
-        let Err(refused) = gather(&[dir.path().to_string_lossy().into_owned()]) else {
-            panic!("refused");
-        };
+        let refused = gather(&[dir.path().to_string_lossy().into_owned()])
+            .err()
+            .unwrap();
         assert_eq!(refused.code, codes::TOO_MANY_FILES);
     }
 

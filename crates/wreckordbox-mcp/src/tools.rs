@@ -1284,6 +1284,35 @@ pub fn catalogue() -> Vec<Tool> {
         json!({"dry_run": false}),
     );
     b.add(
+        "read_import",
+        "tracks.import",
+        Effect::Read,
+        Who::Nobody,
+        "What an import of these audio files would do, per file: `would_import` with the title and artist \
+         its tags give, `already_in_library` with the track that holds that path, or `skipped` with a `code` \
+         (`not_audio`, `missing`, `unreadable`, `not_a_file`, `no_audio_files`, `not_absolute`) and a reason; \
+         `likely_copies` names tracks already in the Library under another path with the same title and \
+         artists. Imports nothing and writes nothing (`wreckordbox tracks import --dry-run`).",
+        vec![("paths", texts("Audio files, or folders to walk for the audio files under them, as absolute paths; at most 200 files."))],
+        vec!["paths"],
+        json!({"dry_run": true}),
+    );
+    library(
+        &mut b,
+        "change_import",
+        "tracks.import",
+        "Adds audio files to the Library where they stand (Import), as `read_import` reported: nothing is \
+         copied, moved or renamed, and one bad file does not fail the others. Per file: `imported` with the \
+         new track's `id`, `title` and `artist`, `already_in_library` with the existing track's `id` \
+         (nothing is changed or replaced), or `skipped` with a `code` and a reason; `likely_copies` is \
+         information only. A new track is not analysed: no tempo, beat grid, waveform, analysed key or \
+         artwork until the window analyses it; go on with Intake by its `id` \
+         (`wreckordbox tracks import`).",
+        vec![("paths", texts("Audio files, or folders to walk for the audio files under them, as absolute paths; at most 200 files."))],
+        vec!["paths"],
+        json!({"dry_run": false}),
+    );
+    b.add(
         "change_protection_on",
         "protection.set",
         Effect::Protection,
@@ -1627,7 +1656,9 @@ pub fn catalogue() -> Vec<Tool> {
                 ),
             );
         }
-        if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
+        // Said of a change: a command's dry-run tool changes nothing.
+        if let Some(note) = crate::unwind_hint::beforehand(tool.command).filter(|_| tool.changes())
+        {
             tool.description.push(' ');
             tool.description.push_str(&note);
         }
