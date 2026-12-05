@@ -438,9 +438,7 @@ fn cut_at_joiners(part: &str, known: &dyn Fn(&str) -> bool) -> Option<Vec<String
             }
         }
         pieces.push(part[from..].trim().to_owned());
-        if pieces
-            .iter()
-            .all(|piece| !piece.is_empty() && known(piece))
+        if pieces.iter().all(|piece| !piece.is_empty() && known(piece))
             && best.as_ref().is_none_or(|b| pieces.len() > b.len())
         {
             best = Some(pieces);
@@ -588,7 +586,9 @@ struct Rows<'a> {
 
 impl Rows<'_> {
     fn ids(&self, rows: &BTreeSet<usize>) -> Vec<String> {
-        rows.iter().map(|row| self.tracks[*row].id.clone()).collect()
+        rows.iter()
+            .map(|row| self.tracks[*row].id.clone())
+            .collect()
     }
 
     fn written(&self, ways: &BTreeMap<String, BTreeSet<usize>>) -> Vec<Written> {
@@ -605,9 +605,8 @@ impl Rows<'_> {
                 )
             })
             .collect();
-        written.sort_by(|(a_first, a), (b_first, b)| {
-            b.count.cmp(&a.count).then(a_first.cmp(b_first))
-        });
+        written
+            .sort_by(|(a_first, a), (b_first, b)| b.count.cmp(&a.count).then(a_first.cmp(b_first)));
         written.into_iter().map(|(_, written)| written).collect()
     }
 }
@@ -927,7 +926,7 @@ pub fn check(tracks: &[Track]) -> Checked {
     order_findings(&rows, &credits, &mut ranked);
     label_stem_findings(&rows, &labels, &mut ranked);
 
-    ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
+    ranked.sort_by_key(|(rank, _)| *rank);
     Checked {
         findings: ranked
             .into_iter()
@@ -972,12 +971,7 @@ fn suffix_findings<'a>(
         let proposed = spellings.bare.contains(&key).then(|| {
             spellings
                 .preferred(&key)
-                .or_else(|| {
-                    spellings.by_key[&key]
-                        .keys()
-                        .next()
-                        .map(String::as_str)
-                })
+                .or_else(|| spellings.by_key[&key].keys().next().map(String::as_str))
                 .unwrap_or_default()
                 .to_owned()
         });
@@ -1223,15 +1217,27 @@ mod tests {
     fn mix_names() {
         for (title, fixed) in [
             ("Glass Hours (Extended Mix)", None),
-            ("Glass Hours (extended mix)", Some("Glass Hours (Extended Mix)")),
-            ("Glass Hours (EXTENDED MIX)", Some("Glass Hours (Extended Mix)")),
+            (
+                "Glass Hours (extended mix)",
+                Some("Glass Hours (Extended Mix)"),
+            ),
+            (
+                "Glass Hours (EXTENDED MIX)",
+                Some("Glass Hours (Extended Mix)"),
+            ),
             ("Glass Hours (original)", Some("Glass Hours (Original)")),
-            ("Glass Hours (Ada Wren remix)", Some("Glass Hours (Ada Wren Remix)")),
+            (
+                "Glass Hours (Ada Wren remix)",
+                Some("Glass Hours (Ada Wren Remix)"),
+            ),
             // The remixer is left as the remixer writes it.
             ("Glass Hours (ada wren Remix)", None),
             ("Glass Hours (vip)", Some("Glass Hours (VIP)")),
             ("Glass Hours (Vip Mix)", Some("Glass Hours (VIP Mix)")),
-            ("Glass Hours (radio edit) (live)", Some("Glass Hours (Radio Edit) (live)")),
+            (
+                "Glass Hours (radio edit) (live)",
+                Some("Glass Hours (Radio Edit) (live)"),
+            ),
             // Not a mix name: it does not end in one of the words.
             ("Glass Hours (in the club)", None),
             ("Glass Hours (remixed by nobody)", None),
@@ -1280,7 +1286,10 @@ mod tests {
         assert_eq!(finding.concerns, ["3", "4"]);
         let three = proposal(&checked, "3", Field::Artist).unwrap();
         assert_eq!(three.proposed, "ARIA VEX");
-        assert_eq!(three.why, "written ARIA VEX on 3 other tracks, Aria Vex here");
+        assert_eq!(
+            three.why,
+            "written ARIA VEX on 3 other tracks, Aria Vex here"
+        );
         assert_eq!(
             proposal(&checked, "4", Field::Artist).unwrap().proposed,
             "Cy Moth, ARIA VEX"
@@ -1310,7 +1319,7 @@ mod tests {
             ("Three", "Cy Moth", "Tin Owl"),
         ]));
         assert!(checked.findings.is_empty(), "{:?}", checked.findings);
-        assert!(checked.proposals.is_empty());
+        assert!(checked.proposals.is_empty(), "{:?}", checked.proposals);
     }
 
     #[test]
@@ -1418,7 +1427,11 @@ mod tests {
             (proposal(&checked, "1", Field::Title).unwrap().confidence - 1.0).abs() < f64::EPSILON
         );
         // Spaces alone are not a second spelling.
-        assert!(of_code(&checked, Code::TwoSpellings).is_empty());
+        assert!(
+            of_code(&checked, Code::TwoSpellings).is_empty(),
+            "{:?}",
+            of_code(&checked, Code::TwoSpellings)
+        );
     }
 
     #[test]
@@ -1460,7 +1473,11 @@ mod tests {
         assert!(proposal(&checked, "3", Field::Artist).is_none());
         assert!(proposal(&checked, "1", Field::Label).is_none());
         // With and without the suffix is not two spellings.
-        assert!(of_code(&checked, Code::TwoSpellings).is_empty());
+        assert!(
+            of_code(&checked, Code::TwoSpellings).is_empty(),
+            "{:?}",
+            of_code(&checked, Code::TwoSpellings)
+        );
         // Proposed findings come before reported ones.
         assert_eq!(checked.findings[0].proposed.as_deref(), Some("Bo Lark"));
     }
@@ -1479,7 +1496,7 @@ mod tests {
         assert_eq!(found[0].tracks, ["1", "2", "3"]);
         assert_eq!(found[0].written[0].value, "Ada Wren, Bo Lark");
         assert_eq!(found[0].written[0].count, 2);
-        assert!(checked.proposals.is_empty());
+        assert!(checked.proposals.is_empty(), "{:?}", checked.proposals);
     }
 
     #[test]
@@ -1496,8 +1513,12 @@ mod tests {
         assert!(found.iter().all(|f| f.proposed.is_none()));
         assert_eq!(found[0].tracks, ["1", "2"]);
         assert_eq!(found[1].tracks, ["3", "4"]);
-        assert!(checked.proposals.is_empty());
-        assert!(of_code(&checked, Code::TwoSpellings).is_empty());
+        assert!(checked.proposals.is_empty(), "{:?}", checked.proposals);
+        assert!(
+            of_code(&checked, Code::TwoSpellings).is_empty(),
+            "{:?}",
+            of_code(&checked, Code::TwoSpellings)
+        );
     }
 
     #[test]
@@ -1508,16 +1529,14 @@ mod tests {
             ("Three", "Aria Vex", ""),
             ("Four", "Cy Moth ", ""),
         ]));
-        let three = checked
-            .clone()
-            .about(&BTreeSet::from(["3".to_owned()]));
+        let three = checked.clone().about(&BTreeSet::from(["3".to_owned()]));
         assert_eq!(three.findings.len(), 1);
         assert_eq!(three.findings[0].written[0].count, 2);
         assert_eq!(three.proposals.len(), 1);
         // A track written the proposed way has nothing to answer for.
         let one = checked.clone().about(&BTreeSet::from(["1".to_owned()]));
-        assert!(one.findings.is_empty());
-        assert!(one.proposals.is_empty());
+        assert!(one.findings.is_empty(), "{:?}", one.findings);
+        assert!(one.proposals.is_empty(), "{:?}", one.proposals);
         let four = checked.about(&BTreeSet::from(["4".to_owned()]));
         assert_eq!(four.findings[0].code, Code::StraySpaces);
         assert_eq!(four.proposals.len(), 1);

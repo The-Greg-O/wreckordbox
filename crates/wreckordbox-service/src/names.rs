@@ -172,10 +172,7 @@ pub struct NamesProposed {
 
 /// Whether `command` is one of this module's.
 pub(crate) fn answers(command: &str) -> bool {
-    matches!(
-        command,
-        commands::NAMES_CHECK | commands::NAMES_PROPOSE
-    )
+    matches!(command, commands::NAMES_CHECK | commands::NAMES_PROPOSE)
 }
 
 /// Answers one of this module's commands. `with` takes the Library's lock
@@ -193,7 +190,7 @@ pub(crate) fn answer(
         serde_json::to_value(propose(
             stems,
             request,
-            facts::arguments(request)?,
+            &facts::arguments(request)?,
             with,
             lookup,
         )?)
@@ -254,9 +251,8 @@ fn library_tracks(with: &WithLibrary<'_>) -> Result<Vec<Track>, ServiceError> {
     let mut out: Option<Result<Vec<Track>, ServiceError>> = None;
     with(&mut |library| {
         out = Some(library.with_db(|db| {
-            let damaged = |e: rusqlite::Error| {
-                ServiceError::new(codes::LIBRARY_DAMAGED, e.to_string())
-            };
+            let damaged =
+                |e: rusqlite::Error| ServiceError::new(codes::LIBRARY_DAMAGED, e.to_string());
             let mut statement = db
                 .connection()
                 .prepare(
@@ -443,7 +439,9 @@ fn skip(read: &Read, proposal: &Proposal) -> Option<&'static str> {
     }
     let canonical = crate::review_text::canonical(&proposal.proposed);
     if read.sidecar.rejected.iter().any(|rejected| {
-        rejected.track == proposal.track && rejected.field == kind && rejected.canonical == canonical
+        rejected.track == proposal.track
+            && rejected.field == kind
+            && rejected.canonical == canonical
     }) {
         return Some("rejected");
     }
@@ -470,7 +468,7 @@ fn skip(read: &Read, proposal: &Proposal) -> Option<&'static str> {
 fn propose(
     stems: &Arc<Stems>,
     request: &Request,
-    asked: ProposeNames,
+    asked: &ProposeNames,
     with: &WithLibrary<'_>,
     lookup: &dyn Fn(&str) -> Result<ParentAudio, ServiceError>,
 ) -> Result<NamesProposed, ServiceError> {

@@ -7,9 +7,7 @@ use clap::Subcommand;
 use serde_json::json;
 use wreckordbox_service::facts::SourceArg;
 use wreckordbox_service::name_style::Finding;
-use wreckordbox_service::names::{
-    commands, CheckNames, NamesChecked, NamesProposed, ProposeNames,
-};
+use wreckordbox_service::names::{commands, CheckNames, NamesChecked, NamesProposed, ProposeNames};
 use wreckordbox_service::{Client, ServiceError};
 
 use crate::facts::parse_source;
@@ -47,7 +45,12 @@ pub enum NamesCommands {
         #[arg(long, value_name = "SOURCE", value_parser = parse_source, requires = "propose")]
         source: Option<SourceArg>,
         /// With `--propose`: what the Run made for it is called.
-        #[arg(long, value_name = "TEXT", requires = "propose", conflicts_with = "run")]
+        #[arg(
+            long,
+            value_name = "TEXT",
+            requires = "propose",
+            conflicts_with = "run"
+        )]
         description: Option<String>,
         /// The most findings to answer (100 without it, at most 500).
         #[arg(long, value_name = "FINDINGS", conflicts_with = "propose")]
@@ -197,7 +200,10 @@ fn proposed_text(proposed: &NamesProposed) -> String {
     let fixes = if count == 1 { "fix" } else { "fixes" };
     match (&proposed.run, proposed.dry_run) {
         (_, true) => {
-            let _ = writeln!(text, "Dry run: {count} {fixes} would be proposed; nothing was recorded.");
+            let _ = writeln!(
+                text,
+                "Dry run: {count} {fixes} would be proposed; nothing was recorded."
+            );
         }
         (Some(run), false) => {
             let _ = writeln!(

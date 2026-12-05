@@ -145,7 +145,10 @@ fn the_whole_library_is_checked_for_every_departure() {
     assert_eq!(mix[0]["proposed"], "Open Door (cy moth Remix)");
 
     let suffix = of_code(&checked, "country_suffix");
-    let bo = suffix.iter().find(|f| f["tracks"] == json!([id(9)])).unwrap();
+    let bo = suffix
+        .iter()
+        .find(|f| f["tracks"] == json!([id(9)]))
+        .unwrap();
     assert_eq!(bo["proposed"], "Bo Lark");
     let eve = suffix
         .iter()
@@ -168,7 +171,10 @@ fn the_whole_library_is_checked_for_every_departure() {
         .map(|f| f.get("proposed").is_some())
         .collect();
     let first_without = has_fix.iter().position(|has| !has).unwrap();
-    assert!(has_fix[first_without..].iter().all(|has| !has), "{has_fix:?}");
+    assert!(
+        has_fix[first_without..].iter().all(|has| !has),
+        "{has_fix:?}"
+    );
 
     // What proposing would record: one value a field, every fix made.
     let proposals = checked["proposals"].as_array().unwrap();
@@ -191,7 +197,9 @@ fn the_whole_library_is_checked_for_every_departure() {
     let text = s.cli(&["names", "check"]).stdout;
     assert!(text.starts_with("9 findings ("), "{text}");
     assert!(
-        text.contains("joiner [artist] track 10004: \"Ada Wren & Bo Lark\" -> \"Ada Wren, Bo Lark\""),
+        text.contains(
+            "joiner [artist] track 10004: \"Ada Wren & Bo Lark\" -> \"Ada Wren, Bo Lark\""
+        ),
         "{text}"
     );
 }
@@ -312,7 +320,10 @@ fn proposing_records_facts_that_wait_in_review_and_changes_no_track() {
     // Nothing in the Library changed.
     assert_eq!(ok(&s, &["tracks", "show", &id(3)]), before);
     let shown = ok(&s, &["runs", "show", &run.to_string()]);
-    assert!(shown.to_string().contains("Name style: propose 5 fixes"), "{shown}");
+    assert!(
+        shown.to_string().contains("Name style: propose 5 fixes"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -387,7 +398,10 @@ fn a_value_the_dj_rejected_is_not_proposed_again() {
     let s = every_departure();
     let proposed = check(&s, &["--propose", &id(4)]);
     let fact = proposed["proposed"][0]["fact"].as_i64().unwrap();
-    ok(&s, &["review", "reject", &fact.to_string(), "--source", "dj"]);
+    ok(
+        &s,
+        &["review", "reject", &fact.to_string(), "--source", "dj"],
+    );
     assert!(waiting(&s).is_empty());
 
     let again = check(&s, &["--propose", &id(4)]);
@@ -480,7 +494,11 @@ fn a_space_at_the_end_of_the_librarys_value_is_shown_in_review_and_accepted() {
         assert_eq!(changed, 1);
     });
     let proposed = check(&s, &["--propose"]);
-    assert_eq!(proposed["proposed"].as_array().unwrap().len(), 2, "{proposed}");
+    assert_eq!(
+        proposed["proposed"].as_array().unwrap().len(),
+        2,
+        "{proposed}"
+    );
 
     let listing = ok(&s, &["review", "waiting"]);
     let rows = listing["waiting"].as_array().unwrap();
