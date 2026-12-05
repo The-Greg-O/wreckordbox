@@ -153,8 +153,12 @@ pub struct Finding {
     pub proposed: Option<String>,
     /// The rule and the evidence, in words.
     pub why: String,
-    /// Every track concerned, whichever way it writes the name: what a
-    /// check of some tracks selects by. Not in the answer.
+    /// How many tracks depart; `tracks` may be cut short of it in an answer.
+    #[serde(default)]
+    pub tracks_total: usize,
+    /// The tracks a check of some tracks selects this finding by: those
+    /// that depart, so a track already written the proposed way is not
+    /// told of it. Not in the answer.
     #[serde(skip)]
     pub concerns: Vec<String>,
 }
@@ -185,7 +189,7 @@ pub struct Checked {
 }
 
 impl Checked {
-    /// Only what concerns `tracks`: each finding one of them is part of
+    /// Only what concerns `tracks`: each finding one of them departs in
     /// (still with the whole Library's evidence), and their proposals.
     #[must_use]
     pub fn about(mut self, tracks: &BTreeSet<String>) -> Self {
@@ -664,7 +668,8 @@ fn spelling_findings(rows: &Rows<'_>, field: Field, spellings: &Spellings, out: 
                 written,
                 proposed: preferred.map(str::to_owned),
                 why,
-                concerns: rows.ids(&all),
+                concerns: rows.ids(&departing),
+                tracks_total: 0,
             },
         ));
     }
@@ -766,6 +771,7 @@ pub fn check(tracks: &[Track]) -> Checked {
                 proposed,
                 why,
                 concerns: vec![track.id.clone()],
+                tracks_total: 0,
             }
         };
         let credit = &credits[row];
@@ -923,7 +929,13 @@ pub fn check(tracks: &[Track]) -> Checked {
 
     ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
     Checked {
-        findings: ranked.into_iter().map(|(_, finding)| finding).collect(),
+        findings: ranked
+            .into_iter()
+            .map(|(_, mut finding)| {
+                finding.tracks_total = finding.tracks.len();
+                finding
+            })
+            .collect(),
         proposals,
     }
 }
@@ -979,10 +991,6 @@ fn suffix_findings<'a>(
                 "{written} ends in a country code ({code}); the name is not written without it anywhere, so nothing is proposed"
             ),
         };
-        let mut concerns = on.clone();
-        if proposed.is_some() {
-            concerns.extend(bare_rows);
-        }
         out.push((
             (
                 if proposed.is_some() { 4 } else { 6 },
@@ -1000,7 +1008,8 @@ fn suffix_findings<'a>(
                 }],
                 proposed,
                 why,
-                concerns: rows.ids(&concerns),
+                concerns: rows.ids(&on),
+                tracks_total: 0,
             },
         ));
     }
@@ -1057,6 +1066,7 @@ fn order_findings(rows: &Rows<'_>, credits: &[Credit], out: &mut Vec<Ranked>) {
                 written,
                 proposed: None,
                 concerns: rows.ids(&all),
+                tracks_total: 0,
             },
         ));
     }
@@ -1109,6 +1119,7 @@ fn label_stem_findings(rows: &Rows<'_>, labels: &Spellings, out: &mut Vec<Ranked
                 written,
                 proposed: None,
                 concerns: rows.ids(&all),
+                tracks_total: 0,
             },
         ));
     }
@@ -1266,7 +1277,7 @@ mod tests {
         assert_eq!(finding.tracks, ["3", "4"]);
         assert_eq!(finding.written[0].value, "ARIA VEX");
         assert_eq!(finding.written[0].count, 3);
-        assert_eq!(finding.concerns.len(), 5);
+        assert_eq!(finding.concerns, ["3", "4"]);
         let three = proposal(&checked, "3", Field::Artist).unwrap();
         assert_eq!(three.proposed, "ARIA VEX");
         assert_eq!(three.why, "written ARIA VEX on 3 other tracks, Aria Vex here");
@@ -1434,7 +1445,7 @@ mod tests {
             .unwrap();
         assert_eq!(bo.proposed.as_deref(), Some("Bo Lark"));
         assert_eq!(bo.tracks, ["1"]);
-        assert_eq!(bo.concerns, ["1", "2"]);
+        assert_eq!(bo.concerns, ["1"]);
         let dee = found
             .iter()
             .find(|f| f.written[0].value == "Dee Quill (UK)")
@@ -1503,9 +1514,9 @@ mod tests {
         assert_eq!(three.findings.len(), 1);
         assert_eq!(three.findings[0].written[0].count, 2);
         assert_eq!(three.proposals.len(), 1);
-        // A track written the proposed way is still told of the name.
+        // A track written the proposed way has nothing to answer for.
         let one = checked.clone().about(&BTreeSet::from(["1".to_owned()]));
-        assert_eq!(one.findings.len(), 1);
+        assert!(one.findings.is_empty());
         assert!(one.proposals.is_empty());
         let four = checked.about(&BTreeSet::from(["4".to_owned()]));
         assert_eq!(four.findings[0].code, Code::StraySpaces);

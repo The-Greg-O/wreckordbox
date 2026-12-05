@@ -12,7 +12,10 @@
 //! source is not the DJ, the DJ has recorded no Fact of that kind for the
 //! track since (any DJ edit of the field records one, so an accept or a
 //! typed title ends every older proposal), its value is not empty and not
-//! the text the Library holds, and the DJ has not rejected that suggestion.
+//! the text the Library holds (as stored: a proposal is trimmed, the
+//! Library's text is not, so one that only removes a space at the end of
+//! what the Library holds waits like any other), and the DJ has not
+//! rejected that suggestion.
 //! The Intake queue shows exactly these rows ([`crate::intake`]), each with
 //! the token Review gives it, so a decision in either place is the same
 //! decision and ends the row in both.
@@ -92,7 +95,10 @@ pub(crate) fn of_track(
         .filter(|f| decided.is_none_or(|decision| f.id > decision))
         .filter_map(|f| {
             let value = f.value.as_str()?.trim();
-            if value.is_empty() || value == held.trim() {
+            // Against the Library's text as it is stored: a proposal that
+            // only takes a stray space off its end is a real difference,
+            // and the accept writes it.
+            if value.is_empty() || value == held {
                 return None;
             }
             let suggestion = Suggestion::new(track, kind, canonical(value), &f.source);

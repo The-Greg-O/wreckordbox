@@ -32,6 +32,7 @@ pub fn reads_only(command: &Commands) -> bool {
             )
         }
         Commands::Cues { command, .. } => !command.edits(),
+        Commands::Names { command } => command.reads_only(),
         Commands::Facts { command } => matches!(
             command,
             FactCommands::Show { .. }

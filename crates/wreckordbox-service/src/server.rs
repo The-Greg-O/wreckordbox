@@ -749,6 +749,19 @@ impl Shared {
                     self.with_library(|library| f(library))
                 })
             }
+            names if crate::names::answers(names) => {
+                // Before the Library, as every Fact command takes them. The
+                // check reads; proposing records Facts and never changes
+                // the Library.
+                let _facts = (names == crate::names::commands::NAMES_PROPOSE)
+                    .then(|| crate::review::exclude(&self.stems));
+                crate::names::answer(
+                    &self.stems,
+                    request,
+                    &|f| self.with_library(|library| f(library)),
+                    &|id| self.with_library(|library| crate::stems::parent(library, id))?,
+                )
+            }
             crate::tracks::TRACKS_GET | crate::tracks::TRACKS_QUERY => {
                 self.with_library(|library| crate::tracks::answer(library, &self.stems, request))?
             }

@@ -23,6 +23,7 @@ mod fact_hold;
 pub mod facts;
 pub mod file_tags;
 pub mod name_style;
+pub mod names;
 pub mod file_tags_read;
 pub mod intake;
 pub mod intensity;

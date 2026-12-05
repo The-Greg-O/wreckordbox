@@ -37,6 +37,7 @@ pub(crate) const RECORDS: &[&str] = &[
     "lookup.check",
     "lyrics.import_embedded",
     "lyrics.set",
+    "names.propose",
     "mutants.clear",
     "mutants.create",
     "mutants.edit",

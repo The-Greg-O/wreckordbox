@@ -1897,6 +1897,8 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // Lyrics (wbx-f6v): Sidecar records and reads; audio tags are only read.
     "lyrics.import_embedded", "lyrics.list", "lyrics.search", "lyrics.set", "lyrics.show",
     "mutants.clear", "mutants.create", "mutants.edit", "mutants.get", "mutants.list", "mutants.remove",
+    // The Name style check: a read, and Facts recorded in the Sidecar.
+    "names.check", "names.propose",
     // Sound profiles: Sidecar records and reads; audio is only read.
     "sound.list", "sound.prepare", "sound.record", "sound.show", "sound.similar",
     "mytags.assign", "mytags.create", "mytags.create_category", "mytags.delete", "mytags.list",
