@@ -143,8 +143,9 @@ update immediately.
 
 While `wreckordbox-desktop` is open, it hosts [`wreckordbox-service`](../../crates/wreckordbox-service/README.md)
 in its own process on the same `LibraryCore` (`src-tauri/src/service_host.rs`).
-Before opening the Library, the window acquires `.wreckordbox-service.lock`
-beside `master.db`, asking any standalone background service to stop first so
+Before opening the Library, the window acquires the Library's lock (on the
+folder holding `master.db`, with `.wreckordbox-service.lock` beside it where
+writing is allowed; never a file on a locked Stick), asking any standalone background service to stop first so
 there is never more than one writer. If another window already holds the lock
 or the hosted service stops, writes are refused and `service:stopped` is sent to
 the UI.

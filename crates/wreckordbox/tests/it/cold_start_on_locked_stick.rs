@@ -182,7 +182,11 @@ fn two_services_with_nothing_else_in_common_cannot_both_have_a_library_on_a_lock
     // first listens without a note on the Stick: it is refused all the
     // same, once its wait for the holder is over.
     assert!(second.stderr.contains("still holds"), "{}", second.stderr);
-    assert_eq!(sandbox.status()["pid"], first["pid"], "the first is the one");
+    assert_eq!(
+        sandbox.status()["pid"],
+        first["pid"],
+        "the first is the one"
+    );
     let changed = differences(&before, &everything_under(&stick));
     assert!(changed.is_empty(), "{changed:?}");
 }
@@ -198,7 +202,11 @@ fn the_refusal_on_a_locked_stick_still_names_the_holder() {
     let second = sandbox.cli(&["serve"]);
 
     assert_eq!(second.status.code(), Some(1), "{}", second.stdout);
-    assert!(second.stderr.contains("already running"), "{}", second.stderr);
+    assert!(
+        second.stderr.contains("already running"),
+        "{}",
+        second.stderr
+    );
     assert!(
         second.stderr.contains(&format!("pid {}", first["pid"])),
         "{}",
@@ -219,7 +227,11 @@ fn a_service_started_while_the_stick_was_locked_is_still_the_one_after_it_is_unl
     // With this sandbox's folders, and with none of them.
     let second = sandbox.cli(&["serve"]);
     assert_eq!(second.status.code(), Some(1), "{}", second.stdout);
-    assert!(second.stderr.contains("already running"), "{}", second.stderr);
+    assert!(
+        second.stderr.contains("already running"),
+        "{}",
+        second.stderr
+    );
     let elsewhere = tempfile::tempdir().unwrap();
     let third = serve_from_elsewhere(&sandbox, elsewhere.path());
     assert_eq!(third.status.code(), Some(1), "{}", third.stdout);
@@ -249,7 +261,11 @@ fn a_service_started_while_the_stick_was_unlocked_is_still_the_one_after_it_is_l
 
     let second = sandbox.cli(&["serve"]);
     assert_eq!(second.status.code(), Some(1), "{}", second.stdout);
-    assert!(second.stderr.contains("already running"), "{}", second.stderr);
+    assert!(
+        second.stderr.contains("already running"),
+        "{}",
+        second.stderr
+    );
     assert!(
         second.stderr.contains(&format!("pid {}", first["pid"])),
         "{}",
@@ -307,5 +323,59 @@ fn a_holder_of_only_the_lock_file_keeps_this_build_out_and_is_kept_out_by_it() {
         note.lines().next(),
         Some(status["pid"].to_string().as_str()),
         "the note an older build reads: {note}"
+    );
+}
+
+/// The Ledger's housekeeping as a service starts (settling an intent an
+/// earlier service left into an entry) waits while the Library is on a
+/// locked Stick: started cold and stopped, with the Sidecar kept on this
+/// computer, the intent is as unsettled as it was and neither the Stick
+/// nor the Sidecar has changed.
+#[test]
+fn a_cold_start_on_a_locked_stick_leaves_an_unsettled_intent_unsettled() {
+    let sandbox = Sandbox::new();
+    {
+        let sidecar = wreckordbox_sidecar::Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+        let source = wreckordbox_sidecar::Source::new(wreckordbox_sidecar::SourceKind::Dj, "dj");
+        sidecar
+            .begin_intent(
+                &wreckordbox_sidecar::ledger::Intent {
+                    source: &source,
+                    run: None,
+                    description: "An edit an earlier service began",
+                    command: None,
+                    at: 1,
+                },
+                &[],
+            )
+            .unwrap();
+    }
+    let stick = on_a_locked_stick(&sandbox);
+    let (stick_before, sidecar_before) = (everything_under(&stick), sandbox.sidecar_files());
+
+    for args in [&["status"][..], &["tracks", "list"]] {
+        let run = sandbox.cli(args);
+        assert!(run.status.success(), "{args:?}: {}", run.stderr);
+        stop_service(&sandbox);
+    }
+
+    let changed = differences(&stick_before, &everything_under(&stick));
+    assert!(changed.is_empty(), "{changed:?}");
+    assert!(
+        sandbox.sidecar_files() == sidecar_before,
+        "the Sidecar, and the intent in it, are as they were"
+    );
+    // Unlocked, the next edit settles it first.
+    let name = stick.file_name().unwrap().to_str().unwrap().to_owned();
+    let unlocked = sandbox.cli(&["stick", "unlock", stick.to_str().unwrap(), "--name", &name]);
+    assert!(unlocked.status.success(), "{}", unlocked.stderr);
+    let rated = sandbox.cli(&["--json", "tracks", "rate", "10003", "2"]);
+    assert!(rated.status.success(), "{}", rated.stderr);
+    let runs = sandbox.cli(&["--json", "runs", "list"]);
+    assert!(
+        runs.stdout.contains("An edit an earlier service began"),
+        "{}{}",
+        runs.stdout,
+        runs.stderr
     );
 }

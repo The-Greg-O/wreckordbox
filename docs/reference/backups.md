@@ -323,8 +323,8 @@ it opens the Library or the Sidecar (`Service::begin`), and before it
 requires `master.db` to exist: `wreckordbox_service::locate_library` finds
 a Library whose `master.db` a stopped restore set aside when the pending
 journal names it. A window that cannot host the service never recovers: it
-waits while a restore holds the lock (`backup::restoring`, the lock file's
-second line is `restoring a backup`), then hosts, and reads without owning
+waits while a restore holds the lock (`backup::restoring`, the second line
+of the lock's note is `restoring a backup`), then hosts, and reads without owning
 only when another window or service owns the Library and nothing is left
 to recover (`service_host::own_library`). The restore checks Library
 Protection (`library-protection.json`; on unless it says off) under the

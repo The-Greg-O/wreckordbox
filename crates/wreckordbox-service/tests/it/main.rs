@@ -5,6 +5,7 @@ mod decisions;
 mod in_process;
 mod intake;
 mod ledger_entry_reorder;
+mod lock_on_locked_stick;
 mod one_edit_gate;
 mod release_for_copy;
 mod stop_closes_sidecar;
