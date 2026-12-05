@@ -403,6 +403,13 @@ describe("richer proposals: reasons, tag removals/replacements, and genre_field"
     })).toBe("agent:tagger suggested this at 0.86 · replaces “Progressive”");
   });
 
+  it("offers the Label filter and keeps label proposals out of bulk acceptance", () => {
+    expect(fieldText("label")).toBe("Label");
+    expect(fieldChoices(["tag", "label", "genre_field"], "all")).toEqual(["genre_field", "label", "tag"]);
+    const facts = listing([held(1, "a", 1, "Cloud Loom", "label")], [{ id: 1, facts: [1] }]).facts;
+    expect(bulkAcceptable(facts, 0)).toEqual([]);
+  });
+
   it("handles genre_field like title and artist: named Genre, ordered before tag, excluded from bulk accept", () => {
     expect(fieldText("genre_field")).toBe("Genre");
     expect(valueText("genre_field", "Indie Dance")).toBe("Indie Dance");

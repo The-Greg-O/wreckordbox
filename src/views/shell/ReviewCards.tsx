@@ -153,8 +153,8 @@ export function cardLines(
   const base: Line[] = [
     { key: "title", label: "Title", value: text(deck?.title ?? title), changed: false },
     { key: "artist", label: "Artist", value: text(deck?.artist), changed: false },
-    // What no proposal changes shares a line: the card keeps its room for what can change.
-    { key: "album", label: "Album", value: pairs([["Album", text(deck?.album)], ["Label", text(deck?.label)]]), changed: false },
+    { key: "album", label: "Album", value: text(deck?.album), changed: false },
+    { key: "label", label: "Label", value: text(deck?.label), changed: false },
     { key: "genre_field", label: "Genre", value: text(deck?.genre), changed: false },
     { key: "bpm", label: "BPM", value: pairs([
       ["BPM", deck && deck.bpmX100 > 0 ? formatBpm(deck.bpmX100) : text(undefined)],
@@ -184,12 +184,10 @@ export function cardLines(
       proposed.push(will);
     }
   };
-  for (const field of ["title", "artist", "energy"] as const) {
+  for (const field of ["title", "artist", "label", "genre_field", "energy"] as const) {
     const fact = one(field);
     if (fact) put(field, fieldText(field), shown(field, fact.before), shown(field, fact.after), fact);
   }
-  const genreField = one("genre_field");
-  if (genreField) put("genre_field", fieldText("genre_field"), shown("genre_field", genreField.before), shown("genre_field", genreField.after), genreField);
   const colour = one("prep_colour");
   if (colour) put("prep_colour", "Prep colour", shown("prep_colour", colour.before), shown("prep_colour", colour.after), colour);
   // A proposed tag change is a dimension's line: added chips marked on the right, removed ones struck on the left and noted on the right.
@@ -208,7 +206,7 @@ export function cardLines(
   }
   // Any other field a later Fact kind brings: shown, never dropped.
   for (const fact of facts) {
-    if (["title", "artist", "genre_field", "energy", "prep_colour", "tag", "first_beat"].includes(fact.field)) continue;
+    if (["title", "artist", "genre_field", "label", "energy", "prep_colour", "tag", "first_beat"].includes(fact.field)) continue;
     put(`${fact.field}:${fact.fact}`, fieldText(fact.field), shown(fact.field, fact.before), shown(fact.field, fact.after), fact);
   }
   return { now, proposed };

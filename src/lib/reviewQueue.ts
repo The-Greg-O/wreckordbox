@@ -14,7 +14,7 @@ import type { RowDto } from "@/ipc/types";
 import { firstBeatValueText } from "@/views/shell/reviewFirstBeat";
 
 /** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles, artists, native genres, tags and first beats. */
-export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "tag" | "first_beat" | (string & {});
+export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "label" | "tag" | "first_beat" | (string & {});
 
 export interface ReviewSource {
   kind: string;
@@ -172,10 +172,10 @@ export function bulkLabel(verb: "accept" | "reject", facts: readonly WaitingFact
 
 /**
  * The fields decided only by their own row: a proposed title, artist, native
- * Genre field or first beat is never taken by a bulk accept (the service
+ * Genre or Label field, or first beat is never taken by a bulk accept (the service
  * refuses one by a filter, a confidence or `all` too).
  */
-export const ROW_ONLY_FIELDS: readonly string[] = ["title", "artist", "genre_field", "first_beat"];
+export const ROW_ONLY_FIELDS: readonly string[] = ["title", "artist", "genre_field", "label", "first_beat"];
 
 export function isRowOnly(field: string): boolean {
   return ROW_ONLY_FIELDS.includes(field);
@@ -265,6 +265,7 @@ export function fieldText(field: ReviewField): string {
   if (field === "title") return "Title";
   if (field === "artist") return "Artist";
   if (field === "genre_field") return "Genre";
+  if (field === "label") return "Label";
   // A proposed tag (wbx-45.26). The dimension is in the value, not the field name.
   if (field === "tag") return "Tag";
   if (field === "first_beat") return "First beat";
@@ -312,7 +313,7 @@ export function whyText(
 }
 
 /** The fields the Review filter offers, always in this order; one this view does not know goes after them, by name. */
-const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "genre_field", "tag", "first_beat"];
+const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "genre_field", "label", "tag", "first_beat"];
 
 /**
  * The Field menu's entries: the fields waiting now (and the one chosen,
