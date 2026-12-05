@@ -17,6 +17,7 @@ mod agent_guide;
 mod artwork_fill;
 mod audio_check;
 mod backup;
+mod cold_start_on_locked_stick;
 mod decisions;
 mod dj_facts;
 mod dj_facts_review;

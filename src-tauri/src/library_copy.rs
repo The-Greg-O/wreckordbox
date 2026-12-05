@@ -366,7 +366,9 @@ pub(crate) const BUSY: &str =
 /// Asks a service running by itself for `source` to stop, waits for it,
 /// and answers the Library's lock held shared, so no service starts on it
 /// while the copy is made. Refused while another window has it.
-fn release_for_copy(source: &rbl_db::LibraryLocation) -> AppResult<Option<std::fs::File>> {
+fn release_for_copy(
+    source: &rbl_db::LibraryLocation,
+) -> AppResult<Option<wreckordbox_service::SharedLibraryLock>> {
     let refused = || {
         AppError::new(
             ErrorKind::ReadOnly,

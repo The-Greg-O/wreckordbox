@@ -1,8 +1,7 @@
 //! The service: the Library's lock, the open Library, and the socket.
 
 use std::collections::HashMap;
-use std::fs::{File, TryLockError};
-use std::io::{BufRead, BufReader, Read, Seek, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -83,7 +82,7 @@ struct Owned {
     library: OpenLibrary,
     /// The kernel drops it with the process, so a crashed service never
     /// blocks the next one.
-    _lock: File,
+    _lock: crate::library_lock::LibraryLock,
 }
 
 struct Connection {
@@ -175,9 +174,9 @@ impl Service {
         // One that starts by itself waits for a service still exiting to let
         // go (wbx-1.2); a hosting front end has its own handover loop.
         let library_lock = if hosted {
-            take_lock(&library.master_db, &socket)?
+            crate::library_lock::take(&library.master_db, &config.recovery_dir, &socket)?
         } else {
-            crate::release_wait::take_lock(&library.master_db, &socket)?
+            crate::release_wait::take_lock(&library.master_db, &config.recovery_dir, &socket)?
         };
         // A restore that stopped midway is finished or rolled back now,
         // while this process owns the Library and before the Library or the
@@ -1221,56 +1220,6 @@ fn stop_when_idle(shared: &Shared, idle_exit: Duration) {
             shared.stop();
         }
     }
-}
-
-/// Takes the Library's lock, or says which service has it. `socket` is
-/// written into the lock file for a person to read: where the holder
-/// listens, or what it is doing.
-pub(crate) fn take_lock(master_db: &Path, socket: &Path) -> Result<File, ServiceError> {
-    let path = crate::lock_path(master_db);
-    let failed = |e: &dyn std::fmt::Display| {
-        ServiceError::new(
-            codes::SERVICE_FAILED,
-            format!(
-                "could not take the Library's lock at {}: {e}",
-                path.display()
-            ),
-        )
-    };
-    let mut file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|e| failed(&e))?;
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            let mut holder = String::new();
-            let _ = file.read_to_string(&mut holder);
-            let holder = holder
-                .lines()
-                .next()
-                .map(|pid| format!(" (pid {pid})"))
-                .unwrap_or_default();
-            return Err(ServiceError::new(
-                codes::SERVICE_ALREADY_RUNNING,
-                format!(
-                    "a Library service is already running for {}{holder}; only one may own a Library",
-                    master_db.display()
-                ),
-            ));
-        }
-        Err(TryLockError::Error(e)) => return Err(failed(&e)),
-    }
-    // For the message above, and for a person looking: who holds it, where.
-    let note = format!("{}\n{}\n", std::process::id(), socket.display());
-    file.set_len(0)
-        .and_then(|()| file.rewind())
-        .and_then(|()| file.write_all(note.as_bytes()))
-        .map_err(|e| failed(&e))?;
-    Ok(file)
 }
 
 /// Binds the socket in a directory only this user can enter.
