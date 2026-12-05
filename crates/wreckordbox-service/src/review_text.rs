@@ -1,9 +1,9 @@
-//! Proposed titles and artists in Review (wbx-66).
+//! Proposed native text fields in Review.
 //!
-//! Projection never writes a title or an artist, so a `title` or `artist`
+//! Projection never writes a native text field, so a title, artist, Genre or Label
 //! Fact from an agent or a tool waits for the DJ instead: it is a row of
 //! `review.waiting` beside the Energy and Prep colour Projection held back,
-//! with the same shape ([`Held`], field `title` or `artist`, `before` the
+//! with the same shape ([`Held`], the field name, `before` the
 //! Library's text, `after` the proposal, reason `waits_for_dj`), the same
 //! tokens, and the same decisions: `review.accept` (the DJ's hand set
 //! through the edit path, recorded as the DJ's) and `review.reject`.
@@ -23,7 +23,7 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use wreckordbox_sidecar::review::Suggestion;
-use wreckordbox_sidecar::{Fact, FactsSnapshot, SourceKind};
+use wreckordbox_sidecar::{Fact, FactsSnapshot, Kinds, Nature, SourceKind};
 
 use crate::library::OpenLibrary;
 use crate::projection::{Field, Held};
@@ -31,7 +31,8 @@ use crate::protocol::ServiceError;
 use crate::stems::Stems;
 
 /// The fields whose proposals wait here, in the order rows are listed.
-pub(crate) const FIELDS: [Field; 3] = [Field::Title, Field::Artist, Field::GenreField];
+pub(crate) const FIELDS: [Field; 4] =
+    [Field::Title, Field::Artist, Field::GenreField, Field::Label];
 
 /// Why every such row waits: only the DJ decides.
 pub(crate) const REASON: &str = "waits_for_dj";
@@ -64,6 +65,7 @@ pub(crate) fn native(index: &rbl_index::Library, row: u32, field: Field) -> Stri
     match field {
         Field::Artist => index.artist_name(row).to_owned(),
         Field::GenreField => index.genre_name(row).to_owned(),
+        Field::Label => index.label_name(row).to_owned(),
         _ => index.title.get(row as usize).to_owned(),
     }
 }
@@ -118,14 +120,17 @@ pub(crate) fn of_track(
     rows
 }
 
-/// Every waiting title and artist, of `tracks` (every track when empty),
-/// in the Library's track order, then title before artist, newest first.
+/// Waiting text proposals for `tracks` (every track when empty), in the
+/// Library's track order, then field order, newest first.
 /// A read: no Sidecar made, migrated or tidied.
 pub(crate) fn waiting(
     library: &OpenLibrary,
     stems: &Stems,
     tracks: &[String],
 ) -> Result<Vec<Held>, ServiceError> {
+    // An incompatible legacy declaration must be reported before its stored
+    // Facts can be offered as native text edits.
+    Kinds::load_declared(stems.sidecar_dir()).map_err(|e| crate::facts::sidecar_error(&e))?;
     let (facts, rejected) = read(stems)?;
     if facts.iter().all(|(_, of)| of.is_empty()) {
         return Ok(Vec::new());
@@ -135,7 +140,9 @@ pub(crate) fn waiting(
         std::collections::BTreeMap::new();
     for (at, (_, of)) in facts.into_iter().enumerate() {
         for fact in of {
-            if !tracks.is_empty() && !tracks.contains(&fact.track_id) {
+            if fact.nature != Nature::Judgement
+                || (!tracks.is_empty() && !tracks.contains(&fact.track_id))
+            {
                 continue;
             }
             // Facts about a track no longer in the Library wait nowhere.

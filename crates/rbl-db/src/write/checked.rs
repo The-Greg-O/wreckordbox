@@ -184,6 +184,8 @@ pub enum CheckedText {
     /// The genre, by name: its `djmdGenre` row is found or made, as
     /// [`Writer::set_field`] makes it.
     Genre,
+    /// The label, using the same name lookup as the information panel.
+    Label,
 }
 
 impl CheckedText {
@@ -192,6 +194,7 @@ impl CheckedText {
             Self::Title => "Title",
             Self::Artist => "ArtistID",
             Self::Genre => "GenreID",
+            Self::Label => "LabelID",
         }
     }
 
@@ -205,12 +208,15 @@ impl CheckedText {
             Self::Genre => {
                 "COALESCE((SELECT g.Name FROM djmdGenre g WHERE g.ID = djmdContent.GenreID), '')"
             }
+            Self::Label => {
+                "COALESCE((SELECT l.Name FROM djmdLabel l WHERE l.ID = djmdContent.LabelID), '')"
+            }
         }
     }
 }
 
 impl Writer {
-    /// Sets the title or the artist of track `content` to `value` (trimmed)
+    /// Sets a native text field of track `content` to `value` (trimmed)
     /// only while its row is at `expected`, checked and written in one
     /// immediate transaction, exactly as [`Self::set_track_if_unchanged`]
     /// does for a rating or a colour: answers the edit to undo and the
@@ -228,7 +234,7 @@ impl Writer {
         let value = value.trim();
         if value.is_empty() {
             return Err(DbError::WriteRefused(
-                "an empty title or artist is not written this way".to_owned(),
+                "an empty text proposal cannot be accepted".to_owned(),
             ));
         }
         let column = field.column();
@@ -279,6 +285,10 @@ impl Writer {
             ),
             CheckedText::Genre => Value::Text(
                 super::intern(&tx, "djmdGenre", "Name", value, &mut self.rng, &stamp)?
+                    .unwrap_or_default(),
+            ),
+            CheckedText::Label => Value::Text(
+                super::intern(&tx, "djmdLabel", "Name", value, &mut self.rng, &stamp)?
                     .unwrap_or_default(),
             ),
         };

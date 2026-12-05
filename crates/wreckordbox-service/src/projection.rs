@@ -213,6 +213,8 @@ pub enum Field {
     Artist,
     /// The Library's native Genre text field (Review only; never projected).
     GenreField,
+    /// The Library's native Label field (Review only).
+    Label,
     /// A tag of some dimension (Review only; never projected).
     Tag,
     /// First beat of bar 1 (Review only; never projected).
@@ -231,6 +233,7 @@ impl Field {
             Self::Title => "title",
             Self::Artist => "artist",
             Self::GenreField => "genre_field",
+            Self::Label => "label",
             Self::Tag => "tag",
             Self::FirstBeat => "first_beat",
         }
@@ -243,6 +246,7 @@ impl Field {
             Self::Title => "Title",
             Self::Artist => "ArtistID",
             Self::GenreField => "GenreID",
+            Self::Label => "LabelID",
             // Never projected, so never a column of a plan.
             Self::Tag => "tag",
             Self::FirstBeat => "first_beat",
@@ -314,9 +318,12 @@ impl Policy {
         match field {
             Field::Energy => &self.energy,
             Field::PrepColour => &self.prep_colour,
-            Field::Title | Field::Artist | Field::GenreField | Field::Tag | Field::FirstBeat => {
-                &ALWAYS_WAIT
-            }
+            Field::Title
+            | Field::Artist
+            | Field::GenreField
+            | Field::Label
+            | Field::Tag
+            | Field::FirstBeat => &ALWAYS_WAIT,
         }
     }
 
@@ -1050,7 +1057,7 @@ fn native(index: &rbl_index::Library, row: u32, field: Field, labels: &[PrepColo
                 .find(|colour| colour.id == id)
                 .map_or(Value::Null, |colour| json!(colour))
         }
-        Field::Title | Field::Artist | Field::GenreField => {
+        Field::Title | Field::Artist | Field::GenreField | Field::Label => {
             json!(crate::review_text::native(index, row, field))
         }
         Field::Tag | Field::FirstBeat => Value::Null,
@@ -1087,9 +1094,12 @@ fn target(field: Field, value: &Value, labels: &[PrepColour]) -> Result<Value, S
                 .map(|colour| json!(colour))
                 .ok_or_else(|| format!("there is no colour label {id}"))
         }
-        Field::Title | Field::Artist | Field::GenreField | Field::Tag | Field::FirstBeat => {
-            Err(format!("{} is never projected", field.name()))
-        }
+        Field::Title
+        | Field::Artist
+        | Field::GenreField
+        | Field::Label
+        | Field::Tag
+        | Field::FirstBeat => Err(format!("{} is never projected", field.name())),
     }
 }
 
@@ -1178,6 +1188,7 @@ fn write(
                 Field::Title
                 | Field::Artist
                 | Field::GenreField
+                | Field::Label
                 | Field::Tag
                 | Field::FirstBeat => None,
             });
@@ -1204,6 +1215,7 @@ fn write(
                 Field::Title
                 | Field::Artist
                 | Field::GenreField
+                | Field::Label
                 | Field::Tag
                 | Field::FirstBeat => {
                     Err(DbError::WriteRefused(format!(

@@ -111,7 +111,7 @@ impl Preparation {
                 .filter(|(_, column)| {
                     matches!(
                         column.as_str(),
-                        "Rating" | "ColorID" | "Title" | "ArtistID" | "GenreID"
+                        "Rating" | "ColorID" | "Title" | "ArtistID" | "GenreID" | "LabelID"
                     )
                 })
                 .collect(),

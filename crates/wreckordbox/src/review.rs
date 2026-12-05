@@ -17,7 +17,7 @@ pub struct Filter {
     /// Only this track; repeat for more.
     #[arg(long = "track", value_name = "TRACK_ID")]
     tracks: Vec<String>,
-    /// Only this field: `energy`, `prep_colour`, `title`, `artist`, `genre_field`, `tag` or
+    /// Only this field: `energy`, `prep_colour`, `title`, `artist`, `genre_field`, `label`, `tag` or
     /// `first_beat`.
     #[arg(long, value_name = "FIELD", value_parser = parse_field)]
     field: Option<Field>,
@@ -112,7 +112,7 @@ pub enum ReviewCommands {
 fn parse_field(text: &str) -> Result<Field, String> {
     serde_json::from_value(json!(text)).map_err(|_| {
         format!(
-            "{text:?} is not a field: energy, prep_colour, title, artist, genre_field, tag or first_beat"
+            "{text:?} is not a field: energy, prep_colour, title, artist, genre_field, label, tag or first_beat"
         )
     })
 }
@@ -258,6 +258,7 @@ fn field_name(field: Field) -> &'static str {
         Field::Title => "title",
         Field::Artist => "artist",
         Field::GenreField => "genre_field",
+        Field::Label => "label",
         Field::Tag => "tag",
         Field::FirstBeat => "first_beat",
     }
@@ -268,7 +269,7 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
         .waiting
         .iter()
         .map(|h| {
-            json!({
+            let mut row = json!({
                 "fact": h.fact,
                 "track": h.track,
                 "title": h.title,
@@ -278,7 +279,11 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
                 "source": source_text(&h.source),
                 "confidence": h.confidence,
                 "stale": listed.stale.get(&h.fact),
-            })
+            });
+            if let Some(why) = &h.fact_reason {
+                row["fact_reason"] = json!(why);
+            }
+            row
         })
         .collect();
     json!({
