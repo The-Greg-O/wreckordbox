@@ -1289,10 +1289,14 @@ pub fn catalogue() -> Vec<Tool> {
         Effect::Read,
         Who::Nobody,
         "What an import of these audio files would do, per file: `would_import` with the title and artist \
-         its tags give, `already_in_library` with the track that holds that path, or `skipped` with a `code` \
-         (`not_audio`, `missing`, `unreadable`, `not_a_file`, `no_audio_files`, `not_absolute`) and a reason; \
-         `likely_copies` names tracks already in the Library under another path with the same title and \
-         artists. Imports nothing and writes nothing (`wreckordbox tracks import --dry-run`).",
+         its tags give, `already_in_library` with the track that holds that path (a `note` says when its file \
+         is missing), or `skipped` with a `code` (`not_audio`, `missing`, `unreadable`, `not_a_file`, \
+         `no_audio_files`, `not_absolute`, `not_representable`) and a reason; `likely_copies` names tracks \
+         already in the Library under another path with the same title and artists. A path means the file the \
+         file system opens for it (one with `..` is resolved on disk); a file or folder named twice is \
+         answered once. Refused whole when the folders hold more than 200 audio files (`too_many_files`) or \
+         cannot be walked to the end within 20000 entries and 16 folders deep (`walk_limit`). Imports nothing \
+         and writes nothing (`wreckordbox tracks import --dry-run`).",
         vec![("paths", texts("Audio files, or folders to walk for the audio files under them, as absolute paths; at most 200 files."))],
         vec!["paths"],
         json!({"dry_run": true}),
@@ -1305,9 +1309,11 @@ pub fn catalogue() -> Vec<Tool> {
          copied, moved or renamed, and one bad file does not fail the others. Per file: `imported` with the \
          new track's `id`, `title` and `artist`, `already_in_library` with the existing track's `id` \
          (nothing is changed or replaced), or `skipped` with a `code` and a reason; `likely_copies` is \
-         information only. A new track is not analysed: no tempo, beat grid, waveform, analysed key or \
-         artwork until the window analyses it; go on with Intake by its `id` \
-         (`wreckordbox tracks import`).",
+         information only. Refused whole, with nothing added, on `too_many_files` or `walk_limit`. The Run's \
+         Ledger entry names each added track and its path (`read_run`); `recording_pending` with a `warning` \
+         means the tracks were added and that entry is still waiting to be written. A new track is not \
+         analysed: no tempo, beat grid, waveform, analysed key or artwork until the window analyses it; go on \
+         with Intake by its `id` (`wreckordbox tracks import`).",
         vec![("paths", texts("Audio files, or folders to walk for the audio files under them, as absolute paths; at most 200 files."))],
         vec!["paths"],
         json!({"dry_run": false}),

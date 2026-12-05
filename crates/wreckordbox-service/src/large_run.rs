@@ -280,7 +280,8 @@ fn run_so_far(stems: &Stems) -> Result<(HashSet<String>, Option<PathBuf>), Servi
         let Some(payload) = &entry.payload else {
             continue;
         };
-        for list in ["edits", "tags"] {
+        // `added`: the tracks an import of the Run added.
+        for list in ["edits", "tags", "added"] {
             for item in payload[list].as_array().into_iter().flatten() {
                 if let Some(track) = item["track"].as_str() {
                     tracks.insert(track.to_owned());

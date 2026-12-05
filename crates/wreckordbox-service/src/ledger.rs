@@ -807,6 +807,25 @@ pub(crate) fn name_tracks(tracks: &[String]) {
     });
 }
 
+/// Names the tracks the write of the command being answered on this thread
+/// added, each with its file's path, once they are made and before the
+/// write's entry is: the entry the Ledger then keeps by name carries them
+/// (`payload.added`), so `runs show` says which tracks an import added.
+/// Evidence only: nothing there can be taken back by an Unwind. Nothing
+/// when no command is answered.
+pub(crate) fn name_added(added: &[(String, String)]) {
+    CURRENT.with(|current| {
+        if let Some(scope) = current.borrow_mut().as_mut() {
+            scope.evidence = Some(json!({
+                "added": added
+                    .iter()
+                    .map(|(track, path)| json!({"track": track, "path": path}))
+                    .collect::<Vec<_>>(),
+            }));
+        }
+    });
+}
+
 /// Notes the Run an import operation made for the writes of the command
 /// answered on this thread, so the command answers with it (review 3.4).
 /// Nothing when no command is answered here (the window's own import).
@@ -1104,6 +1123,8 @@ struct Scope {
     /// rebuild from a Stick): the Run answered with the command, which the
     /// operation itself ends (review 3.4).
     bulk_run: Option<RunId>,
+    /// What the command's next named entry says it did ([`name_added`]).
+    evidence: Option<Value>,
 }
 
 thread_local! {
@@ -1433,6 +1454,7 @@ impl Keeper {
             entries: 0,
             stems: Arc::clone(&self.stems),
             bulk_run: None,
+            evidence: None,
         };
         CURRENT.with(|current| *current.borrow_mut() = Some(scope));
         drop(ledger);
@@ -2183,7 +2205,10 @@ impl Keeper {
             let at = now();
             // An assertion of MyTags changed nothing: nothing to take back.
             let reversible = draft.payload.is_some()
-                && !matches!(draft.kind, "key_edit" | "audio_key_tag_partial" | TAG_ASSERTION_KIND);
+                && !matches!(
+                    draft.kind,
+                    "key_edit" | "audio_key_tag_partial" | TAG_ASSERTION_KIND | UNRECORDED | PERMANENT
+                );
             let (follow, unworked) = match draft.follow {
                 Ok(follow) => (follow, None),
                 Err(why) => (wreckordbox_sidecar::mutant_follow::Follow::default(), Some(why)),
@@ -2675,8 +2700,13 @@ impl rbl_library::ledger::Ledger for Keeper {
         // Named by the caller, else by the command being answered. A write
         // with neither is not an edit (analysis, an import, a player): not
         // recorded here (bead wbx-14.11), and its intent needs no entry.
-        let command =
-            CURRENT.with(|current| current.borrow().as_ref().map(|scope| scope.name.clone()));
+        let (command, evidence) = CURRENT.with(|current| {
+            let mut current = current.borrow_mut();
+            (
+                current.as_ref().map(|scope| scope.name.clone()),
+                current.as_mut().and_then(|scope| scope.evidence.take()),
+            )
+        });
         let Some(label) = name.map(str::to_owned).or(command) else {
             if let Some(op) = self.state().op.as_mut() {
                 op.unnamed = true;
@@ -2707,7 +2737,7 @@ impl rbl_library::ledger::Ledger for Keeper {
             label: &label,
             reverses: None,
             part_of: None,
-            payload: None,
+            payload: evidence,
             follow,
             plan: None,
             asserted: false,

@@ -734,9 +734,11 @@ impl Shared {
             crate::track_import::TRACKS_IMPORT => {
                 // The files are read with the Library free; only finding
                 // the tracks it holds and the write take it.
-                let (result, changed) = crate::track_import::answer(&request.args, &|f| {
-                    self.with_library(|library| f(library))
-                })?;
+                let (result, changed) = crate::track_import::answer(
+                    &request.args,
+                    &|f| self.with_library(|library| f(library)),
+                    &|| self.ledger.recording_pending(),
+                )?;
                 if let Some(changed) = changed {
                     self.tell_host(&changed.event());
                 }

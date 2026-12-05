@@ -268,14 +268,24 @@ impl OpenLibrary {
         planned: crate::large_run::Planned,
         write: impl FnOnce(&LibraryCore, &dyn Host) -> Result<(T, rbl_library::Change), DbError>,
     ) -> Result<(T, LibraryChanged), ServiceError> {
+        self.guarded(planned, write)
+            .map(|(value, change)| (value, change.into()))
+    }
+
+    /// [`Self::change`] for a write that answers in its own shape (an
+    /// import, which may change nothing): the same checks and the same
+    /// gate, with the core's refusals mapped by `edit_error`.
+    fn guarded<R>(
+        &self,
+        planned: crate::large_run::Planned,
+        write: impl FnOnce(&LibraryCore, &dyn Host) -> Result<R, DbError>,
+    ) -> Result<R, ServiceError> {
         self.check_propose_only()?;
         let _gate = crate::large_run::before_joined_write(self, planned)?;
         let _count_gate = self.core.edit_gate().lock();
         self.check_propose_only()?;
         crate::mcp_guard::check(self.generation())?;
-        let result = write(&self.core, &*self.host)
-            .map(|(value, change)| (value, change.into()))
-            .map_err(|e| edit_error(&e));
+        let result = write(&self.core, &*self.host).map_err(|e| edit_error(&e));
         crate::mcp_guard::advance(self.generation());
         result
     }
@@ -375,17 +385,34 @@ impl OpenLibrary {
         })
     }
 
-    /// [`Self::edit`] for an import (`tracks.import`): `action` adds new
-    /// tracks and changes none the Library holds, so it counts no track
-    /// towards a large Run's backup. Outside the edit history, as the
-    /// window's own import is.
-    pub(crate) fn import_edit<T>(
+    /// [`Self::edit`] for an import (`tracks.import`): `action` adds the
+    /// files of `paths` as new tracks and changes none the Library holds.
+    /// Each path stands for the track it becomes in a large Run's count
+    /// (wbx-25), as the Run's Ledger entry then names it. The index is read
+    /// again, and a change answered to tell clients of, only when a track
+    /// was added. Outside the edit history, as the window's own import is.
+    pub(crate) fn import_edit(
         &self,
-        action: impl FnOnce(&mut rbl_db::write::Writer) -> Result<T, DbError>,
-    ) -> Result<(T, LibraryChanged), ServiceError> {
-        let planned = crate::large_run::Planned::Tracks(Vec::new());
-        self.change(planned, |core, host| {
-            core.edit(host, History::Outside, Touched::Tracks, action)
+        paths: Vec<String>,
+        action: impl FnOnce(
+            &mut rbl_db::write::Writer,
+        ) -> Result<Vec<rbl_db::write::ImportOutcome>, DbError>,
+    ) -> Result<(Vec<rbl_db::write::ImportOutcome>, Option<LibraryChanged>), ServiceError> {
+        let planned = crate::large_run::Planned::Tracks(paths);
+        self.guarded(planned, |core, host| {
+            core.write_then(host, History::Outside, action, |db, outcomes| {
+                let added = outcomes
+                    .iter()
+                    .any(|outcome| matches!(outcome, rbl_db::write::ImportOutcome::Added(_)));
+                let change = if added {
+                    let generation = core.refresh_after_edit(host, db, Touched::Tracks)?;
+                    let kind = Touched::Tracks.change_kind();
+                    Some(rbl_library::Change { kind, generation }.into())
+                } else {
+                    None
+                };
+                Ok((outcomes, change))
+            })
         })
     }
 

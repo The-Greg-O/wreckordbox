@@ -13,8 +13,9 @@ use wreckordbox_service::{Client, ServiceError};
 #[derive(Args, Debug, Clone)]
 pub struct ImportArgs {
     /// Audio files, or folders to walk for the audio files under them
-    /// (hidden files and folders are left out). A path relative to where
-    /// the command is run is resolved here.
+    /// (hidden files and folders, and links inside a folder, are left
+    /// out). A path relative to where the command is run is resolved here.
+    /// A file or folder named twice is answered once.
     #[arg(value_name = "PATH", required = true)]
     paths: Vec<PathBuf>,
     /// Say what an import would do, importing nothing and writing nothing.
@@ -25,21 +26,29 @@ pub struct ImportArgs {
 /// Runs `tracks import` and answers what to print.
 pub fn run(client: &mut Client, as_json: bool, args: &ImportArgs) -> Result<String, ServiceError> {
     // The service does not know where this command was run.
-    let paths = args
+    let absolute: Vec<PathBuf> = args
         .paths
         .iter()
-        .map(|path| {
-            std::path::absolute(path)
-                .unwrap_or_else(|_| path.clone())
-                .to_string_lossy()
-                .into_owned()
-        })
+        .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+    // A path that is not Unicode cannot be sent as the path it is: it is
+    // sent as it reads and marked, so that it is answered and never opened.
+    let not_representable = absolute
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| path.to_str().is_none())
+        .map(|(at, _)| at)
+        .collect();
+    let paths = absolute
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
         .collect();
     let imported: Imported = client.call(
         TRACKS_IMPORT,
         json!(Import {
             paths,
             dry_run: args.dry_run,
+            not_representable,
         }),
     )?;
     if as_json {
@@ -100,6 +109,9 @@ fn text(imported: &Imported) -> String {
     if imported.imported > 0 || imported.would_import > 0 {
         let _ = write!(out, "\n{}\n{}", imported.not_analysed, imported.take_back);
     }
+    if let Some(warning) = &imported.warning {
+        let _ = write!(out, "\nWarning: {warning}");
+    }
     out
 }
 
@@ -117,9 +129,13 @@ fn line(file: &ImportedFile) -> String {
         outcomes::WOULD_IMPORT => format!("  would import {}: {}", named(), file.path),
         outcomes::ALREADY_IN_LIBRARY => {
             format!(
-                "  already in the Library as track {id} {}: {}",
+                "  already in the Library as track {id} {}: {}{}",
                 named(),
-                file.path
+                file.path,
+                file.note
+                    .as_deref()
+                    .map(|note| format!(" ({note})"))
+                    .unwrap_or_default()
             )
         }
         _ => format!(

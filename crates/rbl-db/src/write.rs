@@ -3061,6 +3061,29 @@ impl Writer {
         Ok(outcomes)
     }
 
+    /// [`Self::import_files`] for files whose tags the caller has read
+    /// already: no file is read here, so nothing on a slow disk is waited
+    /// for inside the write. Each path with what was read from it; the same
+    /// rows, checks and single commit, one outcome per file, in order.
+    pub fn import_read_files(
+        &mut self,
+        files: Vec<(PathBuf, crate::import::TrackTags)>,
+    ) -> Result<Vec<ImportOutcome>> {
+        let (paths, tags): (Vec<PathBuf>, Vec<_>) =
+            files.into_iter().map(|(path, tags)| (normalized(&path), Ok(tags))).unzip();
+        self.prepare()?;
+        let stamp = time::now();
+
+        let tx = self.library.connection_mut()
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (outcomes, last_usn) = insert_files(&tx, &mut self.rng, &paths, tags, &stamp)?;
+        if let Some(usn) = last_usn {
+            set_counter(&tx, usn)?;
+        }
+        tx.commit()?;
+        Ok(outcomes)
+    }
+
     // -------------------------------------------------------------- analysis
 
     /// Where a track's analysis files belong.

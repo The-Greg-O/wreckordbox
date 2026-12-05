@@ -20,7 +20,7 @@ use common::Sandbox;
 use serde_json::{json, Value};
 
 /// A second of silence, 8 kHz mono 16-bit, tagged when a title is given.
-fn audio(path: &Path, title: &str, artist: &str) {
+pub(crate) fn audio(path: &Path, title: &str, artist: &str) {
     use lofty::{
         config::WriteOptions,
         prelude::{Accessor, TagExt},
@@ -52,30 +52,30 @@ fn audio(path: &Path, title: &str, artist: &str) {
     }
 }
 
-struct Rig {
-    sandbox: Sandbox,
-    downloads: tempfile::TempDir,
+pub(crate) struct Rig {
+    pub(crate) sandbox: Sandbox,
+    pub(crate) downloads: tempfile::TempDir,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::on(Sandbox::new())
     }
 
-    fn on(sandbox: Sandbox) -> Self {
+    pub(crate) fn on(sandbox: Sandbox) -> Self {
         Self {
             sandbox,
             downloads: tempfile::tempdir().unwrap(),
         }
     }
 
-    fn file(&self, name: &str, title: &str, artist: &str) -> String {
+    pub(crate) fn file(&self, name: &str, title: &str, artist: &str) -> String {
         let path = self.downloads.path().join(name);
         audio(&path, title, artist);
         path.to_string_lossy().into_owned()
     }
 
-    fn ok(&self, args: &[&str]) -> Value {
+    pub(crate) fn ok(&self, args: &[&str]) -> Value {
         let mut words = vec!["--json"];
         words.extend_from_slice(args);
         let run = self.sandbox.cli(&words);
@@ -88,7 +88,7 @@ impl Rig {
         run.json()
     }
 
-    fn refused(&self, args: &[&str]) -> Value {
+    pub(crate) fn refused(&self, args: &[&str]) -> Value {
         let mut words = vec!["--json"];
         words.extend_from_slice(args);
         let run = self.sandbox.cli(&words);
@@ -96,7 +96,7 @@ impl Rig {
         run.error_json()["error"].clone()
     }
 
-    fn total(&self) -> u64 {
+    pub(crate) fn total(&self) -> u64 {
         self.ok(&["tracks", "list", "--limit", "1"])["total"]
             .as_u64()
             .unwrap()
@@ -105,7 +105,7 @@ impl Rig {
 
 /// Every file under `root` with its bytes (SQLite's `-shm` index left out:
 /// a reader may rebuild it).
-fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+pub(crate) fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut out = BTreeMap::new();
     let mut todo = vec![root.to_path_buf()];
     while let Some(dir) = todo.pop() {

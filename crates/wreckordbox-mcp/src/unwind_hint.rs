@@ -108,6 +108,35 @@ pub fn beforehand(command: &str) -> Option<String> {
         })
 }
 
+/// Withdraws the hint of a change no Run of which is ever reversed, without
+/// reading its Run, and answers whether it did. An import adds rows with no
+/// before-values; and its Run can read as empty, as if there were nothing
+/// to say against the hint, while its entry is still waiting to be written
+/// (`recording_pending`), which the note then says too.
+fn never_reversed(command: &str, id: i64, result: &mut Value) -> bool {
+    if command != "tracks.import" {
+        return false;
+    }
+    let by_hand = BY_HAND
+        .iter()
+        .find(|(known, _)| *known == command)
+        .map_or_else(String::new, |(_, by_hand)| format!(" By hand: {by_hand}."));
+    let pending = if result["recording_pending"] == true {
+        format!(
+            " The Ledger entry of Run {id} is still waiting to be written: `read_run {{\"id\":{id}}}` lists it \
+             under `pending_recording`; tell the DJ before changing the Library again."
+        )
+    } else {
+        String::new()
+    };
+    result["unwind"] = Value::Null;
+    result["unwind_note"] = json!(format!(
+        "This cannot be undone by an agent: `change_run_unwind {{\"id\":{id}}}` does not reverse an import. \
+         Undo is the DJ's, in the window; `read_run {{\"id\":{id}}}` lists the tracks added.{by_hand}{pending}"
+    ));
+    true
+}
+
 /// Reads the Run a change's `unwind` hint names and keeps the hint only
 /// when `runs unwind` can reverse what the Run holds.
 pub fn settle(client: &mut Client, command: &str, result: &mut Value) {
@@ -117,6 +146,9 @@ pub fn settle(client: &mut Client, command: &str, result: &mut Value) {
     else {
         return;
     };
+    if never_reversed(command, id, result) {
+        return;
+    }
     // The hint is advice: a Run that cannot be read leaves it as it was.
     // A read takes no Run: the change's own is finished by now.
     client.in_run(None);
@@ -154,5 +186,35 @@ pub fn settle(client: &mut Client, command: &str, result: &mut Value) {
              lists what it would and would not take back.{by_hand}",
             kinds.join(", ")
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_import_is_never_offered_an_unwind_and_a_pending_recording_is_said() {
+        let mut recorded = json!({"run_id": 7, "unwind": call(7)});
+        assert!(never_reversed("tracks.import", 7, &mut recorded));
+        assert!(recorded["unwind"].is_null());
+        let note = recorded["unwind_note"].as_str().unwrap_or_default();
+        assert!(
+            note.starts_with("This cannot be undone by an agent"),
+            "{note}"
+        );
+        assert!(note.contains("tracks remove"), "{note}");
+        assert!(!note.contains("pending_recording"), "{note}");
+
+        let mut pending = json!({"run_id": 7, "unwind": call(7), "recording_pending": true});
+        assert!(never_reversed("tracks.import", 7, &mut pending));
+        assert!(pending["unwind"].is_null());
+        let note = pending["unwind_note"].as_str().unwrap_or_default();
+        assert!(note.contains("pending_recording"), "{note}");
+
+        // Any other change keeps its hint until its Run is read.
+        let mut rated = json!({"run_id": 7, "unwind": call(7)});
+        assert!(!never_reversed("tracks.rate", 7, &mut rated));
+        assert_eq!(rated["unwind"], call(7));
     }
 }

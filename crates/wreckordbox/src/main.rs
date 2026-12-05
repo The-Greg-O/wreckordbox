@@ -374,8 +374,14 @@ enum TrackCommands {
     Remove(playlist_edits::RemoveArgs),
     /// Add audio files to the Library where they stand (Import), and say
     /// for each file what happened: `imported` with the new track's ID,
-    /// `already_in_library` with the track that holds that path, or
-    /// `skipped` with why. Nothing is copied, moved or renamed.
+    /// `already_in_library` with the track that holds that path (and a
+    /// note when its file is missing), or `skipped` with why. Nothing is
+    /// copied, moved or renamed.
+    ///
+    /// A path means the file the file system opens for it: one with `..`
+    /// in it is resolved on disk, any other is kept as given, links and
+    /// all. A file is already in the Library when a track holds that same
+    /// path; a path that is not Unicode is skipped (`not_representable`).
     ///
     /// A new track has what its file's tags say and is not analysed: no
     /// tempo, beat grid, waveform, analysed key or artwork until the
@@ -388,7 +394,11 @@ enum TrackCommands {
     ///
     /// Refused while Library Protection is on. `runs unwind` does not
     /// reverse an import: `tracks remove ID --confirm` takes a track back
-    /// out, and its audio file stays. At most 200 files at a time.
+    /// out, and its audio file stays. The Run's Ledger entry names each
+    /// added track and its path; with `--run`, each counts toward that
+    /// Run's backup. At most 200 files at a time, from folders of at most
+    /// 20000 entries, 16 folders deep: past any of these the whole import
+    /// is refused (`too_many_files`, `walk_limit`) and nothing is added.
     Import(track_import::ImportArgs),
 }
 

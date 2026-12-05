@@ -30,7 +30,8 @@ what changed since yours. Newest first:
   `already_in_library`, or `skipped` with a code), naming a likely other copy
   already in the Library. New MCP tools `read_import` (the dry run) and
   `change_import`. A new track is not analysed, and `runs unwind` does not
-  reverse an import. New recipe from a downloaded file to a prepared track.
+  reverse an import; its Ledger entry names each added track and its path.
+  New recipe from a downloaded file to a prepared track.
   Sections: `add-a-downloaded-file-and-prepare-it`, `tracks-import`, `undo`,
   `tools`.
 - **8** (2026-12-05): `lookup check` takes `--fields` (MCP: `fields`): only
@@ -101,7 +102,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 474af7365eaf483b -->
+<!-- guide-content: 4cb5ff3e329f50b6 -->
 
 ## Rules that bind you
 
@@ -987,10 +988,16 @@ Fails: `track_not_found`, `library_protected`, `write_refused`.
 **Changes the Library** (not with `--dry-run`): adds audio files to the
 Library where they stand. This is Import; Intake is what comes after it.
 Arguments: `<PATH>...` (files, or folders walked for the audio files under
-them, hidden entries left out; at most 200 files), `--dry-run`, and the Run
-options (`--run`, `--source`, `--description`). Nothing is copied, moved or
-renamed: the Library keeps each file's own path. No network. One bad file
-does not fail the others.
+them, hidden entries and links inside a folder left out; at most 200 files),
+`--dry-run`, and the Run options (`--run`, `--source`, `--description`).
+Nothing is copied, moved or renamed: the Library keeps each file's own path.
+No network. One bad file does not fail the others. A file or folder named
+twice, or found again under another folder named, is answered once.
+
+A path means the file the file system opens for it. A path with `..` in it
+is resolved on disk (links in the folders before its last name followed), so
+the answer's `path`, and the Library's, may read differently from what you
+gave; any other path is kept as given, links and all.
 
 ```sh
 wreckordbox --json tracks import /music/new/night-signal.flac /music/new/notes.txt --source agent:claude
@@ -1011,15 +1018,20 @@ Each file's `outcome`:
 - `imported`: the new track's `id`, `title` and `artist` (the title is the
   file's name when its tags give none). Use the `id` for everything after.
 - `would_import`: the same in a dry run, without an `id`.
-- `already_in_library`: a track already holds this path; its `id`. Nothing
-  is changed or replaced. "Already" means the same path, compared as text
-  after `.` and `..` are taken out: the same audio under another path, or
-  through a link, is a new track.
+- `already_in_library`: a track already holds this path; its `id`, `title`
+  and `artist`. Nothing is changed or replaced, and the file is not read.
+  When nothing is at the path now, `note` says the file is missing: the
+  track is still that track. "Already" means the same path, compared as
+  text once resolved as above: the same audio under another path, or the
+  same file through a link, is a new track.
 - `skipped`, with `reason` and a `code`: `not_audio` (not mp3, m4a, aac,
   flac, wav, aiff, aif, ogg or opus), `missing`, `unreadable` (its tags
-  could not be read), `not_a_file`, `no_audio_files` (a folder with none
-  under it), `not_absolute` (only from MCP or the service: the CLI resolves
-  a relative path itself).
+  could not be read, or a folder could not be listed), `not_a_file`,
+  `no_audio_files` (a folder with none under it), `not_representable` (the
+  path is not Unicode, so the Library cannot hold it as the path it is:
+  that one file is skipped, named or found in a folder, and no other file
+  is imported in its place; rename it), `not_absolute` (only from MCP or
+  the service: the CLI resolves a relative path itself).
 
 `likely_copies`, on an `imported` or `would_import` file, lists tracks the
 Library already held under other paths with the same title (a mix name at
@@ -1027,7 +1039,9 @@ its end set aside) and the same artists in any order, by the comparison
 `lookup check` makes: each with `id`, `title`, `artist`, `mix_name`,
 `duration_seconds`, and `same_mix` (the same mix name and length to two
 seconds). It is information only: the file is imported all the same and
-nothing is replaced. A file with no artist in its tags matches nothing.
+nothing is replaced. A file with no artist in its tags matches nothing, and
+neither does a title with nothing left to compare (only punctuation, such
+as "!!!").
 
 **What a new track has and lacks.** It has what the file's tags say (title,
 artist, album, genre, label, year, comment, a key the tag names), its length,
@@ -1039,20 +1053,39 @@ one imported here is not. `tracks artwork fill ID --apply` takes the cover
 from the file. With no Prep colour, the track is in Intake.
 
 **Taking it back.** An import is outside the window's Undo history, and
-`runs unwind` does not reverse it (the Ledger records the import by name, in
-your Run, with the paths; `runs show` lists it as not reversible). To take a
-track back out: `tracks remove ID --confirm`, which is permanent and the
+`runs unwind` does not reverse it. The Ledger records the import by name, in
+your Run: `runs show` lists one entry, not reversible, whose
+`payload.added` names each added track and its path
+(`[{"track": "24215896", "path": "/music/new/night-signal.flac"}]`). To take
+a track back out: `tracks remove ID --confirm`, which is permanent and the
 DJ's to ask for. The audio file stays where it is, so it can be imported
 again.
+
+**In a Run you named (`--run`)** each added track counts toward that Run's
+backup like any track the Run changes: the import that takes the Run over
+the threshold is backed up first, and the answer's `large_run` says what was
+decided.
+
+**`recording_pending: true`, with a `warning`,** means the tracks were added
+and the Ledger entry that names them could not be written yet: `runs show`
+lists it under `pending_recording`. Tell the DJ, and do not change the
+Library again until it is resolved (`runs spills`).
 
 With `--dry-run` the answer is the same with `would_import` in place of
 `imported`, and nothing is written anywhere: no Run, no Ledger entry, no
 event. A dry run is not refused under Library Protection. An import that
-adds nothing (every file already held or skipped) changes nothing and makes
-no Run. MCP: `read_import` (the dry run), `change_import`.
+adds nothing (every file already held or skipped) changes nothing: no Run,
+no new generation, no event. MCP: `read_import` (the dry run),
+`change_import`.
 
-Fails: `library_protected`, `write_refused`, `too_many_files` (more than
-200; nothing imported), `bad_request` (no path).
+Fails, each for the whole call and before anything is added:
+`library_protected`, `stick_protected` (the Library is on a locked Stick),
+`write_refused`, `too_many_files` (more than 200 audio files),
+`walk_limit` (the folders named could not be walked to the end: more than
+20000 entries in all, audio or not, or more than 16 folders deep; the
+message says which; a dry run fails the same way, so no answer ever leaves
+files out unsaid), `bad_request` (no path). Name a smaller folder, or the
+files themselves.
 
 ### `wreckordbox cues`
 
@@ -3368,7 +3401,8 @@ web source are the service's),
 
 Import: `read_import` (`tracks import --dry-run`) and `change_import`
 (`tracks import`), which take `paths` as absolute paths. `change_import`
-answers `unwind: null`: an agent cannot take an import back.
+always answers `unwind: null`: an agent cannot take an import back. When it
+answers `recording_pending: true`, its `unwind_note` says so too.
 
 Artwork: `read_artwork_fill` (`tracks artwork fill`, the dry run) and
 `change_artwork_fill` (`tracks artwork fill --apply`), a bulk Library edit

@@ -2818,3 +2818,48 @@ fn an_agent_imports_a_downloaded_file_and_goes_on_by_its_id() {
     assert!(described("change_import").contains("This cannot be undone by an agent"));
     assert!(!described("read_import").contains("cannot be undone"));
 }
+
+/// An import whose Ledger entry could not be written is committed all the
+/// same: the answer says its recording is pending, and never offers a
+/// command that would not take it back.
+///
+/// The failure is injected into the service, which only a `wreckordbox`
+/// built with its test faults honours (`cargo test -p wreckordbox` builds
+/// that one; `cargo build -p wreckordbox` does not). Without them the entry
+/// is written, and what is checked is the hint alone.
+#[test]
+fn an_import_whose_recording_is_pending_says_so_and_offers_no_unwind() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.path("kept.wav");
+    tagged_audio(&file, "Kept", "Ada Wren");
+    let mut server = sandbox.server_with(&[("WRECKORDBOX_LEDGER_FAULTS", "fail_append=1")]);
+    server.start();
+
+    let done = structured(&server.call("change_import", json!({"paths": [file]}))).clone();
+
+    assert_eq!(done["imported"], 1, "{done}");
+    assert!(done["unwind"].is_null(), "{done}");
+    let note = done["unwind_note"].as_str().unwrap_or_default();
+    assert!(
+        note.starts_with("This cannot be undone by an agent") && note.contains("tracks remove"),
+        "{done}"
+    );
+    let run = done["run_id"].as_i64().unwrap_or_else(|| panic!("{done}"));
+    let shown: Value = sandbox
+        .client()
+        .call("runs.show", json!({"id": run}))
+        .unwrap();
+    let injected = shown["pending_recording"]["total"] == 1;
+    if !injected {
+        eprintln!("this wreckordbox has no test faults: the pending recording was not exercised");
+    }
+    assert_eq!(done["recording_pending"] == true, injected, "{done}");
+    assert_eq!(
+        done["warning"]
+            .as_str()
+            .is_some_and(|w| w.contains("Ledger")),
+        injected,
+        "{done}"
+    );
+    assert_eq!(note.contains("pending_recording"), injected, "{done}");
+}
