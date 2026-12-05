@@ -1943,7 +1943,7 @@ impl Writer {
 
         // `insert_files` counts its own USNs up from one `next_usn` read; the
         // playlist rows below start past them.
-        let (imported, _) = insert_files(&tx, &mut self.rng, &paths, tags, &stamp)?;
+        let (imported, _) = insert_files(&tx, &mut self.rng, &paths, tags, None, &stamp)?;
         let mut members = Vec::with_capacity(paths.len());
         for (file, imported) in paths.iter().zip(imported) {
             match imported {
@@ -2397,7 +2397,7 @@ impl Writer {
 
         let tx = self.library.connection_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (outcomes, _) = insert_files(&tx, &mut self.rng, &files, tags, &stamp)?;
+        let (outcomes, _) = insert_files(&tx, &mut self.rng, &files, tags, None, &stamp)?;
         let mut added: Vec<(String, PathBuf)> = Vec::new();
         let mut made = outcomes.into_iter().zip(&files);
         let mut contents: Vec<String> = Vec::with_capacity(entries.len());
@@ -3027,6 +3027,7 @@ impl Writer {
                 id: &id, uuid: &uuid, folder: &folder, file_name: &file_name, path, tags: &tags,
                 artist: &artist, album: &album, genre: &genre, label: &label, key: &key,
                 today: &today, stamp: &stamp, master_db: &master_db, device: &device, usn,
+                file_id: &crate::file_id::column(path),
             },
         )?;
         set_counter(&tx, usn)?;
@@ -3053,7 +3054,7 @@ impl Writer {
 
         let tx = self.library.connection_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (outcomes, last_usn) = insert_files(&tx, &mut self.rng, &paths, tags, &stamp)?;
+        let (outcomes, last_usn) = insert_files(&tx, &mut self.rng, &paths, tags, None, &stamp)?;
         if let Some(usn) = last_usn {
             set_counter(&tx, usn)?;
         }
@@ -3061,22 +3062,35 @@ impl Writer {
         Ok(outcomes)
     }
 
-    /// [`Self::import_files`] for files whose tags the caller has read
-    /// already: no file is read here, so nothing on a slow disk is waited
-    /// for inside the write. Each path with what was read from it; the same
-    /// rows, checks and single commit, one outcome per file, in order.
-    pub fn import_read_files(
-        &mut self,
-        files: Vec<(PathBuf, crate::import::TrackTags)>,
-    ) -> Result<Vec<ImportOutcome>> {
-        let (paths, tags): (Vec<PathBuf>, Vec<_>) =
-            files.into_iter().map(|(path, tags)| (normalized(&path), Ok(tags))).unzip();
+    /// [`Self::import_files`] for files the caller has read already
+    /// ([`crate::import::ReadFile::open`]): nothing is opened, read or
+    /// asked of the file system here, so nothing on a slow disk is waited
+    /// for inside the write, and a file changed since it was read cannot
+    /// give a row the tags of one file and the size or file id of another.
+    ///
+    /// Each row holds exactly what its [`ReadFile`](crate::import::ReadFile)
+    /// carries: the path it was opened by, as text, and the tags, size and
+    /// file id of the file that path opened. No path is derived here: one
+    /// is never tidied, resolved or looked at again. The same rows, checks
+    /// (a path the library holds is `Existing`, decided inside this write's
+    /// transaction) and single commit as `import_files`; one outcome per
+    /// file, in order.
+    pub fn import_read_files(&mut self, files: Vec<crate::import::ReadFile>) -> Result<Vec<ImportOutcome>> {
+        let mut paths = Vec::with_capacity(files.len());
+        let mut tags = Vec::with_capacity(files.len());
+        let mut file_ids = Vec::with_capacity(files.len());
+        for file in files {
+            let (path, read, file_id) = file.into_parts();
+            paths.push(path);
+            tags.push(Ok(read));
+            file_ids.push(crate::file_id::stored(file_id));
+        }
         self.prepare()?;
         let stamp = time::now();
 
         let tx = self.library.connection_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (outcomes, last_usn) = insert_files(&tx, &mut self.rng, &paths, tags, &stamp)?;
+        let (outcomes, last_usn) = insert_files(&tx, &mut self.rng, &paths, tags, Some(&file_ids), &stamp)?;
         if let Some(usn) = last_usn {
             set_counter(&tx, usn)?;
         }
@@ -5798,6 +5812,9 @@ fn insert_files(
     rng: &mut Rng,
     paths: &[PathBuf],
     tags: Vec<std::result::Result<crate::import::TrackTags, crate::import::ImportError>>,
+    // Each file's id as read with its tags; `None` asks the file system by
+    // path, as an import that reads by path does.
+    file_ids: Option<&[String]>,
     stamp: &str,
 ) -> Result<(Vec<ImportOutcome>, Option<i64>)> {
     use std::collections::HashMap;
@@ -5834,7 +5851,7 @@ fn insert_files(
     let mut last_usn: Option<i64> = None;
     let mut outcomes = Vec::with_capacity(paths.len());
 
-    for (path, tags) in paths.iter().zip(tags) {
+    for (at, (path, tags)) in paths.iter().zip(tags).enumerate() {
         let folder = path.to_string_lossy().into_owned();
         if let Some(id) = held.get(&folder) {
             outcomes.push(ImportOutcome::Existing(id.clone()));
@@ -5876,12 +5893,17 @@ fn insert_files(
             Some(counted) => counted.max(registry_counter(tx)?.saturating_add(1)),
         };
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let file_id = match file_ids.and_then(|ids| ids.get(at)) {
+            Some(read) => read.clone(),
+            None => crate::file_id::column(path),
+        };
         insert_content(
             tx,
             &NewContent {
                 id: &id, uuid: &uuid, folder: &folder, file_name: &file_name, path, tags: &tags,
                 artist: &artist, album: &album, genre: &genre, label: &label, key: &key,
                 today: &today, stamp, master_db: &master_db, device: &device, usn,
+                file_id: &file_id,
             },
         )?;
         next_usn_value = Some(usn.checked_add(1).ok_or_else(|| {
@@ -5923,6 +5945,8 @@ struct NewContent<'a> {
     master_db: &'a Option<String>,
     device: &'a Option<String>,
     usn: i64,
+    /// `rb_file_id`, as stored ([`crate::file_id::stored`]).
+    file_id: &'a str,
 }
 
 /// The one `INSERT` an imported file goes through, whether it comes alone
@@ -5930,7 +5954,7 @@ struct NewContent<'a> {
 fn insert_content(conn: &Connection, row: &NewContent<'_>) -> Result<()> {
     let NewContent {
         id, uuid, folder, file_name, path, tags, artist, album, genre, label, key,
-        today, stamp, master_db, device, usn,
+        today, stamp, master_db, device, usn, file_id,
     } = row;
 // Every column rekordbox 7 fills on a file it imports itself, as on
 // the 645 rows it made on this machine [OBS] — the empty strings are
@@ -5982,7 +6006,7 @@ fn insert_content(conn: &Connection, row: &NewContent<'_>) -> Result<()> {
             usn,
             stamp,
             key,
-            crate::file_id::column(path)
+            file_id
         ],
     )?;
     Ok(())

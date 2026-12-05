@@ -737,7 +737,7 @@ impl Shared {
                 let (result, changed) = crate::track_import::answer(
                     &request.args,
                     &|f| self.with_library(|library| f(library)),
-                    &|| self.ledger.recording_pending(),
+                    &|| self.ledger.own_recording_pending(),
                 )?;
                 if let Some(changed) = changed {
                     self.tell_host(&changed.event());

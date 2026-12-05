@@ -380,8 +380,11 @@ enum TrackCommands {
     ///
     /// A path means the file the file system opens for it: one with `..`
     /// in it is resolved on disk, any other is kept as given, links and
-    /// all. A file is already in the Library when a track holds that same
-    /// path; a path that is not Unicode is skipped (`not_representable`).
+    /// all. A path it opens nothing for (a file used as a folder, a file
+    /// named with a trailing `/`, a link to nothing or to itself) is
+    /// skipped with why. A file is already in the Library when a track
+    /// holds that same path at the moment of the write; a path that is
+    /// not Unicode is skipped (`not_representable`).
     ///
     /// A new track has what its file's tags say and is not analysed: no
     /// tempo, beat grid, waveform, analysed key or artwork until the
@@ -397,8 +400,9 @@ enum TrackCommands {
     /// out, and its audio file stays. The Run's Ledger entry names each
     /// added track and its path; with `--run`, each counts toward that
     /// Run's backup. At most 200 files at a time, from folders of at most
-    /// 20000 entries, 16 folders deep: past any of these the whole import
-    /// is refused (`too_many_files`, `walk_limit`) and nothing is added.
+    /// 20000 entries, 16 folders below the nearest folder named: past any
+    /// of these the whole import is refused (`too_many_files`,
+    /// `walk_limit`) and nothing is added.
     Import(track_import::ImportArgs),
 }
 

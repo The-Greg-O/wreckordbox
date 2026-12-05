@@ -1125,6 +1125,10 @@ struct Scope {
     bulk_run: Option<RunId>,
     /// What the command's next named entry says it did ([`name_added`]).
     evidence: Option<Value>,
+    /// The entries of this command that could not be written when they
+    /// were made, by the identifier each had reserved
+    /// ([`Keeper::own_recording_pending`]).
+    kept_unwritten: Vec<Option<i64>>,
 }
 
 thread_local! {
@@ -1455,6 +1459,7 @@ impl Keeper {
             stems: Arc::clone(&self.stems),
             bulk_run: None,
             evidence: None,
+            kept_unwritten: Vec::new(),
         };
         CURRENT.with(|current| *current.borrow_mut() = Some(scope));
         drop(ledger);
@@ -1702,6 +1707,27 @@ impl Keeper {
     pub(crate) fn recording_pending(&self) -> bool {
         let state = self.state();
         !state.unwritten.is_empty() || !state.bulk_waiting.is_empty()
+    }
+
+    /// Whether an entry made by the command being answered on this thread
+    /// still awaits recording: one of its own, found by the identifier it
+    /// reserved, whatever other commands' entries are waiting. (An entry
+    /// that could reserve none is told from other such entries only by
+    /// there being one.) `false` when no command is answered here.
+    pub(crate) fn own_recording_pending(&self) -> bool {
+        let own = CURRENT.with(|current| {
+            current
+                .borrow()
+                .as_ref()
+                .map(|scope| scope.kept_unwritten.clone())
+                .unwrap_or_default()
+        });
+        !own.is_empty()
+            && self
+                .state()
+                .unwritten
+                .iter()
+                .any(|waiting| own.contains(&waiting.id))
     }
 
     /// Bulk starts share recovery/catch-up admission. New recording failures
@@ -2290,6 +2316,9 @@ impl Keeper {
                         "a change to the Library could not be written to the Ledger; it is kept and no further change is made until it is"
                     );
                     state.unwritten.push(spilled);
+                    if let Some(scope) = current.as_mut() {
+                        scope.kept_unwritten.push(id);
+                    }
                     id
                 }
             }

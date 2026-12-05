@@ -5648,3 +5648,82 @@ fn redo_of_an_add_refuses_a_playlist_renumbered_since() {
     assert!(matches!(f.writer.redo_track_addition(&addition), Err(DbError::Conflict(_))));
     assert_eq!(members_of(&f, &list), now, "nothing written");
 }
+
+// ------------------------------------- files read before the write (import)
+
+/// What a file read for import says is stored with the path it was read
+/// from, as text: a path whose text would have to be tidied (`link/../x`,
+/// which opens another file than the tidied text names) is refused when it
+/// is read, so the writer is never handed one.
+#[cfg(unix)]
+#[test]
+fn a_file_read_for_import_is_stored_under_the_path_it_was_read_from() {
+    use rbl_db::import::ReadFile;
+    let audio = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(audio.path()).unwrap();
+    std::fs::create_dir_all(root.join("real/inner")).unwrap();
+    write_wav(&root.join("real/clip.wav"), 2);
+    write_wav(&root.join("clip.wav"), 1);
+    std::os::unix::fs::symlink(root.join("real/inner"), root.join("link")).unwrap();
+
+    for unresolved in ["link/../clip.wav", "real/./clip.wav", "real/clip.wav/"] {
+        let refused = ReadFile::open(&root.join(unresolved));
+        assert!(refused.is_err(), "{unresolved} was read: {refused:?}");
+    }
+    assert!(ReadFile::open(std::path::Path::new("clip.wav")).is_err(), "a relative path was read");
+
+    let meant = root.join("real/clip.wav");
+    let read = ReadFile::open(&meant).unwrap();
+    assert_eq!(read.path(), meant);
+    let mut f = fixture();
+    let outcomes = f.writer.import_read_files(vec![read]).unwrap();
+    let [rbl_db::write::ImportOutcome::Added(id)] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+    let (folder, length): (String, i64) = f
+        .conn()
+        .query_row("SELECT FolderPath, Length FROM djmdContent WHERE ID = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(folder, meant.to_str().unwrap());
+    assert_eq!(length, 2, "the two-second file is the one at that path");
+    // Decided in the write: the same path again is the track it became.
+    let again = f.writer.import_read_files(vec![ReadFile::open(&meant).unwrap()]).unwrap();
+    assert_eq!(again, vec![rbl_db::write::ImportOutcome::Existing(id.clone())]);
+    assert_consistent(&f);
+}
+
+/// The row's length, size and file id are those of the one file that was
+/// read: another file put at the path before the write changes none of
+/// them, because the writer asks the file system nothing.
+#[cfg(unix)]
+#[test]
+fn a_file_replaced_after_it_was_read_is_stored_as_the_file_that_was_read() {
+    use std::os::unix::fs::MetadataExt as _;
+    let audio = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(audio.path()).unwrap();
+    let path = root.join("clip.wav");
+    write_wav(&path, 1);
+    let first = std::fs::metadata(&path).unwrap();
+
+    let read = rbl_db::import::ReadFile::open(&path).unwrap();
+    assert_eq!(read.file_id(), first.ino());
+    // Another file takes the path (the first is kept open, so its number
+    // cannot be given to the second).
+    let _kept = std::fs::File::open(&path).unwrap();
+    let other = root.join("other.wav");
+    write_wav(&other, 3);
+    std::fs::rename(&other, &path).unwrap();
+    let second = std::fs::metadata(&path).unwrap();
+    assert_ne!(second.ino(), first.ino());
+
+    let mut f = fixture();
+    let outcomes = f.writer.import_read_files(vec![read]).unwrap();
+    let [rbl_db::write::ImportOutcome::Added(id)] = outcomes.as_slice() else { panic!("{outcomes:?}") };
+    let (length, size, file_id): (i64, i64, String) = f
+        .conn()
+        .query_row("SELECT Length, FileSize, rb_file_id FROM djmdContent WHERE ID = ?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(length, 1);
+    assert_eq!(size, i64::try_from(first.len()).unwrap());
+    assert_eq!(file_id, first.ino().to_string(), "the id of the file read, not of the one there now");
+}

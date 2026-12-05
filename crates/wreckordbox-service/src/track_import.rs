@@ -2,7 +2,7 @@
 //! where they stand, as the window's File > Import adds them, with an answer
 //! for each file.
 //!
-//! Five steps, so that no file is read under the Library's lock or its edit
+//! Four steps, so that no file is read under the Library's lock or its edit
 //! gate:
 //!
 //! 1. An import that is not a dry run is refused first, before anything is
@@ -12,34 +12,52 @@
 //!    folder is walked in the order the window walks one, within limits. A
 //!    walk that a limit cuts short refuses the whole call ([`codes`]):
 //!    nothing is answered, or written, from part of a folder.
-//! 3. Under the Library lock, the files it already holds are found by path
-//!    in the index, before any file is opened: a track whose file has gone
-//!    is still answered as the track it is.
-//! 4. With no lock held, the tags of every other file are read, once: which
-//!    is also what says a file cannot be imported and why.
-//! 5. Under the Library lock again: each file read is compared with the
-//!    Library's tracks for a likely other copy, and (unless it is a dry
-//!    run) one edit through the single edit path adds them with the tags
-//!    already read ([`rbl_db::write::Writer::import_read_files`]). A dry run
-//!    stops before the edit and writes nothing anywhere. When no track is
-//!    added the generation stays and no client is told.
+//! 3. With no lock held, each file is opened once and its tags, size and
+//!    file id are read from that one open file
+//!    ([`rbl_db::import::ReadFile`]): which is also what says a file cannot
+//!    be imported and why.
+//! 4. Under the Library lock: each file read is compared with the Library's
+//!    tracks for a likely other copy, and (unless it is a dry run) one edit
+//!    through the single edit path adds them with what was already read
+//!    ([`rbl_db::write::Writer::import_read_files`]). Which files the
+//!    Library already holds is decided there, inside the edit gate, against
+//!    the Library as it is at the write: a track removed while the files
+//!    were being read is not answered as held, its file is imported. The
+//!    writer opens no file and asks the file system nothing. A dry run
+//!    stops before the edit, answers from the Library as it reads then,
+//!    and writes nothing anywhere; so does an import none of whose files
+//!    could be read. When no track is added the generation stays and no
+//!    client is told.
 //!
 //! # What a path means
 //!
-//! A path is the file the file system opens for it. A path with `..` in it
-//! is resolved on disk (the folders before its last name, links followed),
-//! because taking `..` out of the text names another file when a folder
-//! before it is a link. Any other path is kept as given, links and all:
-//! what the DJ chose is what the Library holds. A path that is not Unicode
-//! cannot be held by the Library (or sent to this service) as the path it
-//! is, so that one file is skipped (`not_representable`), whether it was
-//! named or found in a folder; no other file is imported in its place.
+//! A path is the file the file system opens for it, exactly as given. A
+//! path the file system opens nothing for is that one file refused, with
+//! the reason: nothing there or a link that leads nowhere (`missing`), a
+//! name used as a folder that is a file, a file named with a trailing
+//! separator, a loop of links (`unreadable`, with the system's own words).
+//! A path with `..` in it is resolved on disk (the folders before its last
+//! name, links followed), because taking `..` out of the text names another
+//! file when a folder before it is a link; the resolved path is kept only
+//! when it is the same file the path as given opens. Any other path is
+//! kept as given, links and all: what the DJ chose is what the Library
+//! holds. A path that is not Unicode cannot be held by the Library (or sent
+//! to this service) as the path it is, so that one file is skipped
+//! (`not_representable`), whether it was named or found in a folder; no
+//! other file is imported in its place.
 //!
 //! A file is already in the Library when a track holds that path, compared
 //! as text once resolved as above. The same audio under another path (a
 //! copy, or the same file through a link) is a new track, named in
 //! `likely_copies` when its title and artists are those of a track the
 //! Library holds.
+//!
+//! # Limits
+//!
+//! One import takes [`MAX_FILES`] files, counted as folders are listed, and
+//! looks at [`MAX_ENTRIES`] folder entries. A folder is walked
+//! [`MAX_DEPTH`] levels down from the nearest folder that was named: the
+//! same rule whatever order the folders were named in.
 //!
 //! # Recording
 //!
@@ -53,7 +71,8 @@
 //! on the request each added track counts toward the large-Run backup
 //! (wbx-25) like any track the Run changes. When the entry could not be
 //! written the tracks are in the Library all the same and the answer says
-//! so (`recording_pending`).
+//! so (`recording_pending`): of this import's own entry, not of another
+//! command's.
 //!
 //! Nothing here analyses: the new track has what its tags say and no tempo,
 //! beat grid, waveform, analysed key or artwork until the window analyses it.
@@ -61,7 +80,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use rbl_db::import::{ImportError, TrackTags};
+use rbl_db::import::{ImportError, ReadFile, TrackTags};
 use rbl_db::write::ImportOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -80,7 +99,8 @@ pub const TRACKS_IMPORT: &str = "tracks.import";
 pub const MAX_FILES: usize = 200;
 
 /// How deep the folders of one import are walked: a named folder and this
-/// many levels of folders inside it. A music folder is a handful deep.
+/// many levels of folders inside it, counted from the nearest folder named.
+/// A music folder is a handful deep.
 pub const MAX_DEPTH: usize = 16;
 
 /// How many folder entries (files and folders, audio or not) one import
@@ -118,7 +138,8 @@ pub const FILE_MISSING: &str =
 /// The error codes this command adds: each refuses the whole call before
 /// anything is written.
 pub mod codes {
-    /// More files than one import takes ([`MAX_FILES`](super::MAX_FILES)).
+    /// More files than one import takes ([`MAX_FILES`](super::MAX_FILES)),
+    /// counted as the folders are listed.
     pub const TOO_MANY_FILES: &str = "too_many_files";
     /// A folder could not be walked to its end within the limits
     /// ([`MAX_ENTRIES`](super::MAX_ENTRIES) entries,
@@ -135,13 +156,16 @@ pub mod skipped {
     /// The path is not Unicode, so the Library cannot hold it as the path
     /// it is.
     pub const NOT_REPRESENTABLE: &str = "not_representable";
-    /// Nothing is at the path.
+    /// Nothing is at the path, or it is a link that leads nowhere.
     pub const MISSING: &str = "missing";
     /// Neither a file nor a folder.
     pub const NOT_A_FILE: &str = "not_a_file";
     /// Not a format rekordbox plays.
     pub const NOT_AUDIO: &str = "not_audio";
-    /// Its tags could not be read, or (a folder) it could not be listed.
+    /// The file system would not open the path (a name in it used as a
+    /// folder is a file, a file named with a trailing separator, a loop of
+    /// links), its tags could not be read, or (a folder) it could not be
+    /// listed. The reason says which.
     pub const UNREADABLE: &str = "unreadable";
     /// A folder with no audio file under it.
     pub const NO_AUDIO_FILES: &str = "no_audio_files";
@@ -260,17 +284,27 @@ enum Slot {
     File(PathBuf),
 }
 
-/// A file whose tags were read, waiting for the Library.
+/// A file that was read, waiting for the Library.
 struct Ready {
     /// Its place in the answer.
     at: usize,
-    path: String,
-    tags: TrackTags,
+    file: ReadFile,
+}
+
+/// A file that could not be read: skipped, unless it is a track the
+/// Library holds (one whose file has gone).
+struct Unread {
+    /// Its place in the answer.
+    at: usize,
+    path: PathBuf,
+    /// Why it was skipped.
+    skip: ImportedFile,
 }
 
 /// Answers `tracks.import`, taking the Library only for the steps that
 /// need it (see the module's documentation). `recording_pending` asks the
-/// Ledger, after an import, whether its entry is still to be written.
+/// Ledger, after an import, whether this command's own entry is still to
+/// be written.
 pub(crate) fn answer(
     args: &Value,
     with: &WithLibrary<'_>,
@@ -288,24 +322,9 @@ pub(crate) fn answer(
         crate::artwork::with_library(with, crate::artwork::refuse_writes)?;
     }
     let slots = expand(&request, &Limits::default())?;
-    let paths: Vec<&Path> = slots
-        .iter()
-        .filter_map(|slot| match slot {
-            Slot::File(path) => Some(path.as_path()),
-            Slot::Row(_) => None,
-        })
-        .collect();
-    let known = crate::artwork::with_library(with, |library| {
-        let index = library.index()?;
-        let held = Held::paths(&index);
-        Ok(paths
-            .iter()
-            .map(|path| held.at(path).map(|row| crate::library::track(&index, row)))
-            .collect::<Vec<_>>())
-    })?;
-    let (mut files, ready) = gather(slots, known);
+    let (mut files, ready, unread) = gather(slots);
     let changed = crate::artwork::with_library(with, |library| {
-        settle(library, &mut files, ready, request.dry_run)
+        settle(library, &mut files, ready, unread, request.dry_run)
     })?;
     let count = |outcome: &str| files.iter().filter(|file| file.outcome == outcome).count();
     let imported = count(outcomes::IMPORTED);
@@ -378,9 +397,14 @@ fn already(path: &Path, track: Track) -> ImportedFile {
 }
 
 /// The path the file system opens for `given`, as the Library is to hold
-/// it, or the row that says why it cannot be imported (see "What a path
-/// means" in the module's documentation).
-fn resolve(given: &str) -> Result<PathBuf, Box<ImportedFile>> {
+/// it, and whether it is a folder; or the row that says why it cannot be
+/// imported (see "What a path means" in the module's documentation).
+///
+/// The file system is asked about the path exactly as it was given, before
+/// its text is touched: only that says a name used as a folder is a file
+/// (`a.wav/../b.wav`, `a.wav/`), which neither the text nor resolving the
+/// folders before the last name does on every system.
+fn resolve(given: &str) -> Result<(PathBuf, bool), Box<ImportedFile>> {
     let path = Path::new(given);
     if !path.is_absolute() {
         return Err(Box::new(skip(
@@ -396,21 +420,47 @@ fn resolve(given: &str) -> Result<PathBuf, Box<ImportedFile>> {
             "there is no file at this path",
         ))
     };
+    let opened = match std::fs::metadata(path) {
+        Ok(opened) => Some(opened),
+        // Nothing there: still a path, which a track may hold.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(Box::new(skip(
+                path,
+                skipped::UNREADABLE,
+                format!("the file system opens nothing for this path as it is written: {error}"),
+            )))
+        }
+    };
     let resolved = if path
         .components()
         .any(|part| matches!(part, Component::ParentDir))
     {
         // Taking `..` out of the text is wrong past a linked folder: ask
         // the file system for the folders, and keep the last name.
-        match (path.parent(), path.file_name()) {
+        let resolved = match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => std::fs::canonicalize(parent)
                 .map_err(|_| gone())?
                 .join(name),
             _ => std::fs::canonicalize(path).map_err(|_| gone())?,
+        };
+        // Kept only as another name for the same file.
+        let same = match (&opened, std::fs::metadata(&resolved)) {
+            (Some(opened), Ok(there)) => same_file(opened, &there),
+            (None, there) => there.is_err(),
+            (Some(_), Err(_)) => false,
+        };
+        if !same {
+            return Err(Box::new(skip(
+                path,
+                skipped::UNREADABLE,
+                "this path could not be resolved to one file; name the file without `..`",
+            )));
         }
+        resolved
     } else {
-        // `.` means nothing to the file system; the Library's writer takes
-        // it out too.
+        // `.` and a trailing separator mean nothing more to the file
+        // system once it has opened the path as given.
         path.components()
             .filter(|part| !matches!(part, Component::CurDir))
             .collect()
@@ -418,7 +468,19 @@ fn resolve(given: &str) -> Result<PathBuf, Box<ImportedFile>> {
     if resolved.to_str().is_none() {
         return Err(Box::new(not_representable(&resolved)));
     }
-    Ok(resolved)
+    Ok((resolved, opened.is_some_and(|opened| opened.is_dir())))
+}
+
+#[cfg(unix)]
+fn same_file(one: &std::fs::Metadata, other: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    one.dev() == other.dev() && one.ino() == other.ino()
+}
+
+/// Where the file system's own numbers are not in a file's metadata.
+#[cfg(not(unix))]
+fn same_file(one: &std::fs::Metadata, other: &std::fs::Metadata) -> bool {
+    one.is_dir() == other.is_dir() && one.len() == other.len()
 }
 
 /// How far one import walks ([`MAX_FILES`], [`MAX_DEPTH`], [`MAX_ENTRIES`]).
@@ -444,6 +506,9 @@ struct Walk<'a> {
     limits: &'a Limits,
     entries: usize,
     files: usize,
+    /// Every folder named: depth is counted from the nearest of them, so
+    /// the order they were named in decides nothing.
+    roots: HashSet<PathBuf>,
     /// Each folder listed, and whether audio was found under it.
     walked: HashMap<PathBuf, bool>,
     /// Each file given a place in the answer.
@@ -459,17 +524,21 @@ impl Walk<'_> {
         }
         self.files += 1;
         if self.files > self.limits.files {
-            return Err(ServiceError::new(
-                codes::TOO_MANY_FILES,
-                format!(
-                    "more files than one import takes ({}); nothing was imported. Name fewer files or a \
-                     smaller folder",
-                    self.limits.files
-                ),
-            ));
+            return Err(self.too_many());
         }
         self.slots.push(Slot::File(path));
         Ok(())
+    }
+
+    fn too_many(&self) -> ServiceError {
+        ServiceError::new(
+            codes::TOO_MANY_FILES,
+            format!(
+                "more files than one import takes ({}); nothing was imported. Name fewer files or a \
+                 smaller folder",
+                self.limits.files
+            ),
+        )
     }
 
     /// Walks `dir` in the order the window's import walks a folder
@@ -477,11 +546,15 @@ impl Walk<'_> {
     /// ignored, a subfolder's files where the subfolder sits, hidden names
     /// and links left out) and answers whether audio is under it. Unlike
     /// that walk it is bounded as it lists, before anything is sorted, and
-    /// a limit met is an error, not a shorter list.
+    /// a limit met is an error, not a shorter list: the audio files are
+    /// counted as they are listed, so a folder of too many is refused as
+    /// that (`too_many_files`) at the first one too many.
     fn folder(&mut self, dir: &Path, depth: usize) -> Result<bool, ServiceError> {
         if let Some(&audio) = self.walked.get(dir) {
             return Ok(audio);
         }
+        // A folder named is its own start, wherever it was met.
+        let depth = if self.roots.contains(dir) { 0 } else { depth };
         let cut_short = |what: String| {
             ServiceError::new(
                 codes::WALK_LIMIT,
@@ -512,7 +585,26 @@ impl Walk<'_> {
             }
         };
         let mut entries = Vec::new();
+        // Audio files of this folder that are yet to be given a place.
+        let mut found = 0;
         for entry in listing.flatten() {
+            let kind = entry.file_type().ok();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // `.Trashes`, and the `._Track.mp3` files macOS leaves on other
+            // disks: hidden, so not walked.
+            let hidden = name.starts_with('.');
+            if !hidden && kind.is_some_and(|kind| kind.is_file()) {
+                let path = entry.path();
+                if rbl_db::import::is_audio(&path)
+                    && path.to_str().is_some()
+                    && !self.seen.contains(&path)
+                {
+                    found += 1;
+                    if self.files + found > self.limits.files {
+                        return Err(self.too_many());
+                    }
+                }
+            }
             if self.entries == self.limits.entries {
                 return Err(cut_short(format!(
                     "the folders named hold more than the {} entries one import looks at (reached in {})",
@@ -521,17 +613,14 @@ impl Walk<'_> {
                 )));
             }
             self.entries += 1;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // `.Trashes`, and the `._Track.mp3` files macOS leaves on other
-            // disks: hidden, so not walked.
-            if !name.starts_with('.') {
-                entries.push((name.to_uppercase(), name, entry));
+            if !hidden {
+                entries.push((name.to_uppercase(), name, entry, kind));
             }
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let mut audio = false;
-        for (_, _, entry) in entries {
-            let Ok(kind) = entry.file_type() else {
+        for (_, _, entry, kind) in entries {
+            let Some(kind) = kind else {
                 continue;
             };
             let path = entry.path();
@@ -557,58 +646,65 @@ impl Walk<'_> {
 /// a place in the answer for each file, in the order given, or the refusal
 /// of the whole call when a limit is met.
 fn expand(request: &Import, limits: &Limits) -> Result<Vec<Slot>, ServiceError> {
+    let mut given_before: HashSet<&str> = HashSet::new();
+    // Every path is resolved before any folder is walked, so that the walk
+    // knows each folder named, whichever comes first.
+    let resolved: Vec<_> = request
+        .paths
+        .iter()
+        .enumerate()
+        .filter_map(|(at, given)| {
+            if request.not_representable.contains(&at) {
+                return Some(Err(Box::new(not_representable(Path::new(given)))));
+            }
+            given_before.insert(given).then(|| resolve(given))
+        })
+        .collect();
     let mut walk = Walk {
         limits,
         entries: 0,
         files: 0,
+        roots: resolved
+            .iter()
+            .filter_map(|path| match path {
+                Ok((path, true)) => Some(path.clone()),
+                _ => None,
+            })
+            .collect(),
         walked: HashMap::new(),
         seen: HashSet::new(),
         slots: Vec::new(),
     };
-    let mut given_before: HashSet<&str> = HashSet::new();
     let mut said_empty: HashSet<PathBuf> = HashSet::new();
-    for (at, given) in request.paths.iter().enumerate() {
-        if request.not_representable.contains(&at) {
-            walk.slots
-                .push(Slot::Row(not_representable(Path::new(given))));
-            continue;
-        }
-        if !given_before.insert(given) {
-            continue;
-        }
-        let path = match resolve(given) {
-            Ok(path) => path,
-            Err(row) => {
-                walk.slots.push(Slot::Row(*row));
-                continue;
-            }
-        };
-        if path.is_dir() {
+    for path in resolved {
+        match path {
+            Err(row) => walk.slots.push(Slot::Row(*row)),
             // A folder walked already (named again under another spelling,
             // or met inside another) is not listed again; one with no
             // audio under it is said so once.
-            if !walk.folder(&path, 0)? && said_empty.insert(path.clone()) {
-                walk.slots.push(Slot::Row(skip(
-                    &path,
-                    skipped::NO_AUDIO_FILES,
-                    "a folder with no audio file under it",
-                )));
+            Ok((path, true)) => {
+                if !walk.folder(&path, 0)? && said_empty.insert(path.clone()) {
+                    walk.slots.push(Slot::Row(skip(
+                        &path,
+                        skipped::NO_AUDIO_FILES,
+                        "a folder with no audio file under it",
+                    )));
+                }
             }
-            continue;
+            Ok((path, false)) => walk.file(path)?,
         }
-        walk.file(path)?;
     }
     Ok(walk.slots)
 }
 
-/// Reads, with no lock held, the tags of each file the Library does not
-/// hold (`known` says which it does, one for each file of `slots`): one
-/// row for each place in the answer, and the files that can be imported.
-/// A file is read here and nowhere else.
-fn gather(slots: Vec<Slot>, known: Vec<Option<Track>>) -> (Vec<ImportedFile>, Vec<Ready>) {
+/// Reads each file, with no lock held: one row for each place in the
+/// answer, the files that can be imported, and the ones that could not be
+/// read. A file is opened here, once, and nowhere else: what the Library
+/// already holds is not asked yet, because that is decided at the write.
+fn gather(slots: Vec<Slot>) -> (Vec<ImportedFile>, Vec<Ready>, Vec<Unread>) {
     let mut rows = Vec::with_capacity(slots.len());
     let mut ready = Vec::new();
-    let mut known = known.into_iter();
+    let mut unread = Vec::new();
     for slot in slots {
         let path = match slot {
             Slot::Row(row) => {
@@ -617,33 +713,37 @@ fn gather(slots: Vec<Slot>, known: Vec<Option<Track>>) -> (Vec<ImportedFile>, Ve
             }
             Slot::File(path) => path,
         };
-        if let Some(track) = known.next().flatten() {
-            rows.push(already(&path, track));
-            continue;
-        }
         match read(&path) {
-            Ok(tags) => {
+            Ok(file) => {
                 ready.push(Ready {
                     at: rows.len(),
-                    path: path.to_string_lossy().into_owned(),
-                    tags,
+                    file,
                 });
                 // Settled against the Library; a skip until then, so a
                 // file is never answered as imported by default.
                 rows.push(skip(&path, skipped::UNREADABLE, "not settled"));
             }
-            Err((code, reason)) => rows.push(skip(&path, code, reason)),
+            Err((code, reason)) => {
+                let skip = skip(&path, code, reason);
+                unread.push(Unread {
+                    at: rows.len(),
+                    path,
+                    skip: skip.clone(),
+                });
+                rows.push(skip);
+            }
         }
     }
-    (rows, ready)
+    (rows, ready, unread)
 }
 
-/// A file's tags, or why it cannot be imported.
-fn read(path: &Path) -> Result<TrackTags, (&'static str, String)> {
+/// A file as it was read through one open handle, or why it cannot be
+/// imported.
+fn read(path: &Path) -> Result<ReadFile, (&'static str, String)> {
     if !path.exists() {
         return Err((skipped::MISSING, "there is no file at this path".to_owned()));
     }
-    rbl_db::import::read_tags(path).map_err(|error| {
+    ReadFile::open(path).map_err(|error| {
         let code = match &error {
             ImportError::NotAFile(_) => skipped::NOT_A_FILE,
             ImportError::UnsupportedFormat { .. } => skipped::NOT_AUDIO,
@@ -671,15 +771,6 @@ struct Held<'a> {
 impl<'a> Held<'a> {
     /// By path and by title.
     fn of(index: &'a rbl_index::Library) -> Self {
-        Self::made(index, true)
-    }
-
-    /// By path only: [`Self::copies`] finds nothing.
-    fn paths(index: &'a rbl_index::Library) -> Self {
-        Self::made(index, false)
-    }
-
-    fn made(index: &'a rbl_index::Library, titles: bool) -> Self {
         let mut by_path = HashMap::new();
         let mut by_title: HashMap<String, Vec<rbl_index::Row>> = HashMap::new();
         for at in 0..index.len() {
@@ -690,7 +781,7 @@ impl<'a> Held<'a> {
             // A title with nothing left to compare (only punctuation) is
             // the same as every other such title: no evidence of a copy.
             let title = bare_title(index.title.get(at));
-            if titles && !title.is_empty() {
+            if !title.is_empty() {
                 by_title.entry(title).or_default().push(row);
             }
         }
@@ -770,62 +861,76 @@ fn bare_title(title: &str) -> String {
     lookup_match::title_key(&lookup_match::split_title(title).0)
 }
 
-/// Settles each file read against the Library and, unless it is a dry
-/// run, imports the ones it does not hold with the tags already read: one
-/// edit, or none when there is nothing to add. What to tell clients, when
-/// a track was added.
+/// Settles each file against the Library and, unless it is a dry run,
+/// imports the ones it does not hold with what was already read: one edit.
+/// What to tell clients, when a track was added.
+///
+/// A dry run, and an import with no file that could be read, answer from
+/// the Library as it reads now and write nothing. Otherwise which files
+/// the Library holds is decided by the writer inside the edit gate (its
+/// outcomes, and for a file that could not be read the track at its path),
+/// and what was read here before the gate only says how many tracks the
+/// edit may add at most.
 fn settle(
     library: &OpenLibrary,
     files: &mut [ImportedFile],
     ready: Vec<Ready>,
+    unread: Vec<Unread>,
     dry_run: bool,
 ) -> Result<Option<LibraryChanged>, ServiceError> {
     let index = library.index()?;
     let held = Held::of(&index);
-    let mut fresh = Vec::new();
-    for file in ready {
-        let Some(row) = files.get_mut(file.at) else {
-            continue;
-        };
-        // Added by someone else since the Library was first asked.
-        if let Some(existing) = held.at(Path::new(&file.path)) {
-            *row = already(
-                Path::new(&file.path),
-                crate::library::track(&index, existing),
-            );
-            continue;
+    for file in &unread {
+        if let (Some(row), Some(existing)) = (files.get_mut(file.at), held.at(&file.path)) {
+            *row = already(&file.path, crate::library::track(&index, existing));
         }
-        *row = ImportedFile {
-            title: Some(file.tags.title.clone()),
-            artist: Some(file.tags.artist.clone()),
-            duration_seconds: Some(file.tags.duration_sec),
-            likely_copies: held.copies(&file.tags),
-            ..self::row(Path::new(&file.path), outcomes::WOULD_IMPORT)
-        };
-        fresh.push(file);
     }
-    if dry_run || fresh.is_empty() {
+    // Each file read as it is answered when it is added, and the paths the
+    // Library does not seem to hold.
+    let mut new_rows = Vec::with_capacity(ready.len());
+    let mut fresh = Vec::new();
+    for file in &ready {
+        let (path, tags) = (file.file.path(), file.file.tags());
+        let new_row = ImportedFile {
+            title: Some(tags.title.clone()),
+            artist: Some(tags.artist.clone()),
+            duration_seconds: Some(tags.duration_sec),
+            likely_copies: held.copies(tags),
+            ..self::row(path, outcomes::WOULD_IMPORT)
+        };
+        if let Some(row) = files.get_mut(file.at) {
+            *row = if let Some(existing) = held.at(path) {
+                already(path, crate::library::track(&index, existing))
+            } else {
+                fresh.push(path.to_string_lossy().into_owned());
+                new_row.clone()
+            };
+        }
+        new_rows.push(new_row);
+    }
+    if dry_run || ready.is_empty() {
         return Ok(None);
     }
     crate::mcp_guard::ceiling(fresh.len())?;
-    let places: Vec<(usize, String)> = fresh
+    let places: Vec<(usize, PathBuf)> = ready
         .iter()
-        .map(|file| (file.at, file.path.clone()))
+        .map(|file| (file.at, file.file.path().to_path_buf()))
         .collect();
-    let paths: Vec<String> = places.iter().map(|(_, path)| path.clone()).collect();
-    let read: Vec<(PathBuf, TrackTags)> = fresh
-        .into_iter()
-        .map(|file| (PathBuf::from(file.path), file.tags))
-        .collect();
-    let named = paths.clone();
-    let (written, changed) = library.import_edit(paths, move |writer| {
+    let read: Vec<ReadFile> = ready.into_iter().map(|file| file.file).collect();
+    // The track at the path of each file that could not be read, asked
+    // inside the gate.
+    let mut held_unread: Vec<Option<String>> = Vec::new();
+    let (written, changed) = library.import_edit(fresh, |writer| {
+        for file in &unread {
+            held_unread.push(writer.track_id_at(&file.path)?);
+        }
         let written = writer.import_read_files(read)?;
         // For the entry the Ledger makes of this write, once it is made.
         let added: Vec<(String, String)> = written
             .iter()
-            .zip(&named)
-            .filter_map(|(outcome, path)| match outcome {
-                ImportOutcome::Added(id) => Some((id.clone(), path.clone())),
+            .zip(&places)
+            .filter_map(|(outcome, (_, path))| match outcome {
+                ImportOutcome::Added(id) => Some((id.clone(), path.to_string_lossy().into_owned())),
                 _ => None,
             })
             .collect();
@@ -834,34 +939,48 @@ fn settle(
     })?;
     // Read back from the index the edit refreshed, not assumed.
     let after = library.index()?;
-    for ((at, path), outcome) in places.into_iter().zip(written) {
+    let held_now = |path: &Path, id: String| match after.row_of(&id) {
+        Some(found) => already(path, crate::library::track(&after, found)),
+        None => ImportedFile {
+            id: Some(id),
+            ..row(path, outcomes::ALREADY_IN_LIBRARY)
+        },
+    };
+    for (file, id) in unread.into_iter().zip(held_unread) {
+        if let Some(row) = files.get_mut(file.at) {
+            *row = match id {
+                Some(id) => held_now(&file.path, id),
+                None => file.skip,
+            };
+        }
+    }
+    for (((at, path), outcome), new_row) in places.into_iter().zip(written).zip(new_rows) {
         let Some(row) = files.get_mut(at) else {
             continue;
         };
-        let read_back = |id: &str, row: &mut ImportedFile| {
-            if let Some(found) = after.row_of(id) {
-                let track = crate::library::track(&after, found);
-                row.title = Some(track.title);
-                row.artist = Some(track.artist);
-            }
-            row.id = Some(id.to_owned());
-        };
-        match outcome {
+        *row = match outcome {
             ImportOutcome::Added(id) => {
-                outcomes::IMPORTED.clone_into(&mut row.outcome);
-                read_back(&id, row);
+                let mut added = ImportedFile {
+                    outcome: outcomes::IMPORTED.to_owned(),
+                    id: Some(id.clone()),
+                    ..new_row
+                };
+                if let Some(found) = after.row_of(&id) {
+                    let track = crate::library::track(&after, found);
+                    added.title = Some(track.title);
+                    added.artist = Some(track.artist);
+                }
+                // A track removed since the copies were looked for is no
+                // copy to name.
+                added
+                    .likely_copies
+                    .retain(|copy| after.row_of(&copy.id).is_some());
+                added
             }
-            // Added by someone else between the read and the write.
-            ImportOutcome::Existing(id) => {
-                outcomes::ALREADY_IN_LIBRARY.clone_into(&mut row.outcome);
-                row.duration_seconds = None;
-                row.likely_copies.clear();
-                read_back(&id, row);
-            }
-            ImportOutcome::Refused(reason) => {
-                *row = skip(Path::new(&path), skipped::UNREADABLE, reason);
-            }
-        }
+            // The Library holds the path, as the write found it.
+            ImportOutcome::Existing(id) => held_now(&path, id),
+            ImportOutcome::Refused(reason) => skip(&path, skipped::UNREADABLE, reason),
+        };
     }
     Ok(changed)
 }
@@ -905,14 +1024,14 @@ mod tests {
     #[test]
     fn a_path_keeps_its_text_unless_it_goes_up_a_folder() {
         assert_eq!(
-            resolve("/music/./bought/one.wav").unwrap(),
+            resolve("/music/./bought/one.wav").unwrap().0,
             PathBuf::from("/music/bought/one.wav")
         );
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("new")).unwrap();
         let up = dir.path().join("new/../one.wav");
         assert_eq!(
-            resolve(up.to_str().unwrap()).unwrap(),
+            resolve(up.to_str().unwrap()).unwrap().0,
             std::fs::canonicalize(dir.path()).unwrap().join("one.wav")
         );
         // Up from a folder that is not there: no file is at that path.
@@ -937,8 +1056,9 @@ mod tests {
             not_representable: Vec::new(),
         };
         let slots = expand(&request, &Limits::default()).unwrap();
-        let (rows, ready) = gather(slots, vec![None]);
+        let (rows, ready, unread) = gather(slots);
         assert!(ready.is_empty());
+        assert_eq!(unread.len(), 1, "the missing file may still be a track");
         assert_eq!(rows[0].code.as_deref(), Some(skipped::NOT_ABSOLUTE));
         assert_eq!(rows[1].code.as_deref(), Some(skipped::MISSING));
     }
@@ -1034,6 +1154,106 @@ mod tests {
             assert_eq!(refused.code, code);
             assert!(refused.message.contains(says), "{}", refused.message);
         }
+    }
+
+    #[test]
+    fn audio_files_are_counted_as_a_folder_is_listed_before_the_entries_run_out() {
+        let dir = tempfile::tempdir().unwrap();
+        for at in 0..6 {
+            std::fs::write(dir.path().join(format!("{at}.wav")), b"").unwrap();
+        }
+        // Both limits are passed by this folder: too many files is the
+        // truer refusal, and the one met first.
+        let limits = Limits {
+            files: 2,
+            entries: 4,
+            ..Limits::default()
+        };
+        let Err(refused) = expand(&asked(&[dir.path()]), &limits) else {
+            panic!("six files were taken");
+        };
+        assert_eq!(refused.code, codes::TOO_MANY_FILES);
+        // Entries that are not audio still run out as entries.
+        for at in 0..6 {
+            std::fs::rename(
+                dir.path().join(format!("{at}.wav")),
+                dir.path().join(format!("{at}.txt")),
+            )
+            .unwrap();
+        }
+        let Err(refused) = expand(&asked(&[dir.path()]), &limits) else {
+            panic!("six entries were looked at");
+        };
+        assert_eq!(refused.code, codes::WALK_LIMIT);
+    }
+
+    #[test]
+    fn depth_is_counted_from_the_nearest_folder_named_in_any_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("one/two/three");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("c.wav"), b"").unwrap();
+        let near = dir.path().join("one/two");
+        let limits = Limits {
+            depth: 1,
+            ..Limits::default()
+        };
+        assert!(expand(&asked(&[dir.path()]), &limits).is_err());
+        for order in [[dir.path(), near.as_path()], [near.as_path(), dir.path()]] {
+            let slots = expand(&asked(&order), &limits).unwrap();
+            assert_eq!(files(&slots), vec![deep.join("c.wav")]);
+        }
+        // Two levels below the nearest folder named is still too deep.
+        let far = dir.path().join("one");
+        for order in [[dir.path(), far.as_path()], [far.as_path(), dir.path()]] {
+            let Err(refused) = expand(&asked(&order), &limits) else {
+                panic!("a folder two levels down was walked");
+            };
+            assert_eq!(refused.code, codes::WALK_LIMIT);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_is_asked_of_the_file_system_as_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("plain.wav"), b"").unwrap();
+        std::fs::write(root.join("clip.wav"), b"").unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        std::os::unix::fs::symlink(root.join("nowhere"), root.join("dangling.wav")).unwrap();
+        std::os::unix::fs::symlink(root.join("round.wav"), root.join("round.wav")).unwrap();
+        let code = |tail: &str| {
+            resolve(&format!("{}/{tail}", root.display()))
+                .map(|(path, folder)| (path.strip_prefix(&root).unwrap().to_path_buf(), folder))
+                .map_err(|row| row.code.unwrap())
+        };
+        // A file used as a folder, and a file named as one.
+        assert_eq!(
+            code("plain.wav/../clip.wav"),
+            Err(skipped::UNREADABLE.to_owned())
+        );
+        assert_eq!(code("clip.wav/"), Err(skipped::UNREADABLE.to_owned()));
+        assert_eq!(code("clip.wav/."), Err(skipped::UNREADABLE.to_owned()));
+        assert_eq!(code("round.wav"), Err(skipped::UNREADABLE.to_owned()));
+        // Nothing there is still a path a track may hold; it is answered
+        // `missing` when it is read.
+        assert_eq!(
+            code("dangling.wav"),
+            Ok((PathBuf::from("dangling.wav"), false))
+        );
+        assert_eq!(code("gone.wav"), Ok((PathBuf::from("gone.wav"), false)));
+        assert_eq!(
+            code("folder/../gone.wav"),
+            Ok((PathBuf::from("gone.wav"), false))
+        );
+        // What does open keeps its meaning.
+        assert_eq!(
+            code("folder/../clip.wav"),
+            Ok((PathBuf::from("clip.wav"), false))
+        );
+        assert_eq!(code("folder/"), Ok((PathBuf::from("folder"), true)));
+        assert_eq!(code("./clip.wav"), Ok((PathBuf::from("clip.wav"), false)));
     }
 
     #[test]

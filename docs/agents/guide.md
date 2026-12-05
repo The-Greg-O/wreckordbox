@@ -102,7 +102,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 4cb5ff3e329f50b6 -->
+<!-- guide-content: 5bde2c007a233b43 -->
 
 ## Rules that bind you
 
@@ -994,10 +994,15 @@ Nothing is copied, moved or renamed: the Library keeps each file's own path.
 No network. One bad file does not fail the others. A file or folder named
 twice, or found again under another folder named, is answered once.
 
-A path means the file the file system opens for it. A path with `..` in it
-is resolved on disk (links in the folders before its last name followed), so
-the answer's `path`, and the Library's, may read differently from what you
-gave; any other path is kept as given, links and all.
+A path means the file the file system opens for it, exactly as you gave it.
+A path it opens nothing for is that one file `skipped`, never another file
+in its place: nothing there or a link that leads nowhere (`missing`); a name
+in it used as a folder that is a file (`a.wav/../b.wav`), a file named with
+a trailing `/`, or a loop of links (`unreadable`, with the system's reason).
+A path with `..` in it is resolved on disk (links in the folders before its
+last name followed), so the answer's `path`, and the Library's, may read
+differently from what you gave; any other path is kept as given, links and
+all.
 
 ```sh
 wreckordbox --json tracks import /music/new/night-signal.flac /music/new/notes.txt --source agent:claude
@@ -1019,14 +1024,18 @@ Each file's `outcome`:
   file's name when its tags give none). Use the `id` for everything after.
 - `would_import`: the same in a dry run, without an `id`.
 - `already_in_library`: a track already holds this path; its `id`, `title`
-  and `artist`. Nothing is changed or replaced, and the file is not read.
+  and `artist`. Nothing is changed or replaced. This is decided at the
+  write, against the Library as it is then: a track removed while the import
+  was reading is not answered here, its file is imported as a new track (a
+  dry run answers from the Library as it reads at that moment).
   When nothing is at the path now, `note` says the file is missing: the
   track is still that track. "Already" means the same path, compared as
   text once resolved as above: the same audio under another path, or the
   same file through a link, is a new track.
 - `skipped`, with `reason` and a `code`: `not_audio` (not mp3, m4a, aac,
-  flac, wav, aiff, aif, ogg or opus), `missing`, `unreadable` (its tags
-  could not be read, or a folder could not be listed), `not_a_file`,
+  flac, wav, aiff, aif, ogg or opus), `missing`, `unreadable` (the file
+  system would not open the path as written, its tags could not be read, or
+  a folder could not be listed: the reason says which), `not_a_file`,
   `no_audio_files` (a folder with none under it), `not_representable` (the
   path is not Unicode, so the Library cannot hold it as the path it is:
   that one file is skipped, named or found in a folder, and no other file
@@ -1080,11 +1089,13 @@ no new generation, no event. MCP: `read_import` (the dry run),
 
 Fails, each for the whole call and before anything is added:
 `library_protected`, `stick_protected` (the Library is on a locked Stick),
-`write_refused`, `too_many_files` (more than 200 audio files),
-`walk_limit` (the folders named could not be walked to the end: more than
-20000 entries in all, audio or not, or more than 16 folders deep; the
-message says which; a dry run fails the same way, so no answer ever leaves
-files out unsaid), `bad_request` (no path). Name a smaller folder, or the
+`write_refused`, `too_many_files` (more than 200 audio files, counted as
+the folders are listed, so a folder of thousands of audio files is refused
+as this), `walk_limit` (the folders named could not be walked to the end:
+more than 20000 entries in all, audio or not, or a folder more than 16
+levels below the nearest folder you named, in whatever order you named
+them; the message says which; a dry run fails the same way, so no answer
+ever leaves files out unsaid), `bad_request` (no path). Name a smaller folder, or the
 files themselves.
 
 ### `wreckordbox cues`
