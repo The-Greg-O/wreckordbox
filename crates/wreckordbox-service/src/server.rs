@@ -845,6 +845,19 @@ impl Shared {
                     self.with_library(|library| crate::intensity::targets(library, wanted))?
                 })
             }
+            sound if crate::sound::answers(sound) => {
+                // The Sidecar's: the Library is only read, to find tracks.
+                crate::sound::answer(
+                    &self.stems,
+                    request,
+                    &crate::sound::Library {
+                        track: &|id| {
+                            self.with_library(|library| crate::stems::parent(library, id))?
+                        },
+                        index: &|| self.with_library(crate::library::OpenLibrary::index)?,
+                    },
+                )
+            }
             crate::first_beat::commands::FIRST_BEAT => crate::first_beat::answer(request, &|ids| {
                 self.with_library(|library| crate::first_beat::targets(library, ids))?
             }),

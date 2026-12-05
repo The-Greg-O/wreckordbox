@@ -2541,3 +2541,158 @@ fn an_unknown_track_field_is_refused_with_the_valid_ones() {
         "{error}"
     );
 }
+
+/// The stand-in for the audio model: a graph with no weights
+/// (`scripts/sound/make_test_model.py`), so nothing is fetched.
+const TINY_SOUND_MODEL: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../wreckordbox-sound-model/tests/fixtures/tiny-sound-model.onnx"
+);
+
+#[test]
+fn sound_profiles_are_measured_a_batch_at_a_time_and_similar_tracks_are_ranked() {
+    let sandbox = Sandbox::new();
+    let busy = import_audio(&sandbox, "Glass Tide.wav", &signals::loud_busy(12.0));
+    let busier = import_audio(
+        &sandbox,
+        "Salt Road.wav",
+        &signals::loud_busy_at(12.0, 110.0, 0.4),
+    );
+    let sparse = import_audio(&sandbox, "Low Lantern.wav", &signals::quiet_sparse(12.0));
+    // A fixture track has no audio file: it cannot be measured.
+    let missing = fixture::track_id(3);
+    {
+        let mut writer =
+            rbl_db::write::Writer::open(sandbox.location.clone(), sandbox.path("backups")).unwrap();
+        writer.disable_automatic_backups();
+        let playlist = writer.create_playlist("Dune Session", "root").unwrap();
+        writer
+            .add_tracks(
+                &playlist,
+                &[
+                    missing.clone(),
+                    busy.clone(),
+                    busier.clone(),
+                    sparse.clone(),
+                ],
+            )
+            .unwrap();
+    }
+
+    // With no model on this machine and no address to fetch one from, the
+    // measuring is refused and says what the DJ has to settle.
+    {
+        let mut server = sandbox.server();
+        server.start();
+        let result = server.call("change_sound_measure", json!({"ids": [busy]}));
+        assert_eq!(result["isError"], true, "{result}");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("sound_model_unavailable"), "{text}");
+        assert!(text.contains("WRECKORDBOX_SOUND_MODEL"), "{text}");
+    }
+
+    let mut server = sandbox.server_with(&[("WRECKORDBOX_SOUND_MODEL", TINY_SOUND_MODEL)]);
+    server.start();
+
+    // A track with no Sound profile has nothing to be compared by.
+    let result = server.call("read_sound_similar", json!({"id": busy}));
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("sound_not_measured"),
+        "{result}"
+    );
+
+    // The first batch: two tracks tried, one cannot be measured.
+    let result = server.call(
+        "change_sound_measure",
+        json!({"playlist": "Dune Session", "max": 2}),
+    );
+    let first = structured(&result).clone();
+    assert_eq!(first["total"], 4, "{first}");
+    assert_eq!(first["already_measured"], 0, "{first}");
+    assert_eq!(first["measured"], 1, "{first}");
+    assert_eq!(first["failed"], 1, "{first}");
+    assert_eq!(first["remaining"], 2, "{first}");
+    assert_eq!(first["done"], false, "{first}");
+    assert_eq!(first["next"], json!({"skip": 1}), "{first}");
+    assert_eq!(first["model"], "wreckordbox-sound/tiny-test", "{first}");
+    assert_eq!(first["tracks"][0]["status"], "failed", "{first}");
+    assert!(first["tracks"][0]["error"].is_string(), "{first}");
+    assert_eq!(first["tracks"][1]["status"], "measured", "{first}");
+    assert_eq!(first["tracks"][1]["windows"], 1, "{first}");
+    assert!(first["run"].is_number(), "{first}");
+
+    // The same call again with `next` finishes it.
+    let result = server.call(
+        "change_sound_measure",
+        json!({"playlist": "Dune Session", "max": 2, "skip": 1}),
+    );
+    let second = structured(&result).clone();
+    assert_eq!(second["already_measured"], 1, "{second}");
+    assert_eq!(second["measured"], 2, "{second}");
+    assert_eq!(second["remaining"], 0, "{second}");
+    assert_eq!(second["done"], true, "{second}");
+    assert!(second.get("next").is_none(), "{second}");
+    assert_ne!(second["run"], first["run"], "{second}");
+
+    // Nothing is measured twice.
+    let result = server.call(
+        "change_sound_measure",
+        json!({"ids": [busy, busier, sparse]}),
+    );
+    let third = structured(&result).clone();
+    assert_eq!(third["already_measured"], 3, "{third}");
+    assert_eq!(third["measured"], 0, "{third}");
+    assert_eq!(third["done"], true, "{third}");
+    assert!(third["run"].is_null(), "{third}");
+
+    // One track's profile, in a few facts; the vectors only when asked.
+    let result = server.call("read_sound", json!({"id": busy}));
+    let shown = structured(&result).clone();
+    assert_eq!(
+        shown["sound_profile"]["model"], "wreckordbox-sound/tiny-test",
+        "{shown}"
+    );
+    assert_eq!(shown["sound_profile"]["windows"], 1, "{shown}");
+    assert!(shown["sound_profile"]["profile"].is_null(), "{shown}");
+    assert_eq!(shown["needs_remeasure"], false, "{shown}");
+    let result = server.call("read_sound", json!({"id": busy, "vectors": true}));
+    let whole = structured(&result).clone();
+    assert!(
+        whole["sound_profile"]["profile"]["mean"].is_string(),
+        "{whole}"
+    );
+    let result = server.call("read_sound", json!({"id": missing, "wait_ms": 0}));
+    assert!(structured(&result)["sound_profile"].is_null(), "{result}");
+
+    // The other measured tracks, ranked; the unmeasured one is counted.
+    let result = server.call("read_sound_similar", json!({"id": busy}));
+    let similar = structured(&result).clone();
+    let results = similar["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{similar}");
+    assert!(
+        results[0]["similarity"].as_f64() >= results[1]["similarity"].as_f64(),
+        "{similar}"
+    );
+    assert_eq!(similar["compared"], 2, "{similar}");
+    assert!(similar["unmeasured"].as_u64().unwrap() >= 1, "{similar}");
+    let result = server.call("read_sound_similar", json!({"id": busy, "limit": 1}));
+    assert_eq!(
+        structured(&result)["results"].as_array().unwrap().len(),
+        1,
+        "{result}"
+    );
+    let result = server.call(
+        "read_sound_similar",
+        json!({"id": busy, "window_seconds": 3.0}),
+    );
+    let windowed = structured(&result).clone();
+    assert_eq!(windowed["window_start_seconds"], 0.0, "{windowed}");
+    assert!(
+        windowed["results"][0]["window_start_seconds"].is_number(),
+        "{windowed}"
+    );
+}

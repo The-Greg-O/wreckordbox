@@ -15,6 +15,8 @@ wreckordbox-service = { path = "../wreckordbox-service" }
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
 # The guides, read in pieces (`read_guide`, `read_set_planning_guide`).
 wreckordbox-guide = { path = "../wreckordbox-guide" }
+# `change_sound_measure`: the model, its fetch, and the measuring (ADR 0010).
+wreckordbox-sound-model = { path = "../wreckordbox-sound-model" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

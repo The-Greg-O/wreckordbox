@@ -507,7 +507,7 @@ fn a_missing_file_is_said_and_its_tags_are_not_guessed() {
 type Locked = (Option<String>, Vec<String>);
 
 /// The packages `Cargo.lock` says `root` is built from, itself included.
-fn dependencies_of(root: &str) -> BTreeMap<String, Option<String>> {
+pub(crate) fn dependencies_of(root: &str) -> BTreeMap<String, Option<String>> {
     let lock =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"))
             .unwrap();

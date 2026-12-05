@@ -31,6 +31,7 @@ mod project_mytags;
 mod retry;
 mod set_plan;
 mod set_plan_guide;
+mod sound;
 mod sources;
 mod spills;
 mod unwind;
@@ -207,6 +208,13 @@ enum Commands {
     Intensity {
         #[command(subcommand)]
         command: intensity::IntensityCommands,
+    },
+    /// Measure Sound profiles (how a track sounds, as an audio model hears
+    /// it) and find the tracks that sound most alike. Kept in the Sidecar;
+    /// never changes the Library.
+    Sound {
+        #[command(subcommand)]
+        command: sound::SoundCommands,
     },
     /// Beat-grid measurements (read-only).
     Grid {
@@ -622,6 +630,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         }
         Commands::Intensity { command } => {
             print(&intensity::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Sound { command } => {
+            print(&sound::run(&mut connect(&config)?, cli.json, command)?);
         }
         Commands::Cues { command, .. } => {
             print(&cues::run(&mut connect(&config)?, cli.json, command)?);

@@ -53,7 +53,7 @@ fn bad(message: impl Into<String>) -> ServiceError {
 
 /// The identifiers the call is about, in the order asked: `ids`, then the
 /// playlist's tracks, each once.
-fn asked(args: &Map<String, Value>, client: &mut Client) -> Result<Vec<String>, ServiceError> {
+pub(super) fn asked(args: &Map<String, Value>, client: &mut Client) -> Result<Vec<String>, ServiceError> {
     let mut ids: Vec<String> = args
         .get("ids")
         .and_then(Value::as_array)

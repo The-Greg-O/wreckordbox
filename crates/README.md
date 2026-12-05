@@ -22,6 +22,8 @@ until a separate rename migration runs.
 | [wreckordbox-mcp](wreckordbox-mcp/src/lib.rs) | Stdio Model Context Protocol server wrapping safe service commands for AI assistants. |
 | [wreckordbox-sidecar](wreckordbox-sidecar/README.md) | Sidecar store beside the Library: Facts, Tag schema, Decisions, Runs, Ledger, Unwind, Stems, and Mutants. |
 | [wreckordbox-intensity](wreckordbox-intensity/README.md) | Continuous Intensity measurement over a track's length. |
+| [wreckordbox-sound](wreckordbox-sound/src/lib.rs) | Sound profile: decoding, ten-second windows, the model's log-mel front end, the stored shape and cosine similarity; no model runtime, no network. |
+| [wreckordbox-sound-model](wreckordbox-sound-model/src/lib.rs) | The sound model for the CLI and MCP server only: ONNX Runtime embedder, the model file's fetch and check, and the measuring client (ADR 0010). |
 | [wreckordbox-render](wreckordbox-render/README.md) | Offline rendering of Stems and Mutants with key shift and tempo stretch. |
 | [wreckordbox-native-stems](wreckordbox-native-stems/README.md) | Writes separated Stems to a Spare stick in the published AZ-MODS Ogg Vorbis layout. |
 | [wreckordbox-setplan](wreckordbox-setplan/src/lib.rs) | Builds ordered Set plans and transition notes from plain-text Recipes. |

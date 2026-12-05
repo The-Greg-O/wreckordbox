@@ -26,6 +26,7 @@ pub mod file_tags_read;
 pub mod intake;
 pub mod intensity;
 pub mod intensity_reads;
+pub mod sound;
 pub mod large_run;
 pub mod ledger;
 mod library;

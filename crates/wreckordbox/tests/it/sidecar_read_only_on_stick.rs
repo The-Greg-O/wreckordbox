@@ -53,6 +53,7 @@ const RECORDS: &[&str] = &[
     "setplans.edit",
     "setplans.rename",
     "setplans.unlink",
+    "sound.record",
     "stems.separate",
 ];
 
@@ -99,6 +100,9 @@ const OTHERS: &[&str] = &[
     "runs.spills.discard",
     "runs.spills.replay",
     "runs.spills.show",
+    // A read, but one that needs a track with a Sound profile: `sound.rs`
+    // tests it; on a Stick it reads the Sidecar as `sound.list` does.
+    "sound.similar",
     "stems.write",
     "sticks.dry_run",
     "sticks.load",
@@ -137,6 +141,9 @@ fn reads(track: &str) -> Vec<(&'static str, Value)> {
         ("intensity.calibration", json!({})),
         ("tracks.file_tags", json!({"ids":[track]})),
         ("intensity.show", json!({ "id": track })),
+        ("sound.list", json!({})),
+        ("sound.prepare", json!({ "id": track, "model": "any" })),
+        ("sound.show", json!({ "id": track })),
         ("grid.first_beat", json!({ "ids": [track] })),
         ("lookup.describe", json!({ "id": track })),
         ("lyrics.list", json!({})),

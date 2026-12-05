@@ -7,7 +7,8 @@ the `wreckordbox-mcp` server that wraps the same service (see
 the Library service never uses the network (ADR 0005, amended by ADR 0009):
 only the `wreckordbox` CLI and `wreckordbox-mcp` processes may reach the four
 named lookup sources, and only when an explicit fetch command (`lookup fetch`
-or `lyrics fetch`) is run. Everything an agent does, it does through these
+or `lyrics fetch`) is run; and `sound measure` fetches its model file once,
+from an address the DJ configures (ADR 0010). Everything an agent does, it does through these
 commands.
 
 Every command below was taken from the built binary's own `--help` and run
@@ -23,6 +24,14 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **7** (2026-12-04): Sound profiles. New commands `sound measure`, `sound show`,
+  `sound list` and `sound similar` measure how each track sounds with an audio
+  model and rank the tracks that sound most like one, with BPM, key, Energy and
+  Intensity beside each. The model file is fetched by the CLI on first use from
+  an address the DJ configures; the Library service stays offline. New MCP
+  tools `read_sound_similar`, `read_sound`, `change_sound_measure`. New recipe.
+  Sections: `find-tracks-that-sound-like-this-one`, `sound`, `sound-measure`,
+  `sound-show`, `sound-list`, `sound-similar`, `tools`.
 - **6** (2026-12-02): A Set plan reports missed Intensity targets and peaks. Timed refills choose the track count and report the end time. Draft edits can pin and unpin tracks. Clock pins report misses beyond 30 seconds. Status includes backup and Welcome state. MCP previews builds, reports actual Unwind results, and offers tool calls. Playlist previews count moved occurrences. Set plan changes accept descriptions and default to the CLI tool source. Compare the mean score per transition across lengths. Request Recipe text on the first playlist page. Draft deletion is permanent. Set view marks pins and sections. Change notes list section names. Sections: `guide`, `set-plan-build-2`, `tools`, `mcp-unwind-tools`, `set-plan-delete`, `set-plan-build`, `set-plan-to-playlist`, `playlists-tracks`, `status`, `set-plan-show`, `set-plan-edit`.
 - **5** (2026-12-02): Replacing a playlist from the CLI names that playlist
   and the Set plan in the Run description shown in the window. Sections: `set-plan-to-playlist`.
@@ -79,7 +88,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 6f276204ca74b3c3 -->
+<!-- guide-content: 2cdf14be46c48076 -->
 
 ## Rules that bind you
 
@@ -481,6 +490,38 @@ wreckordbox --json intensity list --track 10010 10011 10012
 wreckordbox --json facts record 10010 energy 4 --source agent:claude --confidence 0.8
 wreckordbox --json review waiting --compact
 ```
+
+### Find tracks that sound like this one
+
+A Sound profile says how a track sounds to an audio model; `sound similar`
+ranks the other tracks by how close theirs is. It answers "what else in the
+Library sounds like this", which tags, genre and BPM cannot. It does not say
+that two tracks mix: read the BPM difference and the key beside each result,
+or filter on them.
+
+```sh
+# 1. Which tracks have a Sound profile (no audio is read):
+wreckordbox --json sound list --missing
+# 2. Measure the ones that have none (about a second or a few a track; one Run):
+wreckordbox --json sound measure --source agent:claude
+# 3. Rank the Library against one track. Nothing is left out by default:
+wreckordbox --json sound similar 10001 --limit 20
+# 4. Only what could be mixed with it, by another artist:
+wreckordbox --json sound similar 10001 --bpm-within 6 --key-compatible --exclude-artist
+# 5. What sounds like the part of the track at 3:10 (its breakdown, say):
+wreckordbox --json sound similar --window 10001@3:10
+```
+
+If step 2 fails with `sound_model_unavailable`, the model file is not on this
+machine and the DJ has not said where to fetch it from: tell the DJ, with the
+message. Do not look for the model yourself. Over MCP: `change_sound_measure`
+(with `all: true`, a batch at a time until `done`), then `read_sound_similar`.
+
+A `similarity` is a cosine: 1 is the same sound, and in a house and techno
+Library most pairs are above 0.5, so read the order and the gaps, not the
+number alone. The nearest few of a track are usually close together: the 8th
+and the 9th are often a few thousandths apart, so treat the order below the
+top as a tie.
 
 ### Look a track up on the web
 
@@ -2282,6 +2323,174 @@ Stops the measuring in progress; finished tracks are kept.
 {"cancelled": false}
 ```
 
+### `wreckordbox sound`
+
+The group for the Sound profile: a Measurement of how a track sounds, kept in
+the Sidecar, and the similarity read from it.
+
+**What it is (method version 1).** The track's audio is cut into windows of
+ten seconds, one after another (a last window is kept when it is at least five
+seconds; a track shorter than that is one window). An audio model, the audio
+encoder of LAION-CLAP's music-and-speech checkpoint
+(`laion/larger_clap_music_and_speech`), turns each window into a vector of 512
+numbers. The profile holds every window's vector with the time it starts at,
+and their mean, scaled to length 1: the track as a whole. Two tracks are
+compared by the cosine between their means (`similarity`: 1 is the same
+sound); `--window` compares one window instead.
+
+A profile is tied to the audio it was made from (stale once the file's audio
+changes), to the model and to the method version. Only profiles of the same
+model and method version are compared; others are counted apart
+(`not_comparable`) and `sound measure` measures them again.
+
+**The model is not part of wreckordbox.** Its file is about 280 MB. The
+Library service never loads or fetches it (ADR 0010): `sound measure` (and the
+MCP server's `change_sound_measure`) runs it in its own process, and the first
+time fetches it into `models/` of wreckordbox's data folder, checks its
+SHA-256 and says on standard error what it fetches, how big it is and where
+from. Where from is the DJ's decision, and there is no default address:
+
+| What | Environment | `sound-model.json` in wreckordbox's configuration folder |
+|---|---|---|
+| A model file to use as it is; nothing is fetched | `WRECKORDBOX_SOUND_MODEL` | `"path"` |
+| Where to fetch it from: an `https://` address, or a file on this machine | `WRECKORDBOX_SOUND_MODEL_URL` | `"url"` |
+| The SHA-256 the fetched file must have (left out: that of the export this build was tested with) | `WRECKORDBOX_SOUND_MODEL_SHA256` | `"sha256"` |
+
+With none of them set and no model in the data folder, measuring fails with
+`sound_model_unavailable`: that is for the DJ to settle, not for an agent to
+work round. `scripts/sound/export_clap_onnx.py` in the repository makes the
+file. `WRECKORDBOX_SOUND_THREADS` bounds the CPU threads the model uses.
+Reading (`sound show`, `sound list`, `sound similar`) needs no model.
+
+### `wreckordbox sound measure`
+
+Changes the Sidecar: measures the Sound profile of tracks (`[TRACK_ID]...`;
+with none, every track of the Library that has no current one) and keeps each
+as a Measurement. The Library is not changed. Options: `--force` (measure
+again even where a current profile exists), `--source agent:NAME` (who asked:
+the source of the Run; left out, the Run is the measuring tool's own; the
+Measurements are the tool's either way).
+
+Reads audio and runs the model: about a second a track on a fast desktop, a
+few on a laptop. A track measured from the audio it has now, by this model and
+method version, is not measured again (`current`); one whose audio file has
+changed has its old Measurement marked stale and is measured afresh. One Run
+for everything one command measures, started when the first track is recorded.
+Each track is recorded as soon as it is done: interrupting keeps the tracks
+finished, and running the command again carries on with the rest. Progress
+goes to standard error, a line a track.
+
+```json
+{"run": 7, "model": "laion/larger_clap_music_and_speech", "method_version": 1,
+ "total": 3, "measured": 2, "current": 1, "failed": 0,
+ "tracks": [{"track": {"id": "10001", "title": "..."}, "status": "measured", "fact_id": 41,
+             "why": "unmeasured", "windows": 28, "seconds": 276.4, "replaced_version": null,
+             "marked_stale": [], "error": null}]}
+```
+
+`status` is `measured`, `current` or `failed` (with `error`); `why` is
+`unmeasured`, `audio_changed`, `method_version`, `model` or `forced`.
+
+MCP: `change_sound_measure` measures a bounded batch and answers its progress.
+Arguments: `ids`, `playlist` (identifier or exact name) or `all: true`; `max`
+(tracks to measure in this call: 20, at most 50), `skip`, `force`. It answers
+`total`, `already_measured`, `measured`, `failed`, `remaining`, `done`, a row
+per track tried (`id`, `title`, `status`, `windows`, `error`), `notes` when
+the model was fetched, and, while `done` is false, `next` with the `skip` for
+the next call: call again with it until `done`. It decides what needs
+measuring from what is stored, without reading audio, so a track whose file
+changed since it was measured is measured again only with `force` (the CLI's
+`sound measure` with no track named does notice).
+
+Fails: `sound_model_unavailable` (no model and nowhere to fetch one from, a
+failed fetch, or a fetched file with the wrong SHA-256; nothing is kept),
+`track_not_found`. A track with no audio file, or audio that cannot be
+decoded, is `failed` in the answer and the rest carry on.
+
+### `wreckordbox sound show`
+
+Reads a track's Sound profile. Argument: `<TRACK_ID>`. Options: `--vectors`
+(with `--json`: the profile as stored, under `sound_profile.profile`),
+`--wait-ms N` (as `intensity show`).
+
+```json
+{"track": {"id": "10001", "title": "..."},
+ "sound_profile": {"fact_id": 41, "track_id": "10001", "fingerprint": "a2:...",
+   "model": "laion/larger_clap_music_and_speech", "method_version": 1, "window_seconds": 10.0,
+   "seconds": 276.4, "windows": 28, "dimensions": 512,
+   "source": {"kind": "tool", "name": "wreckordbox-sound"}, "run": 7, "recorded_at": 1796342400,
+   "stale": false, "superseded": false, "profile": null},
+ "previous": [], "audio": "checked", "audio_note": null, "method_version": 1, "needs_remeasure": false}
+```
+
+`sound_profile` is `null` for a track with none. `audio` is `checked`,
+`unchecked` or `missing`, as for `intensity show`. `needs_remeasure` is true
+when the profile is of another method version than this build's.
+
+With `--vectors`, `profile` is the stored value: `mean` and
+`windows.vectors` are 32-bit little-endian floats in base64 (`encoding:
+"f32le-base64"`), `dimensions` numbers a vector, the windows' vectors one
+after another, and `windows.start_seconds` the time each starts at. About
+80 KB for a track of four and a half minutes: ask for it only to compute with
+it. MCP: `read_sound`, with `vectors: true` for the same.
+
+### `wreckordbox sound list`
+
+Reads which tracks have a Sound profile, without reading any audio file.
+Options: `--track ID...` (only those tracks), `--missing` (only tracks that
+are not measured).
+
+```json
+{"tracks": [{"id": "10001", "title": "...", "artist": "...", "state": "measured",
+             "model": "laion/larger_clap_music_and_speech", "method_version": 1, "windows": 28}],
+ "total": 330, "measured": 327, "waiting": 0, "stale": 1, "unmeasured": 2, "method_version": 1}
+```
+
+`state` is `measured`; `waiting` (a profile of another method version, to be
+measured again); `stale` (its audio has changed since); or `unmeasured`. The
+counts are of the whole selection, whatever `--missing` leaves out of
+`tracks`. A file that changed is known to be stale only once something has
+read it: `sound measure` with no track named looks at every file.
+
+Fails: `track_not_found` for an unknown `--track` ID.
+
+### `wreckordbox sound similar`
+
+Reads the tracks that sound most like one track, most alike first, from the
+stored profiles; no audio is read and no model is needed. Argument:
+`<TRACK_ID>`, or `--window TRACK_ID@M:SS` to compare the ten seconds of the
+track that hold that time instead of the whole of it (every other track is
+then ranked by its own window most like it, and `window_start_seconds` says
+where that is). Options: `--limit N` (default 10), `--bpm-within PERCENT`,
+`--key-compatible`, `--exclude-artist`.
+
+**By default it ranks and does not filter.** Every other measured track is
+compared, and each result carries what a DJ would judge it by: `similarity`,
+BPM and `bpm_difference_percent` (signed, from the track's BPM), key and
+`key_compatible` (the same place on the Camelot wheel, one step either way, or
+the relative major or minor; `null` when either key is not known), Energy and
+Intensity. The three filters leave tracks out, and `filtered_out` counts them.
+
+```json
+{"track": {"id": "10001", "title": "...", "artist": "...", "bpm": 124.0, "key": "8A", "energy": 4, "intensity": 0.71},
+ "window_start_seconds": null, "model": "laion/larger_clap_music_and_speech", "method_version": 1,
+ "results": [{"track": {"id": "10044", "title": "...", "artist": "...", "bpm": 126.0, "key": "9A",
+                        "energy": 4, "intensity": 0.69},
+              "similarity": 0.9312, "bpm_difference_percent": 1.6, "key_compatible": true,
+              "window_start_seconds": null}],
+ "compared": 326, "filtered_out": 0, "not_comparable": 0, "unmeasured": 3}
+```
+
+`compared` is how many tracks had a profile to compare; `not_comparable` how
+many have one by another model or method version; `unmeasured` how many have
+none that stands. A low `compared` means the answer is of a small part of the
+Library: measure first. MCP: `read_sound_similar` (`window_seconds` for the
+window).
+
+Fails: `sound_not_measured` when the track has no current Sound profile
+(`sound measure <TRACK_ID>` first), `track_not_found`, `bad_request` for a
+window past the track's end.
+
 ### `wreckordbox set-plan`
 
 The group for Recipes and Set plans. A Recipe is a TOML file of the DJ's
@@ -2988,7 +3197,8 @@ Reads (each named after the CLI command it mirrors in its description):
 `read_lookup_check` (a dry run), `read_mutants`, `read_mutant`,
 `read_cues`, `read_review_waiting`, `read_facts_stale`, `read_review_rejected`, `read_projection_barriers`,
 `read_projection_plan`, `read_sticks`, `read_stick_load_preview`,
-`read_stems`, `read_intensity` (short by default; `curve: true` for the curve), `read_lyrics`, `read_lyrics_list`,
+`read_stems`, `read_intensity` (short by default; `curve: true` for the curve),
+`read_sound` (short by default; `vectors: true` for the vectors), `read_sound_similar`, `read_lyrics`, `read_lyrics_list`,
 `read_lyrics_search`, `read_lyrics_embedded` (`lyrics import-embedded --dry-run`),
 `read_playlist_set_view`, `read_schema_check`, `read_set_plan_check`, `read_set_plans`, `read_set_plan`,
 `read_set_plan_suggest`, `read_set_plan_history`,
@@ -3010,6 +3220,7 @@ Changes to the Sidecar: `change_set_plan_edit`, `change_set_plan_delete`, `chang
 web source are the service's),
 `change_mutant_create`, `change_mutant_edit`, `change_mutant_remove`,
 `change_intensity_measure` (`intensity measure`, a batch of at most 50 a call),
+`change_sound_measure` (`sound measure`, a batch of at most 50 a call; the model runs in the MCP server),
 `change_lyrics_set`, `change_lyrics_import_embedded`,
 `change_lyrics_fetch` (fetches from LRCLIB and records via `lyrics.set`; never returns lyric text),
 `change_set_plan_build` (makes its own Run: takes `source`, not `run`).

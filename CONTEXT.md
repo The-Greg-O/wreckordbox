@@ -54,6 +54,10 @@ _Avoid_: Taxonomy, tag config, MyTag layout
 A measured, continuous Fact about how hard a track hits, from 0 to 1, including how it rises and falls over the track's length. A track's Intensity as one number is the track at its hardest (the 90th percentile of its curve), so an intro or a breakdown does not pull it down. It is measured on one fixed scale by a method that has a version; numbers of different method versions are never compared or mixed. Energy remains the DJ's own judgement: Intensity is checked against it, not fitted to it.
 _Avoid_: Energy level, energy curve, loudness
 
+**Sound profile**:
+A Measurement of how a track sounds: an audio model's vector for each ten seconds of the track and their mean, kept in the Sidecar and tied to the model and the method version that made it. Two tracks' Sound profiles are compared by cosine, which says how alike they sound and nothing about whether they mix; only profiles by the same model and method version are compared. The model's file is fetched by the CLI and never loaded by the Library service.
+_Avoid_: embedding, vibe, fingerprint (the fingerprint identifies a file's audio; a Sound profile describes it), Sound (the kind of that name is a Judgement)
+
 **MyTag category**:
 One of the four groups rekordbox allows MyTags to be organised into. A category holds any number of tags; the number of categories is fixed by rekordbox.
 _Avoid_: Tag group, tag folder

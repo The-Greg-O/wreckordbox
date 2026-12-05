@@ -463,6 +463,15 @@ impl Kinds {
                 ValueType::Object,
                 "Intensity: how hard the track hits and how that changes over its length.",
             ),
+            Declaration {
+                reserved: true,
+                ..declare(
+                    "sound_profile",
+                    Nature::Measurement,
+                    ValueType::Object,
+                    "Sound profile: how the track sounds, as a vector for each ten seconds of it and their mean. Recorded by `sound measure`.",
+                )
+            },
             judgement("title", ValueType::Text, "The native title chosen by the DJ."),
             judgement("artist", ValueType::Text, "The native artist chosen by the DJ."),
             judgement(

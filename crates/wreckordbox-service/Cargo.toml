@@ -27,6 +27,8 @@ rbl-backup = { path = "../rbl-backup" }
 wreckordbox-sidecar = { path = "../wreckordbox-sidecar" }
 # Intensity: the measurement itself, and the beat grid it is aligned to.
 wreckordbox-intensity = { path = "../wreckordbox-intensity" }
+# Sound profile: the stored shape and the similarity, never the model.
+wreckordbox-sound = { path = "../wreckordbox-sound" }
 # First-beat measurement and its audio decoder (bounded mount probes below).
 rbl-analysis = { path = "../rbl-analysis" }
 rbl-audio = { path = "../rbl-audio" }

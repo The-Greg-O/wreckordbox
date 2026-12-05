@@ -9,6 +9,7 @@
 
 pub(crate) mod intensity;
 pub(crate) mod set_plan;
+pub(crate) mod sound;
 
 use serde_json::{json, Map, Value};
 
@@ -1323,6 +1324,7 @@ pub fn catalogue() -> Vec<Tool> {
         json!({}),
     );
     intensity::register(&mut b);
+    sound::register(&mut b);
     set_plan::register(&mut b);
     b.add(
         "change_set_plan_build",

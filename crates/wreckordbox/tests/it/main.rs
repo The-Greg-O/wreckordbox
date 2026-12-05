@@ -60,6 +60,7 @@ mod set_plan_energy;
 mod set_plan_guide;
 mod set_plan_iterate;
 mod set_plans;
+mod sound;
 mod sources;
 mod sidecar_on_stick;
 mod sidecar_read_only_on_stick;

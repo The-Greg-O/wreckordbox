@@ -1,0 +1,29 @@
+[package]
+name = "wreckordbox-sound-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The model behind a Sound profile: the CLAP audio encoder run through ONNX Runtime, where its file lives, how it is fetched, and the measuring a client of the Library service does with it. Used only by CLI/MCP, never by the Library service (ADR 0010)."
+
+[lints]
+workspace = true
+
+[dependencies]
+wreckordbox-sound = { path = "../wreckordbox-sound" }
+wreckordbox-service = { path = "../wreckordbox-service" }
+# Where wreckordbox's data folder is.
+rbl-db = { path = "../rbl-db" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+# ONNX Runtime, linked in from the prebuilt library the `ort` crate fetches
+# at build time. No GPU provider: the CPU is the reference.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls"] }
+# The same client `wreckordbox-lookup` uses, for the one fetch of the model.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+sha2 = "0.10"
+dirs = "5"
+
+[dev-dependencies]
+tempfile = "3"

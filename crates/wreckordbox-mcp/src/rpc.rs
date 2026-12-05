@@ -316,6 +316,9 @@ impl Session {
         if tool.name == "change_intensity_measure" {
             return crate::tools::intensity::measure(&mut client, &args);
         }
+        if tool.name == "change_sound_measure" {
+            return crate::tools::sound::measure(&mut client, &args);
+        }
         let curve = tool.name == "read_intensity"
             && args.remove("curve").as_ref().and_then(Value::as_bool) == Some(true);
         let summarize = crate::tools::set_plan::compact(tool.command, &mut args);
