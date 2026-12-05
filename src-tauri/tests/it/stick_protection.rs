@@ -1912,6 +1912,10 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // the audio files; the sleeve is written through the Library core's one
     // edit, whose write guard refuses a Library on a protected Stick.
     "tracks.artwork.fill",
+    // Import (s-import): the audio files are only read where they stand;
+    // the new rows are written through the Library core's one edit, whose
+    // write guard refuses a Library on a protected Stick.
+    "tracks.import",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
     "assistants.propose_only.get", "assistants.propose_only.set",

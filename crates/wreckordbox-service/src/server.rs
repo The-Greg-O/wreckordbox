@@ -731,6 +731,17 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::track_import::TRACKS_IMPORT => {
+                // The files are read with the Library free; only finding
+                // the tracks it holds and the write take it.
+                let (result, changed) = crate::track_import::answer(&request.args, &|f| {
+                    self.with_library(|library| f(library))
+                })?;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
             crate::file_tags::TRACKS_FILE_TAGS => {
                 crate::file_tags::answer(&request.args, &|f| {
                     self.with_library(|library| f(library))

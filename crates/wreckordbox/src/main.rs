@@ -48,6 +48,7 @@ mod stick;
 mod stick_load;
 mod stick_rebuild;
 mod track_fields;
+mod track_import;
 mod tracks;
 
 use std::fmt::Write as _;
@@ -371,6 +372,24 @@ enum TrackCommands {
     /// which Mutants go with them. Nothing is removed without `--confirm`.
     /// The audio files stay where they are.
     Remove(playlist_edits::RemoveArgs),
+    /// Add audio files to the Library where they stand (Import), and say
+    /// for each file what happened: `imported` with the new track's ID,
+    /// `already_in_library` with the track that holds that path, or
+    /// `skipped` with why. Nothing is copied, moved or renamed.
+    ///
+    /// A new track has what its file's tags say and is not analysed: no
+    /// tempo, beat grid, waveform, analysed key or artwork until the
+    /// window analyses it (`tracks artwork fill` takes the cover from the
+    /// file). It is waiting for Intake (`intake list`).
+    ///
+    /// A file whose title and artists are those of a track already in
+    /// the Library under another path is still imported; the answer names
+    /// that track as a likely other copy.
+    ///
+    /// Refused while Library Protection is on. `runs unwind` does not
+    /// reverse an import: `tracks remove ID --confirm` takes a track back
+    /// out, and its audio file stays. At most 200 files at a time.
+    Import(track_import::ImportArgs),
 }
 
 fn main() -> ExitCode {
@@ -575,6 +594,14 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             command: TrackCommands::Remove(args),
             ..
         } => print(&edits::remove(&mut connect(&config)?, cli.json, args)?),
+        Commands::Tracks {
+            command: TrackCommands::Import(args),
+            ..
+        } => print(&track_import::run(
+            &mut connect(&config)?,
+            cli.json,
+            args,
+        )?),
         Commands::Stick { command } if stick_load::uses_service(command) => {
             let (text, ok) = stick_load::run(&mut connect(&config)?, cli.json, command)?;
             print(&text);

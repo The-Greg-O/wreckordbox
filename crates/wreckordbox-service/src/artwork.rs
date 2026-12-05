@@ -152,7 +152,7 @@ pub(crate) fn answer(
     ))
 }
 
-fn with_library<T>(
+pub(crate) fn with_library<T>(
     with: &WithLibrary<'_>,
     f: impl FnOnce(&OpenLibrary) -> Result<T, ServiceError>,
 ) -> Result<T, ServiceError> {
@@ -175,7 +175,7 @@ fn with_library<T>(
 /// Library on a Stick that is protected now. The edit path refuses both
 /// again under its gate; this is so that a refusal comes first, and also
 /// when there would be nothing to fill.
-fn refuse_writes(library: &OpenLibrary) -> Result<(), ServiceError> {
+pub(crate) fn refuse_writes(library: &OpenLibrary) -> Result<(), ServiceError> {
     library.check_propose_only()?;
     if library.protection().protect_library {
         return Err(crate::protection::refusal());

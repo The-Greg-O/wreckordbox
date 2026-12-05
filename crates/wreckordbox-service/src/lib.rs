@@ -73,6 +73,7 @@ pub mod stick_rebuild;
 pub mod tag_panel;
 mod track_extras;
 pub mod track_filter;
+pub mod track_import;
 pub mod tracks;
 
 use std::path::{Path, PathBuf};

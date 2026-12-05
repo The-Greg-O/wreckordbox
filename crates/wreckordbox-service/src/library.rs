@@ -375,6 +375,20 @@ impl OpenLibrary {
         })
     }
 
+    /// [`Self::edit`] for an import (`tracks.import`): `action` adds new
+    /// tracks and changes none the Library holds, so it counts no track
+    /// towards a large Run's backup. Outside the edit history, as the
+    /// window's own import is.
+    pub(crate) fn import_edit<T>(
+        &self,
+        action: impl FnOnce(&mut rbl_db::write::Writer) -> Result<T, DbError>,
+    ) -> Result<(T, LibraryChanged), ServiceError> {
+        let planned = crate::large_run::Planned::Tracks(Vec::new());
+        self.change(planned, |core, host| {
+            core.edit(host, History::Outside, Touched::Tracks, action)
+        })
+    }
+
     /// [`Self::edit`] for an edit Undo can take back: `action` also answers
     /// the entry the edit history keeps under `label`, as the window's own
     /// edit of the kind would. Undo in the hosting window takes it back.

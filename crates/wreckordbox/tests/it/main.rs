@@ -78,6 +78,7 @@ mod stick_preview_fingerprints;
 mod stick_rebuild;
 mod tag_schema;
 mod track_filter;
+mod tracks_import;
 mod tracks_list;
 mod tracks_query;
 mod tracks_rate;
