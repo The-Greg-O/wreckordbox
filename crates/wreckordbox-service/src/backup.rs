@@ -83,7 +83,7 @@ impl Owned {
     /// Protection is kept, and the note of a holder whose Library is on a
     /// Stick that is not unlocked).
     pub fn take_with(library: &LibraryLocation, state_dir: &Path) -> Result<Self, ServiceError> {
-        let lock = crate::library_lock::take(&library.master_db, state_dir, Path::new(RESTORING)).map_err(|error| {
+        let lock = crate::library_lock::take(&library.master_db, state_dir, Path::new(RESTORING), crate::release_wait::deadline()).map_err(|error| {
             if error.code == codes::SERVICE_ALREADY_RUNNING {
                 ServiceError::new(
                     codes::RESTORE_REFUSED,

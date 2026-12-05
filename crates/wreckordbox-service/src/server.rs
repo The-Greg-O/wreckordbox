@@ -174,7 +174,12 @@ impl Service {
         // One that starts by itself waits for a service still exiting to let
         // go (wbx-1.2); a hosting front end has its own handover loop.
         let library_lock = if hosted {
-            crate::library_lock::take(&library.master_db, &config.recovery_dir, &socket)?
+            crate::library_lock::take(
+                &library.master_db,
+                &config.recovery_dir,
+                &socket,
+                crate::release_wait::deadline(),
+            )?
         } else {
             crate::release_wait::take_lock(&library.master_db, &config.recovery_dir, &socket)?
         };

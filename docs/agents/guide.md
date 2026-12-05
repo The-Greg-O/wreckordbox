@@ -196,6 +196,12 @@ explicit request to turn Library Protection off, and takes a required
   Protection is on), `propose_only` ("Assistants may only propose" is on for
   `agent:*` sources: record a Fact for Review instead), and `write_refused`
   (another guard said no, such as rekordbox running; the message is the reason).
+  For a Library kept on a Stick, any command, a read too, can fail with
+  `stick_protected` when the Stick is locked and the Library was left in the
+  middle of a write (a journal is beside `master.db`): it is not read until
+  the DJ unlocks the Stick, which is the DJ's decision; and with
+  `service_busy` when the service could not start because the Stick was being
+  written, loaded, locked or ejected: try again when that is over.
 - **A read that loses the service is asked once more.** The window hosts the
   service, so a window that restarts takes it away for a moment. A reading
   command (`status`, `tracks list`/`show`/`query`/`file-tags`, `mytags

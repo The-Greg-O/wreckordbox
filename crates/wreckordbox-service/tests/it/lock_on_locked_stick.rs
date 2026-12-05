@@ -131,7 +131,7 @@ fn a_holder_on_a_locked_stick_is_seen_and_is_let_go_of_for_a_copy() {
         "the service holds the Library"
     );
     assert!(
-        wreckordbox_service::hold_released(master_db).is_none(),
+        wreckordbox_service::hold_released(master_db).is_err(),
         "nothing holds it for a copy while a service has it"
     );
     lib.assert_untouched();
@@ -265,7 +265,7 @@ fn off_a_stick_the_lock_file_is_still_made_and_a_holder_of_only_it_is_seen() {
         !library_released(&location.master_db),
         "an older build has it"
     );
-    assert!(wreckordbox_service::hold_released(&location.master_db).is_none());
+    assert!(wreckordbox_service::hold_released(&location.master_db).is_err());
     let host: Arc<dyn rbl_library::Host + Send + Sync> = Arc::new(NoHost);
     let refused = Service::host(
         &location,

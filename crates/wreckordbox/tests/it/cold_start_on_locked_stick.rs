@@ -25,7 +25,7 @@ const LOCK_FILE: &str = ".wreckordbox-service.lock";
 
 /// Makes the fixture Library's folder stand in for a mounted Stick, locked
 /// as every Stick is until the DJ unlocks it.
-fn on_a_locked_stick(sandbox: &Sandbox) -> PathBuf {
+pub(crate) fn on_a_locked_stick(sandbox: &Sandbox) -> PathBuf {
     let library = sandbox.master_db().parent().unwrap().to_path_buf();
     std::fs::write(
         library.join(wreckordbox_stick_protection::STAND_IN_MARKER),
@@ -37,7 +37,7 @@ fn on_a_locked_stick(sandbox: &Sandbox) -> PathBuf {
 
 /// Every file and folder under `root`, each file with its bytes. Nothing is
 /// left out: what SQLite keeps beside a database counts too.
-fn everything_under(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+pub(crate) fn everything_under(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut out = BTreeMap::new();
     let mut todo = vec![root.to_path_buf()];
     while let Some(dir) = todo.pop() {
@@ -55,7 +55,7 @@ fn everything_under(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 }
 
 /// What differs between two listings, by path.
-fn differences(
+pub(crate) fn differences(
     before: &BTreeMap<PathBuf, Option<Vec<u8>>>,
     after: &BTreeMap<PathBuf, Option<Vec<u8>>>,
 ) -> Vec<String> {
@@ -73,12 +73,12 @@ fn differences(
     out
 }
 
-fn socket(sandbox: &Sandbox) -> PathBuf {
+pub(crate) fn socket(sandbox: &Sandbox) -> PathBuf {
     sandbox.config().socket_path(sandbox.location())
 }
 
 /// Stops the service running in `sandbox` and waits until it has let go.
-fn stop_service(sandbox: &Sandbox) {
+pub(crate) fn stop_service(sandbox: &Sandbox) {
     let mut client = wreckordbox_service::Client::connect(&socket(sandbox))
         .expect("the command left a service running");
     let _ = client.stop();
@@ -147,7 +147,7 @@ fn starting_reading_and_stopping_a_service_leaves_a_locked_stick_byte_for_byte()
 
 /// A second `serve`, given a runtime directory and a state folder of its
 /// own, so that nothing but the Library itself is shared with the first.
-fn serve_from_elsewhere(sandbox: &Sandbox, elsewhere: &Path) -> common::Run {
+pub(crate) fn serve_from_elsewhere(sandbox: &Sandbox, elsewhere: &Path) -> common::Run {
     let output = sandbox
         .command()
         .env("WRECKORDBOX_RUNTIME_DIR", elsewhere.join("run"))

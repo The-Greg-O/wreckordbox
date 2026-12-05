@@ -150,6 +150,13 @@ there is never more than one writer. If another window already holds the lock
 or the hosted service stops, writes are refused and `service:stopped` is sent to
 the UI.
 
+A Library on a locked Stick is read without a byte written to the Stick:
+`LibraryCore::open_read_only` and a service by itself open it read-only and
+immutable there, and refuse it (`stick_protected`) while a journal or a
+write-ahead log beside `master.db` says a write was left unfinished
+(`crates/rbl-library/src/locked_stick_read.rs`). The window's own first
+load of the Library does not go that way yet.
+
 ### Library edit sequence
 
 ```mermaid

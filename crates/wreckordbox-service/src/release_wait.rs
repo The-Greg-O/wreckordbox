@@ -40,6 +40,12 @@ fn release_wait() -> Duration {
         .map_or(DEFAULT_RELEASE_WAIT, Duration::from_secs)
 }
 
+/// When a taker of the Library's lock that waits for nothing else gives up
+/// on a Stick that is busy (a hosting front end, a restore).
+pub(crate) fn deadline() -> Instant {
+    Instant::now() + release_wait()
+}
+
 /// The [`HOLD_LOCK_ENV`] fault, called by a stopping service just before it
 /// lets go of the Library. Does nothing unless a test asked for it.
 pub(crate) fn hold_before_release() {
@@ -80,7 +86,7 @@ pub(crate) fn take_lock(
     let deadline = Instant::now() + patience;
     let mut told = false;
     loop {
-        let busy = match crate::library_lock::take(master_db, state_dir, socket) {
+        let busy = match crate::library_lock::take(master_db, state_dir, socket, deadline) {
             Err(error) if error.code == codes::SERVICE_ALREADY_RUNNING => error,
             taken => return taken,
         };

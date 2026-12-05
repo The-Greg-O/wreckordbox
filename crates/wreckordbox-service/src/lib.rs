@@ -292,10 +292,12 @@ pub fn release_library(library: &LibraryLocation, config: &Config) -> Result<(),
 
 /// Holds the Library's lock shared while something must keep every service
 /// from starting on it (a copy being made): a service takes it exclusive,
-/// so none starts until this is dropped. `None` when a service has it.
-/// Nothing is made or written in the Library's folder.
-#[must_use]
-pub fn hold_released(master_db: &Path) -> Option<SharedLibraryLock> {
+/// so none starts until this is dropped. Refused, with the reason, when a
+/// service has it (`SERVICE_ALREADY_RUNNING`) or when the lock cannot be
+/// asked for at all (`SERVICE_FAILED`): there is no guard then, and what
+/// needed one must not go on. Nothing is made or written in the Library's
+/// folder.
+pub fn hold_released(master_db: &Path) -> Result<SharedLibraryLock, ServiceError> {
     library_lock::hold_shared(master_db)
 }
 

@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rbl_db::{DbError, LibraryLocation, OpenMode};
+use rbl_db::{DbError, LibraryLocation};
 use rbl_index::{SortColumn, TrackFilter, TrackSource, ViewSpec};
 use rbl_library::history::{LibraryEdit, TRACK_EDIT};
 use rbl_library::{History, Host, LibraryCore, NoHost, Touched};
@@ -32,7 +32,8 @@ pub(crate) struct OpenLibrary {
     /// either is the same edit under one generation.
     core: Arc<LibraryCore>,
     /// A read-only connection a service by itself keeps open; every write
-    /// opens its own inside the core and closes it again.
+    /// opens its own inside the core and closes it again. None is kept for
+    /// a Library that was on a Stick not unlocked when the service started.
     db: Option<rbl_db::Library>,
     /// What the core borrows for an edit: nothing for a service by itself,
     /// the window's recovery and edit history when the window hosts.
@@ -70,10 +71,15 @@ impl OpenLibrary {
         location: LibraryLocation,
         recovery_dir: PathBuf,
     ) -> Result<Self, ServiceError> {
-        let db = rbl_db::Library::open(location.clone(), OpenMode::ReadOnly)
-            .map_err(|e| open_error(&e))?;
+        // On a Stick that is not unlocked the Library is read without a
+        // byte written beside it, or not at all when it was left in the
+        // middle of a write (`rbl_library::locked_stick_read`).
         let started = std::time::Instant::now();
-        let (index, _) = rbl_index::load(&db).map_err(|e| open_error(&DbError::from(e)))?;
+        let (index, db, frozen) =
+            rbl_library::locked_stick_read::read_whole(&recovery_dir, &location, |db| {
+                Ok(rbl_index::load(db)?.0)
+            })
+            .map_err(|e| open_error(&e))?;
         let load_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let core = LibraryCore::new(recovery_dir);
         core.set_library(
@@ -86,7 +92,11 @@ impl OpenLibrary {
         );
         Ok(Self {
             core: Arc::new(core),
-            db: Some(db),
+            // A frozen connection is not kept: it would not see what is
+            // written once the DJ unlocks the Stick. Each read then opens
+            // its own, as for a service the window hosts, frozen or not as
+            // the Stick is at that moment.
+            db: (!frozen).then_some(db),
             host: Arc::new(NoHost),
         })
     }

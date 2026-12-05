@@ -300,6 +300,23 @@ pub fn write_refusal_reason(
     None
 }
 
+/// `path` as an SQLite URI naming an immutable file: every byte but the
+/// unreserved ones escaped, so no `?`, `#` or `%` in a name is read as
+/// part of the URI.
+fn frozen_uri(path: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut uri = String::from("file:");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+            uri.push(char::from(byte));
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri.push_str("?immutable=1");
+    uri
+}
+
 /// An open handle to the library.
 #[derive(Debug)]
 pub struct Library {
@@ -361,6 +378,25 @@ impl Library {
         let schema = SchemaProbe::probe(&conn)?;
 
         Ok(Self { conn, mode, location, schema, dropbox: std::sync::OnceLock::new() })
+    }
+
+    /// Opens the library for reading without writing anything beside it or
+    /// into it: read-only and `immutable`, so SQLite takes no locks, makes
+    /// no `-wal` or `-shm` file and replays no journal. Sound only while
+    /// nothing else writes the file and no journal or write-ahead log is
+    /// beside it; the caller establishes both (a Library on a locked
+    /// Stick). Reports [`OpenMode::ReadOnly`].
+    pub fn open_frozen(location: LibraryLocation) -> Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
+        let conn = Connection::open_with_flags(frozen_uri(&location.master_db), flags)
+            .map_err(|e| DbError::Open(format!("{}: {e}", location.master_db.display())))?;
+        // Order matters: cipher settings must precede the key.
+        cipher::ready()?;
+        conn.pragma_update(None, "cipher", "sqlcipher")?;
+        conn.pragma_update(None, "legacy", 4)?;
+        conn.pragma_update(None, "key", &location.passphrase)?;
+        let schema = SchemaProbe::probe(&conn)?;
+        Ok(Self { conn, mode: OpenMode::ReadOnly, location, schema, dropbox: std::sync::OnceLock::new() })
     }
 
     /// Convenience: detect and open the installed library read-only.
