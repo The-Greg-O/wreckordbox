@@ -26,9 +26,10 @@ what changed since yours. Newest first:
 
 - **11** (2026-12-05): A lookup can propose the Library's Label field. A
   `label` Fact waits in Review until the DJ decides its row. Existing text
-  Judgements declared as `label` keep their provenance.
+  Judgements declared as `label` keep their provenance. Review ranks competing
+  spellings by confidence and marks held lookups. All three decisions can join an open DJ Run.
   Sections: `fill-in-a-track-s-label-release-and-lyrics`, `facts-record`,
-  `facts-kinds`, `facts-stale`, `lookup-check`, `review`, `review-waiting`, `review-accept`.
+  `facts-kinds`, `facts-stale`, `lookup-check`, `review`, `review-waiting`, `review-accept`, `review-reject`, `review-reopen`.
 - **9** (2026-12-05): Import from the command line. New command
   `tracks import <PATH>... [--dry-run]` adds audio files to the Library where
   they stand and answers per file (`imported` with the new track's id,
@@ -107,7 +108,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 44157936786a415d -->
+<!-- guide-content: 4467d47b7a738372 -->
 
 ## Rules that bind you
 
@@ -1703,8 +1704,8 @@ wreckordbox --json facts record 10001 genre_field "Indie Dance" \
 Fails: `invalid_source` (no source and no Run), an undeclared kind or a value
 of the wrong type (including overlapping `--add`/`--remove` terms or `--remove`
 with `--source dj`), `bad_request` (reason over 500 characters or control
-characters), `track_not_found`, a Tag schema with a mistake (every `facts.*`
-command is refused until it is fixed). A term of a Tag schema dimension that
+characters), `track_not_found`, an invalid kinds file, or a mistake in a Tag
+schema that governs the kind being recorded. A term of a Tag schema dimension that
 is not one of its terms but is near some (given without its parent, as
 `melodic` for `house-melodic`; in another case; with a slip) is refused
 with them first: `genre has no "melodic"; did you mean house-melodic,
@@ -1780,7 +1781,20 @@ Reads the declared kinds: Judgement or Measurement, and the value type.
 `label` is a built-in text Judgement. An older `[kinds.label]` in
 `kinds.toml` may stay if it declares a text Judgement without choices or
 bounds. Its existing Facts keep their ids, sources, confidences and reasons.
-A conflicting declaration must be corrected before the file can be used.
+The text listing notes each compatible declaration it ignored. JSON names them in
+`ignored_declarations`. A conflict identifies the incompatible attributes.
+
+A mistake in `kinds.toml` refuses `facts kinds`, `facts record`, `facts record-many`,
+`lookup check`, Decision answers that record a Fact, and Review's accept, reject
+and reopen. It also refuses reads that
+require file declarations, including `schema check`, `schema convert` and
+`facts standing` or filtered `facts show` for a custom kind. Review's waiting and
+rejected lists, `facts stale`, unfiltered `facts show`, and reads of stored
+built-in kinds still answer. Their `kinds_warning` explains the mistake.
+
+If the Tag schema already has a dimension named `label`, its terms keep that
+Fact name. Review shows them as tag proposals. Catalogue Labels appear in
+`lookup check` under `not_recorded` while the dimension uses that name.
 
 ```json
 {"file": "/.../kinds.toml", "kinds": [{"name": "energy", "nature": "judgement", "value": "integer", "min": 1.0, "max": 5.0,
@@ -3143,7 +3157,9 @@ one compact line per waiting Fact (fact id, track id, title, field,
 window-only `runs`, `row_tokens`, `library_protected`, and per-row `reason` /
 `threshold`. The compact answer includes `count`, `token` and `waiting`.
 Each row keeps `fact_reason` when supplied, including the reason a lookup
-was held. Default `--json` keeps its full shape.
+was held. Competing spellings for one track and field are listed by confidence
+descending, newest Fact first on a tie. A held lookup carries `held: true` in
+either JSON form and a `held` mark in the text row and window.
 
 ```json
 {"count": 0, "waiting": [], "token": "7b7d.09612b07b5ecb5a5", "row_tokens": {}, "runs": [], "library_protected": true}
@@ -3171,7 +3187,8 @@ selection. Library Protection and Stick-hosted refusals still apply.
 
 **Changes the Library** as the DJ's own hand set. `--source dj` and
 `--token` (from the listing the DJ decided from) are required; `[FACT]...` or
-`--all`. Refused with `review_not_the_djs` for any other source. A proposed
+`--all`. An optional `--run` must name an open Run owned by the DJ.
+Another source or another source's Run is refused with `review_not_the_djs`. A proposed
 title, artist, native Genre (`genre_field`), Label (`label`) or first beat is accepted only by
 naming its Fact: `--all` and a filter or confidence never take one, and
 `--field title|artist|genre_field|label|first_beat` is refused. Accepting a `first_beat` Fact applies the Downbeat grid edit and adds a plain
@@ -3204,7 +3221,7 @@ MCP tool.
 ### `wreckordbox review reject`
 
 Changes the Ledger: rejects waiting Facts as the DJ's decision; they are never
-offered again. `--source dj` only. Not an MCP tool.
+offered again. Requires `--source dj`. Optional `--run` joins an open Run owned by the DJ.
 
 ### `wreckordbox review rejected`
 
@@ -3214,8 +3231,8 @@ Reads the rejected suggestions and the rejection each is in. A rejected tag's
 ### `wreckordbox review reopen`
 
 Changes the Ledger: rejected suggestions wait again, as the DJ's decision.
-`[FACT]...`, `--all` or `--rejection ENTRY`; `--source dj` only. Not an MCP
-tool.
+`[FACT]...`, `--all` or `--rejection ENTRY`. Requires `--source dj`. Optional
+`--run` joins an open Run owned by the DJ.
 
 ### `wreckordbox backup`
 
