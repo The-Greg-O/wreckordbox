@@ -163,6 +163,11 @@ pub struct CheckCandidate {
     /// `held`. Changes nothing for an accepted or a rejected candidate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub propose_held: bool,
+    /// The only fields of the candidate that may become Facts, by their
+    /// names in `candidate` (`label`, `release_date`, ...). The check still
+    /// compares every field it compares. Left out: every field may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<String>>,
 }
 
 /// A field of an accepted candidate as a Fact.
@@ -447,11 +452,17 @@ fn kind_of(field: &str) -> &str {
 /// (checked as `facts.record` checks a value) and those that do not.
 fn proposed(
     candidate: &Map<String, Value>,
+    only: Option<&[String]>,
     kinds: &Kinds,
 ) -> (Vec<ProposedFact>, Vec<NotRecorded>) {
     let mut yes = Vec::new();
     let mut no = Vec::new();
     for (field, value) in candidate {
+        // The caller asked for some fields only: the others are neither
+        // recorded nor reported as refused.
+        if only.is_some_and(|only| !only.iter().any(|name| name == field)) {
+            continue;
+        }
         // The mix name and its alias are one Fact, the mix name's.
         if field == "version"
             && candidate
@@ -560,7 +571,7 @@ fn check(
     let kinds = Kinds::load(stems.sidecar_dir()).map_err(|e| facts::sidecar_error(&e))?;
     let proposed_held = given.propose_held && checked.verdict == Verdict::Held;
     let (proposed, not_recorded) = if checked.verdict == Verdict::Accepted || proposed_held {
-        proposed(&given.candidate, &kinds)
+        proposed(&given.candidate, given.fields.as_deref(), &kinds)
     } else {
         (Vec::new(), Vec::new())
     };

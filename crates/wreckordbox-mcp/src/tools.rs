@@ -316,6 +316,10 @@ fn lookup_check_properties() -> Vec<(&'static str, Value)> {
             "propose_held",
             boolean("When the candidate is held, record its fields all the same as Facts for the DJ's Review, at confidence 0.4 and with the reason it was held (`--propose-held`). The verdict stays `held`."),
         ),
+        (
+            "fields",
+            texts("Record only these fields of the candidate as Facts, by their names in `candidate` (`--fields`); every field is still compared. Left out: every field with a declared kind."),
+        ),
     ]
 }
 

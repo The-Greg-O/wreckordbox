@@ -61,6 +61,11 @@ pub enum LookupCommands {
         /// reason it was held. The verdict stays "held".
         #[arg(long)]
         propose_held: bool,
+        /// Record only these fields of the candidate as Facts
+        /// (`--fields label,release_date`); every field is still compared.
+        /// Left out, every field that has a declared kind is recorded.
+        #[arg(long, value_name = "FIELD,...", value_delimiter = ',')]
+        fields: Vec<String>,
     },
     /// Fetch metadata candidates for a track from configured outside sources
     /// (MusicBrainz, Discogs, AcoustID). Runs in the CLI process only and
@@ -115,6 +120,7 @@ pub fn run(
             run,
             dry_run,
             propose_held,
+            fields,
         } => {
             let candidate: Map<String, Value> = serde_json::from_str(candidate)
                 .map_err(|e| bad(format!("--candidate is a JSON object of fields: {e}")))?;
@@ -129,6 +135,7 @@ pub fn run(
                     run: *run,
                     dry_run: *dry_run,
                     propose_held: *propose_held,
+                    fields: (!fields.is_empty()).then(|| fields.clone()),
                 }),
             )?;
             Ok(if as_json {

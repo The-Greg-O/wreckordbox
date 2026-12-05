@@ -69,6 +69,14 @@ opt-level = 3
 [profile.dev.package.rbl-audio]
 opt-level = 3
 
+# The Sound profile's mel front end and resampling: unoptimised, a debug
+# build measured a track in about 12 s where most of that was this code.
+[profile.dev.package.wreckordbox-sound]
+opt-level = 3
+
+[profile.dev.package.wreckordbox-sound-model]
+opt-level = 3
+
 [profile.perf]
 inherits = "release"
 debug = 1

@@ -797,6 +797,35 @@ fn a_held_candidate_is_proposed_for_review_only_when_asked_with_low_confidence_a
     assert_eq!(rejected["facts"], json!([]));
 }
 
+#[test]
+fn only_the_fields_asked_for_become_facts_and_every_field_is_still_compared() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    declare_label_and_release_date(&s);
+
+    let checked = check(&s, &id, &listing(), &["--fields", "label,release_date"]);
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    let mut kinds: Vec<&str> = checked["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| fact["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["label", "release_date"], "{checked}");
+    assert_eq!(
+        checked["not_recorded"],
+        json!([]),
+        "a field not asked for is not a refusal"
+    );
+
+    // The title is not asked for, and is compared all the same.
+    let mut other = listing();
+    other["title"] = json!("Day Signal");
+    let rejected = check(&s, &id, &other, &["--fields", "label", "--dry-run"]);
+    assert_eq!(rejected["verdict"], "rejected", "{rejected}");
+}
+
 fn sandbox_text(sandbox: &Sandbox, id: &str, candidate: &Value) -> String {
     let candidate = candidate.to_string();
     text(

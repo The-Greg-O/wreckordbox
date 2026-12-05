@@ -24,6 +24,10 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **8** (2026-12-05): `lookup check` takes `--fields` (MCP: `fields`): only
+  the fields named become Facts, so a match can give its label and release
+  date without also proposing the source's spelling of the title and artist
+  as a rename. Sections: `lookup-check`.
 - **7** (2026-12-04): Sound profiles. New commands `sound measure`, `sound show`,
   `sound list` and `sound similar` measure how each track sounds with an audio
   model and rank the tracks that sound most like one, with BPM, key, Energy and
@@ -1872,7 +1876,7 @@ answered by `tool:lookup-check`. Argument: `<TRACK_ID>`. Options:
 other name `version`, `duration` in seconds or `m:ss`, `label`,
 `release_date`, any declared kind such as `genre`), `--address` (where it was
 found), `--date YYYY-MM-DD` (when), `--tolerance SECONDS` (3), `--run`,
-`--dry-run`, `--propose-held`. Different title, or no artist in common: `rejected`. Another
+`--dry-run`, `--propose-held`, `--fields FIELD,...`. Different title, or no artist in common: `rejected`. Another
 mix, a remaster on one side only, a duration outside the tolerance, another
 release year or label: `held`. Titles are compared ignoring case,
 apostrophes and punctuation; a mix or remaster after a dash counts as one in
@@ -1885,6 +1889,14 @@ address and the date; fields whose kind is not declared are listed in
 `not_recorded`. A `mix_name` and a `version` that disagree are refused
 (`invalid_candidate`); a bad address or date is `invalid_lookup`.
 
+An accepted candidate's `title` and `artist` are Facts too, and Review
+offers them to the DJ as a rename, also where the source only spells the
+same names its own way ("A & B" for "A, B", no "(Original Mix)"). When you
+are filling in what the Library lacks and not correcting names, pass
+`--fields label,release_date` (MCP: `fields`), naming the fields to record:
+only those become Facts, the others are neither recorded nor listed in
+`not_recorded`, and every field is still compared.
+
 A held candidate makes no Fact unless you pass `--propose-held` (MCP:
 `propose_held`). Then its fields are recorded as an accepted candidate's
 are, but at confidence 0.4 and with the reason "held by lookup check: ..."
@@ -1892,7 +1904,11 @@ that Review shows, and the answer has `"proposed_held": true`; the verdict
 and the Decision stay `held`. Use it when you judge the hold is only a
 missing detail (the source gives no duration) and the DJ should see the
 candidate; say so to the DJ. Never use it to get round a hold for another
-mix, master or release. Projection leaves them waiting (its default is to
+mix, master or release: the one exception is with `--fields`, for a field
+the two share, as when the source lists only the original and the track is
+the extended mix of the same release (its label, its release date). A
+remix is often another label's release; do not take its label from the
+original. Projection leaves them waiting (its default is to
 wait; a policy threshold above 0.4 also holds them), so only the DJ's
 acceptance writes them. Try it with `--dry-run` first.
 
