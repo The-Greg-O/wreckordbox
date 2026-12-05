@@ -146,8 +146,13 @@ pub fn run(
         crate::ledger::begin(run, as_json);
     }
     let client = &mut crate::connect(config)?;
-    if let ReviewCommands::Reject { run: Some(id), .. } | ReviewCommands::Reopen { run: Some(id), .. } = command {
-        client.in_run(Some(wreckordbox_service::ledger::RunArg { id: Some(*id), ..Default::default() }));
+    if let ReviewCommands::Reject { run: Some(id), .. }
+    | ReviewCommands::Reopen { run: Some(id), .. } = command
+    {
+        client.in_run(Some(wreckordbox_service::ledger::RunArg {
+            id: Some(*id),
+            ..Default::default()
+        }));
     }
     match command {
         ReviewCommands::Waiting { filter, compact } => {
@@ -167,7 +172,10 @@ pub fn run(
                 }
                 return Ok(json!(listed).to_string());
             }
-            Ok(waiting_text(&listed))
+            Ok(crate::facts::with_kinds_warning(
+                waiting_text(&listed),
+                listed.kinds_warning.as_deref(),
+            ))
         }
         ReviewCommands::Accept {
             facts,
@@ -218,7 +226,10 @@ pub fn run(
                 return Ok(json!(listed).to_string());
             }
             if listed.rejected.is_empty() {
-                return Ok("No suggestion stands rejected.".to_owned());
+                return Ok(crate::facts::with_kinds_warning(
+                    "No suggestion stands rejected.".to_owned(),
+                    listed.kinds_warning.as_deref(),
+                ));
             }
             let mut out = format!("{} suggestion(s) rejected by the DJ:\n", listed.count);
             for r in &listed.rejected {
@@ -234,7 +245,10 @@ pub fn run(
                     r.rejection.entry
                 );
             }
-            Ok(out)
+            Ok(crate::facts::with_kinds_warning(
+                out,
+                listed.kinds_warning.as_deref(),
+            ))
         }
         ReviewCommands::Reopen {
             facts,
@@ -299,11 +313,15 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
             row
         })
         .collect();
-    json!({
+    let mut answer = json!({
         "count": listed.count,
         "token": listed.token,
         "waiting": rows,
-    })
+    });
+    if let Some(warning) = &listed.kinds_warning {
+        answer["kinds_warning"] = json!(warning);
+    }
+    answer
 }
 
 fn line(out: &mut String, h: &Held) {

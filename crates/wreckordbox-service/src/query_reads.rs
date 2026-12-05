@@ -15,20 +15,20 @@ pub(crate) fn facts(
     request: &Request,
     lookup: &dyn Fn(&str) -> Result<ParentAudio, ServiceError>,
 ) -> Result<Value, ServiceError> {
-    let kinds = Kinds::load(stems.sidecar_dir()).map_err(|e| facts::sidecar_error(&e));
     if request.command == facts::commands::FACTS_KINDS {
-        let kinds = kinds?;
+        let kinds = Kinds::load(stems.sidecar_dir()).map_err(|e| facts::sidecar_error(&e))?;
         return encode(DeclaredKinds {
+            ignored_declarations: kinds.ignored_declarations().to_vec(),
             kinds: kinds.all().to_vec(),
             file: kinds.file().to_path_buf(),
         });
     }
     let wanted: FactsOfTrack = facts::arguments(request)?;
     let found = lookup(&wanted.id)?;
+    let (kinds, kinds_warning) = facts::readable_kinds(stems, wanted.kind.as_deref())?;
     if let Some(kind) = &wanted.kind {
-        let kinds = kinds.as_ref().map_err(Clone::clone)?;
         if kinds.get(kind).is_none() && !kinds.schema_is_broken() {
-            return Err(facts::not_declared(kind, kinds));
+            return Err(facts::not_declared(kind, &kinds));
         }
     }
     let audio = if wanted.check_audio {
@@ -65,13 +65,14 @@ pub(crate) fn facts(
                         .is_some_and(|stored| audio.matches_stored(stored));
                 }
             }
-            if let Some(kind) = kinds.as_ref().ok().and_then(|k| k.get(&fact.kind)) {
+            if let Some(kind) = kinds.get(&fact.kind) {
                 fact.value = kind.normalise(fact.value);
             }
             fact
         })
         .collect();
     encode(TrackFacts {
+        kinds_warning,
         track: found.parent().clone(),
         stale: facts.iter().filter(|f| f.stale).cloned().collect(),
         unverified: facts

@@ -55,6 +55,8 @@ fn a_legacy_label_keeps_its_provenance_and_needs_the_djs_decision() {
         .filter(|k| k["name"] == "label")
         .collect();
     assert_eq!(labels.len(), 1);
+    assert_eq!(kinds["ignored_declarations"], json!(["label"]));
+    assert!(s.cli(&["facts", "kinds"]).stdout.contains("ignored"));
     assert_eq!(labels[0]["built_in"], true);
     let standing = &ok(&s, &["facts", "standing", TRACK, "label"])["standing"];
     for key in [
@@ -164,16 +166,21 @@ fn a_legacy_label_keeps_its_provenance_and_needs_the_djs_decision() {
 fn a_conflicting_legacy_label_declaration_explains_the_type_required() {
     let s = Sandbox::new();
     legacy_sidecar(&s, "integer");
-    for args in [
-        &["facts", "kinds"][..],
-        &["review", "waiting", "--field", "label"],
-    ] {
-        let error = refused(&s, args);
-        let message = error["message"].as_str().unwrap();
-        for word in ["label", "judgement", "text", "integer"] {
-            assert!(message.to_lowercase().contains(word), "{message}");
-        }
+    let error = refused(&s, &["facts", "kinds"]);
+    let message = error["message"].as_str().unwrap();
+    for word in ["label", "judgement", "text", "integer"] {
+        assert!(message.to_lowercase().contains(word), "{message}");
     }
+    std::fs::write(
+        s.sidecar_dir().join("kinds.toml"),
+        "[kinds.label]\nnature='judgement'\nvalue='text'\nchoices=['Cloud Loom']\n",
+    )
+    .unwrap();
+    let error = refused(&s, &["facts", "kinds"]);
+    assert!(
+        error["message"].as_str().unwrap().contains("choices ="),
+        "{error}"
+    );
 }
 
 #[test]
@@ -235,43 +242,212 @@ fn text_competitors_are_surest_then_newest_and_held_is_explicit() {
     for field in ["title", "artist", "genre_field", "label"] {
         let first = fact(&s, TRACK, field, "First", "agent:first", "0.9");
         let second = fact(&s, TRACK, field, "Second", "agent:second", "0.9");
-        let held = ok(&s, &["facts","record",TRACK,field,"Third","--source","agent:third","--confidence","0.4","--reason",REASON])["facts"][0]["id"].as_i64().unwrap();
-        for compact in [false,true] {
-            let mut args = vec!["review","waiting","--field",field];
-            if compact { args.push("--compact"); }
-            let listed = ok(&s,&args);
+        let held = ok(
+            &s,
+            &[
+                "facts",
+                "record",
+                TRACK,
+                field,
+                "Third",
+                "--source",
+                "agent:third",
+                "--confidence",
+                "0.4",
+                "--reason",
+                REASON,
+            ],
+        )["facts"][0]["id"]
+            .as_i64()
+            .unwrap();
+        for compact in [false, true] {
+            let mut args = vec!["review", "waiting", "--field", field];
+            if compact {
+                args.push("--compact");
+            }
+            let listed = ok(&s, &args);
             let rows = listed["waiting"].as_array().unwrap();
-            assert_eq!(rows.iter().map(|r| r["fact"].as_i64().unwrap()).collect::<Vec<_>>(), [second,first,held]);
-            assert_eq!(rows[2]["held"],true);
-            assert_ne!(rows[0]["held"],true);
+            assert_eq!(
+                rows.iter()
+                    .map(|r| r["fact"].as_i64().unwrap())
+                    .collect::<Vec<_>>(),
+                [second, first, held]
+            );
+            assert_eq!(rows[2]["held"], true);
+            assert_ne!(rows[0]["held"], true);
         }
-        let text = s.cli(&["review","waiting","--field",field]).stdout;
-        let rows: Vec<_> = text.lines().filter(|line| line.trim_start().starts_with("Fact ")).collect();
-        for (row,id) in rows.iter().zip([second,first,held]) { assert!(row.contains(&format!("Fact {id}:"))); }
-        assert!(rows[2].split_whitespace().any(|w| w=="held"));
+        let text = s.cli(&["review", "waiting", "--field", field]).stdout;
+        let rows: Vec<_> = text
+            .lines()
+            .filter(|line| line.trim_start().starts_with("Fact "))
+            .collect();
+        for (row, id) in rows.iter().zip([second, first, held]) {
+            assert!(row.contains(&format!("Fact {id}:")));
+        }
+        assert!(rows[2].split_whitespace().any(|w| w == "held"));
     }
 }
 
 #[test]
 fn review_decisions_only_join_an_open_dj_run() {
     let s = Sandbox::new();
-    let start = |source| ok(&s,&["runs","start","--source",source,"--description","Review spellings"])["id"].to_string();
+    let start = |source| {
+        ok(
+            &s,
+            &[
+                "runs",
+                "start",
+                "--source",
+                source,
+                "--description",
+                "Review spellings",
+            ],
+        )["id"]
+            .to_string()
+    };
     let agent = start("agent:catalogue");
     let dj = start("dj");
-    for field in ["title","label"] {
-        let id = fact(&s,TRACK,field,LABEL,"agent:catalogue","0.9").to_string();
-        let token = super::review::token(&s);
-        assert_eq!(refused(&s,&["review","accept",&id,"--source","dj","--run",&agent,"--token",&token])["code"],"review_not_the_djs");
-        for verb in ["reject","reopen","accept"] {
+    for field in ["title", "label"] {
+        let id = fact(&s, TRACK, field, LABEL, "agent:catalogue", "0.9").to_string();
+        for verb in ["reject", "reopen", "accept"] {
             let token = super::review::token(&s);
-            let mut args = vec!["review",verb,&id,"--source","dj","--run",&agent];
-            if verb=="accept" { args.extend(["--token",&token]); }
-            assert_eq!(refused(&s,&args)["code"],"review_not_the_djs");
-            args[6]=&dj;
-            let success = ok(&s,&args);
-            let run = match verb { "reject"=> &success["rejection"]["run"], "reopen"=> &success["reopening"]["run"], _=> &success["run"]["id"] };
-            assert_eq!(run.to_string(),dj);
+            let mut args = vec!["review", verb, &id, "--source", "dj", "--run", &agent];
+            if verb == "accept" {
+                args.extend(["--token", &token]);
+            }
+            assert_eq!(refused(&s, &args)["code"], "review_not_the_djs");
+            args[6] = &dj;
+            let success = ok(&s, &args);
+            let run = match verb {
+                "reject" => &success["rejection"]["run"],
+                "reopen" => &success["reopening"]["run"],
+                _ => &success["run"]["id"],
+            };
+            assert_eq!(run.to_string(), dj);
         }
     }
-    assert_eq!(ok(&s,&["runs","show",&agent])["entries"],json!([]));
+    assert_eq!(ok(&s, &["runs", "show", &agent])["entries"], json!([]));
+}
+
+#[test]
+fn a_bad_kinds_file_warns_on_independent_reads_and_refuses_decisions() {
+    let s = Sandbox::new();
+    let id = fact(&s, TRACK, "label", LABEL, "agent:catalogue", "0.9").to_string();
+    let rejected = fact(&s, TRACK, "title", "Lattice", "agent:catalogue", "0.9").to_string();
+    ok(&s, &["review", "reject", &rejected, "--source", "dj"]);
+    std::fs::write(s.sidecar_dir().join("kinds.toml"), "bad = [").unwrap();
+    for args in [
+        &["review", "waiting"][..],
+        &["review", "waiting", "--compact"],
+        &["review", "rejected"],
+        &["facts", "stale"],
+        &["facts", "standing", TRACK, "label"],
+        &["facts", "show", TRACK],
+        &["facts", "show", TRACK, "--kind", "label"],
+    ] {
+        let answer = ok(&s, args);
+        assert!(answer["kinds_warning"]
+            .as_str()
+            .unwrap()
+            .contains("kinds.toml"));
+        if args[1] == "waiting" {
+            assert_eq!(answer["waiting"][0]["after"], LABEL);
+        }
+        if !args.contains(&"--compact") {
+            assert!(s.cli(args).stdout.contains("kinds.toml"));
+        }
+    }
+    let token = super::review::token(&s);
+    for args in [
+        &["review", "accept", &id, "--source", "dj", "--token", &token][..],
+        &["review", "reject", &id, "--source", "dj"],
+        &["review", "reopen", &rejected, "--source", "dj"],
+        &[
+            "facts",
+            "record",
+            TRACK,
+            "label",
+            "New",
+            "--source",
+            "agent:catalogue",
+        ],
+        &["facts", "standing", TRACK, "custom"],
+        &["facts", "kinds"],
+    ] {
+        assert_eq!(refused(&s, args)["code"], "kinds_file_invalid");
+    }
+}
+
+#[test]
+fn a_trailing_space_in_a_label_proposal_survives_in_the_sidecar() {
+    let s = Sandbox::new();
+    s.edit(|db| {
+        db.set_field(TRACK, rbl_db::write::TrackField::Label, LABEL)
+            .unwrap();
+    });
+    let proposed = format!("{LABEL} ");
+    fact(&s, TRACK, "label", &proposed, "agent:catalogue", "1");
+    assert_eq!(
+        ok(&s, &["facts", "standing", TRACK, "label"])["standing"]["value"],
+        proposed
+    );
+}
+
+#[test]
+fn a_label_dimension_keeps_its_tag_facts_out_of_native_label_review() {
+    let s = Sandbox::new();
+    std::fs::create_dir_all(s.sidecar_dir()).unwrap();
+    std::fs::write(
+        s.sidecar_dir().join("tag-schema.toml"),
+        "version=1\n[dimensions.label]\nterms=[{id='independent',name='Independent'}]\n",
+    )
+    .unwrap();
+    assert_eq!(ok(&s, &["schema", "check"])["valid"], true);
+    fact(&s, TRACK, "label", "independent", "agent:tagger", "1");
+    let listing = ok(&s, &["review", "waiting"]);
+    assert_eq!(listing["count"], 1, "{listing}");
+    assert_eq!(listing["waiting"][0]["field"], "tag");
+    assert_eq!(listing["waiting"][0]["after"]["dimension"], "label");
+    let kinds = ok(&s, &["facts", "kinds"]);
+    let label = kinds["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["name"] == "label")
+        .unwrap();
+    assert_eq!(label["value"], "texts");
+    assert_eq!(label["choices"], json!(["independent"]));
+    let id = listing["waiting"][0]["fact"].to_string();
+    ok(&s, &["review", "reject", &id, "--source", "dj"]);
+    assert_eq!(
+        ok(&s, &["review", "rejected", "--field", "tag"])["count"],
+        1
+    );
+    assert_eq!(
+        ok(&s, &["review", "rejected", "--field", "label"])["count"],
+        0
+    );
+    ok(
+        &s,
+        &["review", "reopen", "--field", "tag", "--source", "dj"],
+    );
+    assert_eq!(ok(&s, &["review", "waiting", "--field", "tag"])["count"], 1);
+
+    // The schema also keeps the single term cardinality of an explicit
+    // older text declaration. In this case the declaration still matters.
+    std::fs::write(
+        s.sidecar_dir().join("kinds.toml"),
+        "[kinds.label]\nnature='judgement'\nvalue='text'\n",
+    )
+    .unwrap();
+    let kinds = ok(&s, &["facts", "kinds"]);
+    let label = kinds["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["name"] == "label")
+        .unwrap();
+    assert_eq!(label["value"], "text");
+    assert_eq!(label["built_in"], false);
+    assert!(kinds.get("ignored_declarations").is_none());
 }

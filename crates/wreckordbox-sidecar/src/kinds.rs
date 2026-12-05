@@ -373,6 +373,7 @@ fn describe(value: &Value) -> &'static str {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kinds {
     declared: Vec<Declaration>,
+    ignored_declarations: Vec<String>,
     file: PathBuf,
     /// The Tag schema, when it is there and cannot be used.
     broken_schema: Option<BrokenSchema>,
@@ -590,6 +591,20 @@ impl Kinds {
     pub fn with_schema(mut self, schema: &TagSchema) -> std::result::Result<Self, Vec<Problem>> {
         let mut problems = Vec::new();
         for dimension in &schema.dimensions {
+            // Before native Label proposals, a schema-only label dimension took
+            // multiple terms. An explicit legacy text declaration took one.
+            let mut dimension_type = ValueType::Texts;
+            if dimension.name == "label" {
+                self.declared.retain(|kind| kind.name != dimension.name);
+                if let Some(at) = self
+                    .ignored_declarations
+                    .iter()
+                    .position(|name| name == "label")
+                {
+                    self.ignored_declarations.remove(at);
+                    dimension_type = ValueType::Text;
+                }
+            }
             let choices: Vec<String> = dimension.terms.iter().map(|term| term.id.clone()).collect();
             let Some(kind) = self
                 .declared
@@ -599,7 +614,7 @@ impl Kinds {
                 self.declared.push(Declaration {
                     name: dimension.name.clone(),
                     nature: Nature::Judgement,
-                    value: ValueType::Texts,
+                    value: dimension_type,
                     choices,
                     closed: true,
                     min: None,
@@ -644,7 +659,7 @@ impl Kinds {
     /// ([`SidecarError::KindsFile`]).
     pub fn load_declared(sidecar_dir: &Path) -> Result<Self> {
         let file = sidecar_dir.join(KINDS_FILE);
-        let mut declared = Self::built_in();
+        let mut kinds = Self::without_declarations(sidecar_dir);
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -666,20 +681,32 @@ impl Kinds {
             // Before native edits recorded these kinds, DJs declared them
             // themselves. Keep compatible declarations readable on upgrade.
             if matches!(name.as_str(), "title" | "artist" | "genre_field" | "label") {
-                if entry.nature == Nature::Judgement
-                    && entry.value == ValueType::Text
-                    && entry.choices.is_empty()
-                    && entry.min.is_none()
-                    && entry.max.is_none()
-                {
-                    continue;
+                let mut conflicts = Vec::new();
+                if entry.nature != Nature::Judgement {
+                    conflicts.push(format!("nature = {}", entry.nature));
                 }
-                return Err(refused(
-                    &file,
-                    format!("{name} is a built-in text Judgement with no choices or bounds. Its declaration conflicts ({} taking {}).", entry.nature, entry.value.name()),
-                ));
+                if entry.value != ValueType::Text {
+                    conflicts.push(format!("value = {}", entry.value.name()));
+                }
+                if !entry.choices.is_empty() {
+                    conflicts.push(format!("choices = {:?}", entry.choices));
+                }
+                if let Some(min) = entry.min {
+                    conflicts.push(format!("min = {min}"));
+                }
+                if let Some(max) = entry.max {
+                    conflicts.push(format!("max = {max}"));
+                }
+                if !conflicts.is_empty() {
+                    return Err(refused(&file, format!(
+                        "{name} is a built-in text Judgement without choices or bounds. Conflicting declaration: {}",
+                        conflicts.join(", ")
+                    )));
+                }
+                kinds.ignored_declarations.push(name);
+                continue;
             }
-            if declared.iter().any(|kind| kind.name == name) {
+            if kinds.get(&name).is_some() {
                 return Err(refused(
                     &file,
                     format!("{name} is a built-in kind and cannot be declared again"),
@@ -704,7 +731,7 @@ impl Kinds {
                     return Err(refused(&file, format!("{name}: min is more than max")));
                 }
             }
-            declared.push(Declaration {
+            kinds.declared.push(Declaration {
                 name,
                 nature: entry.nature,
                 value: entry.value,
@@ -717,11 +744,24 @@ impl Kinds {
                 reserved: false,
             });
         }
-        Ok(Self {
-            declared,
-            file,
+        Ok(kinds)
+    }
+
+    /// The declarations known even when the Sidecar's file cannot be read.
+    #[must_use]
+    pub fn without_declarations(sidecar_dir: &Path) -> Self {
+        Self {
+            declared: Self::built_in(),
+            file: sidecar_dir.join(KINDS_FILE),
+            ignored_declarations: Vec::new(),
             broken_schema: None,
-        })
+        }
+    }
+
+    /// Compatible file declarations superseded by a built-in kind.
+    #[must_use]
+    pub fn ignored_declarations(&self) -> &[String] {
+        &self.ignored_declarations
     }
 
     /// The declaration of the kind called `name`, if it is declared.

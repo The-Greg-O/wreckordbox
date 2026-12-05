@@ -78,6 +78,8 @@ pub struct StaleFact {
 /// The answer of [`STALE`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StaleList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     pub stale: Vec<StaleFact>,
     pub count: usize,
 }
@@ -215,6 +217,7 @@ fn stale(
         });
     }
     Ok(StaleList {
+        kinds_warning: crate::facts::declared_kinds(stems).err().map(|e| e.message),
         count: found.len(),
         stale: found,
     })
@@ -248,9 +251,14 @@ fn canonical(
                 .and_then(|position| i64::try_from(position + 1).ok())
                 .map(|id| (kind.to_owned(), id))
         }),
-        Some(field) if crate::review_text::is_text(field) => value
-            .as_str()
-            .map(|text| (kind.to_owned(), crate::review_text::canonical(text))),
+        Some(field)
+            if crate::review_text::is_text(field)
+                && (field != Field::Label || crate::review_text::native_label_available(stems)) =>
+        {
+            value
+                .as_str()
+                .map(|text| (kind.to_owned(), crate::review_text::canonical(text)))
+        }
         // A tag: its kind is a dimension of the tag panel.
         _ => {
             let panel = crate::tag_panel::Panel::read(library, stems)?;

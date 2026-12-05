@@ -179,6 +179,8 @@ impl Selection {
 /// The answer of `review.waiting`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Waiting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     /// In the Library's track order, then field.
     pub waiting: Vec<Held>,
     pub count: usize,
@@ -228,6 +230,8 @@ pub struct Decided {
 /// The answer of `review.rejected`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RejectedList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     pub rejected: Vec<Rejected>,
     pub count: usize,
 }
@@ -345,6 +349,14 @@ pub(crate) fn answer(
             Err(bad_request("skip_changed needs only listed rows")),
         );
     }
+    if matches!(
+        request.command.as_str(),
+        commands::REVIEW_ACCEPT | commands::REVIEW_REJECT | commands::REVIEW_REOPEN
+    ) {
+        if let Err(error) = crate::facts::declared_kinds(stems) {
+            return (None, Err(error));
+        }
+    }
     let (changed, result) = match request.command.as_str() {
         commands::REVIEW_WAITING => (None, waiting(library, stems, &asked)),
         commands::REVIEW_ACCEPT => {
@@ -410,6 +422,7 @@ fn waiting(library: &OpenLibrary, stems: &Stems, asked: &Selection) -> Result<Va
     }
     let (waiting, library_protected, _) = listing(library, stems, asked)?;
     Ok(json!(Waiting {
+        kinds_warning: crate::facts::declared_kinds(stems).err().map(|e| e.message),
         count: waiting.len(),
         token: token_of(asked, &waiting),
         runs: crate::review_runs::of(stems, &waiting)?,
@@ -1372,7 +1385,8 @@ fn reject(
         .ok_or_else(|| failed("there is no Sidecar to record the rejection in"))?;
     match sidecar
         .reject_in_run(&rows, &source, &command, crate::ledger::joined_run())
-        .map_err(failed)? {
+        .map_err(failed)?
+    {
         Ok(rejection) => {
             let facts: Vec<i64> = chosen.iter().map(|h| h.fact).collect();
             crate::review_runs::decided(stems, "rejected", &facts);
@@ -1417,9 +1431,13 @@ fn rejected_matching(stems: &Stems, asked: &Selection) -> Result<Vec<Rejected>, 
         .into_iter()
         .filter(|r| {
             let o = &r.offered;
-            // A rejected tag is filed under its dimension's id, which is
-            // no field's name (`offered`): it is the field `tag`.
-            let field = field_of(&o.field).unwrap_or(Field::Tag);
+            // The saved tag payload identifies its dimension even if that
+            // dimension shares a native field's name.
+            let field = if o.value.get("dimension").is_some() {
+                Field::Tag
+            } else {
+                field_of(&o.field).unwrap_or(Field::Tag)
+            };
             asked.matches(&o.track, field, &o.source, o.confidence)
         })
         .collect())
@@ -1436,6 +1454,7 @@ fn rejected(stems: &Stems, asked: &Selection) -> Result<Value, ServiceError> {
     }
     let rejected = rejected_matching(stems, asked)?;
     Ok(json!(RejectedList {
+        kinds_warning: crate::facts::declared_kinds(stems).err().map(|e| e.message),
         count: rejected.len(),
         rejected,
     }))
@@ -1486,7 +1505,8 @@ fn reopen(stems: &Stems, request: &Request, asked: &Selection) -> Result<Value, 
         .ok_or_else(|| failed("there is no Sidecar to record the reopening in"))?;
     match sidecar
         .reopen_in_run(&rows, &source, &command, crate::ledger::joined_run())
-        .map_err(failed)? {
+        .map_err(failed)?
+    {
         Ok(reopening) => {
             let facts: Vec<i64> = chosen.iter().map(|r| r.offered.fact).collect();
             crate::review_runs::decided(stems, "reopened", &facts);

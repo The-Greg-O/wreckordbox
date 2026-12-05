@@ -70,6 +70,14 @@ describe("the listing in the view's terms", () => {
     expect(groups[0]!.facts.map((f) => f.fact)).toEqual([3, 4]);
   });
 
+  it("ranks competing spellings inside a Run without moving other rows", () => {
+    const l = listing([
+      held(1, "a", 0.4, "A", "artist"), held(2, "b", 0.3),
+      held(3, "a", 0.9, "B", "artist"), held(4, "a", 0.9, "C", "artist"),
+    ], [{ id: 1, facts: [1, 2, 3, 4] }]);
+    expect(groupByRun(l)[0]?.facts.map(f => f.fact)).toEqual([4, 2, 3, 1]);
+  });
+
   it("puts a Fact whose Run is not named in a group of its own rather than drop it", () => {
     const l = listing([held(3, "10002", 0.8), held(4, "10003", 0.7)], [{ id: 2, facts: [3] }]);
     const groups = groupByRun(l);

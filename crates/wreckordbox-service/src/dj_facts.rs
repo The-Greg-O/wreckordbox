@@ -55,6 +55,10 @@ pub(crate) fn derive(
                 ),
                 "ColorID" => ("prep_colour", colour(value)),
                 "Title" => ("title", text(value)),
+                "LabelID" if !crate::review_text::native_label_available(stems) => (
+                    "label",
+                    Err("the Tag schema does not establish that label is available for native Label Facts".into()),
+                ),
                 "ArtistID" | "GenreID" | "LabelID" => {
                     let (kind, query) = match column {
                         "ArtistID" => ("artist", "SELECT Name FROM djmdArtist WHERE ID=?1"),

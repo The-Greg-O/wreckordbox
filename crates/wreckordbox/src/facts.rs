@@ -311,7 +311,7 @@ pub fn facts(
             Ok(if as_json {
                 json!(shown).to_string()
             } else {
-                shown_text(&shown)
+                with_kinds_warning(shown_text(&shown), shown.kinds_warning.as_deref())
             })
         }
         FactCommands::Standing {
@@ -622,6 +622,13 @@ fn value_text(value: &Value) -> String {
     }
 }
 
+pub(crate) fn with_kinds_warning(mut text: String, warning: Option<&str>) -> String {
+    if let Some(warning) = warning {
+        let _ = write!(text, "\nWarning: {warning}");
+    }
+    text
+}
+
 fn kinds_text(kinds: &DeclaredKinds) -> String {
     let mut rows = vec![["KIND", "NATURE", "VALUE", "DECLARED"].map(str::to_owned)];
     rows.extend(kinds.kinds.iter().map(|kind| {
@@ -631,13 +638,22 @@ fn kinds_text(kinds: &DeclaredKinds) -> String {
             kind.takes(),
             if kind.built_in {
                 "built in"
+            } else if kind.closed {
+                "Tag schema"
             } else {
                 "kinds file"
             }
             .to_owned(),
         ]
     }));
-    format!("{}\nKinds file: {}", table(&rows), kinds.file.display())
+    let mut text = format!("{}\nKinds file: {}", table(&rows), kinds.file.display());
+    for name in &kinds.ignored_declarations {
+        let _ = write!(
+            text,
+            "\n{name}: compatible file declaration ignored (now built in)."
+        );
+    }
+    text
 }
 
 /// Rows as a table: columns two spaces apart, as wide as their longest

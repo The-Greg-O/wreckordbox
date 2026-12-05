@@ -494,6 +494,13 @@ fn proposed(
             no.push(refuse(&refused.code, refused.message));
             continue;
         };
+        if kind == "label" && declared.closed {
+            no.push(refuse(
+                facts::codes::KIND_RESERVED,
+                "The Tag schema uses label for a dimension. This catalogue Label has no separate native Fact kind.".into(),
+            ));
+            continue;
+        }
         if declared.reserved {
             no.push(refuse(
                 facts::codes::KIND_RESERVED,

@@ -1557,9 +1557,11 @@ impl Keeper {
                 self.leave(run.id);
                 return Err(refused);
             }
-            if matches!(request.command.as_str(), REVIEW_ACCEPT | REVIEW_REJECT | REVIEW_REOPEN)
-                && (run.source.kind != SourceKind::Dj
-                    || source.as_ref().is_some_and(|s| s.kind != SourceKind::Dj))
+            if matches!(
+                request.command.as_str(),
+                REVIEW_ACCEPT | REVIEW_REJECT | REVIEW_REOPEN
+            ) && (run.source.kind != SourceKind::Dj
+                || source.as_ref().is_some_and(|s| s.kind != SourceKind::Dj))
             {
                 self.leave(run.id);
                 return Err(crate::review::not_the_dj("deciding a Fact in Review"));

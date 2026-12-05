@@ -31,7 +31,10 @@ pub fn stale(
         return Ok(json!(listed).to_string());
     }
     if listed.stale.is_empty() {
-        return Ok("No Fact is stale.".to_owned());
+        return Ok(crate::facts::with_kinds_warning(
+            "No Fact is stale.".to_owned(),
+            listed.kinds_warning.as_deref(),
+        ));
     }
     let mut out = format!("{} stale Fact(s):\n", listed.count);
     for fact in &listed.stale {
@@ -54,7 +57,10 @@ pub fn stale(
         );
         let _ = writeln!(out, "    {}", fact.remedy);
     }
-    Ok(out.trim_end().to_owned())
+    Ok(crate::facts::with_kinds_warning(
+        out.trim_end().to_owned(),
+        listed.kinds_warning.as_deref(),
+    ))
 }
 
 /// `facts record --dry-run`: every check, and the warnings, with nothing

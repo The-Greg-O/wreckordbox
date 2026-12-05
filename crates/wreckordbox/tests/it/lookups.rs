@@ -852,3 +852,25 @@ fn sandbox_text(sandbox: &Sandbox, id: &str, candidate: &Value) -> String {
         ],
     )
 }
+
+#[test]
+fn catalogue_labels_do_not_become_terms_in_a_label_dimension() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    std::fs::create_dir_all(s.sidecar_dir()).unwrap();
+    std::fs::write(
+        s.sidecar_dir().join("tag-schema.toml"),
+        "version=1\n[dimensions.label]\nterms=[{id='lowfield',name='Lowfield'}]\n",
+    )
+    .unwrap();
+    let mut candidate = listing();
+    candidate["label"] = json!("lowfield");
+    let checked = check(&s, &id, &candidate, &["--fields", "label", "--dry-run"]);
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    assert_eq!(checked["proposed"], json!([]));
+    assert_eq!(checked["not_recorded"][0]["kind"], "label");
+    assert!(checked["not_recorded"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("dimension"));
+}

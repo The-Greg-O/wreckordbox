@@ -23,7 +23,7 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use wreckordbox_sidecar::review::Suggestion;
-use wreckordbox_sidecar::{Fact, FactsSnapshot, Kinds, Nature, SourceKind};
+use wreckordbox_sidecar::{Fact, FactsSnapshot, Nature, SourceKind};
 
 use crate::library::OpenLibrary;
 use crate::projection::{Field, Held};
@@ -33,6 +33,19 @@ use crate::stems::Stems;
 /// The fields whose proposals wait here, in the order rows are listed.
 pub(crate) const FIELDS: [Field; 4] =
     [Field::Title, Field::Artist, Field::GenreField, Field::Label];
+
+/// Stored label Facts have one kind name. Only interpret them as native
+/// spellings when the Tag schema leaves that name available.
+pub(crate) fn native_label_available(stems: &Stems) -> bool {
+    let path = stems
+        .sidecar_dir()
+        .join(wreckordbox_sidecar::TAG_SCHEMA_FILE);
+    match std::fs::read_to_string(path) {
+        Ok(text) => wreckordbox_sidecar::tag_schema::dimension_names(&text)
+            .is_some_and(|names| !names.iter().any(|name| name == "label")),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
 
 /// Why every such row waits: only the DJ decides.
 pub(crate) const REASON: &str = "waits_for_dj";
@@ -121,7 +134,11 @@ pub(crate) fn of_track(
             })
         })
         .collect();
-    rows.sort_by(|a, b| b.confidence.total_cmp(&a.confidence).then(b.fact.cmp(&a.fact)));
+    rows.sort_by(|a, b| {
+        b.confidence
+            .total_cmp(&a.confidence)
+            .then(b.fact.cmp(&a.fact))
+    });
     rows
 }
 
@@ -133,9 +150,6 @@ pub(crate) fn waiting(
     stems: &Stems,
     tracks: &[String],
 ) -> Result<Vec<Held>, ServiceError> {
-    // An incompatible legacy declaration must be reported before its stored
-    // Facts can be offered as native text edits.
-    Kinds::load_declared(stems.sidecar_dir()).map_err(|e| crate::facts::sidecar_error(&e))?;
     let (facts, rejected) = read(stems)?;
     if facts.iter().all(|(_, of)| of.is_empty()) {
         return Ok(Vec::new());
@@ -143,7 +157,10 @@ pub(crate) fn waiting(
     let index = library.index()?;
     let mut by_row: std::collections::BTreeMap<(u32, usize), Vec<Fact>> =
         std::collections::BTreeMap::new();
-    for (at, (_, of)) in facts.into_iter().enumerate() {
+    for (at, (field, of)) in facts.into_iter().enumerate() {
+        if field == Field::Label && !of.is_empty() && !native_label_available(stems) {
+            continue;
+        }
         for fact in of {
             if fact.nature != Nature::Judgement
                 || (!tracks.is_empty() && !tracks.contains(&fact.track_id))
