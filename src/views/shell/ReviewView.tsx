@@ -422,8 +422,8 @@ export function ReviewView({ onListen, onShowFirstBeat, onDragRow, loadedTrackId
         <span className={styles.summary} data-testid="review-summary">
           {shown ? `${trackCount} ${trackCount === 1 ? "track" : "tracks"} · ${factWord(total)} waiting` : "Reading…"}
         </span>
-        <span className={styles.readAt}>
-          {read.at !== null ? `read ${new Date(read.at).toLocaleTimeString()}` : null}
+        <span className={styles.readAt} title={read.at !== null ? `This list was read at ${new Date(read.at).toLocaleTimeString()}` : undefined}>
+          {read.at !== null ? `as of ${new Date(read.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : null}
           {working ? " · a Run is working" : null}
         </span>
       </header>

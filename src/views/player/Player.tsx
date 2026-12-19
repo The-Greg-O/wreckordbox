@@ -2554,7 +2554,8 @@ export const Player = memo(function Player({
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
           <span ref={detailHead} className={styles.playhead} data-testid="large-player-head" aria-hidden />
         </div>
-        <Suspense fallback={<div style={{ minHeight: 59 }} aria-hidden />}><IntakeCueRow key={track?.id ?? "empty"}
+        <div className={styles.cueBand}>
+        <Suspense fallback={<div style={{ minHeight: 59, flex: "1 0 100%" }} aria-hidden />}><IntakeCueRow key={track?.id ?? "empty"}
           gridOnly={drawerOpen}
           ready={cuesOwned && !playback.idle}
           at={hot.at}
@@ -2593,6 +2594,8 @@ export const Player = memo(function Player({
           }}
           failures={writeFailures}
         /></Suspense>
+        {drawerOpen ? null : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}
+        </div>
         {drawerOpen ? (
           <ResizeHandle
             label="Waveform height"
@@ -2601,7 +2604,7 @@ export const Player = memo(function Player({
             bounds={waveBounds}
             onChange={height => updatePreferences("view", setView ? { setViewWaveformHeight: height } : { libraryWaveformHeight: height })}
           />
-        ) : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}
+        ) : null}
         </>
         )}
         </section>

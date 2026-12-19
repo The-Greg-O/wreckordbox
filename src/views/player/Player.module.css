@@ -1433,3 +1433,18 @@ button.cueDelete:disabled { color: var(--c-icon-off); }
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* The large player's control band: the pads and grid, then Stems on the
+   same line where the window has room for both, on its own line where it
+   has not. */
+.cueBand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  min-width: 0;
+}
+.cueBand > * { flex: 1 1 auto; }
+.cueBand > [data-testid="stems-control"] {
+  flex: 1 1 22em;
+  border-left: var(--s-shell-border) solid var(--role-hairline, var(--c-raised));
+}

@@ -422,7 +422,9 @@ export function SetPlanLanes({
       if (absPct >= 3) {
         anchor = tx - estW > PAD_L + 4 ? "end" : "start";
         lx = anchor === "end" ? tx - 5 : tx + 5;
-        ly = Math.min(bpmHeight - 5, Math.max(11, (y1 + y2) / 2 + 3));
+        // The pill sits beside the seam, clear of the plateau it leaves:
+        // under that line for a drop, over it for a rise.
+        ly = delta < 0 ? Math.min(bpmHeight - 4, y1 + 13) : Math.max(11, y1 - 5);
       } else if (delta > 0) {
         anchor = tx + estW / 2 > PAD_L + innerW ? "end" : "middle";
         lx = anchor === "end" ? tx - 3 : tx;
@@ -453,9 +455,12 @@ export function SetPlanLanes({
         if (x2 - x1 >= 38) {
           const cx = (x1 + x2) / 2;
           const y = yOf(b0);
-          const ly = y < padT + 14 ? Math.min(bpmHeight - 4, y + 11) : Math.max(10, y - 5);
-          const collides = placed.some(p => !(cx + 15 < p.l || cx - 15 > p.r) && Math.abs(ly - p.y) < 11);
-          if (!collides) {
+          const below = Math.min(bpmHeight - 4, y + 11);
+          const above = Math.max(10, y - 5);
+          // Try the roomier side of the line first, then the other one.
+          const sides = y < padT + 14 ? [below, above] : [above, below];
+          const ly = sides.find(c => !placed.some(p => !(cx + 15 < p.l || cx - 15 > p.r) && Math.abs(c - p.y) < 11));
+          if (ly !== undefined) {
             placed.push({ l: cx - 15, r: cx + 15, y: ly });
             plateauLabels.push({ id: visibleSlots[pStart]!.track.id, x: cx, y: ly, text: b0.toFixed(0) });
           }
