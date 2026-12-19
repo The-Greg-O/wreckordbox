@@ -269,3 +269,7 @@
 @media (max-width: 800px) {
   .shellInfo { position: absolute; inset: 0 0 0 auto; width: 340px; max-width: 100%; z-index: 3; }
 }
+
+/* With the view shell on, the instrumentation is set in the shell's face
+   like the rest of the window. */
+.shellWindow .cost { font-family: var(--f-shell); font-size: var(--f-size-shell-label); letter-spacing: 0.02em; }
