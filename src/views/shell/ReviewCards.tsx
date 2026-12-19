@@ -343,6 +343,13 @@ export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loade
     const to = event.key === "ArrowDown" ? Math.min(last, index + 1)
       : event.key === "ArrowUp" ? Math.max(0, index - 1)
       : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
+    // Enter on the queue is Listen: the track under judgement goes to the player without leaving the list.
+    if (event.key === "Enter" && !event.repeat && current && canListen(current.track)) {
+      event.preventDefault();
+      event.stopPropagation();
+      onListen(current.track);
+      return;
+    }
     if (to < 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -443,8 +450,8 @@ export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loade
             <span className={styles.inPlayer} data-testid="review-in-player" data-state={loadedTrackId === current.track ? "this" : loadedTrackId === null ? "empty" : "other"}>
               {loadedTrackId === current.track ? "In the player" : loadedTrackId === null ? "Player empty" : "Player has another track"}
             </span>
-            <button type="button" className={styles.button} disabled={!canListen(current.track)} title="Load this track and play it"
-              onClick={(event) => { event.currentTarget.focus(); onListen(current.track); }}>▶ Listen</button>
+            <button type="button" className={styles.button} disabled={!canListen(current.track)} title="Load this track and play it (Enter in the queue)"
+              onClick={(event) => { event.currentTarget.focus(); onListen(current.track); }}>▶ Listen <kbd className={styles.keyHint} aria-hidden>↵</kbd></button>
             <button type="button" className={styles.yes} data-testid="review-accept-all" disabled={busy || protectedLibrary || barAcceptIds.length === 0}
               title={protectedLibrary ? "Library Protection is on — Accept unavailable" : barAcceptIds.length === 0 && live.length > 0 ? "Accept First beat on its own line above" : "Accept every change shown for this track"}
               onClick={once(() => onDecide("accept", barAcceptIds))}>✓ {barAcceptIds.length > 1 ? `Accept all ${barAcceptIds.length}` : "Accept"}</button>

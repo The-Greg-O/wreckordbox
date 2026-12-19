@@ -179,3 +179,16 @@
 .inPlayer, .locked { flex: none; font-size: var(--f-size-shell-label); white-space: nowrap; color: var(--role-text-dim); }
 .inPlayer[data-state="this"] { color: var(--role-accent); }
 .locked { color: var(--role-warn); }
+
+/* The decision sits under what it decides: the cards are as tall as their
+   lines and the track's bar follows them, instead of waiting at the window's
+   floor. A long card still scrolls inside the panel. */
+.detail { grid-template-rows: minmax(0, max-content) auto; align-content: start; background: var(--c-panel); }
+.trackBar { border-bottom: var(--s-shell-border) solid var(--c-black); }
+.keyHint { margin-left: var(--s-shell-space-2); padding: 0 var(--s-shell-space-2); border: var(--s-shell-border) solid var(--role-hairline); border-radius: var(--s-shell-radius); font: inherit; font-size: var(--f-size-shell-label); color: var(--role-text-dim); }
+/* Several facts on one line: each keeps its own column, and an empty one is a
+   dash, not two italic words running into the next label. */
+.pairs { gap: 0 var(--s-shell-space-6); }
+.pair2 { gap: var(--s-shell-space-3); }
+.pairs .none { font-size: 0; }
+.pairs .none::after { content: "—"; font-size: var(--f-size-shell); font-style: normal; }
