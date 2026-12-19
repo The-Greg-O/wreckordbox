@@ -36,7 +36,7 @@
 }
 .switchBtn:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }
 .switchCount {
-  color: var(--role-tab-to-ink, var(--role-tab-to));
+  color: var(--role-warn);
   font-variant-numeric: tabular-nums;
 }
 @container shell (max-width: 800px) {
@@ -72,7 +72,7 @@
   opacity: 0.85;
 }
 .meta[data-low="true"] {
-  border-color: var(--role-tab-to-ink, var(--role-tab-to));
+  border-color: var(--role-warn);
 }
 .metaCompact {
   padding: var(--s-shell-space-1) var(--s-shell-space-2);
@@ -89,9 +89,9 @@
 .meta[data-status="dismissed"] .badge { color: var(--role-text-dim); }
 .lowTag {
   padding: 0 var(--s-shell-space-2);
-  border: var(--s-shell-border) solid var(--role-tab-to-ink, var(--role-tab-to));
+  border: var(--s-shell-border) solid var(--role-warn);
   border-radius: var(--s-shell-radius);
-  color: var(--role-tab-to-ink, var(--role-tab-to));
+  color: var(--role-warn);
   text-transform: uppercase;
   font-size: 0.9em;
 }
@@ -139,7 +139,7 @@
   gap: var(--s-shell-space-2) var(--s-shell-space-3);
   padding-top: var(--s-shell-space-1);
   border-top: var(--s-shell-border) solid var(--role-hairline);
-  color: var(--role-tab-to-ink, var(--role-tab-to));
+  color: var(--role-warn);
 }
 
 /* First beat proposal section inside the Intake track panel. */
@@ -205,7 +205,7 @@
 /* Proposal protection / summary notices in the panel. */
 .protectedNote {
   margin: 0;
-  color: var(--role-tab-to-ink, var(--role-tab-to));
+  color: var(--role-warn);
   font-size: var(--f-size-shell-label);
   line-height: 1.4;
 }

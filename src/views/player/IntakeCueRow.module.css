@@ -137,7 +137,7 @@
    controls, so its coming and going never moves one of them. */
 .off {
   margin-left: var(--s-shell-space-3);
-  color: var(--role-tab-to-ink, var(--role-tab-to));
+  color: var(--role-warn);
   line-height: 1.3;
 }
 .offAction {
@@ -157,7 +157,7 @@
   gap: var(--s-shell-space-4);
   flex-basis: 100%;
   margin: 0;
-  color: var(--role-tab-to-ink, var(--role-tab-to));
+  color: var(--role-warn);
 }
 .dismiss {
   padding: 0 var(--s-shell-space-2);
@@ -206,3 +206,6 @@
   font-size: var(--f-size-shell-label);
   font-weight: 400;
 }
+
+/* The grid's two nudges sit together; the tempo tools start after a gap. */
+.groupEnd { margin-right: var(--s-shell-space-5); }

@@ -71,3 +71,10 @@
 .tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.5; }
 .tag[data-unused] { color: var(--c-text-dim); font-style: italic; }
 .tag[data-off-deck] { text-decoration: underline dashed; text-underline-offset: 3px; }
+
+/* Room to read: the view is mostly words, so it gets the outer margin the
+   Stick view has and a measure a line of prose can hold. */
+.view { padding: var(--s-shell-space-6); gap: var(--s-shell-space-6); }
+.head { max-width: 84ch; gap: var(--s-shell-space-3); }
+.card { min-height: 92px; align-content: start; border-radius: var(--s-shell-radius); }
+.free { border-style: dotted; background: transparent; }

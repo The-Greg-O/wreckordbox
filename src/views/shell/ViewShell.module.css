@@ -306,3 +306,14 @@
     box-shadow: 4px 0 12px rgb(0 0 0 / 0.45);
   }
 }
+
+/* A tab's count is a quiet chip beside its name, lit on the open tab, so the
+   number never runs into the word in a skin whose tab line is the text colour. */
+.count {
+  padding: 0 var(--s-shell-space-2);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-hairline);
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-label);
+}
+.tab[aria-selected="true"] .count { color: var(--role-text-bright); }

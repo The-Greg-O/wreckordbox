@@ -69,12 +69,12 @@ export function TagsView({ libraryAbsent = null }: { libraryAbsent?: string | nu
       <header className={styles.head}>
         <h2 className={styles.title}>{t("Tags")}</h2>
         <p className={styles.lede}>
-          {t("A Stick and the player's Track Filter carry four MyTag categories, and no more. Those four are the deck slots below. Every other dimension is wreckordbox's own: usable here and by an assistant, never on the player.")}
+          {t("The player's Track Filter carries four MyTag categories: the deck slots below. Every other dimension stays in wreckordbox, for you and an assistant.")}
         </p>
         <p className={styles.source} data-testid="tags-source">
           {fromSchema
             ? t("From your Tag schema (tag-schema.toml beside the Library).")
-            : t("There is no Tag schema yet, so these are the Library's own MyTag categories, and all of them are on the deck. A Tag schema is what lets you keep more than four dimensions and choose which four the deck gets.")}
+            : t("No Tag schema yet: these are the Library's own MyTag categories. A Tag schema lets you keep more than four dimensions and choose which four the deck gets.")}
         </p>
         {panel.schemaProblem ? <p className={styles.problem} role="alert">{panel.schemaProblem}</p> : null}
       </header>
@@ -89,8 +89,8 @@ export function TagsView({ libraryAbsent = null }: { libraryAbsent?: string | nu
           {deck.map((dimension, at) => <Dimension key={dimension.id} dimension={dimension} slot={at + 1} />)}
           {Array.from({ length: free }, (_, at) => (
             <div key={`free-${at}`} className={`${styles.card} ${styles.free}`} data-testid="tags-free-slot">
-              <div className={styles.cardHead}><span className={styles.slot}>{deck.length + at + 1}</span><span className={styles.cardName}>{t("Free slot")}</span></div>
-              <p className={styles.cardNote}>{t("No dimension is projected here.")}</p>
+              <div className={styles.cardHead}><span className={styles.slot}>{deck.length + at + 1}</span><span className={styles.cardName}>{t("Unused slot")}</span></div>
+              <p className={styles.cardNote}>{t("Nothing goes to the deck from here.")}</p>
             </div>
           ))}
         </div>
@@ -105,7 +105,7 @@ export function TagsView({ libraryAbsent = null }: { libraryAbsent?: string | nu
           <p className={styles.note} data-testid="tags-own-empty">
             {fromSchema
               ? t("Every dimension of your Tag schema is on the deck. A fifth dimension added to the schema would appear here.")
-              : t("None yet: a dimension beyond the four needs a Tag schema.")}
+              : t("None yet. A fifth dimension needs a Tag schema.")}
           </p>
         ) : (
           <div className={styles.slots}>{own.map((dimension) => <Dimension key={dimension.id} dimension={dimension} slot={null} />)}</div>

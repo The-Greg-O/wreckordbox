@@ -431,13 +431,16 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
         </header>
         <p className={styles.meta} data-testid="stick-meta">{lastLoadedLine(stick.lastLoaded)} · {contentsLine}</p>
         {stick.standIn ? <p className={styles.note} data-testid="stick-folder-destination">Folder destination: files stay in this folder. There is no physical device to eject.</p> : null}
-        <div className={styles.unlock}>
-          <StickUnlock
-            path={stick.path}
-            protection={{ protected: stick.protected, spare: stick.kind === "spare", name: stick.name, revision: 0 }}
-            onChange={readSticks}
-          />
-        </div>
+        <section className={styles.step} data-done={stick.protected ? undefined : ""} aria-label="Step 1: unlock">
+          <StepHead n={1} title={stick.protected ? "Unlock" : "Unlocked"} done={!stick.protected} />
+          <div className={`${styles.stepBody} ${styles.unlock}`}>
+            <StickUnlock
+              path={stick.path}
+              protection={{ protected: stick.protected, spare: stick.kind === "spare", name: stick.name, revision: 0 }}
+              onChange={readSticks}
+            />
+          </div>
+        </section>
 
         {stick.unfinishedWrite ? (
           <p className={styles.problem} role="alert" data-testid="stick-unfinished">{blocked}</p>
@@ -446,6 +449,9 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
         {/* The playlists to load are chosen above everything a choice changes
             (the space line, the summary and its notes), so ticking one never
             moves the next checkbox (round 3 of the user tests). */}
+        <section className={styles.step} data-done={chosen.length > 0 ? "" : undefined} aria-label="Step 2: choose playlists">
+        <StepHead n={2} title="Choose playlists" done={chosen.length > 0} />
+        <div className={styles.stepBody}>
         <div className={styles.chooser}>
           <div className={styles.buttons}>
             <button type="button" aria-expanded={choosing} aria-controls="stick-choose" onClick={() => { setChoosing((open) => !open); }}>
@@ -459,16 +465,16 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
               {contentsRead?.state === "failed" ? <p className={styles.note}>Existing playlist choices could not be read. Check the dry run before loading.</p> : null}
               {playlists.length === 0 ? <p className={styles.note}>The Library has no playlists.</p> : null}
               {playlists.map((p) => (
-                <label key={p.id} style={{ paddingLeft: `calc(${Math.max(0, p.depth - 1)} * var(--s-shell-space-5))` }}>
+                <label key={p.id} data-folder={p.folder ? "" : undefined} style={{ paddingLeft: `calc(${Math.max(0, p.depth - 1)} * var(--s-shell-space-6))` }}>
                   <input type="checkbox" aria-label={p.name + (p.folder ? " (folder: everything in it)" : "")}
                     checked={p.folder ? chosen.includes(p.id) : selection.playlists.includes(p.id)}
                     disabled={!chosen.includes(p.id) && p.folder === false && selection.playlists.includes(p.id)}
                     onChange={() => { choose(p.id); }} />
                   <span data-playlist-name>{p.name}{p.folder ? " (folder: everything in it)" : ""}</span>
-                  {!p.folder && p.tracks !== undefined ? <span className={styles.note}>{p.tracks} tracks</span> : null}
                   {p.smart ? <span className={styles.note} data-smart="" title="An intelligent playlist is loaded as an ordinary playlist holding the tracks its rule matches now. Load again to update it.">intelligent: its tracks now</span> : null}
                   {onStick.includes(p.id) ? <span className={styles.onStick}>on this Stick</span> : !p.folder && contentsRead?.state === "read" && contentsRead.value.onDevice.includes(p.name)
                     ? <span className={styles.note}>same name on this Stick</span> : null}
+                  {!p.folder && p.tracks !== undefined ? <span className={`${styles.note} ${styles.tracks}`}>{p.tracks} tracks</span> : null}
                 </label>
               ))}
             </fieldset>
@@ -483,9 +489,12 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
               <SpaceBar total={total} before={space.freeBefore} after={space.freeAfter} short={shortfall !== null} />
             </>
           ) : (
-            <p data-testid="stick-space-line">
-              {stick.freeBytes === null ? "Free space unknown" : `Free now ${formatBytes(stick.freeBytes)}${total === null ? "" : ` of ${formatBytes(total)}`}`}
-            </p>
+            <>
+              <p data-testid="stick-space-line">
+                {stick.freeBytes === null ? "Free space unknown" : `Free now ${formatBytes(stick.freeBytes)}${total === null ? "" : ` of ${formatBytes(total)}`}`}
+              </p>
+              <SpaceBar total={total} before={stick.freeBytes} after={null} short={false} />
+            </>
           )}
           {shortfall !== null ? <p className={styles.problem} role="alert" data-testid="stick-shortfall">{shortfall}</p> : null}
         </div>
@@ -529,6 +538,8 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
           </div>
           {showChanges && ready !== null ? <ChangeList plan={ready} /> : null}
         </div>
+        </div>
+        </section>
 
         {panel !== undefined && stick.path === selected ? (
           <div className={styles.panel}>
@@ -560,18 +571,18 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
           </section>
         ) : (
           <>
-            <p className={styles.note}>
-              Nothing is written until you hold the button.
-            </p>
+            <StepHead n={3} title="Hold to load" done={false} />
             <StickHoldButton
               name={stick.name}
               kind={stick.kind === "spare" ? "spare" : "gig"}
               enabled={why === null && ready !== null && ready.plan !== null && !loading}
               why={why}
+              next={chosen.length === 0 ? "Choose playlists" : stick.protected ? `Unlock ${stick.name}` : loading ? "Loading" : ready === null ? "Working it out" : "Not ready"}
               binding={binding}
               onHeld={load}
             />
-            {why !== null ? <p id="stick-load-why" className={styles.note} data-testid="stick-load-why">{why}</p> : null}
+            {why !== null ? <p id="stick-load-why" className={`${styles.note} ${styles.why}`} data-testid="stick-load-why">{why}</p> : null}
+            <p className={`${styles.note} ${styles.why}`}>Nothing is written until you hold.</p>
           </>
         )}
         {others.length > 0 ? (
@@ -579,6 +590,16 @@ export function StickLoadView({ devices, selected, library, revision, panel, onE
         ) : null}
       </aside>
     </div>
+  );
+}
+
+/** A step's heading: its number, or a tick once the step is done, and its name. */
+function StepHead({ n, title, done }: { n: number; title: string; done: boolean }) {
+  return (
+    <h3 className={styles.stepHead}>
+      <span className={styles.stepNo} aria-hidden>{done ? "✓" : `0${n}`}</span>
+      <span>{title}</span>
+    </h3>
   );
 }
 

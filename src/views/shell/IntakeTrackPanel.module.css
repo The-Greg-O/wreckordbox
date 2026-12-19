@@ -116,7 +116,7 @@
 .chip[aria-checked="true"] { border-color: var(--role-text-bright); color: var(--role-text-bright); }
 .chip[data-proposed="true"] { border-style: dashed; border-color: var(--role-accent); }
 .chip[data-saved="true"] { box-shadow: inset 0 -2px 0 var(--role-text-dim); }
-.protectedNote { margin: 0 0 var(--s-shell-space-3) 0; color: var(--role-tab-to-ink, var(--role-tab-to)); font-size: var(--f-size-shell-label); line-height: 1.4; }
+.protectedNote { margin: 0 0 var(--s-shell-space-3) 0; color: var(--role-warn); font-size: var(--f-size-shell-label); line-height: 1.4; }
 .swatch { width: 0.7em; height: 0.7em; flex: none; }
 .swatch[data-prep="Pink"] { background: var(--c-comment-pink); }
 .swatch[data-prep="Red"] { background: var(--c-comment-red); }
@@ -128,7 +128,7 @@
 .swatch[data-prep="Purple"] { background: var(--c-comment-purple); }
 
 .failed, .note { margin: 0; line-height: 1.4; }
-.failed { color: var(--role-tab-to-ink, var(--role-tab-to)); }
+.failed { color: var(--role-warn); }
 .note { color: var(--role-text-dim); }
 
 /* The row of actions, at the foot of the panel. */
@@ -167,7 +167,7 @@
   font: inherit;
   font-size: var(--f-size-shell-label);
 }
-.open { color: var(--role-tab-to-ink, var(--role-tab-to)); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.open { color: var(--role-warn); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .secondary { display: inline-flex; align-items: center; gap: var(--s-shell-space-3); margin-left: auto; }
 
 @container shell (max-width: 800px) {
@@ -219,3 +219,23 @@
 }
 
 .markClean[data-choose] { border-color: var(--role-border); background: var(--role-control); color: var(--role-text); font-weight: normal; }
+
+/* Wide windows: the fields and pickers keep a readable measure rather than
+   running the width of a maximised window. */
+.fields, .pickers { max-width: 980px; }
+/* Each Energy level wears its colour at rest, as a line under its number, so
+   the scale reads cool to hot before one is picked. */
+.level { width: 3em; box-shadow: inset 0 -2px 0 var(--level-hue, transparent); }
+.level[data-level="1"] { --level-hue: var(--c-energy-1); }
+.level[data-level="2"] { --level-hue: var(--c-energy-2); }
+.level[data-level="3"] { --level-hue: var(--c-energy-3); }
+.level[data-level="4"] { --level-hue: var(--c-energy-4); }
+.level[data-level="5"] { --level-hue: var(--c-energy-5); }
+.level[data-saved="true"] { box-shadow: inset 0 -2px 0 var(--level-hue, var(--role-text-dim)), inset 0 0 0 1px var(--role-text-dim); }
+/* The one filled button in the view, in the Clean green taken down a step so
+   it leads without shouting over the waveform. */
+.markClean:not(:disabled):not([data-choose]) {
+  border-color: color-mix(in srgb, var(--c-comment-green) 55%, var(--role-ground, #000));
+  background: color-mix(in srgb, var(--c-comment-green) 48%, var(--role-ground, #000));
+  color: var(--role-text-bright);
+}

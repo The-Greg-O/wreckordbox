@@ -25,12 +25,12 @@
 .tagRow[data-unused="true"] { color: var(--role-text-dim); font-style: italic; }
 .tagRow:disabled { cursor: not-allowed; opacity: .5; }
 .single { text-transform: none; letter-spacing: 0; color: var(--role-text-dim); }
-.tagRow[data-state="unmapped"], .tagRow[data-state="proposed"] { border-style: dashed; border-color: var(--role-tab-to-ink, var(--role-tab-to)); }
+.tagRow[data-state="unmapped"], .tagRow[data-state="proposed"] { border-style: dashed; border-color: var(--role-warn); }
 .tagRow[data-state="proposed"] { color: var(--role-text); font-style: italic; flex-wrap: wrap; }
 .tagRow[data-state="proposed-dropped"] { border-style: dashed; border-color: var(--role-border); color: var(--role-text-dim); opacity: 0.65; }
 .tagRow[data-state="proposed-remove"] { border-style: dashed; border-color: var(--c-comment-red); color: var(--role-text-dim); text-decoration: line-through; flex-wrap: wrap; }
 .tagRow[data-edited="true"] { border-style: solid; border-color: var(--role-accent); }
-.proposedMark { color: var(--role-tab-to-ink, var(--role-tab-to)); font-style: normal; font-size: var(--f-size-shell-label); }
+.proposedMark { color: var(--role-warn); font-style: normal; font-size: var(--f-size-shell-label); }
 .removeMark { color: var(--c-comment-red); font-style: normal; font-size: var(--f-size-shell-label); text-decoration: none; }
 .keptMark { color: var(--role-accent); font-style: normal; font-size: var(--f-size-shell-label); margin-left: auto; }
 /* What a single-tag dimension's accept takes off (wbx-hpd). */
@@ -41,7 +41,7 @@
 .dimensionNav { display: flex; flex-wrap: wrap; gap: var(--s-shell-space-3); }
 .dimensionNav button { padding: var(--s-shell-space-2) var(--s-shell-space-3); border-bottom-color: var(--role-border); }
 .dimensionNav button[aria-pressed="true"] { color: var(--role-text-bright); border-bottom-color: var(--role-accent); background: var(--role-selection); }
-.failures { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-shell-space-2); color: var(--role-tab-to-ink, var(--role-tab-to)); }
+.failures { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--s-shell-space-2); color: var(--role-warn); }
 .backdrop {
   position: fixed;
   inset: 0;
@@ -80,3 +80,13 @@
 
 /* What Intake asks for, after the legend: one line, dropped at half width. */
 @container shell (max-width: 800px) { .rule { display: none; } }
+
+/* A tag is a button and looks like one at rest: an outlined row in a column
+   no wider than a tag name needs, so the next tag is a short move away and
+   an unset tag is plainly there to be clicked. */
+.rows { gap: var(--s-shell-space-1); }
+.tagRow { min-height: 22px; border-color: var(--role-hairline); }
+.tagRow[data-state="set"] { border-color: color-mix(in srgb, var(--tag-hue) 60%, var(--role-hairline)); border-left-color: var(--tag-hue); }
+.tagRow[data-state="set"] .stateMark { color: var(--tag-hue); }
+.tagRow[data-unused="true"] { border-style: dotted; }
+.dimension { gap: var(--s-shell-space-3); }

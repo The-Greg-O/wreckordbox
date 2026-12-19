@@ -4,9 +4,9 @@
    second line colour, as the tab's count. */
 
 .view {
-  --iv-queue-w: 280px;
+  --iv-queue-w: clamp(280px, 22cqw, 360px);
   --iv-row-h: 58px; /* docs/design/tokens.md: Intake queue row, three lines */
-  --iv-missing: var(--role-tab-to-ink, var(--role-tab-to));
+  --iv-missing: var(--role-warn);
   display: grid;
   grid-template-columns: var(--iv-queue-w) minmax(0, 1fr);
   min-width: 0;
@@ -149,7 +149,7 @@
   cursor: pointer;
 }
 .offer:hover { border-color: var(--role-accent); }
-.offerCount { color: var(--role-tab-to-ink, var(--role-tab-to)); }
+.offerCount { color: var(--role-warn); }
 
 /* The counter's parts: drawn only at half width, where the heading is the queue. */
 .counterOnly { display: none; }
@@ -205,7 +205,7 @@
   gap: var(--s-shell-space-3) var(--s-shell-space-5);
   padding: var(--s-shell-space-3) var(--s-shell-space-5);
   border-bottom: var(--s-shell-border) solid var(--role-hairline);
-  color: var(--iv-missing, var(--role-tab-to));
+  color: var(--iv-missing, var(--role-warn));
   line-height: 1.4;
 }
 .retry {
@@ -241,3 +241,17 @@
 
 .rowText { display: grid; min-width: 0; gap: 1px; }
 .rowArt { align-self: center; }
+
+/* What to do with a track, said once where the panel is empty (the first
+   visit, and whenever nothing is chosen). */
+.howTo {
+  margin: var(--s-shell-space-5) 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: how;
+  display: grid;
+  gap: var(--s-shell-space-3);
+  color: var(--role-text);
+}
+.howTo li { counter-increment: how; display: grid; grid-template-columns: 3ch minmax(0, 1fr); }
+.howTo li::before { content: "0" counter(how); color: var(--role-text-dim); }

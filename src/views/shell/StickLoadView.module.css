@@ -19,11 +19,40 @@
 
 .main {
   min-width: 0;
-  padding: var(--s-shell-space-5) var(--s-shell-space-6);
+  padding: var(--s-shell-space-6);
   display: flex;
   flex-direction: column;
-  gap: var(--s-shell-space-4);
+  gap: var(--s-shell-space-5);
 }
+/* The steps read as one column of text, not across a maximised window. */
+.main > * { width: 100%; max-width: 860px; }
+
+/* The view is three steps in order: unlock, choose, hold. Each is a panel
+   with its number, which becomes a tick once the step is done. */
+.step {
+  min-width: 0;
+  border: var(--s-shell-border) solid var(--role-hairline);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-panel);
+}
+.stepHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-shell-space-4);
+  margin: 0;
+  padding: var(--s-shell-space-3) var(--s-shell-space-5);
+  font-size: var(--f-size-shell-label);
+  font-weight: 700;
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+  color: var(--role-text-bright);
+}
+.step > .stepHead { border-bottom: var(--s-shell-border) solid var(--role-hairline); }
+.stepNo { min-width: 2ch; color: var(--role-text-dim); font-weight: 400; }
+.step[data-done] .stepNo { color: var(--role-accent); }
+.stepBody { display: grid; gap: var(--s-shell-space-5); padding: var(--s-shell-space-5); min-width: 0; }
+.side > .stepHead { padding: 0; }
+.why { text-align: center; }
 
 .side {
   min-width: 0;
@@ -107,12 +136,14 @@
   color: var(--role-text-dim);
 }
 
-.space p { margin: 0 0 var(--s-shell-space-2); }
+.space p { margin: 0 0 var(--s-shell-space-3); }
 .bar {
   position: relative;
   display: flex;
-  height: 12px;
-  background: var(--role-control);
+  height: 6px;
+  max-width: 420px;
+  border-radius: var(--s-shell-radius);
+  background: var(--role-hairline);
   overflow: hidden;
 }
 .used { background: var(--role-text-dim); }
@@ -146,15 +177,62 @@
 
 .choose {
   margin: var(--s-shell-space-4) 0 0;
-  padding: var(--s-shell-space-3) var(--s-shell-space-4);
-  border: var(--s-shell-border) solid var(--role-hairline);
+  padding: 0;
+  border: 0;
   display: grid;
-  gap: var(--s-shell-space-2);
-  max-height: 320px;
+  min-width: 0;
+  max-height: 340px;
   overflow-y: auto;
 }
-.choose legend { color: var(--role-text-dim); padding: 0 var(--s-shell-space-2); }
-.choose label { display: flex; gap: var(--s-shell-space-3); align-items: baseline; overflow-wrap: anywhere; }
+/* The fieldset's name is for assistive technology; the step's heading says it on screen. */
+.choose legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.choose > .note { margin: 0 0 var(--s-shell-space-3); max-width: 72ch; }
+/* One playlist a row: its tick box, its name, what is known about it, and its size at the right edge. */
+.choose label {
+  display: flex;
+  gap: var(--s-shell-space-4);
+  align-items: center;
+  min-height: var(--s-shell-row-h);
+  padding-right: var(--s-shell-space-4);
+  border-radius: var(--s-shell-radius);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.choose label:hover { background: color-mix(in srgb, var(--role-selection) 45%, transparent); }
+.choose label[data-folder] { margin-top: var(--s-shell-space-2); color: var(--role-text-bright); font-weight: 700; }
+.choose label .tracks { margin-left: auto; white-space: nowrap; }
+.choose input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: var(--s-shell-border) solid var(--role-control);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-ground);
+  cursor: pointer;
+}
+.choose input[type="checkbox"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--role-on-accent);
+  clip-path: polygon(12% 52%, 0 66%, 38% 100%, 100% 22%, 86% 10%, 37% 70%);
+  transform: scale(0);
+}
+.choose input[type="checkbox"]:checked { border-color: var(--role-accent); background: var(--role-accent); }
+.choose input[type="checkbox"]:checked::before { transform: scale(1); }
+.choose input[type="checkbox"]:disabled { opacity: 0.55; cursor: default; }
+.choose input[type="checkbox"]:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 2px; }
 
 .changes {
   margin-top: var(--s-shell-space-4);
@@ -217,8 +295,14 @@
 }
 
 .onStick { color: var(--role-accent); font-size: var(--f-size-shell-label); }
-.choose input { accent-color: var(--role-accent); }
 .choose .note { margin: 0; }
 
 /* The chooser sits above what a choice changes; its own button needs no gap above it. */
 .chooser .buttons { margin-top: 0; }
+.choose { max-height: min(460px, 45vh); }
+/* The list's own disclosure: a line with a caret, not a second button under
+   the step's heading. */
+.view .chooser .buttons > button[aria-controls="stick-choose"] { border-color: transparent; padding-left: 0; color: var(--role-text-bright); }
+.view .chooser .buttons > button[aria-controls="stick-choose"]::before { content: "▸ "; color: var(--role-text-dim); }
+.view .chooser .buttons > button[aria-controls="stick-choose"][aria-expanded="true"]::before { content: "▾ "; }
+.view .chooser .buttons > button[aria-controls="stick-choose"]:hover { border-color: transparent; color: var(--role-accent); }

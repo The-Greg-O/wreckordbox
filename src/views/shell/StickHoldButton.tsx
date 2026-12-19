@@ -59,13 +59,15 @@ function inputElsewhere(): boolean {
   return isTextField(active) || dialogHasInput(active);
 }
 
-export function StickHoldButton({ name, kind, enabled, why, binding, onHeld }: {
+export function StickHoldButton({ name, kind, enabled, why, next, binding, onHeld }: {
   name: string;
   kind: "gig" | "spare";
   /** False while the load cannot start (nothing chosen, too little space, protected, a load running). */
   enabled: boolean;
   /** Why it cannot start, said under it. */
   why: string | null;
+  /** The step still to do before a hold can start, written in the ring in place of the invitation to hold. */
+  next?: string | null;
   /** What a hold confirms: the Stick, its kind and the plan shown; null when nothing can be held for. */
   binding: string | null;
   /** The hold is full, for `bound` (the binding it started on, still the one shown). */
@@ -229,11 +231,11 @@ export function StickHoldButton({ name, kind, enabled, why, binding, onHeld }: {
           <circle className={styles.fill} cx="50" cy="50" r="46" pathLength={100} />
         </svg>
         <span className={styles.label}>
-          <span className={styles.big}>Hold to load</span>
-          <span className={styles.small}>hold {seconds} s · {kind === "spare" ? "Spare stick" : "Gig stick"}</span>
+          <span className={styles.big}>{!enabled && next ? next : "Hold to load"}</span>
+          <span className={styles.small}>{!enabled && next ? `then hold to load ${name}` : `hold ${seconds} s · ${kind === "spare" ? "Spare stick" : "Gig stick"}`}</span>
         </span>
       </button>
-      <p id="stick-load-how" className={styles.how}>
+      <p id="stick-load-how" className={styles.how} data-ready={enabled || undefined}>
         <kbd>Hold L</kbd> or press and hold
         <br />
         {holding ? `Keep holding to load ${name}…` : "release early to cancel"}

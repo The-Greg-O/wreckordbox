@@ -182,7 +182,7 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             className={styles.text}
             type="text"
             aria-label="Filter text"
-            placeholder="Text"
+            placeholder="Search text"
             value={model.text}
             title="Filter text. Down or Enter moves to the first track; Escape closes an open panel, then clears the text."
             onChange={(event) => onChange({ ...model, text: event.target.value })}

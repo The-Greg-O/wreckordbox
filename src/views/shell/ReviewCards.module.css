@@ -142,3 +142,36 @@
 .firstBeat > button { order: -1; flex: none; }
 .line dd:has(.firstBeat) { white-space: normal; overflow: visible; padding: 3px 0; }
 .flags { color: var(--role-text-dim); font-size: var(--f-size-shell-label); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+
+/* The comparison shows what changes without voting on it: the value in hand
+   is a quiet struck line, the proposal carries the accent, and red and green
+   are left to the Reject and Accept buttons. */
+.card[data-side="now"] { border-top-color: var(--role-hairline); }
+.card[data-side="proposed"] { border-top-color: var(--role-accent); }
+.card[data-side="now"] .line[data-changed] {
+  background: color-mix(in srgb, var(--role-selection) 40%, transparent);
+  box-shadow: inset 3px 0 0 var(--role-control);
+}
+.card[data-side="now"] .line[data-changed] dd { text-decoration-color: var(--role-text-dim); }
+.card[data-side="proposed"] .line[data-changed] {
+  background: color-mix(in srgb, var(--role-accent) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--role-accent);
+}
+/* Energy in its own colours, as the Library's pips are. */
+.energy[data-level="1"] .pip[data-on] { background: var(--c-energy-1); }
+.energy[data-level="2"] .pip[data-on] { background: var(--c-energy-2); }
+.energy[data-level="3"] .pip[data-on] { background: var(--c-energy-3); }
+.energy[data-level="4"] .pip[data-on] { background: var(--c-energy-4); }
+.energy[data-level="5"] .pip[data-on] { background: var(--c-energy-5); }
+/* The bare number beside the bar is the proposer's confidence: say so. */
+.sure::before {
+  content: "confidence";
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-label);
+  letter-spacing: var(--f-tracking-shell-label);
+  text-transform: uppercase;
+}
+.cardBody { padding: var(--s-shell-space-4) var(--s-shell-space-5); }
+/* Text first (principle 1): the cards carry no sleeve. */
+.art { display: none; }
+.cardBody { grid-template-columns: minmax(0, 1fr); }

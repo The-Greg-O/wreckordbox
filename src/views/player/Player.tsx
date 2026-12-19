@@ -2483,7 +2483,10 @@ export const Player = memo(function Player({
       />
     );
     if (!large) return strip;
-    const collapseEmptySetWave = drawerOpen && setView && !track;
+    // An empty deck is its strip alone, in every view: the detail well, the
+    // cue and grid tools and Stems have nothing to act on, and the list
+    // below gets their room until a track is loaded.
+    const collapseEmptySetWave = !track;
     const waveHeight = setView ? preferences.view.setViewWaveformHeight : preferences.view.libraryWaveformHeight;
     const waveBounds = setView ? SET_VIEW_WAVEFORM_HEIGHT : WAVEFORM_HEIGHT;
     return (
@@ -2495,7 +2498,7 @@ export const Player = memo(function Player({
           data-wave-collapsed={collapseEmptySetWave ? "empty" : undefined}
           style={drawerOpen ? { "--lp-wave-h": `min(${waveHeight}px, var(--drawer-height-cap, ${setView ? "42vh" : "32vh"}))` } as React.CSSProperties : undefined}
         >
-        {drawerOpen ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} padKeys={padKeysSaid} /> : null}
+        {drawerOpen && track ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} padKeys={padKeysSaid} /> : null}
         {collapseEmptySetWave ? null : (
         <>
         <div

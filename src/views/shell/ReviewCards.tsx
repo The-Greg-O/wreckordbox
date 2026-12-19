@@ -71,7 +71,7 @@ function energy(value: unknown): ReactNode {
   const level = typeof value === "number" ? Math.max(0, Math.min(5, Math.round(value))) : 0;
   if (level === 0) return <span className={styles.none}>not set</span>;
   return (
-    <span className={styles.energy} aria-label={`Energy ${level} of 5`}>
+    <span className={styles.energy} data-level={level} aria-label={`Energy ${level} of 5`}>
       {[1, 2, 3, 4, 5].map((at) => <span key={at} className={styles.pip} data-on={at <= level || undefined} aria-hidden />)}
       <span className={styles.energyNumber}>{level}</span>
     </span>

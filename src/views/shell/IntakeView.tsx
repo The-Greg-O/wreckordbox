@@ -1024,6 +1024,12 @@ export function IntakeView(props: IntakeViewProps) {
       ) : (
         <section className={styles.panel} aria-label={t("Track")} data-testid="intake-panel">
           <p className={styles.hint}>{t("Choose a track in the queue to load it into the player.")}</p>
+          <ol className={styles.howTo} data-testid="intake-how">
+            <li>{t("Listen, and give it an Energy.")}</li>
+            <li>{t("Click the tags that fit.")}</li>
+            <li>{t("Check its hot cues and its grid.")}</li>
+            <li>{t("Mark it done: it leaves the queue and the next track loads.")}</li>
+          </ol>
           {note !== null ? <p className={styles.hint} data-testid="intake-note" role="status">{note}</p> : null}
           {page?.suggestionsUnavailable != null ? (
             <p className={styles.hint} data-testid="intake-suggestions-unavailable">{t("Proposed titles, artists and tags could not be read")}: {page.suggestionsUnavailable}</p>

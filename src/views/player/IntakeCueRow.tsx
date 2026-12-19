@@ -170,6 +170,17 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         >
           ◀
         </button>
+        <button
+          type="button"
+          className={`${styles.button} ${styles.groupEnd}`}
+          aria-label="Shift the grid later"
+          title={gridOn ? NUDGE_TITLE("later") : why}
+          disabled={!gridOn}
+          {...grid.later}
+          onKeyDown={nudgeKey(1)}
+        >
+          ▶
+        </button>
         <label className={styles.label}>BPM <input className={styles.bpm} data-testid="intake-grid-bpm"
           aria-label="Grid BPM" inputMode="decimal" disabled={!gridOn}
           title={gridOn ? "Edit BPM and press Enter; keeps the first beat" : why}
@@ -187,17 +198,6 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         <button type="button" className={styles.button} aria-label="Halve grid BPM" disabled={!gridOn}
           title={gridOn ? "Halve BPM, keeping the first beat · Undo available" : why}
           onKeyDown={noRepeat} onClick={grid.halve}>÷2</button>
-        <button
-          type="button"
-          className={styles.button}
-          aria-label="Shift the grid later"
-          title={gridOn ? NUDGE_TITLE("later") : why}
-          disabled={!gridOn}
-          {...grid.later}
-          onKeyDown={nudgeKey(1)}
-        >
-          ▶
-        </button>
         <button
           type="button"
           className={styles.button}

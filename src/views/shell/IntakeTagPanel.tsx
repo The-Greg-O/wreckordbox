@@ -169,7 +169,7 @@ export function IntakeTagPanel({
       {panel?.source === "my_tags" && panel.dimensions.some((d) => d.tags.some((tag) => tag.unused))
         ? <p className={styles.hint}>{t("Dimmed tags are unused in the Library.")}</p> : null}
       {panel && panel.dimensions.length === 0 ? <p className={styles.hint}>{t("There are no tags to set: the Library has no MyTags and there is no Tag schema.")}</p> : null}
-      <div className={styles.dimensions} style={{ gridTemplateColumns: `repeat(${Math.min(columns, count) || 1}, minmax(0, 1fr))` }}>
+      <div className={styles.dimensions} style={{ gridTemplateColumns: `repeat(${Math.min(columns, count) || 1}, minmax(0, 34ch))` }}>
         {panel?.dimensions.map((dimension, at) => (
           <DimensionRows
             key={dimension.id}

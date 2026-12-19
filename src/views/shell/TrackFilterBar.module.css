@@ -215,3 +215,19 @@
   color: var(--role-text);
   white-space: nowrap;
 }
+
+/* One height for every control on the bar, so the row reads as one line of
+   chips rather than boxes of four sizes. */
+.control, .choice, .clear, .text { min-height: 20px; line-height: 16px; }
+.row { padding-block: var(--s-shell-space-3); gap: var(--s-shell-space-3) var(--s-shell-space-4); }
+.text { flex: 0 1 18ch; padding-inline: var(--s-shell-space-3); }
+.text::placeholder { color: var(--role-text-dim); opacity: 1; }
+/* "Any" is how the bar rests, so it is not lit: the accent fill is kept for
+   a level that narrows the list. What is picked is said after the group. */
+.energy .choice[aria-label="Any Energy"][aria-pressed="true"] {
+  background: transparent;
+  color: var(--role-text);
+  border-color: var(--role-control);
+}
+.energySaid { order: 1; min-width: 6ch; color: var(--role-accent); }
+.count { color: var(--role-text); }
