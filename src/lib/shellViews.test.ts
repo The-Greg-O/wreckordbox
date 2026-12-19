@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { dispatch, type Platform } from "./shortcuts";
-import { SHELL_VIEWS, shellViewForKey } from "./shellViews";
+import { SHELL_VIEWS, shellViewForKey, shellViewHolds } from "./shellViews";
 
 const linux: Platform = { mac: false, linux: true };
 const list = { tagName: "DIV" };
@@ -55,5 +55,16 @@ describe("the shell's views", () => {
     expect(dispatch({ key: "2" }, linux, list)).toBe("hotCueB");
     expect(dispatch({ key: "3" }, linux, list)).toBe("hotCueC");
     expect(dispatch({ key: "4" }, linux, list)).toBe("beatLoop1");
+  });
+
+  it("say which keys they hold, so nothing prints one against a deck command", () => {
+    expect(shellViewHolds({ key: "1" })).toBe(true);
+    expect(shellViewHolds({ key: "5" })).toBe(true);
+    expect(shellViewHolds({ key: "6" })).toBe(false);
+    expect(shellViewHolds({ key: "1", metaKey: true })).toBe(false);
+    expect(shellViewHolds({ key: "" })).toBe(false);
+    // A view moved to another key gives the old one back.
+    expect(shellViewHolds({ key: "1" }, { viewLibrary: { key: "F5" } })).toBe(false);
+    expect(shellViewHolds({ key: "F5" }, { viewLibrary: { key: "F5" } })).toBe(true);
   });
 });

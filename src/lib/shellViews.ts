@@ -20,7 +20,7 @@
  * without anyone's keys changing.
  */
 import {
-  chordMatches, isTyping, type Action, type FocusTarget, type KeyChord, type KeyOverrides, type Platform,
+  chordMatches, isTyping, sameChord, type Action, type FocusTarget, type KeyChord, type KeyOverrides, type Platform,
 } from "./shortcuts";
 
 export type ShellView = "library" | "intake" | "review" | "tags" | "stick";
@@ -60,6 +60,16 @@ export const DEFAULT_SHELL_VIEW: ShellView = "library";
 export function shellViewChord(view: ShellView, overrides: KeyOverrides = {}): KeyChord {
   const entry = SHELL_VIEWS.find((candidate) => candidate.id === view);
   return (entry && overrides[entry.action]) ?? entry?.chord ?? { key: "" };
+}
+
+/**
+ * Whether a view holds this key. With the shell on, a deck command bound to
+ * the same key never hears it, so nothing should print the key against that
+ * command: its pad or button is the way to it until the DJ gives it another.
+ */
+export function shellViewHolds(chord: KeyChord, overrides: KeyOverrides = {}): boolean {
+  if (chord.key === "") return false;
+  return SHELL_VIEWS.some((view) => sameChord(shellViewChord(view.id, overrides), chord));
 }
 
 /**

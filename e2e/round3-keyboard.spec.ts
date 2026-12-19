@@ -68,21 +68,21 @@ test.describe("9: Energy keys are never silent", () => {
     await expect(row.getByRole("radiogroup")).toHaveAttribute("aria-label", before!);
   });
 
-  test("the Energy heading says its keys, the pads carry theirs, and the drawer lists them", async ({ page }) => {
+  test("the Energy heading says its keys; a key a view holds is not printed against a hot cue", async ({ page }) => {
     await open(page, "?writable=1");
     await expect(page.getByRole("columnheader", { name: /^Energy/ })).toHaveAttribute("title", /Shift\+1 to Shift\+5/);
     await titles(page).nth(3).dblclick();
     await page.getByRole("button", { name: "Show detail waveform" }).click();
-    await expect(page.getByTestId("drawer-pad-keys")).toHaveText("Hot cue keys: A 1 · B 2 · C 3");
+    // 1 to 3 are the views' with the shell on, so the pads have no keys to say.
+    await expect(page.getByTestId("drawer-pad-keys")).toHaveText("Hot cues have no keys");
     await tab(page, "Intake").click();
     const pads = player(page).getByRole("group", { name: "Hot cue pads" });
-    await expect(pads.getByRole("button", { name: "Hot cue A", exact: true }).locator("kbd")).toHaveText("1");
-    await expect(pads.getByRole("button", { name: "Hot cue C", exact: true }).locator("kbd")).toHaveText("3");
-    await expect(pads.getByRole("button", { name: "Hot cue E", exact: true }).locator("kbd")).toHaveCount(0);
+    await expect(pads.getByRole("button", { name: "Hot cue A", exact: true }).locator("kbd")).toHaveCount(0);
+    await expect(pads.getByRole("button", { name: "Hot cue A", exact: true })).toHaveAttribute("title", /no key/);
     await expect(pads.getByRole("button", { name: "Hot cue E", exact: true })).toHaveAttribute("title", /no key/);
     await shot(page, "9-pad-keys");
     await openPalette(page, "hot cue a");
-    await expect(palette(page).getByRole("option", { name: /Set Hot Cue A/ }).first()).toContainText("1");
+    await expect(palette(page).getByRole("option", { name: /Set Hot Cue A/ }).first().locator("kbd")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await openPalette(page, "energy 5");
     await expect(palette(page).locator('[data-entry="library-energy5"]')).toContainText(/shift \+ 5/i);

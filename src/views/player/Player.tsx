@@ -101,6 +101,7 @@ import {
   beatNudgeFor, beatWait, inPhaseAt, MAX_TEMPO, MIN_TEMPO, syncTo, tempoFor, type Deck as SyncDeck,
 } from "@/lib/sync";
 import { BINDINGS, describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
+import { shellViewHolds } from "@/lib/shellViews";
 import { PALETTE_SURFACE } from "@/lib/paletteSurface";
 import { runCommand, type CommandHandler, type CommandHandlers, type CommandInput } from "@/lib/commands";
 import { useCommands } from "@/store/useCommands";
@@ -2247,12 +2248,15 @@ export const Player = memo(function Player({
    */
   const keyOverrides = keyMap(preferences.keyboard);
   // Each hot cue pad's key as printed, or null: A to C have 1 to 3 in the
-  // Export preset, the rest none until the DJ gives them one.
+  // Export preset, the rest none until the DJ gives them one. In the view
+  // shell (`compact`) a key a view holds is not the pad's, so it is not said.
   const padKey = useCallback((letter: string): string | null => {
     const binding = BINDINGS.find((b) => b.deck === deck && b.action === `hotCue${letter}`);
     const chord = binding === undefined ? undefined : keyOverrides[binding.id] ?? binding.chord;
-    return chord === undefined || chord.key === "" ? null : describeChord(chord, platform);
-  }, [deck, keyOverrides, platform]);
+    if (chord === undefined || chord.key === "") return null;
+    if (compact && shellViewHolds(chord, keyOverrides)) return null;
+    return describeChord(chord, platform);
+  }, [compact, deck, keyOverrides, platform]);
   const padKeysSaid = ["A", "B", "C", "D"].map((letter) => [letter, padKey(letter)] as const)
     .filter(([, key]) => key !== null).map(([letter, key]) => `${letter} ${key}`).join(" · ");
   // The key printed on "First beat": the DJ's own, else the binding's U.

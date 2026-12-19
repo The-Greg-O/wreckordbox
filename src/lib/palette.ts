@@ -26,7 +26,7 @@ import { LIBRARY_ENERGY } from "./libraryEnergy";
 import type { BrowserSide } from "./browserFocus";
 import type { CommandScope } from "./commands";
 import { menuBarItem } from "./menuBar";
-import { SHELL_VIEWS, shellViewChord } from "./shellViews";
+import { SHELL_VIEWS, shellViewChord, shellViewHolds } from "./shellViews";
 import { SKIN_IDS, SKINS, type SkinChoice } from "./skins";
 import { TARGET_ACTIONS } from "./targetList";
 import { GO_TO_TREE } from "./shellTreeOverlay";
@@ -533,6 +533,8 @@ export function paletteChord(entry: PaletteEntry, overrides: KeyOverrides = {}):
   let found: KeyChord | undefined;
   if (key.from === "binding") {
     found = overrides[key.id] ?? BINDINGS.find((row) => row.id === key.id)?.chord;
+    // The palette is the shell's, where a view's key never reaches the deck.
+    if (found !== undefined && shellViewHolds(found, overrides)) return null;
   } else if (key.from === "view") {
     const view = SHELL_VIEWS.find((candidate) => candidate.action === key.action);
     found = view ? shellViewChord(view.id, overrides) : undefined;
