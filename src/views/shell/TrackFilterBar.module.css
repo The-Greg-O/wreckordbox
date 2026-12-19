@@ -220,7 +220,7 @@
    chips rather than boxes of four sizes. */
 .control, .choice, .clear, .text { min-height: 20px; line-height: 16px; }
 .row { padding-block: var(--s-shell-space-3); gap: var(--s-shell-space-3) var(--s-shell-space-4); }
-.text { flex: 0 1 18ch; padding-inline: var(--s-shell-space-3); }
+.text { flex: 1 1 10ch; max-width: 20ch; min-width: 10ch; padding-inline: var(--s-shell-space-3); }
 .text::placeholder { color: var(--role-text-dim); opacity: 1; }
 /* "Any" is how the bar rests, so it is not lit: the accent fill is kept for
    a level that narrows the list. What is picked is said after the group. */
@@ -231,3 +231,6 @@
 }
 .energySaid { order: 1; min-width: 6ch; color: var(--role-accent); }
 .count { color: var(--role-text); }
+/* With no filter set, Clear and Save have nothing to act on: they are not
+   drawn, so the bar holds one row and they appear with the first filter. */
+.actions > button:disabled { display: none; }

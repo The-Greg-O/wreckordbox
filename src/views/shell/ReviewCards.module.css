@@ -175,3 +175,7 @@
 /* Text first (principle 1): the cards carry no sleeve. */
 .art { display: none; }
 .cardBody { grid-template-columns: minmax(0, 1fr); }
+/* Beside Listen: whether the player holds the track under judgement, and why Accept is off. */
+.inPlayer, .locked { flex: none; font-size: var(--f-size-shell-label); white-space: nowrap; color: var(--role-text-dim); }
+.inPlayer[data-state="this"] { color: var(--role-accent); }
+.locked { color: var(--role-warn); }

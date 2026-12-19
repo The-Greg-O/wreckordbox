@@ -439,6 +439,10 @@ export function ReviewCards({ rows, deckOf, board, busy, protectedLibrary, loade
               {live.length === 0 ? "Nothing left to decide on this track."
                 : `${live.length} ${live.length === 1 ? "change" : "changes"} proposed by ${sources}. Decide each on its line (Y accepts, N rejects), or all here.`}
             </span>
+            {protectedLibrary && live.length > 0 ? <span className={styles.locked} data-testid="review-locked">Library is read-only: Accept is off</span> : null}
+            <span className={styles.inPlayer} data-testid="review-in-player" data-state={loadedTrackId === current.track ? "this" : loadedTrackId === null ? "empty" : "other"}>
+              {loadedTrackId === current.track ? "In the player" : loadedTrackId === null ? "Player empty" : "Player has another track"}
+            </span>
             <button type="button" className={styles.button} disabled={!canListen(current.track)} title="Load this track and play it"
               onClick={(event) => { event.currentTarget.focus(); onListen(current.track); }}>▶ Listen</button>
             <button type="button" className={styles.yes} data-testid="review-accept-all" disabled={busy || protectedLibrary || barAcceptIds.length === 0}

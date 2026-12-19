@@ -115,7 +115,7 @@ export function WaveformThemeChooser() {
         <svg className={styles.glyph} viewBox="0 0 12 10" aria-hidden>
           <path d="M1 4v2M3 2v6M5 3v4M7 0v10M9 2v6M11 4v2" stroke="currentColor" strokeWidth="1.2" fill="none" />
         </svg>
-        <span className={styles.word} aria-hidden>{t("wave")}</span>
+        <span className={styles.word} aria-hidden>{t("wave colours")}</span>
         <span className={styles.name} data-wave-name="">{label}</span>
         <span className={styles.caret} aria-hidden>▾</span>
       </button>
