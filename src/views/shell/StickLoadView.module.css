@@ -306,3 +306,20 @@
 .view .chooser .buttons > button[aria-controls="stick-choose"]::before { content: "▸ "; color: var(--role-text-dim); }
 .view .chooser .buttons > button[aria-controls="stick-choose"][aria-expanded="true"]::before { content: "▾ "; }
 .view .chooser .buttons > button[aria-controls="stick-choose"]:hover { border-color: transparent; color: var(--role-accent); }
+
+/* A wide window: the playlists to choose sit beside what the choice does
+   (space, then the load's summary), so ticking one shows its effect without
+   scrolling past the list. */
+@container shell (min-width: 1500px) {
+  .main > * { max-width: 1280px; }
+  .stepBody:has(> .chooser) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: var(--s-shell-space-6);
+    align-items: start;
+  }
+  .stepBody:has(> .chooser) > .chooser { grid-column: 1; grid-row: 1 / span 2; }
+  .stepBody:has(> .chooser) > .space,
+  .stepBody:has(> .chooser) > .summary { grid-column: 2; }
+  .choose { max-height: min(640px, 58vh); }
+}

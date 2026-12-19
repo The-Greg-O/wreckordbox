@@ -239,3 +239,10 @@
   background: color-mix(in srgb, var(--c-comment-green) 48%, var(--role-ground, #000));
   color: var(--role-text-bright);
 }
+/* On a light skin the same green is taken down toward ink, not toward the
+   paper, so it stays a dark button with light text. */
+:global(:root[data-theme-mode="light"]) .markClean:not(:disabled):not([data-choose]) {
+  border-color: color-mix(in srgb, var(--c-comment-green) 55%, #000);
+  background: color-mix(in srgb, var(--c-comment-green) 48%, #000);
+  color: #fff;
+}
