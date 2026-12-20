@@ -233,7 +233,9 @@
 /* Leave room for the longer macOS command hint and Intake count at 640px: the tabs drop their key caps so
    they and the palette's opener share the bar without running off its end.
    The keys still work; the palette lists them. */
-@container shell (max-width: 680px) {
+/* 760 and not less: with a count on Intake and on Review the key caps are the
+   first thing to go, before the Stick tab meets the waveform chooser. */
+@container shell (max-width: 760px) {
   .tab { padding: 0 var(--s-shell-space-4); }
   .tab .key { display: none; }
 }
@@ -317,3 +319,10 @@
   font-size: var(--f-size-shell-label);
 }
 .tab[aria-selected="true"] .count { color: var(--role-text-bright); }
+
+/* The smallest window (288 px: 360 at 125%): two counts and five names only
+   fit with the tabs and the chips drawn tight. */
+@container shell (max-width: 330px) {
+  .tab { padding: 0 var(--s-shell-space-1); gap: var(--s-shell-space-1); }
+  .count { padding: 0 1px; }
+}

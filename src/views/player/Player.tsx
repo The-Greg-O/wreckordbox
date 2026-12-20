@@ -944,7 +944,8 @@ export const Player = memo(function Player({
     if (isTyping(target) || target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog')) return;
     const toggle = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
       && (event.code === "KeyW" || event.key.toLowerCase() === "w");
-    const close = event.key === "Escape" && drawerOpen;
+    // Escape is the narrow tree's first while it is drawn over the view.
+    const close = event.key === "Escape" && drawerOpen && !target?.closest("[data-tree-open]");
     if (!toggle && !close) return;
     event.preventDefault();
     event.stopPropagation();

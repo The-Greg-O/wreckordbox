@@ -192,3 +192,32 @@
 .pair2 { gap: var(--s-shell-space-3); }
 .pairs .none { font-size: 0; }
 .pairs .none::after { content: "—"; font-size: var(--f-size-shell); font-style: normal; }
+
+/* The detail is one column as wide as the panel: without a stated column the
+   bar's single line of text set the width and pushed the Proposed card and
+   the decisions out of a narrow window. */
+.detail { grid-template-columns: minmax(0, 1fr); }
+.trackBar { flex-wrap: wrap; }
+/* Without the tree's width to spare, Proposed goes under Now and the detail
+   scrolls as one, so neither card is squeezed to half a narrow window. */
+@container shell (max-width: 800px) {
+  .detail { overflow: auto; grid-template-rows: max-content auto; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .card { overflow: visible; }
+  .card + .card { border-left: 0; }
+  .barSummary { flex-basis: 100%; white-space: normal; }
+}
+/* A narrow Proposed card: the value keeps the line, and how sure the proposal
+   is and its decision take a second one, so neither is pushed off the card. */
+.card { container: review-card / inline-size; }
+@container review-card (max-width: 440px) {
+  .hunk { grid-template-columns: 13ch minmax(0, 1fr) auto; grid-template-rows: minmax(28px, auto) minmax(26px, auto); }
+  .hunk > dd { grid-column: 2 / -1; }
+  .hunk > .sure { grid-column: 1 / 3; grid-row: 2; justify-self: start; }
+  .hunk > .decide { grid-column: 3; grid-row: 2; }
+}
+/* A changed value is read whole on both cards: a long title wraps instead of
+   ending in an ellipsis where the two differ. Accept and Reject stand far
+   enough apart that neither is pressed for the other. */
+.line[data-changed] dd { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; padding: 3px 0; }
+.hunk .decide { gap: var(--s-shell-space-6); }

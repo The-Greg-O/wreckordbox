@@ -57,9 +57,9 @@
 }
 
 /* One face for the whole line: the underruns readout is drawn in the line's
-   own type and case, and a zero is as quiet as the version beside it. */
+   own type and case. A zero is the line's dim text and no fainter: dimmed
+   again it cannot be read on a light skin. */
 .line :global([data-testid="underrun-count"]) { font: inherit; text-transform: lowercase; }
-.line :global([data-testid="underrun-count"][data-zero="true"]) { opacity: 0.7; }
 /* A protected Stick or a read-only Library is a state, not an alarm: the
    chip is quiet until it is unlocked, when it takes the accent. */
 .line button[data-stick-protection="unlocked"] { border-color: var(--role-accent); color: var(--role-text); }

@@ -35,8 +35,10 @@
   font-weight: 600;
 }
 .switchBtn:focus-visible { outline: var(--s-shell-border) solid var(--role-accent); outline-offset: 1px; }
+/* A count is not a warning: it takes its button's ink, which reads on the
+   selection ground of every skin. */
 .switchCount {
-  color: var(--role-warn);
+  color: inherit;
   font-variant-numeric: tabular-nums;
 }
 @container shell (max-width: 800px) {

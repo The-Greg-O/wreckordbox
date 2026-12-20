@@ -231,6 +231,11 @@
 }
 .energySaid { order: 1; min-width: 6ch; color: var(--role-accent); }
 .count { color: var(--role-text); }
-/* With no filter set, Clear and Save have nothing to act on: they are not
-   drawn, so the bar holds one row and they appear with the first filter. */
-.actions > button:disabled { display: none; }
+/* With no filter set, Clear and Save have nothing to act on. Where the bar is
+   wide enough to hold them on its one row they are not drawn until the first
+   filter; on a narrower bar they stay, dimmed, so the first pick does not
+   wrap them onto a new row and move the open choices down. */
+.bar { container: filter-bar / inline-size; }
+@container filter-bar (min-width: 1580px) {
+  .actions > button:disabled { display: none; }
+}
