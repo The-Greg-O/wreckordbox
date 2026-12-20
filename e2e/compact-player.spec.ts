@@ -19,12 +19,12 @@ const phraseStrip = (page: Page) => player(page).getByTestId("compact-player-phr
 const cueButton = (page: Page) => player(page).getByRole("button", { name: "Cue", exact: true });
 const loadedTitle = (page: Page) => player(page).getByTestId("compact-player-title");
 
-test("the compact player shows cue, play, the overview with hot cue markers, position, tempo and key in all four views", async ({ page }) => {
+test("the compact player shows cue, play, the overview with hot cue markers, position, tempo and key in all five views", async ({ page }) => {
   await open(page);
   const title = await titles(page).nth(3).innerText();
   await titles(page).nth(3).dblclick();
 
-  for (const view of ["Library", "Intake", "Review", "Stick"]) {
+  for (const view of ["Library", "Intake", "Review", "Tags", "Stick"]) {
     await tab(page, view).click();
     await expect(tab(page, view)).toHaveAttribute("aria-selected", "true");
     await expect(player(page).getByRole("button", { name: "Cue", exact: true })).toBeVisible();
@@ -45,6 +45,8 @@ test("a phrase strip runs under the overview for a track with phrase analysis, a
   await expect(phraseStrip(page)).toBeVisible();
   await expect(phraseStrip(page).locator("[data-phrase]").first()).toBeVisible();
 
+  // The lazy grid row changes the list's position when it arrives.
+  await expect(player(page).getByTestId("grid-checked")).toBeVisible();
   // An unanalysed row has no tempo, so its BPM cell is empty, and no phrases.
   const bpms = page.locator('[role="gridcell"][data-col="bpm"]');
   const count = await bpms.count();
@@ -162,7 +164,7 @@ test("the arrows jump only while the player has the keyboard: not before it is c
   expect((await engine(page)).a).toBeCloseTo(moved, 3);
 });
 
-test("Space and Enter on the size selector and the jump buttons press those controls, and never play, pause or load", async ({ page }) => {
+test("Space plays and pauses on the size selector and jump buttons, Enter activates them without loading", async ({ page }) => {
   await load(page);
   const title = await loadedTitle(page).innerText();
   // Another row selected, so Enter as the deck's Load would replace the track.
@@ -172,6 +174,10 @@ test("Space and Enter on the size selector and the jump buttons press those cont
 
   await size(page, 4).focus();
   await page.keyboard.press("Space");
+  await expect(pauseButton(page)).toBeVisible();
+  await expect(size(page, 4)).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Space");
+  await expect(playButton(page)).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(size(page, 4)).toHaveAttribute("aria-checked", "true");
   await page.waitForTimeout(300);
@@ -184,12 +190,15 @@ test("Space and Enter on the size selector and the jump buttons press those cont
   await page.keyboard.press("Enter");
   const once = await engineMovedFrom(page, start);
   expect(once - start).toBeCloseTo(four, 1);
-  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
   const twice = await engineMovedFrom(page, once);
   expect(twice - start).toBeCloseTo(four * 2, 1);
   await jumpBack(page).focus();
+  await page.keyboard.press("Enter");
+  expect(await engineMovedFrom(page, twice)).toBeCloseTo(once, 1);
   await page.keyboard.press("Space");
-  await engineMovedFrom(page, twice);
+  await expect(pauseButton(page)).toBeVisible();
+  await page.keyboard.press("Space");
   await page.waitForTimeout(300);
   await expect(playButton(page)).toBeVisible();
   await expect(loadedTitle(page)).toHaveText(title);
@@ -205,23 +214,24 @@ test("CUE answers the keyboard as it does the pointer: held, it previews from th
   const clicked = (await engine(page)).a;
   const beat = await secondsOf(page, 1);
   await cueButton(page).focus();
-  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
   await expect(playButton(page)).toBeVisible();
   const cuePoint = (await engine(page)).a;
   expect(Math.abs(cuePoint - clicked)).toBeLessThanOrEqual(beat / 2 + 0.01);
 
-  await page.keyboard.down("Space");
+  await page.keyboard.down("Enter");
   await expect(pauseButton(page)).toBeVisible();
   await expect.poll(async () => (await engine(page)).aNow - cuePoint).toBeGreaterThan(0.2);
-  await page.keyboard.up("Space");
+  await page.keyboard.up("Enter");
   await expect(playButton(page)).toBeVisible();
   await expect.poll(async () => Math.abs((await engine(page)).a - cuePoint)).toBeLessThan(0.05);
 
-  // Enter does the same.
-  await page.keyboard.down("Enter");
+  // The pointer holds the same cue point.
+  await cueButton(page).hover();
+  await page.mouse.down();
   await expect(pauseButton(page)).toBeVisible();
-  await page.keyboard.up("Enter");
+  await page.mouse.up();
   await expect(playButton(page)).toBeVisible();
   await expect.poll(async () => Math.abs((await engine(page)).a - cuePoint)).toBeLessThan(0.05);
 });

@@ -411,10 +411,10 @@ test("the header menu lists every column and toggles one on", async ({ page }) =
   const menu = page.getByRole("menu", { name: "Columns" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "Auto-size all columns" })).toBeVisible();
-  // The 39 columns transcribed from rekordbox's own menu, then File Created
-  // (#308), which rbx appends after them.
+  // The 39 rekordbox columns, then Offline and File Created.
   const items = menu.getByRole("menuitemcheckbox");
-  await expect(items).toHaveCount(40);
+  await expect(items).toHaveCount(41);
+  await expect(items.nth(39)).toHaveAccessibleName("Offline");
   await expect(items.last()).toHaveAccessibleName("File Created");
   await expect(menu.getByRole("menuitemcheckbox", { name: "Track Title" })).toBeDisabled();
   await expect(menu.getByRole("menuitemcheckbox", { name: "Size", exact: true })).toBeEnabled();
@@ -3255,7 +3255,7 @@ test("errors go to the status bar in red, not over the deck", async ({ page }) =
   expect(colour).toBe(expected);
 });
 
-test("single-deck RST resets the zoom and never plays or pauses (#832)", async ({ page }) => {
+test("single-deck RST resets zoom by click or Enter, while Space controls playback", async ({ page }) => {
   // rekordbox 7.2.18 manual p.75: RST is "Reset the zoom ratio".
   await page.locator('[role="gridcell"][data-col="title"]').nth(3).dblclick();
   const detail = page.getByTestId("player-detail");
@@ -3272,7 +3272,7 @@ test("single-deck RST resets the zoom and never plays or pauses (#832)", async (
   await expect.poll(beats).toBe(normal);
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 
-  // Playing: a click and Space/Enter on the focused RST leave it playing.
+  // Playing: clicking RST or pressing Enter on it leaves the deck playing.
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
@@ -3280,10 +3280,12 @@ test("single-deck RST resets the zoom and never plays or pauses (#832)", async (
   await expect.poll(beats).toBe(normal);
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await reset.focus();
-  await page.keyboard.press("Space");
-  await expect.poll(beats).toBe(normal);
+  await reset.press("Space");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect.poll(beats).not.toBe(normal);
+  await reset.press("Space");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-  await page.keyboard.press("Enter");
+  await reset.press("Enter");
+  await expect.poll(beats).toBe(normal);
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 });

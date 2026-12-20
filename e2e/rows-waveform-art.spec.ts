@@ -6,13 +6,13 @@ test.setTimeout(90_000);
 test.use({ deviceScaleFactor: 2 });
 const base = process.env.ROWS_ART_URL ?? `http://127.0.0.1:${(Number(process.env.E2E_PORT) || 1420) + 1}`;
 const list = (page: Page) => page.getByTestId("track-scroll");
-async function open(page: Page, skin = "graphite") {
+async function open(page: Page, skin = "graphite", tracks = 20000) {
   page.on("pageerror", (error) => console.error(error.message));
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.addInitScript((skin) => {
     localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: true, skin, waveformColor: "theme" } }));
   }, skin);
-  await page.goto(`${base}/?rowMedia=1&tracks=20000`);
+  await page.goto(`${base}/?rowMedia=1&tracks=${tracks}`);
   await expect(page.getByTestId("shell")).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("shell-tree").getByRole("treeitem", { name: /^All Tracks/ }).click();
   await expect(list(page).locator("[data-track-artwork]").first()).toBeVisible();
@@ -56,7 +56,8 @@ for (const skin of ["graphite", "vinyl"]) {
 }
 
 test("target and Intake offer independently remembered media columns", async ({ page }) => {
-  await open(page);
+  // The standard mock Library still has multiple pages in both virtual lists.
+  await open(page, "graphite", 2000);
   await list(page).locator('[data-col="title"][role="gridcell"]').first().click();
   await page.keyboard.press("ControlOrMeta+Backslash");
   const target = page.getByTestId("target-list");
@@ -73,17 +74,20 @@ test("target and Intake offer independently remembered media columns", async ({ 
   expect(await target.locator('[role="row"][data-entry]').count()).toBeLessThan(60);
   await page.getByRole("tab", { name: /^Intake/ }).click();
   const intake = page.getByTestId("intake-view");
-  await expect(intake).toBeVisible();
+  const queue = intake.getByRole("listbox", { name: "Intake queue" });
+  await expect(queue.getByRole("option").first()).toBeVisible();
+  await expect(queue.locator("[data-track-artwork], canvas[data-preview-wave]")).toHaveCount(0);
   await intake.getByText("Columns", { exact: true }).click();
   await intake.getByRole("menuitemcheckbox", { name: "Artwork" }).click();
   await intake.getByRole("menuitemcheckbox", { name: "Preview waveform" }).click();
   await intake.getByText("Columns", { exact: true }).click();
   await expect(intake.locator("[data-track-artwork]").first()).toBeVisible();
   await expect(intake.locator("canvas[data-preview-wave]").first()).toBeVisible();
-  expect(await intake.getByRole("option").count()).toBeLessThan(30);
+  expect(await queue.getByRole("option").count()).toBeLessThan(30);
   await page.reload({ waitUntil: "networkidle" });
   await page.getByRole("tab", { name: /^Intake/ }).click();
-  await expect(intake.locator("[data-track-artwork]").first()).toBeVisible();
+  await expect(queue.locator("[data-track-artwork]").first()).toBeVisible();
+  await expect(queue.locator("canvas[data-preview-wave]").first()).toBeVisible();
 });
 
 test("measure a 20,000-track Library with artwork and waveforms", async ({ page }, info) => {
@@ -96,20 +100,32 @@ test("measure a 20,000-track Library with artwork and waveforms", async ({ page 
       const deltas: number[] = [];
       let last = performance.now();
       let mounted = 0;
+      let warmReads = 0;
+      const previews = new Set<string>();
       await new Promise<void>((done) => {
         const tick = () => {
           const now = performance.now();
           deltas.push(now - last); last = now;
           if (scroll) el.scrollTop += 900;
-          mounted = Math.max(mounted, el.querySelectorAll('[role="row"][aria-selected]').length);
+          const rows = el.querySelectorAll<HTMLElement>('[role="row"][aria-selected]');
+          mounted = Math.max(mounted, rows.length);
+          // Virtual rows are positioned by transform. Count each preview slot once.
+          for (const row of rows) {
+            if (row.querySelector("canvas[data-preview-wave]")) previews.add(row.style.transform);
+          }
+          // The first 12 steps cover 450 rows inside the 600 prewarmed at rest.
+          if (deltas.length === 12) warmReads = (probe.__waveformReads ?? 0) - readsBefore;
           if (deltas.length < 180) requestAnimationFrame(tick); else done();
         };
         requestAnimationFrame(tick);
       });
       deltas.sort((a, b) => a - b);
-      return { median: deltas[90], p95: deltas[171], maxRows: mounted, travel: el.scrollTop, waveformReads: (probe.__waveformReads ?? 0) - readsBefore };
+      return { median: deltas[90], p95: deltas[171], maxRows: mounted, travel: el.scrollTop, previews: previews.size, warmReads, waveformReads: (probe.__waveformReads ?? 0) - readsBefore };
     }, scroll);
   }
+  // The table mounts 48 extra rows on each side, except at the ends.
+  const rowHeight = (await list(page).locator('[role="row"][aria-selected]').first().boundingBox())!.height;
+  const viewportRows = Math.ceil((await list(page).boundingBox())!.height / rowHeight);
   const still = await frames(false);
   const scrolling = await frames(true);
   await toggle(page, "Artwork");
@@ -118,9 +134,16 @@ test("measure a 20,000-track Library with artwork and waveforms", async ({ page 
   const withoutMedia = await frames(true);
   console.log(JSON.stringify({ ticket: "rows-waveform-art", still, scrolling, withoutMedia }));
   await info.attach("scroll-measurement", { body: JSON.stringify({ still, scrolling, withoutMedia }), contentType: "application/json" });
-  expect(scrolling.maxRows).toBeLessThan(90);
+  expect(still.maxRows).toBeLessThan(90);
+  // At most one partially visible row beyond the rounded-up viewport.
+  expect(scrolling.maxRows).toBeLessThanOrEqual(viewportRows + 2 * 48 + 1);
   expect(scrolling.travel).toBeGreaterThan(100000);
-  expect(scrolling.waveformReads).toBeLessThan(100);
+  // Scrolling draws new previews as they arrive. Cached rows should need
+  // almost no reads, and the full pass at most one per distinct preview.
+  expect(scrolling.warmReads).toBeLessThan(100);
+  expect(scrolling.waveformReads).toBeGreaterThan(0);
+  expect(scrolling.waveformReads).toBeLessThanOrEqual(scrolling.previews);
+  expect(withoutMedia.waveformReads).toBe(0);
   // Wall-clock frame intervals are reported alongside the same list without
   // media. The shared overnight host cannot provide an absolute timing gate;
   // the deterministic bounds above catch eager work irrespective of contention.

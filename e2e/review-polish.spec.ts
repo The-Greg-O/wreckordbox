@@ -10,7 +10,14 @@ async function open(page: Page, query = "?writable") {
   await page.goto(`/${query}`);
   await page.getByRole("tab", { name: /^Review/ }).click();
   await expect(view(page)).toBeVisible();
-  if (!query.includes("empty")) await expect(row(page, 100)).toBeVisible();
+  if (query.includes("empty")) return;
+  const queue = view(page).getByRole("listbox", { name: "Tracks with something proposed" });
+  if (query.includes("reviewLong")) {
+    await queue.getByRole("option", { name: /1 change: Title$/ }).click();
+  } else {
+    await queue.getByRole("option", { name: /8 changes:/ }).click();
+    await expect(row(page, 100)).toBeVisible();
+  }
 }
 
 test("consecutive decisions suppress only our own changes and keep the count current", async ({ page }) => {
@@ -19,8 +26,8 @@ test("consecutive decisions suppress only our own changes and keep the count cur
   await row(page, 100).getByRole("button", { name: /^Accept / }).click();
   await row(page, 101).getByRole("button", { name: /^Reject / }).click();
   await hook(page, "__releaseReviewReads");
-  await expect(page.getByTestId("shell-tab-count-review")).toHaveText("12");
-  await expect(page.getByTestId("review-summary")).toContainText("12 suggestions");
+  await expect(page.getByTestId("shell-tab-count-review")).toHaveText("14");
+  await expect(page.getByTestId("review-summary")).toHaveText("14 tracks · 20 suggestions waiting");
   await expect(page.getByTestId("review-pending")).toHaveCount(0);
   await hook(page, "__reviewOtherReject", 102);
   await expect(page.getByTestId("review-pending")).toContainText("1 gone");
@@ -33,7 +40,9 @@ for (const verb of ["Accept", "Reject"]) test(`${verb} offers row Undo without m
   await expect(row(page, 100).getByRole("button", { name: "Undo" })).toBeVisible();
   expect(await row(page, 101).boundingBox()).toEqual(next);
   await row(page, 100).getByRole("button", { name: "Undo" }).click();
+  await expect(row(page, 100).getByRole("button", { name: /^Accept / })).toBeEnabled();
   await expect(row(page, 100)).not.toHaveAttribute("data-ghost");
+  await expect(page.getByTestId("review-summary")).toHaveText("14 tracks · 22 suggestions waiting");
   await expect(page.getByTestId("shell-tab-count-review")).toHaveText("14");
   await expect(page.getByTestId("review-pending")).toHaveCount(0);
 });
@@ -48,49 +57,55 @@ test("a newer edit refuses accepted-row Undo instead of undoing something else",
   await expect(page.getByTestId("review-outcome")).toContainText("newer edit");
 });
 
-test("bulk reject takes only listed low confidence rows, including the ceiling", async ({ page }) => {
-  await open(page);
-  const filters = page.getByTestId("review-filters");
-  await filters.getByRole("combobox").selectOption("energy");
-  await filters.getByRole("spinbutton", { name: "Reject ceiling" }).fill("0.60");
-  const reject = filters.getByRole("button", { name: /^Reject / });
-  await expect(reject).toHaveText(/Reject \d+ Energy suggestions at 0.60 or below/);
-  const expected = await view(page).locator('[role=row][data-fact]').evaluateAll(rows => rows
-    .filter(r => Number(r.children[5]!.textContent.match(/\d\.\d\d/)![0]) <= 0.6).map(r => Number(r.getAttribute("data-fact"))));
-  await reject.click();
-  await page.getByRole("button", { name: "Confirm reject", exact: true }).click();
-  await expect.poll(async () => (await hook<{ facts: number[] }[]>(page, "__reviewCalls"))[0]?.facts).toEqual(expected);
-});
-
-test("long comparisons wrap, differences are marked, and actions have safe spacing and key hints", async ({ page }) => {
+test("long comparisons wrap, differences are marked, and actions have safe spacing", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await open(page, "?writable&reviewLong");
   const proposal = "A Long Journey Through The Stars (Northern Observatory Extended Instrumental Remix)";
-  const id = 114;
-  await page.getByRole("combobox", { name: "Review field" }).selectOption("title");
-  await page.mouse.move(0, 0);
-  await expect(row(page, id)).toBeVisible();
-  const value = row(page, id).getByRole("cell").nth(4);
+  const title = view(page).getByRole("row");
+  const value = title.locator("dd");
+  const current = page.getByTestId("review-card-now").locator('[data-field="title"][data-changed] dd');
   await expect(value).toHaveText(proposal);
-  expect(await value.evaluate(el => ({ wrap: getComputedStyle(el).whiteSpace, fits: el.scrollWidth <= el.clientWidth + 1 }))).toEqual({ wrap: "pre-wrap", fits: true });
-  await expect(value.locator("mark")).toHaveText("Extended");
-  await expect(row(page, id).getByRole("cell").nth(3).locator("mark")).toHaveText("Radio");
-  const listen = row(page, id).getByRole("button", { name: /^Listen / });
-  const accept = row(page, id).getByRole("button", { name: /^Accept / });
-  const reject = row(page, id).getByRole("button", { name: /^Reject / });
-  await expect(listen).toHaveAttribute("title", /Space/);
+  await expect(current).toHaveText(proposal.replace("Extended", "Radio"));
+  await expect(current).toHaveCSS("text-decoration-line", "line-through");
+  await expect(title).toHaveAttribute("data-changed", "");
+  for (const text of [current, value]) {
+    expect(await text.evaluate(el => ({ wrap: getComputedStyle(el).whiteSpace, fits: el.scrollWidth <= el.clientWidth + 1 }))).toEqual({ wrap: "pre-wrap", fits: true });
+  }
+  const listen = page.getByTestId("review-track-bar").getByRole("button", { name: /Listen/ });
+  const accept = title.getByRole("button", { name: /^Accept / });
+  const reject = title.getByRole("button", { name: /^Reject / });
+  const [a, b, c] = await Promise.all([listen.boundingBox(), accept.boundingBox(), reject.boundingBox()]);
+  expect(a!.y - b!.y - b!.height).toBeGreaterThanOrEqual(24);
+  expect(c!.x - b!.x - b!.width).toBeGreaterThanOrEqual(12);
+});
+
+test("Listen and the proposal buttons show key hints and N keeps the decided line in place", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await open(page, "?writable&reviewLong");
+  // A second change keeps the same card selected after the title is rejected.
+  const selected = view(page).getByRole("option", { selected: true });
+  const track = await selected.getAttribute("data-track");
+  await hook(page, "__reviewPropose", track, "artist", "New Artist");
+  await expect(selected).toContainText("2 changes: Title, Artist");
+  const title = view(page).locator('[role="row"][data-field="title"]');
+  const listen = page.getByTestId("review-track-bar").getByRole("button", { name: /Listen/ });
+  const accept = title.getByRole("button", { name: /^Accept / });
+  const reject = title.getByRole("button", { name: /^Reject / });
+  await expect(listen).toHaveAttribute("title", /Enter in the queue/);
   await expect(accept).toHaveAttribute("title", /Y/);
   await expect(reject).toHaveAttribute("title", /N/);
-  const [a, b, c] = await Promise.all([listen.boundingBox(), accept.boundingBox(), reject.boundingBox()]);
-  expect(b!.x - a!.x - a!.width).toBeGreaterThanOrEqual(24);
-  expect(c!.x - b!.x - b!.width).toBeGreaterThanOrEqual(12);
-  const beforeDecision = await row(page, id).boundingBox();
   await listen.click();
   await expect(listen).toBeFocused();
+  await expect(page.getByTestId("review-in-player")).toHaveText("In the player");
+  // Wait for the player's grid editor to take its space before measuring.
+  await expect(page.getByRole("textbox", { name: "Grid BPM", exact: true })).toBeVisible();
+  await reject.focus();
+  const beforeDecision = await title.boundingBox();
   await page.keyboard.press("n");
-  await expect(row(page, id)).toHaveAttribute("data-ghost", "rejected");
-  expect(await row(page, id).boundingBox()).toEqual(beforeDecision);
-  await expect(page.getByRole("combobox", { name: "Review field" })).toHaveValue("title");
+  await expect(title).toHaveAttribute("data-ghost", "rejected");
+  expect(await title.boundingBox()).toEqual(beforeDecision);
+  await expect(selected).toHaveAttribute("data-track", track!);
+  await expect(selected).toContainText("1 change:");
 });
 
 test("empty Review explains the purpose and deliberate source of suggestions in two lines", async ({ page }) => {

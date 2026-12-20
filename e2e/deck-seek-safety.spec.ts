@@ -18,7 +18,8 @@ for (const playing of [false, true]) {
     await load(page);
     const title = await player(page).getByTestId("compact-player-title").innerText();
     const total = await totalSeconds(page);
-    await page.getByRole("button", { name: "Show detail waveform" }).click();
+    await expect(player(page).getByRole("button", { name: "Hide detail waveform" })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("large-player-detail")).toBeVisible();
     await seekTo(page, (total - 2) / total);
     if (playing) await playButton(page).click();
     await size(page, 32).click();

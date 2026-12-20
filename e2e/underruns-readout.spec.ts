@@ -17,17 +17,17 @@ const setHealth = (page: Page, health: Health) =>
     (window as unknown as { __mockAudioHealth?: Health }).__mockAudioHealth = next;
   }, health);
 
-async function counts(page: Page, where: Locator) {
+async function counts(page: Page, where: Locator, label: "UNDERRUNS" | "underruns") {
   const underruns = where.getByRole("status", { name: /^Device underruns/ });
   await expect(underruns).toBeVisible();
-  await expect(underruns).toHaveText("UNDERRUNS 0", { useInnerText: true });
+  await expect(underruns).toHaveText(`${label} 0`, { useInnerText: true });
   await expect(underruns).not.toHaveAttribute("data-lost", "true");
   await expect(underruns).toHaveAccessibleName("Device underruns: 0; output latency unknown");
 
   // A burst of three, then one more, before the next reading: one count of four.
   await setHealth(page, { underruns: 3, latencyMs: 197.4 });
   await setHealth(page, { underruns: 4, latencyMs: 197.4 });
-  await expect(underruns).toHaveText("UNDERRUNS 4", { timeout: 15_000, useInnerText: true });
+  await expect(underruns).toHaveText(`${label} 4`, { timeout: 15_000, useInnerText: true });
   await expect(underruns).toBeVisible();
   await expect(underruns).toHaveAttribute("data-lost", "true");
   await expect(underruns).toHaveAccessibleName("Device underruns: 4; output latency 197 ms");
@@ -52,14 +52,14 @@ test.beforeEach(async ({ page }) => {
 
 test("the old layout's top bar counts device underruns", async ({ page }) => {
   await page.goto("/");
-  await counts(page, page.getByRole("banner"));
+  await counts(page, page.getByRole("banner"), "UNDERRUNS");
 });
 
 test("the view shell's status line counts device underruns", async ({ page }) => {
   await enableViewShell(page);
   await page.goto("/");
   await expect(page.getByTestId("shell")).toBeVisible();
-  await counts(page, page.getByTestId("shell-status"));
+  await counts(page, page.getByTestId("shell-status"), "underruns");
 });
 
 test("at half width the shell hides a zero and still shows a count that matters, inside the status line", async ({ page }) => {

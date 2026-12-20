@@ -56,7 +56,9 @@ test("away and back, the list keeps its selected rows and where it was scrolled,
   await expect(page.getByTestId("browser-title")).toContainText("All Tracks");
 
   const beforeScroll = await rows(page).first().getAttribute("style");
-  await page.getByTestId("track-scroll").evaluate((el) => { el.scrollTop = 2400; });
+  // Start deep enough that bringing the virtual list's buffered rows into view
+  // still leaves more than 1000px of scroll to preserve.
+  await page.getByTestId("track-scroll").evaluate((el) => { el.scrollTop = 3600; });
   await expect(rows(page).first()).not.toHaveAttribute("style", beforeScroll ?? "");
   await expect.poll(() => scrollTop(page)).toBeGreaterThan(2000);
   // Rows picked by title: the list is virtual, so their order in the page is not the list's.

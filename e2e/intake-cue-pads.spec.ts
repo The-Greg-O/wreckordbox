@@ -18,6 +18,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { player, seedShell } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 type HotCue = { letter: string; positionMs: number; colour: string | null };
 type Grid = { beatMs: number; bpmX100: number; locked: boolean } | null;
 type Hooks = Record<string, (...args: unknown[]) => unknown>;
@@ -321,35 +324,28 @@ test("the grid nudges a millisecond earlier and later, and Ctrl+Z puts back the 
 });
 
 test("a tap run is applied to the grid as the taps go, counts each tap, and is one Undo back to the whole grid", async ({ page }) => {
+  await page.clock.install();
   await openIntake(page);
   const { id } = await chooseTrack(page, () => true);
   const before = await beatsOf(page, id);
   const steps = (await undoLabels(page)).length;
+  // Keep taps exactly 400 ms apart regardless of how long the driver takes to click.
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
   for (let n = 0; n < 5; n += 1) {
     await tap(page).click();
-    if (n < 4) await page.waitForTimeout(400);
+    if (n < 4) await page.clock.runFor(400);
   }
-  // The grid takes the tapped tempo (taps 400 ms apart: about 150 BPM),
-  // and the readout shows the grid's tempo once the run is over.
+  await expect(bpmReadout(page)).toHaveAttribute("data-tapping", "true");
+  await page.clock.runFor(1600);
   await expect(bpmReadout(page)).not.toHaveAttribute("data-tapping");
-  const applied = (await gridOf(page, id))!.bpmX100;
-  expect(applied).toBeGreaterThan(11_000);
-  expect(applied).toBeLessThan(20_000);
-  await expect(bpmReadout(page)).toHaveValue((applied / 100).toFixed(2));
-  // Five taps in one run: four tempo writes, one Undo step. (On a busy
-  // machine a tap delayed past the run's end begins a second run, a second
-  // step and one write fewer, and one off by more than the outlier gate is
-  // not counted; the exact counts are in the keyboard and palette tests.)
-  const runs = (await undoLabels(page)).length - steps;
-  expect(runs).toBeGreaterThanOrEqual(1);
-  expect(runs).toBeLessThanOrEqual(2);
-  const writes = await gridWrites(page, "tap");
-  expect(writes).toBeGreaterThanOrEqual(runs);
-  expect(writes).toBeLessThanOrEqual(5 - runs);
-  expect((await undoLabels(page)).slice(steps)).toEqual(Array(runs).fill("Tap Tempo"));
+  expect((await gridOf(page, id))!.bpmX100).toBe(15_000);
+  await expect(bpmReadout(page)).toHaveValue("150.00");
+  // Five taps in one run give four tempo writes and one Undo step.
+  expect(await gridWrites(page, "tap")).toBe(4);
+  expect((await undoLabels(page)).slice(steps)).toEqual(["Tap Tempo"]);
 
-  await page.waitForTimeout(1600);
-  for (let n = 0; n < runs; n += 1) await undoKey(page);
+  await page.clock.resume();
+  await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -509,7 +505,7 @@ test("a slot written but not yet read back takes no second cue", async ({ page }
   expect((await hotCuesOf(page, id)).length).toBe(cues.length + 1);
 });
 
-test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space taps once, Space never plays", async ({ page }) => {
+test("keys: a held Enter sets a pad once, a held nudge is one step, a held Enter taps once, Space controls playback", async ({ page }) => {
   await openIntake(page);
   const { id, cues } = await chooseTrack(page, (list) => !list.some((c) => c.letter === "F"));
   await moveOn(page);
@@ -525,9 +521,13 @@ test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space
   expect(await cueWrites(page)).toBe(1);
   await expect(playButton(page)).toBeVisible();
 
-  // Space on the ✕ clears; the deck stays paused.
-  await clear(page, "F").focus();
-  await page.keyboard.press(" ");
+  // Space controls playback even with ✕ focused. Enter clears the cue.
+  await clear(page, "F").press("Space");
+  await expect(pauseButton(page)).toBeVisible();
+  await expect(pad(page, "F")).toHaveAttribute("data-set", "");
+  await clear(page, "F").press("Space");
+  await expect(playButton(page)).toBeVisible();
+  await clear(page, "F").press("Enter");
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length);
   await expect(playButton(page)).toBeVisible();
 
@@ -547,14 +547,14 @@ test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space
   await undoKey(page);
   await expect.poll(async () => (await gridOf(page, id))!.beatMs).toBe(start.beatMs);
 
-  // A held Space on Tap taps once: two held presses are two taps, one write.
+  // A held Enter on Tap taps once: two held presses are two taps, one write.
   const taps = await gridWrites(page, "tap");
   await tap(page).focus();
   for (let press = 0; press < 2; press += 1) {
-    await page.keyboard.down(" ");
-    await page.keyboard.down(" ");
-    await page.keyboard.down(" ");
-    await page.keyboard.up(" ");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     await page.waitForTimeout(450);
   }
   await expect.poll(() => gridWrites(page, "tap")).toBe(taps + 1);

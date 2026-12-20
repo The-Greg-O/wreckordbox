@@ -184,7 +184,7 @@ test("a digit typed into the search field is text, not a view switch", async ({ 
 test("keys 1 to 5 are the views' and no longer set a hot cue or a beat loop on the deck", async ({ page }) => {
   await enableViewShell(page);
   await page.goto("/?writable=1");
-  await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
+  await expect(page.getByTestId("browser-title")).toContainText("Tracks)", { timeout: 15_000 });
   const cues = player(page).locator("[data-cue]");
 
   // The player draws a track's hot cues: the first row has some.
@@ -192,6 +192,8 @@ test("keys 1 to 5 are the views' and no longer set a hot cue or a beat loop on t
   await expect.poll(() => cues.count()).toBeGreaterThan(0);
   // The third row has none, so a hot cue set by a key would show.
   const bare = await titles(page).nth(2).innerText();
+  // Wait for the lazy cue tools to finish moving the table before targeting a row.
+  await expect(player(page).getByTestId("intake-cue-row")).toBeVisible();
   await titles(page).nth(2).dblclick();
   await expect(deckTitle(page)).toContainText(bare);
   await expect(cues).toHaveCount(0);

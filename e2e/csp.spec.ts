@@ -22,12 +22,13 @@ import { expect, test } from "@playwright/test";
 const preview = `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}/`;
 
 test("production assets do not expose source maps", () => {
-  const assets = readdirSync("dist", { recursive: true }) as string[];
+  const dir = process.env.E2E_PREVIEW_DIR || "dist";
+  const assets = readdirSync(dir, { recursive: true }) as string[];
   expect(assets.filter((file) => file.endsWith(".map"))).toEqual([]);
   const scripts = assets.filter((file) => file.endsWith(".js"));
   expect(scripts.length).toBeGreaterThan(0);
   for (const file of scripts) {
-    expect(readFileSync(join("dist", file), "utf8"), file).not.toContain("sourceMappingURL=");
+    expect(readFileSync(join(dir, file), "utf8"), file).not.toContain("sourceMappingURL=");
   }
 });
 

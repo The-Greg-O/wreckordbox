@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { load, engine, seekTo, playButton, pauseButton } from "./compactPlayer";
+import { load, engine, seekTo, playButton, pauseButton, titles } from "./compactPlayer";
 
 const drawer = (page: import("@playwright/test").Page) => page.getByRole("region", { name: "Detail waveform" });
 
 test("Library drawer pushes the list down, zooms, seeks, resizes and remembers its preferences", async ({ page }) => {
   await load(page);
+  await expect(drawer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Hide detail waveform" }).click();
   await expect(drawer(page)).toHaveCount(0);
   const before = (await page.getByTestId("shell-working").boundingBox())!.y;
   await page.getByRole("button", { name: "Show detail waveform" }).click();
@@ -30,6 +32,10 @@ test("Library drawer pushes the list down, zooms, seeks, resizes and remembers i
   await page.keyboard.press("ArrowDown");
   await expect(resize).toHaveAttribute("aria-valuenow", "260");
   await page.reload();
+  // The open preference survives, but an empty deck collapses the detail well.
+  await expect(page.getByRole("button", { name: "Hide detail waveform" })).toHaveAttribute("aria-expanded", "true");
+  await expect(drawer(page)).toHaveAttribute("data-wave-collapsed", "empty");
+  await titles(page).nth(3).dblclick();
   await expect(drawer(page)).toBeVisible();
   await expect(resize).toHaveAttribute("aria-valuenow", "260");
   await page.keyboard.press("Escape");
@@ -69,11 +75,12 @@ test("visible deck controls hold CUE to preview and keep playback across drawer 
   const cue = page.getByRole("button", { name: "Cue", exact: true });
   expect((await cue.boundingBox())!.height).toBeGreaterThanOrEqual(40);
   await cue.focus();
-  await page.keyboard.press("Space");
-  await page.keyboard.down("Space");
+  await page.keyboard.press("Enter");
+  await page.keyboard.down("Enter");
   await expect(pauseButton(page)).toBeVisible();
-  await page.keyboard.up("Space");
+  await page.keyboard.up("Enter");
   await expect(playButton(page)).toBeVisible();
+  await page.getByRole("button", { name: "Hide detail waveform" }).click();
   await playButton(page).click();
   await page.getByRole("button", { name: "Show detail waveform" }).click();
   await expect(pauseButton(page)).toBeVisible();
@@ -83,7 +90,7 @@ test("visible deck controls hold CUE to preview and keep playback across drawer 
 
 test("drawer drag scrubs, grid edits use the shared path, and protection still refuses them", async ({ page }) => {
   await load(page, "?writable=1");
-  await page.getByRole("button", { name: "Show detail waveform" }).click();
+  await expect(drawer(page)).toBeVisible();
   await seekTo(page, 0.3);
   const before = (await engine(page)).a;
   const box = (await page.getByTestId("large-player-detail").boundingBox())!;
@@ -104,17 +111,17 @@ test("drawer drag scrubs, grid edits use the shared path, and protection still r
     localStorage.setItem("rbl.preferences", JSON.stringify(p));
   });
   await page.reload();
-  await page.locator('[role="gridcell"][data-col="title"]').nth(3).dblclick();
+  await titles(page).nth(3).dblclick();
   await expect(later).toBeDisabled();
 });
 
 test("drawer stays within a narrow window and its shortcut leaves search alone", async ({ page }) => {
   await page.setViewportSize({ width: 436, height: 700 });
   await load(page);
-  await page.getByRole("button", { name: "Show detail waveform" }).click();
+  await expect(drawer(page)).toBeVisible();
   const wave = (await page.getByTestId("large-player-detail").boundingBox())!;
   expect(wave.x + wave.width).toBeLessThanOrEqual(437);
-  await expect(page.locator('[role="gridcell"][data-col="title"]').first()).toBeInViewport();
+  await expect(titles(page).first()).toBeInViewport();
   await expect(page.getByRole("button", { name: "Hide detail waveform" })).toBeInViewport();
   await expect(drawer(page).getByRole("button", { name: "Shift the grid later" })).toBeInViewport();
   const search = page.getByRole("textbox", { name: "Filter text" });

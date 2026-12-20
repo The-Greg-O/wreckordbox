@@ -1,6 +1,6 @@
 /**
  * The view shell's top bar at its narrowest (wbx-45.22): at 436, 400 and
- * 360 px wide and 0.8, 1, 1.25, in a dark and a light theme, the four tabs,
+ * 360 px wide and 0.8, 1, 1.25, in a dark and a light theme, the five tabs,
  * the waveform theme chooser and the palette opener are all drawn, inside
  * the window and the top bar, none over another and none over the player;
  * each is worked by pointer and reached by keyboard. Bounds, not text.
@@ -43,7 +43,7 @@ async function controls(page: Page): Promise<{ what: string; at: Box; element: L
 
 /** Every control drawn whole, inside the window and the bar, none over another, the bar above the player. */
 async function expectLaidOut(page: Page, width: number): Promise<void> {
-  await expect(tabs(page)).toHaveCount(4);
+  await expect(tabs(page)).toHaveCount(5);
   await expect(chooser(page)).toBeVisible();
   await expect(opener(page)).toBeVisible();
   const bar = await box(topBar(page));

@@ -128,8 +128,16 @@ test("an action that cannot run now is shown greyed with the reason, and Enter d
   await expect(page.getByRole("contentinfo")).toContainText("Removed 1 track from the collection.");
 });
 
-test("the keys the menu answered still work: full screen goes to the shell", async ({ page }) => {
+test("on Linux the palette forwards the full screen shortcut to the shell", async ({ page }) => {
+  // Only Linux delegates the native menu's accelerators to the palette.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "Linux x86_64" });
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (X11; Linux x86_64)" });
+  });
   await open(page);
+  await page.keyboard.press("Control+Shift+P");
+  await expect(option(page, /^Full screen/)).toContainText("shift + ctrl + F");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Control+Shift+F");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __shellItems?: string[] }).__shellItems ?? []))
     .toEqual(["fullscreen"]);

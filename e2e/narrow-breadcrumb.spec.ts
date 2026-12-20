@@ -3,7 +3,7 @@
  * docs/design/screens/library "Sizes": "no tree (the playlist name becomes
  * a breadcrumb)"). At 800 CSS px and below the list's heading is a
  * breadcrumb (the open list's folders and name) that opens the tree over
- * the view; "Go to the Tree" (palette, Ctrl+T) does the same from the
+ * the view; "Go to the Tree" (palette, Ctrl/Cmd+T) does the same from the
  * keyboard. Choosing a row there opens it and closes the tree; Escape
  * closes it. The tree's selection, the second list's target and the Track
  * Filter survive. Bounds, not text, at 640 and 436 px and 0.8, 1, 1.25.
@@ -96,9 +96,13 @@ for (const width of [640, 436]) {
       await open(page, width, scale.stop);
       await expectCrumbLaidOut(page, width);
 
-      // Ctrl+T from the list: the tree opens over the view with the open list's row focused.
+      // Exercise the tree shortcut with the waveform drawer closed.
+      await page.getByRole("button", { name: "Hide detail waveform" }).click();
+      await expect(page.getByRole("button", { name: "Show detail waveform" })).toHaveAttribute("aria-expanded", "false");
+
+      // Ctrl/Cmd+T from the list: the tree opens over the view with the open list's row focused.
       await rows(page).first().click();
-      await page.keyboard.press("Control+t");
+      await page.keyboard.press("ControlOrMeta+t");
       await expectTreeOver(page, width);
       await expect(playlist(page, "Melodic Vox")).toBeFocused();
       // Down to the next playlist and Enter: it opens and the tree closes.
@@ -122,6 +126,22 @@ for (const width of [640, 436]) {
   }
 }
 
+test("Escape closes the narrow tree with the default empty player", async ({ page }) => {
+  await open(page, 640, 4);
+  await expect(page.getByTestId("large-player-detail")).toHaveCount(0);
+  // The shell learns the window's new width a moment after the layout does:
+  // a press in between is the wide window's, so ask until the tree is drawn.
+  await expect(async () => {
+    await crumb(page).press("Enter");
+    await expect(treePane(page)).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expectTreeOver(page, 640);
+  await expect(playlist(page, "Melodic Vox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(treePane(page)).toBeHidden();
+  await expect(crumb(page)).toBeFocused();
+});
+
 test("by pointer: the breadcrumb opens the tree, a row opens its list, a click outside closes it", async ({ page }) => {
   await open(page, 640, 4);
   await crumb(page).click();
@@ -144,7 +164,7 @@ test("the tree's selection, the target and the Track Filter survive the narrow t
   await open(page, 1280, 4);
   // A target and a filter at full width.
   await rows(page).first().click();
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(target(page)).toBeVisible();
   const picker = target(page).getByRole("combobox", { name: "Target playlist" });
   await picker.selectOption({ label: (await picker.locator("option").filter({ hasText: /Eurodance$/ }).first().innerText()).trim() });
@@ -154,9 +174,9 @@ test("the tree's selection, the target and the Track Filter survive the narrow t
 
   await page.setViewportSize({ width: 640, height: 800 });
   await expect(target(page)).toBeHidden();
-  // From the list (in the filter's text field Ctrl+T is the field's).
+  // From the list (in the filter's text field Ctrl/Cmd+T is the field's).
   await rows(page).first().click();
-  await page.keyboard.press("Control+t");
+  await page.keyboard.press("ControlOrMeta+t");
   await expectTreeOver(page, 640);
   await playlist(page, "Hardstyle").click();
   await expect(treePane(page)).toBeHidden();
@@ -179,7 +199,7 @@ test("the palette has Go to the Tree: at half width it opens the tree, at full w
   await open(page, 640, 4);
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const run = async () => {
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     await palette.getByRole("combobox", { name: "Search actions" }).fill("Go to the Tree");
     await palette.getByRole("listbox", { name: "Actions" }).getByRole("option", { name: /^Go to the Tree/ }).first().click();
     await expect(palette).toHaveCount(0);
@@ -193,10 +213,10 @@ test("the palette has Go to the Tree: at half width it opens the tree, at full w
   await expect(playlist(page, "Melodic Vox")).toBeFocused();
 });
 
-test("Ctrl+T in a text field is the field's", async ({ page }) => {
+test("Ctrl/Cmd+T in a text field is the field's", async ({ page }) => {
   await open(page, 640, 4);
   await bar(page).getByRole("textbox", { name: "Filter text" }).focus();
-  await page.keyboard.press("Control+t");
+  await page.keyboard.press("ControlOrMeta+t");
   await page.waitForTimeout(200);
   await expect(treePane(page)).toBeHidden();
 });

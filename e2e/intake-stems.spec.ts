@@ -16,6 +16,9 @@ import { player, seedShell } from "./compactPlayer";
 import { audit, shortfalls } from "./lightAudit";
 import { LATTE, WHITE, announce } from "./lightPalettes";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 type Hooks = Record<string, (...args: unknown[]) => unknown>;
 
 const tab = (page: Page, name: string) => page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name });
@@ -48,6 +51,8 @@ async function chooseSplittable(page: Page, from = 0): Promise<{ id: string; at:
     const title = await row.locator("span").first().innerText();
     await row.click();
     await expect(loadedTitle(page)).toHaveText(title);
+    // The lazy cue row replaces a taller placeholder and moves the Split button.
+    await expect(player(page).getByTestId("intake-cue-row")).toBeVisible();
     await expect(stems(page)).not.toHaveAttribute("data-state", /reading|empty/);
     if ((await stems(page).getAttribute("data-state")) === "none") {
       return { id: (await row.getAttribute("data-track"))!, at, title };
@@ -129,7 +134,7 @@ test("a track being split offers no second split, by click, key or palette", asy
   await expect(stems(page)).toHaveAttribute("data-state", "running");
   await expect(splitButton(page)).toHaveCount(0);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await palette.getByRole("combobox", { name: "Search actions" }).fill("Split Stems");
   await expect(palette.getByRole("option", { name: /^Split Stems/ })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
@@ -139,18 +144,23 @@ test("a track being split offers no second split, by click, key or palette", asy
   expect(await runs(page, track.id)).toBe(1);
 });
 
-test("Split is a keyboard control that owns Space and Enter: the deck does not play", async ({ page }) => {
+test("Space controls playback and Enter starts Split without playing the deck", async ({ page }) => {
   await openIntake(page);
   await call(page, "__holdStems");
   await chooseSplittable(page);
-  await splitButton(page).focus();
-  await page.keyboard.press("Space");
+  await splitButton(page).press("Space");
+  await expect(player(page).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  expect(await runs(page)).toBe(0);
+  await splitButton(page).press("Space");
+  await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await splitButton(page).press("Enter");
   await expect(stems(page)).toHaveAttribute("data-state", "running");
   await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await call(page, "__releaseStems");
 });
 
 test("a burst of progress is drawn a few times, not once per event", async ({ page }) => {
+  await page.clock.install();
   await openIntake(page);
   await call(page, "__holdStems");
   await chooseSplittable(page);
@@ -159,14 +169,17 @@ test("a burst of progress is drawn a few times, not once per event", async ({ pa
   await expect(bar).toBeVisible();
   // Wait until the fake has finished its own reports and is held.
   await expect.poll(async () => Number(await bar.getAttribute("aria-valuenow")), { timeout: 10_000 }).toBe(90);
+  // Under load, the mock's 100 one-millisecond timers can take seconds.
+  // Keep the burst within one 200 ms coalescing window.
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
   await page.evaluate(() => {
     const bar = document.querySelector('[aria-label="Splitting Stems"]')!;
     const changes = { count: 0 };
     (window as unknown as { __barChanges: typeof changes }).__barChanges = changes;
     new MutationObserver((list) => { changes.count += list.length; }).observe(bar, { attributes: true, attributeFilter: ["aria-valuenow"] });
+    void (window as unknown as Hooks).__stemsBurst!(100);
   });
-  await call(page, "__stemsBurst", 100);
-  await page.waitForTimeout(300);
+  await page.clock.runFor(500);
   const changes = await page.evaluate(() => (window as unknown as { __barChanges: { count: number } }).__barChanges.count);
   expect(changes).toBeLessThanOrEqual(5);
   await expect(stemsState(page)).toHaveText("Splitting: separating 79%");
@@ -298,7 +311,7 @@ for (const width of [1280, 900, 640, 436]) {
       const palette = page.getByRole("dialog", { name: "Command palette" });
       let started = false;
       for (let tries = 0; tries < 10 && !started; tries += 1) {
-        await page.keyboard.press("Control+Shift+P");
+        await page.keyboard.press("ControlOrMeta+Shift+P");
         await palette.getByRole("combobox", { name: "Search actions" }).fill("Split Stems");
         const entry = palette.getByRole("option", { name: /^Split Stems/ });
         if ((await entry.getAttribute("aria-disabled")) !== "true") {

@@ -155,7 +155,11 @@ async function showView(page: Page, view: (typeof VIEWS)[number]): Promise<void>
     if (await first.getAttribute("aria-selected") !== "true") await first.click();
     await expect(page.getByRole("region", { name: "Tags" }).getByRole("group").first()).toBeVisible();
   }
-  if (view === "Review") await expect(page.getByTestId("review-view").locator('[role="row"][data-low]').first()).toBeVisible();
+  if (view === "Review") {
+    const review = page.getByTestId("review-view");
+    await review.locator('[role="option"][data-low]').first().click();
+    await expect(review.locator('[role="row"][data-low]').first()).toBeVisible();
+  }
   if (view === "Stick") await expect(page.getByTestId("stick-view").getByTestId("stick-name")).toBeVisible();
 }
 

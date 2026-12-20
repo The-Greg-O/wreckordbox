@@ -72,8 +72,8 @@ test.describe("9: Energy keys are never silent", () => {
     await open(page, "?writable=1");
     await expect(page.getByRole("columnheader", { name: /^Energy/ })).toHaveAttribute("title", /Shift\+1 to Shift\+5/);
     await titles(page).nth(3).dblclick();
-    await page.getByRole("button", { name: "Show detail waveform" }).click();
-    // 1 to 3 are the views' with the shell on, so the pads have no keys to say.
+    await expect(page.getByRole("region", { name: "Detail waveform" })).toBeVisible();
+    // 1 to 5 are the views' with the shell on, so the pads have no keys to say.
     await expect(page.getByTestId("drawer-pad-keys")).toHaveText("Hot cues have no keys");
     await tab(page, "Intake").click();
     const pads = player(page).getByRole("group", { name: "Hot cue pads" });
@@ -90,7 +90,7 @@ test.describe("9: Energy keys are never silent", () => {
 });
 
 test.describe("10: no keyboard traps", () => {
-  test("from the filter text, Down goes to the first track and Enter loads it; Escape comes back, then clears", async ({ page }) => {
+  test("from the filter text, Down goes to the first track and Enter loads it; Escape closes the drawer, returns, then clears", async ({ page }) => {
     await open(page, "?writable=1");
     await page.getByTestId("shell-tree").getByRole("treeitem", { name: /^All Tracks/ }).click();
     const wanted = (await titles(page).nth(5).innerText()).trim();
@@ -107,11 +107,15 @@ test.describe("10: no keyboard traps", () => {
     await page.waitForTimeout(250);
     await page.keyboard.press("Enter");
     await expect(player(page).getByTestId("compact-player-title")).toHaveText(wanted);
-    // Escape in the list returns to the field; a second clears it.
+    // With the drawer open, Escape closes it before returning to the filter.
     await titles(page).first().click();
     await text.focus();
     await page.keyboard.press("Enter");
     await expect(text).not.toBeFocused();
+    const drawer = page.getByRole("region", { name: "Detail waveform" });
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(text).toBeFocused();
     await page.keyboard.press("Escape");
@@ -192,8 +196,9 @@ test.describe("11: intelligent playlists", () => {
 
     await tab(page, "Stick").click();
     const view = page.getByTestId("stick-view");
-    await view.getByRole("button", { name: /^Choose playlists/ }).click();
-    const offered = view.getByTestId("stick-choose").locator("label").filter({ hasText: "Fresh 128s" });
+    const step = view.getByRole("region", { name: "Step 2: choose playlists" });
+    await expect(step.getByRole("button", { name: /Choose playlists/ })).toHaveAttribute("aria-expanded", "true");
+    const offered = step.getByTestId("stick-choose").locator("label").filter({ hasText: "Fresh 128s" });
     await expect(offered).toContainText("intelligent: its tracks now");
     await offered.getByRole("checkbox").check();
     await expect(view.getByTestId("stick-summary").locator('[data-change="playlists"]')).toHaveText(/^1\s*playlist created$/);

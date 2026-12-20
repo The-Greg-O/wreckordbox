@@ -13,7 +13,7 @@ import { LATTE, TOKYO_NIGHT, WHITE, announce } from "./lightPalettes";
 
 test("Preferences' pane rail icons can be read under the default, a dark and the light themes", async ({ page }) => {
   await open(page);
-  await page.keyboard.press("Shift+Control+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await page.getByLabel("Search actions").fill("Preferences");
   await page.keyboard.press("Enter");
   const rail = page.getByRole("navigation", { name: "Preference panes" });

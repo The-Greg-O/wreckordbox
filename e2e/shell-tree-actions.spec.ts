@@ -327,9 +327,9 @@ test.describe("from the keyboard", () => {
     await expect(tree(page).getByRole("textbox", { name: "Rename New folder" })).toBeFocused();
   });
 
-  test("Up from the first list reaches the Playlists heading, whose menu opens on Enter", async ({ page }) => {
+  test("Up from the first folder reaches the Playlists heading, whose menu opens on Enter", async ({ page }) => {
     await open(page);
-    const first = inPlaylists(page, "CURRENT");
+    const first = inPlaylists(page, "Set plans");
     await first.click();
     await first.press("ArrowUp");
     await expect(heading(page)).toBeFocused();

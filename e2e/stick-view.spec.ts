@@ -14,6 +14,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { open, pauseButton, player, titles } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 const tab = (page: Page, name: string) => page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name });
 const view = (page: Page) => page.getByTestId("stick-view");
 const choose = (page: Page) => view(page).getByTestId("stick-choose");
@@ -82,6 +85,11 @@ test("a Spare stick is shown as one, and another mounted Stick can be chosen", a
   await view(page).getByRole("group", { name: "Mounted Sticks" }).getByRole("button", { name: "TEST" }).click();
   await expect(view(page).getByTestId("stick-name")).toHaveText("TEST");
   await expect(view(page).getByTestId("stick-kind")).toHaveText("Spare stick");
+  await expect(loadButton(page)).toBeDisabled();
+  await expect(loadButton(page)).toHaveAccessibleName("Choose playlists then hold to load TEST");
+  await view(page).getByRole("button", { name: "Unlock TEST", exact: true }).click();
+  await chooseFirst(page);
+  await expect(loadButton(page)).toBeEnabled();
   await expect(loadButton(page)).toContainText("hold 1 s · Spare stick");
 });
 
@@ -210,7 +218,7 @@ test("a burst of Library changes costs at most two more dry runs", async ({ page
   expect(await dryRuns(page) - before).toBeGreaterThanOrEqual(1);
 });
 
-test("the view's controls work from the keyboard and Space never reaches the deck", async ({ page }) => {
+test("Space checks a playlist and Enter shows and hides its changes without playing the deck", async ({ page }) => {
   await open(page);
   await titles(page).nth(3).dblclick();
   await tab(page, "Stick").click();
@@ -223,7 +231,7 @@ test("the view's controls work from the keyboard and Space never reaches the dec
   await page.keyboard.press("Enter");
   await expect(view(page).getByRole("region", { name: "Every change" })).toBeVisible();
   await view(page).getByRole("button", { name: "Hide the changes" }).focus();
-  await page.keyboard.press("Space");
+  await page.keyboard.press("Enter");
   await expect(view(page).getByRole("region", { name: "Every change" })).toHaveCount(0);
   await expect(pauseButton(page)).toHaveCount(0);
   await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
@@ -274,7 +282,7 @@ async function holdToLoad(page: Page): Promise<void> {
   const name = (await view(page).getByTestId("stick-name").innerText()).trim();
   const field = view(page).getByRole("textbox", { name: `Type ${name} to unlock it` });
   if (await field.count() > 0) await field.fill(name);
-  const unlock = view(page).getByRole("button", { name: `Unlock ${name}` });
+  const unlock = view(page).getByRole("button", { name: `Unlock ${name}`, exact: true });
   if (await unlock.count() > 0) await unlock.click();
   await expect(loadButton(page)).toBeEnabled();
   await loadButton(page).hover();

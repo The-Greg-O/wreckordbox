@@ -190,6 +190,8 @@ test("7: Room for the set — empty Wave collapses to header strip; loaded track
   await rows(page).nth(0).press("Enter");
   await expect(page.getByTestId("compact-player-title")).toContainText("Low Sun");
   await expect(page.getByTestId("large-player-detail")).toBeVisible();
+  // Measure once the cue tools have replaced their taller loading placeholder.
+  await expect(page.getByTestId("intake-cue-row")).toBeVisible();
   const loadedViewBox = (await view(page).boundingBox())!;
   expect(loadedViewBox.height).toBeGreaterThanOrEqual(800 * 0.6);
 
@@ -197,7 +199,7 @@ test("7: Room for the set — empty Wave collapses to header strip; loaded track
     await page.screenshot({ path: path.join(process.env.SET_PLAN_SHOTS, "after-loaded-1280.png") });
   }
 
-  // Switching to All Tracks (List view) keeps List view's own taller Wave height (240px vs Set view's 92px).
+  // Switching to All Tracks (List view) keeps List view's own taller Wave height (240px vs Set view's 68px).
   const setWaveBox = (await page.getByTestId("large-player-detail").boundingBox())!;
   await page.getByRole("treeitem", { name: "All Tracks", exact: true }).click();
   await expect(page.getByTestId("browser-title")).toContainText("All Tracks");

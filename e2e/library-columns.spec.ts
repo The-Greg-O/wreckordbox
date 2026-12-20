@@ -3,10 +3,9 @@
  *
  * In the view shell the Library lists a playlist or All Tracks with the
  * columns the DJ chooses tracks by: title, artist, BPM, key, Energy, MyTags,
- * time and date added, after the row's place in the list. Prep colour is a
- * stripe at the row's left edge, Energy is five pips coloured by level, and
- * artwork, album, label, bitrate and the preview waveform are optional
- * columns, off until the DJ turns them on from the headings' menu.
+ * time, date added and Offline. Artwork and preview waveforms start visible.
+ * Prep colour is a stripe at the row's left edge, Energy is five pips coloured
+ * by level, and album, label and bitrate start off in the headings' menu.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { enableViewShell } from "./helpers";
@@ -29,7 +28,7 @@ async function open(page: Page) {
   await expect(rows(page).first()).toBeVisible();
 }
 
-const DEFAULTS = ["#", "artwork", "title", "artist", "preview waveform", "bpm", "key", "energy", "mytags", "time", "date added"];
+const DEFAULTS = ["#", "artwork", "title", "artist", "preview waveform", "bpm", "key", "energy", "mytags", "time", "date added", "offline"];
 
 /** A colour as the browser computes it, for comparing with a token. */
 async function background(locator: Locator): Promise<string> {
@@ -227,7 +226,7 @@ test("the optional columns are offered off, and turning one on shows it in its p
 
   await menu.getByRole("menuitemcheckbox", { name: "Album" }).click();
   await page.keyboard.press("Escape");
-  const withAlbum = ["#", "artwork", "title", "artist", "preview waveform", "album", "bpm", "key", "energy", "mytags", "time", "date added"];
+  const withAlbum = ["#", "artwork", "title", "artist", "preview waveform", "album", "bpm", "key", "energy", "mytags", "time", "date added", "offline"];
   expect(await headingNames(page)).toEqual(withAlbum);
   await expect(working(page).locator('[role="gridcell"][data-col="album"]').filter({ hasText: /\S/ }).first()).toBeVisible();
 
@@ -269,7 +268,7 @@ test("an older saved layout gains media once and keeps a later decision to hide 
     }
   });
   await open(page);
-  expect(await headingNames(page)).toEqual(["#", "artwork", "title", "artist", "preview waveform", "mytags"]);
+  expect(await headingNames(page)).toEqual(["#", "artwork", "title", "artist", "preview waveform", "mytags", "offline"]);
   for (const label of ["Artwork", "Preview waveform"]) {
     await headings(page).filter({ hasText: /^title/i }).click({ button: "right" });
     await columnMenu(page).getByRole("menuitemcheckbox", { name: label, exact: true }).click();
@@ -277,7 +276,7 @@ test("an older saved layout gains media once and keeps a later decision to hide 
   }
   await page.reload();
   await expect(rows(page).first()).toBeVisible();
-  expect(await headingNames(page)).toEqual(["#", "title", "artist", "mytags"]);
+  expect(await headingNames(page)).toEqual(["#", "title", "artist", "mytags", "offline"]);
 });
 
 test("MyTags and their overflow count stay on one line with the same baseline", async ({ page }) => {

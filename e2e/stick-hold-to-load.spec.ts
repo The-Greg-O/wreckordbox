@@ -13,6 +13,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { open, pauseButton, player, titles } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 const tab = (page: Page, name: string) => page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name });
 const view = (page: Page) => page.getByTestId("stick-view");
 const holdButton = (page: Page) => view(page).getByTestId("stick-load");
@@ -34,7 +37,11 @@ const loadCalls = (page: Page) => call<unknown[]>(page, "__stickLoadCalls");
 
 /** The Stick view with the first playlist chosen and its summary read; the Gig stick unlocked by name. */
 async function ready(page: Page, stick: "DJ STICK" | "TEST" = "DJ STICK"): Promise<void> {
-  await open(page);
+  await open(page, "", { loudStickLoad: false });
+  await prepareLoad(page, stick);
+}
+
+async function prepareLoad(page: Page, stick: "DJ STICK" | "TEST"): Promise<void> {
   if (stick === "TEST") await call(page, "__setStickSpare", TEST, true);
   await tab(page, "Stick").click();
   if (stick === "TEST") {
@@ -45,7 +52,7 @@ async function ready(page: Page, stick: "DJ STICK" | "TEST" = "DJ STICK"): Promi
   await expect(view(page).getByTestId("stick-summary")).toBeVisible();
   const field = view(page).getByRole("textbox", { name: `Type ${stick} to unlock it` });
   if (await field.count() > 0) await field.fill(stick);
-  await view(page).getByRole("button", { name: `Unlock ${stick}` }).click();
+  await view(page).getByRole("button", { name: `Unlock ${stick}`, exact: true }).click();
   await expect(view(page).getByTestId("stick-protection")).toHaveText("Unlocked");
   await expect(holdButton(page)).toBeEnabled();
 }
@@ -191,15 +198,16 @@ test("the load shrinks to the status line with Esc, keeps running while another 
   await expect(statusLoad(page)).toHaveCount(0);
 });
 
-test("the hold button is held with Space from the keyboard, and Space never reaches the deck", async ({ page }) => {
+test("holding Space on the load button loads the Stick without playing the deck", async ({ page }) => {
   await open(page);
   await titles(page).nth(3).dblclick();
-  await page.goto(page.url());
-  await ready(page);
+  await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeEnabled();
+  await prepareLoad(page, "DJ STICK");
   await holdButton(page).focus();
-  await page.keyboard.down(" ");
+  await page.keyboard.down("Space");
+  await expect(holdButton(page)).toHaveAttribute("data-holding");
   await page.waitForTimeout(2300);
-  await page.keyboard.up(" ");
+  await page.keyboard.up("Space");
   await expect(view(page).getByTestId("stick-finished")).toContainText("Loaded DJ STICK");
   await expect(pauseButton(page)).toHaveCount(0);
   await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();

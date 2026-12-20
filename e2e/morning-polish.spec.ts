@@ -51,12 +51,20 @@ test("filter actions share a line when they fit and leave no blank summary band 
   const count = bar(page).getByRole("status");
   await expect(count).toHaveText("30 tracks");
   expect(Math.abs((await text.boundingBox())!.y - (await count.boundingBox())!.y)).toBeLessThan(5);
+  // Clear and Save appear with the first filter. Text alone needs no summary.
+  await expect(bar(page).getByRole("button", { name: "Clear filter" })).toBeHidden();
+  await text.fill("Bar");
+  await expect(count).toHaveText("30 of 30 tracks");
   const checkBottom = async () => {
     const filter = (await bar(page).boundingBox())!;
     const actions = (await bar(page).getByRole("button", { name: "Clear filter" }).boundingBox())!;
     expect(filter.y + filter.height - actions.y - actions.height).toBeLessThan(8);
+    const impact = page.getByTestId("filter-impact");
+    await expect(impact).toContainText("0 of 30 hidden by the filter");
+    const band = (await impact.boundingBox())!;
     const head = (await grid(page).getByRole("columnheader").first().boundingBox())!;
-    expect(Math.abs(head.y - filter.y - filter.height)).toBeLessThan(2);
+    expect(Math.abs(band.y - filter.y - filter.height)).toBeLessThan(2);
+    expect(Math.abs(head.y - band.y - band.height)).toBeLessThan(2);
   };
   await checkBottom();
   await page.setViewportSize({ width: 1000, height: 1000 });

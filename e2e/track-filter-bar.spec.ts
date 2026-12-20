@@ -303,7 +303,7 @@ test("clearing restores the whole list", async ({ page }) => {
   await expect(control(page, "Situation")).not.toHaveAttribute("data-active", "");
 });
 
-test("the controls work from the keyboard, and Space and Enter never reach the deck", async ({ page }) => {
+test("Enter activates filter controls, while Space controls playback", async ({ page }) => {
   await open(page);
   const deck = page.getByTestId("shell-player");
   await rows(page).nth(3).locator('[data-col="title"]').dblclick();
@@ -314,11 +314,15 @@ test("the controls work from the keyboard, and Space and Enter never reach the d
   await expect(energyControl).toHaveAttribute("aria-pressed", "true");
   await expect(energyControl).toBeFocused();
 
-  await control(page, "Situation").focus();
-  await page.keyboard.press("Space");
+  const situation = control(page, "Situation");
+  await situation.press("Space");
+  await expect(deck.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(situation).toHaveAttribute("aria-expanded", "false");
+  await situation.press("Space");
+  await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await situation.press("Enter");
   const peak = panelGroup(page, "Situation tags").getByRole("button", { name: "Peak" });
-  await peak.focus();
-  await page.keyboard.press("Space");
+  await peak.press("Enter");
   await expect(peak).toHaveAttribute("aria-pressed", "true");
   await control(page, "Key match").focus();
   await page.keyboard.press("Enter");

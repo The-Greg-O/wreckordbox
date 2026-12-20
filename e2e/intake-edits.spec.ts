@@ -16,6 +16,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { player, seedShell } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 const tab = (page: Page, name: string) => page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name });
 const queue = (page: Page) => page.getByRole("listbox", { name: "Intake queue" });
 const options = (page: Page) => queue(page).getByRole("option");
@@ -263,14 +266,20 @@ test("with Library Protection on, Mark done and next is refused, said, and the t
   await expect(rowOf(page, id)).toHaveAttribute("aria-selected", "true");
 });
 
-test("Space and Enter on the panel's controls never reach the deck", async ({ page }) => {
+test("Space controls the deck, Enter sets Energy and typing stays in the field", async ({ page }) => {
   await openIntake(page);
   const { id } = await choose(page);
   await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
 
-  const level = (await ratingOf(page, id)) === 2 ? 4 : 2;
-  await energy(page).getByRole("radio", { name: `Energy ${level}` }).focus();
-  await page.keyboard.press("Space");
+  const before = await ratingOf(page, id);
+  const level = before === 2 ? 4 : 2;
+  const button = energy(page).getByRole("radio", { name: `Energy ${level}` });
+  await button.press("Space");
+  await expect(playing(page)).toBeVisible();
+  expect(await ratingOf(page, id)).toBe(before);
+  await button.press("Space");
+  await expect(playing(page)).toHaveCount(0);
+  await button.press("Enter");
   await expect.poll(() => ratingOf(page, id)).toBe(level);
   await expect(playing(page)).toHaveCount(0);
 

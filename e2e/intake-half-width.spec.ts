@@ -12,6 +12,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { player, seedShell } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 type Hooks = Record<string, (...args: unknown[]) => unknown>;
 type Grid = { beatMs: number; bpmX100: number; locked: boolean } | null;
 
@@ -142,12 +145,16 @@ test("next from a page's last track goes on to the next page, and previous comes
   await expect(position(page)).toHaveText(/^200 of \d+$/);
 });
 
-test("the counter's buttons own Space and Enter: the deck never plays", async ({ page }) => {
+test("Space controls playback and Enter advances the counter without playing", async ({ page }) => {
   await openIntake(page, 640);
   await nextLoads(page);
   const title = await loadedTitle(page).innerText();
-  await nextTrack(page).focus();
-  await page.keyboard.press("Space");
+  await nextTrack(page).press("Space");
+  await expect(player(page).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(loadedTitle(page)).toHaveText(title);
+  await nextTrack(page).press("Space");
+  await expect(playButton(page)).toBeVisible();
+  await nextTrack(page).press("Enter");
   await expect(loadedTitle(page)).not.toHaveText(title);
   const second = await loadedTitle(page).innerText();
   await page.keyboard.press("Enter");

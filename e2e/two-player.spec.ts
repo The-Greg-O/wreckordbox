@@ -867,7 +867,7 @@ test("an empty HOT CUE row beside either deck sets that hot cue (#602)", async (
   await expect(row).toContainText(/\d\d:\d\d/);
 });
 
-test("two-deck RST resets both zooms and never plays or pauses (#832)", async ({ page }) => {
+test("two-deck RST resets both zooms by click or Enter, while Space controls playback", async ({ page }) => {
   const { a } = await twoPlayer(page);
   const playing = () => page.getByRole("button", { name: "Pause", exact: true }).count();
   const zoomIn = page.getByRole("button", { name: "Zoom in", exact: true });
@@ -881,10 +881,13 @@ test("two-deck RST resets both zooms and never plays or pauses (#832)", async ({
   expect(await playing()).toBe(before);
 
   await zoomIn.click();
-  await reset.focus();
-  await page.keyboard.press("Space");
+  await reset.press("Space");
+  await expect.poll(playing).toBe(before + 1);
+  await expect.poll(() => zoomOf(page)).toEqual({ a: 8, b: 8 });
+  await reset.press("Space");
+  await expect.poll(playing).toBe(before);
+  await reset.press("Enter");
   await expect.poll(() => zoomOf(page)).toEqual({ a: 12, b: 12 });
-  await page.keyboard.press("Enter");
   expect(await playing()).toBe(before);
   await expect(a.getByTestId("player-detail")).toBeVisible();
 });

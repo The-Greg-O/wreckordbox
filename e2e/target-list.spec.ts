@@ -284,7 +284,14 @@ test("at half width the second list gives way, and comes back when the window is
   await expect(status(page)).toContainText("too narrow for a second list");
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(target(page)).toBeVisible();
-  await expect.poll(() => targetTitles(page)).toEqual(bars(...range(3, 20)));
+  // The loaded waveform leaves only part of the virtual target list mounted.
+  await expect(targetGrid(page)).toHaveAttribute("aria-rowcount", "19");
+  const expected = bars(...range(3, 20));
+  for (const [index, title] of expected.entries()) {
+    const row = targetGrid(page).locator(`[aria-rowindex="${index + 2}"]`);
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.locator('[data-cell="title"]')).toHaveText(title);
+  }
 });
 
 type Hooks = {

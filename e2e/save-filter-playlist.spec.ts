@@ -163,7 +163,9 @@ test("a filter an intelligent playlist cannot hold is refused with the reason, a
 
 test("with nothing picked there is nothing to save", async ({ page }) => {
   await open(page);
-  await expect(saveButton(page)).toBeDisabled();
+  const save = bar(page).getByRole("button", { name: "Save as intelligent playlist", includeHidden: true });
+  await expect(save).toBeDisabled();
+  await expect(save).toBeHidden();
   await pick(page, "Prep colour", "Prep colours", "Green");
   await expect(saveButton(page)).toBeEnabled();
 });
@@ -183,15 +185,19 @@ test("under Library Protection the save is refused, and nothing is saved", async
   await expect(shellPlaylist(page, "Protected")).toHaveCount(0);
 });
 
-test("the save works from the keyboard, and Space and Enter never reach the deck", async ({ page }) => {
+test("Enter opens Save and submits the name, while Space on the button controls playback", async ({ page }) => {
   await open(page);
   const deck = page.getByTestId("shell-player");
   await rows(page).nth(3).locator('[data-col="title"]').dblclick();
   await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await peakAndEnergy(page);
 
-  await saveButton(page).focus();
-  await page.keyboard.press("Space");
+  await saveButton(page).press("Space");
+  await expect(deck.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(form(page)).toHaveCount(0);
+  await saveButton(page).press("Space");
+  await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await saveButton(page).press("Enter");
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(form(page)).toHaveCount(0);

@@ -8,6 +8,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { seedShell } from "./compactPlayer";
 
+// Only the production preview serves the hashed view chunks.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 const tab = (page: Page, name: string) => page.getByRole("tablist", { name: "Views" }).getByRole("tab", { name });
 const working = (page: Page) => page.getByTestId("shell-working");
 const INTAKE_CHUNK = /\/assets\/IntakeView-[^/]*\.js$/;
@@ -91,7 +94,7 @@ test("a view whose code failed to load is shown as a failure, not an empty view,
   await page.route(STICK_CHUNK, (route) => (fail ? route.abort("failed") : route.continue()));
   await openShell(page);
 
-  await page.keyboard.press("4");
+  await page.keyboard.press("5");
   await expect(tab(page, "Stick")).toHaveAttribute("aria-selected", "true");
   const failed = working(page).getByTestId("on-demand-failed");
   await expect(failed).toBeVisible();

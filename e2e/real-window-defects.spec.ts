@@ -64,7 +64,7 @@ test("a track loaded before it was analysed shows its waveform once the analysis
     // Protection off, then the row analysed from the list as the DJ would.
     await turnProtection(page, false);
     await titles(page).nth(at).click();
-    await page.keyboard.press("Control+Shift+A");
+    await page.keyboard.press("ControlOrMeta+Shift+A");
     await dialog.getByRole("button", { name: "OK", exact: true }).click();
     await expect(page.getByTestId("shell-status")).not.toContainText("Analyzing", { timeout: 15_000 });
     if ((await bpm(at).innerText()).trim() !== "") {
@@ -213,7 +213,7 @@ test("the second list's playlist chooser is drawn in the theme's colours, its pl
   });
   await page.goto("/");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   const chooser = page.getByRole("combobox", { name: "Target playlist" });
   await expect(chooser).toHaveValue("");
 
@@ -248,7 +248,7 @@ test("the palette opens Preferences at Library Protection, and turning it off sa
   });
   await page.goto("/");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox").fill("library protection");
   // Three entries now: the pane, and the switch itself each way. On is already so; Off is offered.

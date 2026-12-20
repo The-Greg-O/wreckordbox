@@ -25,6 +25,9 @@ import { audit, shortfalls, type Seen } from "./lightAudit";
 import { LATTE, TOKYO_NIGHT, WHITE, announce } from "./lightPalettes";
 import type { ThemeRoles } from "../src/lib/themeRoles";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 test.describe.configure({ timeout: 420_000 });
 
 const DJ = "/Volumes/DJ STICK";
@@ -121,6 +124,8 @@ async function readUnder(page: Page, state: string, scale: number, name: string,
   for (const at of region ? [region] : [view(page), page.getByTestId("status-line")]) seen.push(...(await audit(at)).seen);
   expect.soft([...new Set(shortfalls(seen))], where).toEqual([]);
   for (const { what, part, kind } of parts) {
+    // The bar transitions to its new width after the progress text changes.
+    if (kind === "bar") await expect.poll(async () => (await measure(part, kind)).width).toBeGreaterThan(0);
     const found = await measure(part, kind);
     for (const [key, value] of Object.entries(found)) {
       if (key === "width") expect.soft(value, `${where}: ${what} shows some progress`).toBeGreaterThan(0);
@@ -155,7 +160,7 @@ async function chosen(page: Page): Promise<void> {
 
 async function unlock(page: Page): Promise<void> {
   await view(page).getByRole("textbox", { name: "Type DJ STICK to unlock it" }).fill("DJ STICK");
-  await view(page).getByRole("button", { name: "Unlock DJ STICK" }).click();
+  await view(page).getByRole("button", { name: "Unlock DJ STICK", exact: true }).click();
   await expect(view(page).getByTestId("stick-protection")).toHaveText("Unlocked");
   await expect(holdButton(page)).toBeEnabled();
 }
