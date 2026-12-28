@@ -112,14 +112,14 @@ jobs:
           # --all-targets already checks that they compile, and building them
           # cost ~8 GB of disk per job. Doctests need their own invocation.
           if [ "${packages[0]}" = --workspace ]; then
-            cargo test --workspace --lib --bins --tests
+            cargo test --workspace --lib --bins --tests --no-fail-fast
             cargo test --workspace --doc
             exit 0
           fi
           args=()
           for package in "${packages[@]}"; do args+=(-p "$package"); done
           printf 'Testing affected Rust packages: %s\n' "${packages[*]}"
-          cargo test "${args[@]}" --lib --bins --tests
+          cargo test "${args[@]}" --lib --bins --tests --no-fail-fast
           cargo test "${args[@]}" --doc
 
       - name: Report build size
