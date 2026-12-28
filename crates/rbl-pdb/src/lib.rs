@@ -11,6 +11,8 @@
 //! validated against a real rekordbox-authored export.
 
 pub mod build;
+#[cfg(kani)]
+mod proofs;
 pub mod reference;
 pub mod rows;
 

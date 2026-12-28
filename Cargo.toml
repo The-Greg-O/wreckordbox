@@ -16,6 +16,8 @@ tracing = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# Set by `cargo kani`, which proves the harnesses in each `proofs.rs`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 # Performance is principle #1: these are errors, not suggestions.

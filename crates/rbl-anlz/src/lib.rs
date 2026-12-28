@@ -18,6 +18,8 @@ pub mod cues;
 pub mod encode;
 pub mod grid;
 pub mod phrase;
+#[cfg(kani)]
+mod proofs;
 pub mod vocal;
 pub mod write;
 
