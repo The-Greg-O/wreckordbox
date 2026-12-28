@@ -214,11 +214,16 @@ impl<'a> Pdb<'a> {
             let num_rows = row_index_len(p);
 
             if is_data_page && num_rows > 0 {
-                let groups = (num_rows - 1) / 16 + 1;
+                let groups = num_rows.div_ceil(16) as usize;
+                let page_size = self.page_size as usize;
+                // A damaged index length must never move the footer into the header or past it.
+                if groups * 0x24 > page_size - PAGE_HEADER_LEN {
+                    break;
+                }
                 for group in 0..groups {
                     // Groups build backwards from the end of the page.
-                    let base = self.page_size as usize - (group as usize * 0x24);
-                    let flags_at = page + base.wrapping_sub(4);
+                    let base = page_size - group * 0x24;
+                    let flags_at = page + base - 4;
                     let present = u2(self.bytes, flags_at);
                     let in_group =
                         if group < groups - 1 { 16 } else { (num_rows - 1) % 16 + 1 };
@@ -226,7 +231,7 @@ impl<'a> Pdb<'a> {
                         if present & (1 << row) == 0 {
                             continue; // deleted: index entry survives, data does not
                         }
-                        let ofs_at = page + base.wrapping_sub(6 + 2 * row as usize);
+                        let ofs_at = page + base - (6 + 2 * row as usize);
                         let row_offset = u2(self.bytes, ofs_at) as usize;
                         let absolute = page + PAGE_HEADER_LEN + row_offset;
                         if absolute < self.bytes.len() {
