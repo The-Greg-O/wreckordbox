@@ -215,13 +215,19 @@ mod tests {
                 .collect();
             fs::write(folder.join("ANLZ0000.DAT"), bytes).unwrap();
         }
+        let files = walk(&tree).iter().filter(|(path, _)| path.is_file()).count();
+        let workers = std::thread::available_parallelism()
+            .map_or(2, usize::from)
+            .min(files);
         let old = dir.path().join("sticks/GIG-taken-out");
         let held =
             crate::test_holds::arm(crate::test_holds::BACKUP_COMPRESSING, state.backup_dir());
         let (result, at_replacement, new_stick) = std::thread::scope(|scope| {
             let backing_up = scope.spawn(|| crate::backups::create(&state));
-            held.reached();
-            // Held at a worker's write with compression under way: an
+            // Every worker, not only the first: one that had just passed its
+            // check could still finish that one write after the replacement.
+            held.reached_by(workers);
+            // Held at the workers' writes with compression under way: an
             // analysis file's output is already on the Stick.
             assert!(
                 walk(&stick).iter().any(|(path, bytes)| {
