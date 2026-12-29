@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { getBackend } from "@/ipc/client";
 import { createStemSplits, type Split, type StemSplits } from "@/lib/stemSplits";
-import type { StemsStatus } from "@/lib/stemsStatus";
+import type { StemsRead } from "@/lib/splitOffer";
 import { coalescedRefresh } from "@/lib/coalescedRefresh";
 
 let splits: StemSplits | null = null;
@@ -48,11 +48,6 @@ export function useStemSplit(id: string | null): Split | null {
 /** How soon an unchecked answer is asked about again, and the slowest it gets. */
 const UNCHECKED_FIRST_MS = 2000;
 const UNCHECKED_SLOWEST_MS = 15000;
-
-export type StemsRead =
-  | { status: "reading" }
-  | { status: "read"; value: StemsStatus }
-  | { status: "failed"; message: string };
 
 /**
  * A track's Stems as the service reports them: read when the track

@@ -381,6 +381,7 @@ fn an_engine_that_fails_or_cannot_be_run_is_reported_and_nothing_is_kept() {
     assert_eq!(stem_files(&sandbox), Vec::<PathBuf>::new());
 
     // No engine at all where the service was told to look.
+    let engine_there = track;
     let nowhere = Sandbox::new();
     let track = import(&nowhere, "Night Bus.wav", 4_410);
     let run = nowhere.run(
@@ -397,6 +398,18 @@ fn an_engine_that_fails_or_cannot_be_run_is_reported_and_nothing_is_kept() {
         run.error_json()["error"]["code"],
         "separation_engine_missing"
     );
+    // The window can say so before it is asked to split anything.
+    let status: serde_json::Value = nowhere
+        .client()
+        .call("stems.status", serde_json::json!({ "id": track }))
+        .unwrap();
+    let missing = status["engine_missing"].as_str().unwrap();
+    assert!(missing.contains("/nowhere/python"), "{status}");
+    let status: serde_json::Value = sandbox
+        .client()
+        .call("stems.status", serde_json::json!({ "id": engine_there }))
+        .unwrap();
+    assert_eq!(status["engine_missing"], serde_json::Value::Null);
 }
 
 #[test]

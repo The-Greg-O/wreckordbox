@@ -68,6 +68,11 @@ pub struct StemsStatus {
     /// in the background: `state` is then as last recorded.
     #[serde(default)]
     pub audio: AudioState,
+    /// Why nothing can be separated on this computer: the separation
+    /// engine's program is not there. `null` when it is. The engine is not
+    /// run to find out, so one that is there can still fail when asked.
+    #[serde(default)]
+    pub engine_missing: Option<String>,
 }
 
 /// Answers `stems.status`. Writes nothing.
@@ -96,6 +101,7 @@ fn status(stems: &Stems, found: &ParentAudio, patience: Patience) -> StemsStatus
         separating: stems.separating(),
         unavailable: None,
         audio: AudioState::Checked,
+        engine_missing: stems.engine_missing(),
     };
     let unavailable = |error: ServiceError| Unavailable {
         code: error.code,

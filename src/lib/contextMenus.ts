@@ -40,6 +40,8 @@ export type TrackAction =
   | "offlineMake"
   | "offlineRemove"
   | "offlineRefresh"
+  /** Stem separation (`lib/splitOffer.ts`): wreckordbox's own. */
+  | "splitStems"
   /** A device track into one of its own library's playlists. */
   | `deviceAddToPlaylist:${string}`;
 
