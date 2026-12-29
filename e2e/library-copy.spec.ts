@@ -6,8 +6,8 @@
  *   "Make a copy of my Library and start" and a quiet "Open my real Library
  *   instead (protected)".
  * - Copying shows its progress and can be cancelled; a failed copy says
- *   why and offers the choice again. Once the copy is open, "Open an
- *   assistant" is the next step, and the status line marks the copy.
+ *   why and offers the choice again. Once the copy is open, "Ask
+ *   Claude" is the next step, and the status line marks the copy.
  * - Opening the real Library instead leaves no marker and Protection on.
  * - With no rekordbox Library at all the welcome says so and offers to make
  *   one.
@@ -74,7 +74,7 @@ test("the first start offers a copy, shows its progress, opens it and offers an 
   await expect(welcome(page).getByRole("progressbar", { name: "Copying your Library" })).toBeVisible();
   await expect(page.getByTestId("welcome-progress")).toContainText(/of 3\.5 GB/);
 
-  await expect(welcome(page).getByRole("button", { name: "Open an assistant" })).toBeVisible({ timeout: 10_000 });
+  await expect(welcome(page).getByRole("button", { name: "Ask Claude" })).toBeVisible({ timeout: 10_000 });
   await expect(welcome(page)).toContainText("Your copy is open");
   await expect(marker(page)).toHaveText("Copy of your Library");
   await welcome(page).getByRole("button", { name: "Not now" }).click();
@@ -125,7 +125,7 @@ test("a chosen copy that is gone is never replaced by the real Library: the DJ i
 test("a chosen copy that is gone can be made again", async ({ page }) => {
   await open(page, "?copymissing");
   await welcome(page).getByRole("button", { name: "Make a new copy" }).click();
-  await expect(welcome(page).getByRole("button", { name: "Open an assistant" })).toBeVisible({ timeout: 10_000 });
+  await expect(welcome(page).getByRole("button", { name: "Ask Claude" })).toBeVisible({ timeout: 10_000 });
   await expect(marker(page)).toHaveText("Copy of your Library");
 });
 

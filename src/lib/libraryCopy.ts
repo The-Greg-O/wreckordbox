@@ -53,17 +53,3 @@ export function copySize(bytes: number | null): string | null {
   }
   return unit === 0 ? `${value} bytes` : `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
-
-/**
- * The welcome's "Open an assistant" (wbx-689): the Assistant launcher's own
- * command when this build has one (`openAssistant`, from the launcher's
- * branch), else Preferences at its pane, `assistant`.
- */
-export async function openAssistant(backend: Backend): Promise<void> {
-  const launcher = (backend as Partial<{ openAssistant: () => Promise<unknown> }>).openAssistant;
-  if (typeof launcher === "function") {
-    await launcher.call(backend);
-    return;
-  }
-  await backend.openPreferences("assistant");
-}

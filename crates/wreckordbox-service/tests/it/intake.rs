@@ -752,3 +752,44 @@ fn a_prep_colour_takes_a_name_or_a_number_never_both_or_neither() {
         "nothing changed"
     );
 }
+
+#[test]
+fn tracks_from_before_the_first_copy_wait_in_intake_only_when_asked_for() {
+    let fixture = Fixture::new(4);
+    let sidecar = wreckordbox_sidecar_dir(&fixture.location);
+    // 10003 was added after the copy.
+    wreckordbox_service::intake::set_aside_existing(
+        &sidecar,
+        ["10000", "10001", "10002"].map(str::to_owned),
+    )
+    .unwrap();
+    let hosted = fixture.start();
+
+    let page = hosted.call("intake.list", json!({}));
+    assert_eq!(ids(&page), ["10003"]);
+    assert_eq!(page["total"], 1);
+    let counts = hosted.call("intake.counts", json!({}));
+    assert_eq!(
+        (&counts["intake"], &counts["set_aside"]),
+        (&json!(1), &json!(3))
+    );
+
+    hosted.call(
+        "intake.configure",
+        json!({"done": 0, "problem": 0, "include_existing": true}),
+    );
+    assert_eq!(hosted.call("intake.list", json!({}))["total"], 4);
+    let counts = hosted.call("intake.counts", json!({}));
+    assert_eq!(counts["intake"], 4);
+    assert_eq!(counts.get("set_aside"), None);
+    assert_eq!(counts["brought_in"], 3);
+
+    // Choosing colours leaves it as it is.
+    hosted.call("intake.configure", json!({"done": 4, "problem": 8}));
+    assert_eq!(hosted.call("intake.list", json!({}))["total"], 4);
+    hosted.call(
+        "intake.configure",
+        json!({"done": 4, "problem": 8, "include_existing": false}),
+    );
+    assert_eq!(ids(&hosted.call("intake.list", json!({}))), ["10003"]);
+}
