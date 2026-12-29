@@ -2435,7 +2435,7 @@ fn a_rekordbox_xml_document_is_imported_with_its_playlists_and_cues() {
     };
     let doc = format!(
         r#"<?xml version="1.0"?><DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="3">
-        <TRACK TrackID="1" Name="One" Artist="A" Rating="153" Comments="hi" Location="{}">
+        <TRACK TrackID="1" Name="One" Artist="A" Rating="153" DateAdded="2018-07-06" Comments="hi" Location="{}">
           <POSITION_MARK Name="" Type="0" Start="1.5" Num="-1"/>
           <POSITION_MARK Name="" Type="0" Start="0.25" Num="0"/>
           <POSITION_MARK Name="" Type="4" Start="0.5" End="1.0" Num="2"/>
@@ -2463,6 +2463,15 @@ fn a_rekordbox_xml_document_is_imported_with_its_playlists_and_cues() {
         .query_row("SELECT Rating, Commnt FROM djmdContent WHERE FolderPath = ?1", [one.to_string_lossy()], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
     assert_eq!((rating, comment.as_str()), (3, "hi"));
+    // The document's date added, not the day of the import; a track it
+    // gives none has the day it came in.
+    let added = |path: &std::path::Path| -> String {
+        f.conn()
+            .query_row("SELECT StockDate FROM djmdContent WHERE FolderPath = ?1", [path.to_string_lossy()], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(added(&one), "2018-07-06");
+    assert!(added(&two).as_str() > "2026", "{}", added(&two));
     let kinds: Vec<(i64, i64, i64)> = {
         let mut stmt = f.conn().prepare("SELECT Kind, InMsec, OutMsec FROM djmdCue WHERE ContentID = (SELECT ID FROM djmdContent WHERE FolderPath = ?1) AND rb_local_deleted = 0 ORDER BY InMsec").unwrap();
         stmt.query_map([one.to_string_lossy()], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<i64>>(2)?.unwrap_or(-1)))).unwrap().map(|r| r.unwrap()).collect()

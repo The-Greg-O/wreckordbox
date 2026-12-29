@@ -236,3 +236,48 @@ fn following_the_copy_before_it_is_loaded_keeps_turns_in_the_copys_folder() {
     );
     assert!(protection::read(copy.master_db.parent().unwrap()).protect_library);
 }
+
+/// A rekordbox Library opened where it is, and a copy of it, show the date
+/// rekordbox stored for each track, in either form it is found in, and not
+/// the day it was opened or copied.
+#[test]
+fn a_rekordbox_library_opened_or_copied_keeps_each_tracks_date_added() {
+    let root = tempfile::tempdir().unwrap();
+    let real = rbl_db::fixture::build(&root.path().join("real"), rbl_db::fixture::Shape::default())
+        .unwrap();
+    let stored = [
+        (rbl_db::fixture::track_id(1), "2016-02-29"),
+        (
+            rbl_db::fixture::track_id(2),
+            "2023-08-06 10:00:00.000 +00:00",
+        ),
+    ];
+    {
+        let db = rbl_db::Library::open(real.clone(), rbl_db::OpenMode::ReadWrite).unwrap();
+        for (track, date) in &stored {
+            db.connection()
+                .execute(
+                    "UPDATE djmdContent SET StockDate = ?1, DateCreated = '2001-01-01' WHERE ID = ?2",
+                    [*date, track.as_str()],
+                )
+                .unwrap();
+        }
+    }
+    let copy = make_copy(
+        &real,
+        &root.path().join("data"),
+        &AtomicBool::new(false),
+        |_| {},
+        |_| Ok(()),
+    )
+    .unwrap();
+    for location in [&real, &copy] {
+        let core = LibraryCore::new(root.path().join("state"));
+        load(&core, location);
+        let index = core.library().unwrap();
+        for (track, date) in &stored {
+            let row = index.row_of(track).unwrap() as usize;
+            assert_eq!(index.date_added.get(row), *date);
+        }
+    }
+}

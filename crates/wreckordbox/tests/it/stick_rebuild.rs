@@ -187,6 +187,10 @@ const ECHO_ANALYSIS: Analysis = Analysis {
     loop_out: 1600,
 };
 
+/// The days the Stick says "Low Sun" and "Echo" were added.
+const LOW_SUN_ADDED: &str = "2021-03-04";
+const ECHO_ADDED: &str = "2022-05-06";
+
 fn beats(analysis: &Analysis) -> Vec<rbl_anlz::Beat> {
     analysis
         .beats
@@ -301,6 +305,9 @@ impl Rig {
         // and a memory loop (`.DAT` and `.EXT`), "Echo" with a `.DAT` only.
         analysed(&mut tracks[0], &LOW_SUN_ANALYSIS, true);
         analysed(&mut tracks[5], &ECHO_ANALYSIS, false);
+        // Added there long before this Library was made; "Paper" says not.
+        tracks[0].date_added = LOW_SUN_ADDED.into();
+        tracks[5].date_added = ECHO_ADDED.into();
         let my_tags: Vec<rbl_export::SourceMyTag> = TAGS
             .iter()
             .chain(std::iter::once(&SITUATION_DARK))
@@ -648,6 +655,10 @@ fn a_dry_run_lists_what_would_be_carried_and_writes_nothing_anywhere() {
     assert_eq!(value_of(echo, "rating")["outcome"], "replaced");
     assert_eq!(value_of(echo, "rating")["from"], 1);
     assert_eq!(value_of(echo, "colour")["outcome"], "kept");
+    assert_eq!(value_of(low_sun, "date_added")["outcome"], "set");
+    assert_eq!(value_of(low_sun, "date_added")["to"], LOW_SUN_ADDED);
+    assert_eq!(value_of(echo, "date_added")["outcome"], "replaced");
+    assert_eq!(value_of(echo, "date_added")["to"], ECHO_ADDED);
 
     let playlists: Vec<(String, String)> = dry["playlists"]
         .as_array()
@@ -729,7 +740,9 @@ fn a_dry_run_lists_what_would_be_carried_and_writes_nothing_anywhere() {
     for word in ["cues", "grids", "history"] {
         assert!(not_carried.contains(word), "{word} in {not_carried}");
     }
+    assert!(!not_carried.contains("date added"), "{not_carried}");
     let carried = &dry["values"];
+    assert_eq!(carried["date_added"], 2);
     assert_eq!(carried["rating"], 3);
     assert_eq!(carried["my_tags"], 3);
     assert_eq!(carried["analysis"], 2, "Low Sun and Echo");
@@ -781,6 +794,8 @@ fn applying_links_the_tracks_carries_their_values_and_rebuilds_the_playlists_in_
     assert_eq!(low_sun["rating"], 5);
     assert_eq!(low_sun["colour_id"], 3);
     assert_eq!(low_sun["comment"], "opener");
+    assert_eq!(low_sun["date_added"], LOW_SUN_ADDED, "not today");
+    assert_eq!(collection["Echo"]["date_added"], ECHO_ADDED);
     assert_eq!(low_sun["bpm"], 120.0);
     assert_eq!(
         collection["Paper (Original Mix)"]["comment"], "",
@@ -953,6 +968,33 @@ fn applying_links_the_tracks_carries_their_values_and_rebuilds_the_playlists_in_
         ["Low Sun", "Paper (Original Mix)", "Low Sun"]
     );
     assert_eq!(rig.titles_of(&ids[2].2), ["Echo"], "not the first Friday's");
+}
+
+#[test]
+fn an_older_stick_library_carries_dates_and_an_earlier_date_here_is_kept() {
+    let rig = Rig::with_library(|writer, music| {
+        let echo = writer
+            .track_id_at(&music.join("Echo.wav"))
+            .unwrap()
+            .unwrap();
+        writer
+            .set_dates_added_with_undo(&[(echo, "2017-01-02".into())])
+            .unwrap();
+    });
+    // Only the older of the Stick's two libraries (`export.pdb`).
+    std::fs::remove_file(find_file(&rig.stick, "exportLibrary.db")).unwrap();
+    let applied = rig.rebuilt(&[]);
+    assert_eq!(applied["format"], "device_library");
+    let echo = applied["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "Echo")
+        .unwrap();
+    assert_eq!(value_of(echo, "date_added")["outcome"], "kept");
+    let collection = rig.collection();
+    assert_eq!(collection["Low Sun"]["date_added"], LOW_SUN_ADDED);
+    assert_eq!(collection["Echo"]["date_added"], "2017-01-02");
 }
 
 #[test]
@@ -1194,7 +1236,7 @@ fn digest(rig: &Rig) -> Value {
             json!({
                 "rating": track["rating"], "colour": track["colour_id"], "comment": track["comment"],
                 "bpm": track["bpm"], "key": track["key"], "analysed": track["analysed"],
-                "tags": tags_of(&track), "cues": cues, "grid": grid,
+                "added": track["date_added"], "tags": tags_of(&track), "cues": cues, "grid": grid,
             }),
         );
     }

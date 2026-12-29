@@ -88,6 +88,7 @@ const LIBRARY_EDITS: &[&str] = &[
     "runs.finish",
     "tracks.rate",
     "tracks.remove_from_collection",
+    "tracks.set_date_added",
     "tracks.set_prep_colour",
 ];
 

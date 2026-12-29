@@ -17,6 +17,7 @@ pub mod audio_check;
 pub mod backup;
 mod client;
 pub mod compact;
+pub mod date_added;
 pub mod decider;
 pub mod decisions;
 mod entries;

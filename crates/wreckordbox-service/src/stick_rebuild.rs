@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use rbl_db::write::date_added::day;
 use rbl_db::DbError;
 use rbl_export::device_library::{Format, Library};
 use rbl_library::Touched;
@@ -46,10 +47,9 @@ pub mod codes {
 }
 
 /// What cannot be carried, in every answer.
-const NOT_CARRIED: [&str; 3] = [
+const NOT_CARRIED: [&str; 2] = [
     "cues, loops and beat grids of a track already analysed in this Library: it keeps its own analysis files (replacing them needs the window's analysis journal)",
     "play history: not carried yet",
-    "date added: not carried",
 ];
 
 const fn yes() -> bool {
@@ -96,11 +96,12 @@ pub struct Rebuild {
 /// One value of a matched track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ValueOutcome {
-    /// `rating`, `colour`, `comment`, `my_tags`, `bpm` or `key`.
+    /// `rating`, `colour`, `comment`, `date_added`, `my_tags`, `bpm` or `key`.
     pub value: String,
     /// `set` (a track this rebuild adds), `kept` (already the Stick's) or
     /// `replaced` (the Library's value gives way to the Stick's); for
-    /// `my_tags` on a track already there, `added` or `kept`.
+    /// `my_tags` on a track already there, `added` or `kept`. A `date_added`
+    /// is `kept` when the Library's is the same or earlier.
     pub outcome: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Value>,
@@ -605,6 +606,8 @@ struct Existing {
     rating: u8,
     colour: u8,
     comment: String,
+    /// The day it was added; `None` when the Library holds no date.
+    date_added: Option<String>,
     tags: Vec<String>,
     /// It has analysis files or cues of its own, which the rebuild keeps.
     analysed: bool,
@@ -637,7 +640,8 @@ fn read_library(library: &OpenLibrary, files: &[PathBuf]) -> Result<LibraryState
                         COALESCE(AnalysisDataPath, '') <> ''
                           OR EXISTS (SELECT 1 FROM djmdCue
                                      WHERE ContentID = djmdContent.ID AND rb_local_deleted = 0),
-                        COALESCE(ImagePath, '')
+                        COALESCE(ImagePath, ''),
+                        COALESCE(StockDate, '')
                  FROM djmdContent WHERE FolderPath = ?1 AND rb_local_deleted = 0 ORDER BY ID LIMIT 1",
             )
             .map_err(failed)?;
@@ -656,9 +660,10 @@ fn read_library(library: &OpenLibrary, files: &[PathBuf]) -> Result<LibraryState
                     r.get::<_, String>(3)?,
                     r.get::<_, bool>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
             });
-            let (id, rating, colour, comment, analysed, artwork) = match row {
+            let (id, rating, colour, comment, analysed, artwork, added) = match row {
                 Ok(row) => row,
                 Err(rusqlite::Error::QueryReturnedNoRows) => continue,
                 Err(e) => return Err(failed(e)),
@@ -675,6 +680,7 @@ fn read_library(library: &OpenLibrary, files: &[PathBuf]) -> Result<LibraryState
                     rating: u8::try_from(rating).unwrap_or(0),
                     colour: u8::try_from(colour).unwrap_or(0),
                     comment,
+                    date_added: day(&added),
                     tags,
                     analysed,
                     artwork,
@@ -749,6 +755,8 @@ struct PlannedTrack {
     rating: u8,
     colour: u8,
     comment: String,
+    /// The day to write; `None` when the track keeps its own.
+    date_added: Option<String>,
     bpm_x100: u32,
     key: String,
     /// The Stick tag ids to carry.
@@ -1008,6 +1016,34 @@ fn plan_artwork(
     artwork
 }
 
+/// Plans a matched track's date added, answering the day to write. A track
+/// already here keeps its own date when that is the same or earlier: the
+/// day it was first added is the true one, and the day an import stamped is
+/// always later.
+fn plan_date_added(
+    on_stick: &str,
+    existing: Option<&Existing>,
+    outcomes: &mut Vec<ValueOutcome>,
+    values: &mut BTreeMap<String, usize>,
+) -> Option<String> {
+    let date = day(on_stick)?;
+    *values.entry("date_added".into()).or_default() += 1;
+    let held = existing.and_then(|e| e.date_added.clone());
+    let kept = held.clone().filter(|held| *held <= date);
+    outcomes.push(ValueOutcome {
+        value: "date_added".into(),
+        outcome: match (&kept, existing) {
+            (Some(_), _) => "kept",
+            (None, Some(_)) => "replaced",
+            (None, None) => "set",
+        }
+        .into(),
+        from: held.filter(|_| kept.is_none()).map(|held| json!(held)),
+        to: json!(kept.as_ref().unwrap_or(&date)),
+    });
+    kept.is_none().then_some(date)
+}
+
 /// Plans each matched track's values (see the module's rules).
 fn plan_tracks(
     stick: &StickState,
@@ -1116,6 +1152,12 @@ fn plan_tracks(
             &mut outcomes,
             &mut values,
         );
+        let date_added = plan_date_added(
+            &track.date_added,
+            existing.as_ref(),
+            &mut outcomes,
+            &mut values,
+        );
         let names: Vec<String> = carried_tags.iter().filter_map(|id| tag_name(*id)).collect();
         if !carried_tags.is_empty() {
             *values.entry("my_tags".into()).or_default() += 1;
@@ -1155,6 +1197,7 @@ fn plan_tracks(
             rating,
             colour: track.color,
             comment: track.comment.clone(),
+            date_added,
             bpm_x100: track.bpm_x100,
             key: track.key.clone(),
             tags: carried_tags,
@@ -1730,6 +1773,12 @@ fn apply_track(
     if before.is_none_or(|e| e.comment != track.comment) {
         writer.set_comment(&id, &track.comment).map_err(db)?;
         changed.push(json!({"field": "comment", "from": before.map(|e| e.comment.clone()), "to": track.comment}));
+    }
+    if let Some(date) = &track.date_added {
+        writer
+            .set_dates_added_with_undo(&[(id.clone(), date.clone())])
+            .map_err(db)?;
+        changed.push(json!({"field": "date_added", "from": before.and_then(|e| e.date_added.clone()), "to": date}));
     }
     if !track.tags.is_empty() {
         let mut all: Vec<String> = before.map(|e| e.tags.clone()).unwrap_or_default();

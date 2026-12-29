@@ -688,7 +688,7 @@ impl Engine {
             self.seek_frames(deck, 0);
         }
         handle.clock().set_start_in(0);
-        handle.clock().set_playing(true);
+        handle.clock().ask(true);
         handle.send(deck::Command::Play(0));
         self.settle_device();
     }
@@ -711,7 +711,7 @@ impl Engine {
             self.seek_frames(deck, 0);
         }
         handle.clock().set_start_in(frames);
-        handle.clock().set_playing(true);
+        handle.clock().ask(true);
         handle.send(deck::Command::Play(frames));
         self.settle_device();
     }
@@ -721,7 +721,7 @@ impl Engine {
             return;
         };
         handle.clock().set_start_in(0);
-        handle.clock().set_playing(false);
+        handle.clock().ask(false);
         handle.send(deck::Command::Pause);
         self.settle_device();
     }
