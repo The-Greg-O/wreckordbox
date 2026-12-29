@@ -447,6 +447,12 @@ export interface SetPlanBuiltEvent {
   tracks?: number | undefined;
 }
 
+/** A build: its date (`YYYY-MM-DD`) and short commit, each null when not known. */
+export interface AppBuild {
+  built: string | null;
+  commit: string | null;
+}
+
 export interface Backend {
   /** Offline copies of tracks whose originals are on a cloud mount. */
   offline: OfflineApi;
@@ -1098,6 +1104,8 @@ export interface Backend {
   appDiagnostics(): Promise<Diagnostics>;
   /** The version this build carries, for About; no network is asked. */
   appVersion(): Promise<string>;
+  /** When this build was made and from which commit. */
+  appBuild(): Promise<AppBuild>;
   /** Opens the current application log with the OS default handler. */
   openLog(): Promise<void>;
   /**

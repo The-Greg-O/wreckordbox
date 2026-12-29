@@ -405,6 +405,7 @@ test("About shows the version, the credit and the licence, and nothing to press"
   await dialog.getByRole("tab", { name: "About" }).click();
   await expect(dialog.getByRole("region", { name: "About" }).getByRole("heading", { name: "wreckordbox", exact: true })).toBeVisible();
   await expect(dialog.getByTestId("about-version")).toHaveText("v0.4.0");
+  await expect(dialog.getByTestId("about-build")).toHaveText("Built 2026-12-01 · abc12345");
   const about = dialog.getByRole("region", { name: "About", exact: true });
   await expect(about.getByText("wreckordbox is based on rbxport.")).toBeVisible();
   await expect(about.getByRole("button")).toHaveCount(0);

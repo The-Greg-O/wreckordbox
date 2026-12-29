@@ -2878,12 +2878,32 @@ pub async fn reveal_track<R: tauri::Runtime>(
 ///
 /// Sampled on demand: nothing keeps this up to date in the background, so a
 /// window with the readout hidden pays nothing for it.
-/// The version this build carries — the tag it was built from, or 0.1.0
-/// for a development build — for the About pane. Nothing is asked over the
-/// network; that is the Update Manager's job.
+/// The version this build carries (`YEAR.MONTH.RELEASE`: see
+/// `docs/development/releases.md`), for the status line and the About pane.
+/// Nothing is asked over the network.
 #[tauri::command]
 pub async fn app_version<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> AppResult<String> {
     Ok(app.package_info().version.to_string())
+}
+
+/// When this build was made and from which commit, for the About pane: two
+/// builds of one version are told apart by it.
+#[tauri::command]
+pub async fn app_build() -> AppResult<AppBuild> {
+    let build = wreckordbox_service::whereabouts::Build::of_this_program();
+    Ok(AppBuild {
+        built: build.built,
+        commit: build
+            .commit
+            .and_then(|line| line.split_whitespace().next().map(|sha| sha.chars().take(8).collect())),
+    })
+}
+
+/// What [`app_build`] answers; a part that is not known is `null`.
+#[derive(Debug, serde::Serialize)]
+pub struct AppBuild {
+    built: Option<String>,
+    commit: Option<String>,
 }
 
 /// Opens the active daily log in the application associated with `.log` files

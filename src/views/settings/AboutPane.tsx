@@ -6,10 +6,12 @@
 import { useEffect, useState } from "react";
 
 import { getBackend } from "@/ipc/client";
+import type { AppBuild } from "@/ipc/types";
 import styles from "./Preferences.module.css";
 
 export function AboutPane() {
   const [version, setVersion] = useState<string | null>(null);
+  const [build, setBuild] = useState<AppBuild | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -22,6 +24,12 @@ export function AboutPane() {
         // A build with no shell behind it has no version to give; the pane
         // shows a dash rather than an error nobody asked about.
       });
+    void getBackend()
+      .then((backend) => backend.appBuild())
+      .then((found) => {
+        if (live) setBuild(found);
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -34,6 +42,9 @@ export function AboutPane() {
           <div>
             <h1 className={styles.aboutName}>wreckordbox</h1>
             <p className={styles.aboutVersion} data-testid="about-version">v{version ?? "—"}</p>
+            {(build?.built || build?.commit) && <p className={styles.aboutVersion} data-testid="about-build">
+              {[build.built && `Built ${build.built}`, build.commit].filter(Boolean).join(" · ")}
+            </p>}
           </div>
         </div>
         <div className={styles.aboutCredit}>

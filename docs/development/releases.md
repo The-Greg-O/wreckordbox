@@ -17,6 +17,38 @@ Actions is a later, separate decision). Anyone can run it with `--dry-run`,
 which builds and checks everything but signs, notarises and publishes
 nothing.
 
+## Version numbers
+
+`YEAR.MONTH.RELEASE`, counted from 1 in each month: `2026.12.1` is the first
+build given out in December 2026. The month has no leading zero, so a version
+is also a valid semantic version (the build tools need one), and a later one
+always sorts higher. Every build that leaves the build machine gets a new
+number, a test build included. The numbers say when, not what changed: that is
+the release notes' job.
+
+The window shows the version at the left of the status line; Preferences ›
+About adds the build's date and commit. `wreckordbox status` gives all three.
+
+What decides whether two builds can share a Library is not the version but the
+Sidecar's `schema_version` (`crates/wreckordbox-sidecar/src/store.rs`).
+
+## Updating in place
+
+A build is only programs: the Library, the Sidecar, preferences and offline
+copies are elsewhere, so an update replaces the programs and nothing else.
+Nothing is uninstalled.
+
+- On Linux each build has its own folder, `~/.local/opt/wreckordbox/<version>/`,
+  and `current` is a link to the one in use. The launcher and the commands go
+  through the link. An update adds a folder and moves the link; going back
+  moves it again.
+- On macOS, replacing `wreckordbox.app` does the same.
+- A newer build may bring the Sidecar to a newer schema the first time it
+  opens a Library, in one transaction. An older build then refuses that
+  Library (`SidecarError::Newer`) rather than damage it. So take a snapshot
+  or a backup of the Library before an update; to go back across a schema
+  change, restore it too.
+
 ## What needs what
 
 | Step | Where | Needs |
@@ -34,14 +66,13 @@ nothing.
    and open a pull request to `main`:
 
    ```sh
-   mise exec -- node scripts/sync-version.mjs --version 0.1.0
+   mise exec -- node scripts/sync-version.mjs --version 2026.12.1
    ```
 
    That writes `package.json`, `src-tauri/tauri.conf.json`, the Cargo
-   workspace version and the workspace crates in `Cargo.lock`. (The first
-   release resets upstream's 1.10.0 to 0.1.0 this way, in one commit.)
+   workspace version and the workspace crates in `Cargo.lock`.
 2. **Tag.** After the pull request is merged, tag that commit of `main` and
-   push the tag. Release tags are `vX.Y.Z` or `vX.Y.Z-pre` and are never moved
+   push the tag. Release tags are `v` and the version (`v2026.12.1`) and are never moved
    or replaced; a broken release gets a new version.
 
    ```sh
@@ -54,9 +85,8 @@ nothing.
    moved), and the script refuses a tag whose tree has no `crates/wreckordbox`.
    They also make `pnpm dev` (`sync-version.mjs` without arguments) set the
    version to upstream's newest, `1.10.0`, in any checkout that has them.
-   Until the owner decides what to do with them (remove them from this
-   repository and from local clones, or number wreckordbox releases above
-   them), pick a version that is not one of them.
+   wreckordbox's own numbers start with the year, so they are above all of
+   upstream's, and the newest tag is wreckordbox's once there is one.
 3. **Notes.** Write the human part of the release notes in a file outside the
    checkout: a short summary first, then `## What is new` and `## Known
    issues` (any other `## ` section is kept after them):

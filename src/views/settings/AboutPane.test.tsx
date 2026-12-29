@@ -29,7 +29,10 @@ const mount = () =>
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  __setBackend({ appVersion: () => Promise.resolve("0.4.0") } as unknown as Backend);
+  __setBackend({
+    appVersion: () => Promise.resolve("0.4.0"),
+    appBuild: () => Promise.resolve({ built: "2026-12-01", commit: "abc12345" }),
+  } as unknown as Backend);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -46,6 +49,7 @@ describe("AboutPane", () => {
     await mount();
     expect(host.querySelector("h1")?.textContent).toBe("wreckordbox");
     expect(host.querySelector('[data-testid="about-version"]')?.textContent).toBe("v0.4.0");
+    expect(host.querySelector('[data-testid="about-build"]')?.textContent).toBe("Built 2026-12-01 · abc12345");
   });
 
   it("credits rbxport and keeps its copyright in plain text", async () => {

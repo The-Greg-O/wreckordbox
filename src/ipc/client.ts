@@ -9,6 +9,7 @@ import { fromServiceStatus } from "@/lib/stemsStatus";
 import type { SplitOutcome, StemsProgress } from "@/lib/stemSplits";
 import { confirmHandler } from "./confirmHost";
 import type {
+  AppBuild,
   AnalysisStageDescriptor, AnalysisResult, AudioDevices, Backend, Backup, BackupProgress, BackupSizes, ConfirmReplace, Cue, SyncEstimate, StickWritePlan, StickProtection, DeckEvent, Device, DeviceLibrary,
   DevicePlaylistEditResult, DevicePlaylistImportPlan, DevicePlaylistImportResult, DeviceSettings, DeviceSyncState,
   CliTool, Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRuleRead, SyncDeviceReport, SyncProgress, XmlImportReport,
@@ -460,6 +461,7 @@ async function realBackend(): Promise<Backend> {
     setEqCurve: (isolator) => invoke<void>("set_eq_curve", { isolator }),
     appDiagnostics: () => invoke<Diagnostics>("app_diagnostics"),
     appVersion: () => invoke<string>("app_version"),
+    appBuild: () => invoke<AppBuild>("app_build"),
     openLog: () => invoke<void>("open_log"),
     openLogWindow: async () => { await invoke<void>("open_log_window"); return true; },
     logLines: (after) => invoke<LogPage>("log_lines", { after }),

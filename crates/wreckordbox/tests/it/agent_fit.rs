@@ -30,7 +30,7 @@ fn status_says_first_which_library_build_window_protection_and_guide() {
         run.stdout
     );
     assert!(
-        lines[1].starts_with("Build: 0.1.0, built 2"),
+        lines[1].starts_with(concat!("Build: ", env!("CARGO_PKG_VERSION"), ", built 2")),
         "{}",
         run.stdout
     );
@@ -109,7 +109,7 @@ fn status_names_a_practice_copy_in_the_windows_words_and_says_protection_is_on()
     assert_eq!(status["library"]["practice_copy"], true);
     assert_eq!(status["library_protection"], true);
     assert_eq!(status["hosted_by_window"], false);
-    assert_eq!(status["build"]["version"], "0.1.0");
+    assert_eq!(status["build"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(status["build"]["built"].as_str().unwrap().len() == 10);
     assert!(status["guide_version"].as_u64().unwrap() >= 1);
     assert!(status["warnings"].is_array());

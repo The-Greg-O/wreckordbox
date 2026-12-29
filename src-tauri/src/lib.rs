@@ -737,6 +737,7 @@ pub fn run() {
             commands::deck_scrub_end,
             commands::app_diagnostics,
             commands::app_version,
+            commands::app_build,
             commands::open_log,
             log_window::open_log_window,
             log_window::log_lines,

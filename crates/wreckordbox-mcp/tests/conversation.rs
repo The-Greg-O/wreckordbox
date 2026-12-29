@@ -1915,7 +1915,7 @@ fn the_instructions_say_first_which_library_and_build_and_start_nothing() {
         "{instructions}"
     );
     assert!(
-        lines[1].starts_with("Build: 0.1.0, built 2"),
+        lines[1].starts_with(concat!("Build: ", env!("CARGO_PKG_VERSION"), ", built 2")),
         "{instructions}"
     );
     assert!(
@@ -1986,7 +1986,7 @@ fn the_instructions_of_a_server_on_a_running_service_say_what_the_service_says()
     assert_eq!(status["library"]["tracks"], 40);
     assert_eq!(status["library_protection"], true);
     assert_eq!(status["hosted_by_window"], false);
-    assert_eq!(status["build"]["version"], "0.1.0");
+    assert_eq!(status["build"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(status["guide_version"].as_u64().unwrap() >= 2);
     assert!(status["warnings"].is_array());
 }

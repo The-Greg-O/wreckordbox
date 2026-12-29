@@ -3697,6 +3697,7 @@ export function createMockBackend(options: MockOptions = {}): Backend {
     // A browser cannot see its own process. Zeroes would read as an app that
     // costs nothing, so every figure the platform will not give is null.
     appVersion: () => wait("0.4.0"),
+    appBuild: () => wait({ built: "2026-12-01", commit: "abc12345" }),
     openLog: () => wait(undefined),
     // The browser preview's own log: what the app said since the page loaded.
     openLogWindow: () => wait(false),
