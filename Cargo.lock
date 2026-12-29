@@ -4092,7 +4092,7 @@ checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
 
 [[package]]
 name = "rbl-analysis"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "rbl-anlz",
  "rbl-audio",
@@ -4110,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-anlz"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "dirs 5.0.1",
  "rbl-core",
@@ -4124,7 +4124,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-audio"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "mp3lame-encoder",
  "rbl-core",
@@ -4138,7 +4138,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-backup"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "crc32fast",
  "dirs 5.0.1",
@@ -4160,7 +4160,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-core"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -4176,7 +4176,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-db"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "base64 0.22.1",
  "blowfish",
@@ -4200,7 +4200,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-dbserver"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "socket2",
  "thiserror 2.0.20",
@@ -4209,7 +4209,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-deck"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "cc",
  "cpal",
@@ -4227,7 +4227,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-devices"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "dirs 5.0.1",
  "objc2-core-foundation",
@@ -4247,7 +4247,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-difftool"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "flate2",
  "rbl-db",
@@ -4261,7 +4261,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-export"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "blake3",
  "fs2",
@@ -4285,7 +4285,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-fakecdj"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "rbl-dbserver",
  "rbl-nfs",
@@ -4297,7 +4297,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-index"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "crc32fast",
  "icu_collator",
@@ -4317,7 +4317,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-library"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "parking_lot",
  "rbl-anlz",
@@ -4336,7 +4336,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-link"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "alphatheta-connect",
  "core-foundation",
@@ -4363,7 +4363,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-nfs"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "if-addrs",
  "nix",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-onelibrary"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "flate2",
  "rbl-anlz",
@@ -4389,7 +4389,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-pdb"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "thiserror 2.0.20",
  "tracing",
@@ -4397,7 +4397,7 @@ dependencies = [
 
 [[package]]
 name = "rbl-prolink"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4408,7 +4408,7 @@ dependencies = [
 
 [[package]]
 name = "rbxport"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "dirs 5.0.1",
  "drag",
@@ -7608,7 +7608,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wreckordbox"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "clap",
  "lewton",
@@ -7637,7 +7637,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-bounded"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "libc",
  "rustix",
@@ -7646,14 +7646,14 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-guide"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "wreckordbox-intensity"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "rbl-audio",
  "realfft",
@@ -7665,7 +7665,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-lookup"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "reqwest",
  "serde",
@@ -7678,7 +7678,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-mcp"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "lofty",
  "rbl-db",
@@ -7695,7 +7695,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-native-stems"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "crc32fast",
  "lewton",
@@ -7711,7 +7711,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-offline"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "rbl-core",
  "rbl-db",
@@ -7725,7 +7725,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-render"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "mp3lame-encoder",
  "rbl-audio",
@@ -7737,7 +7737,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-service"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "dirs 5.0.1",
  "image",
@@ -7777,7 +7777,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-setplan"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -7786,7 +7786,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-sidecar"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "blake3",
  "rusqlite",
@@ -7800,7 +7800,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-sound"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "base64 0.22.1",
  "rbl-audio",
@@ -7814,7 +7814,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-sound-model"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "dirs 5.0.1",
  "ort",
@@ -7831,7 +7831,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-sources"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "dirs 5.0.1",
  "rbl-core",
@@ -7843,7 +7843,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-stick-outline"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "rbl-anlz",
  "rbl-core",
@@ -7861,7 +7861,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-stick-protection"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "rustix",
  "serde",
@@ -7872,7 +7872,7 @@ dependencies = [
 
 [[package]]
 name = "wreckordbox-stick-write"
-version = "2026.12.1"
+version = "2026.12.2"
 dependencies = [
  "parking_lot",
  "rbl-backup",
