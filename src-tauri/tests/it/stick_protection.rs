@@ -1919,6 +1919,9 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // the new rows are written through the Library core's one edit, whose
     // write guard refuses a Library on a protected Stick.
     "tracks.import",
+    // Dates added: a Library edit through the core, whose write guard
+    // refuses a Library on a protected Stick.
+    "tracks.set_date_added",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
     "assistants.propose_only.get", "assistants.propose_only.set",

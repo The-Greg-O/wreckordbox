@@ -24,6 +24,13 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **12** (2026-12-29): Dates added are kept and can be set.
+  `library rebuild-from-stick` carries each track's date added from the
+  Stick (value `date_added`; an earlier date in the Library stays). New
+  command `tracks date-added ID=YYYY-MM-DD...` sets the date of tracks
+  already in the Library, in one Run that `runs unwind` reverses.
+  Sections: `tracks-date-added`, `tracks-import`,
+  `library-rebuild-from-stick`, `cli-only-in-this-first-version`.
 - **11** (2026-12-05): A lookup can propose the Library's Label field. A
   `label` Fact waits in Review until the DJ decides its row. Existing text
   Judgements declared as `label` keep their provenance. Review ranks competing
@@ -123,7 +130,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: ffdfea3b21d065f5 -->
+<!-- guide-content: d85937a4b8a464fa -->
 
 ## Rules that bind you
 
@@ -1066,6 +1073,32 @@ wreckordbox --json tracks rate 10001 4 --run 1
 Fails: `track_not_found`, `invalid_rating` (over 5), `library_protected`,
 `write_refused`.
 
+### `wreckordbox tracks date-added`
+
+**Changes the Library** (not with `--dry-run`): the day tracks were added to
+the collection, the window's Date Added. For tracks an import stamped with
+the day it ran, when their real dates are known. Arguments:
+`<ID=YYYY-MM-DD>...`, `--dry-run`. All the dates are set or none; a track
+already on its date is left as it is. One step of the window's Undo and one
+Run, which `runs unwind` reverses. Set only dates read from the DJ's own
+library or given by the DJ, never a guess.
+
+```sh
+wreckordbox --json tracks date-added 10001=2021-03-04 10002=2019-12-31 --run 1
+```
+```json
+{"dry_run": false, "changed": 2, "generation": 4, "run": {"id": 1, ...},
+ "tracks": [{"id": "10001", "title": "Fixture Track 1", "previous": "2026-12-29", "date": "2021-03-04", "changed": true}, ...]}
+```
+
+To restore dates a Stick still holds, run `library rebuild-from-stick` with
+`--dry-run`, which changes nothing: each `matched` track names the Library's
+track (`existing`) and, in `values`, its `date_added`. Pass the ones whose
+outcome is `replaced` to this command; the rebuild itself is not needed.
+
+Fails: `invalid_date`, `track_not_found`, `bad_request` (a track named
+twice), `library_protected`, `write_refused`.
+
 ### `wreckordbox tracks remove`
 
 **Changes the Library** only with `--confirm`: removes tracks from the
@@ -1154,7 +1187,8 @@ as "!!!").
 
 **What a new track has and lacks.** It has what the file's tags say (title,
 artist, album, genre, label, year, comment, a key the tag names), its length,
-bitrate and sample rate, and today as its date added. It is **not analysed**:
+bitrate and sample rate, and today as its date added (`tracks date-added`
+sets another). It is **not analysed**:
 no tempo, beat grid, waveform or analysed key, and no artwork. The window
 does that (Track > Analyze Track, or its offer at launch when Auto Analysis is on);
 a track imported in the window with Auto Analysis on is analysed at once,
@@ -1661,7 +1695,7 @@ The group for whole-Library work. Takes `--run`, `--source` and
 Reads a Stick (only reads it: no recovery, no lock made) and a music folder,
 and **changes the Library** to match the Stick: each Stick track is linked to
 its file in the music folder (never copied from the Stick), with its rating,
-colour, comment, My Tags, and, for a track with no analysis of its own here,
+colour, comment, date added, My Tags, and, for a track with no analysis of its own here,
 the Stick's BPM, key, cues, loops and beat grid; the playlist tree is rebuilt
 in the Stick's order (a repeated entry kept); MyTags retain the Stick's order within each category, followed by Library-only tags in their existing order. The My Tag categories are mapped
 by slot and renamed to the Stick's names. Arguments: `<STICK> --music <FOLDER>
@@ -1688,7 +1722,7 @@ guessed.
 Applying: a backup of the Library is taken first (no backup, no rebuild) and
 named in the answer (`backup`) and the Run. A track already in the Library at
 that file is not added again; the Stick's rating, colour and comment replace
-its own, My Tags are only added, and its own analysis is kept. Existing
+its own, the earlier of the two dates added stands, My Tags are only added, and its own analysis is kept. Existing
 folders and playlists of the same name in the same place are reused one to one
 and put in the Stick's order. One import Run under your source and one change
 event. The Run is the rebuild's own and is answered as `run` (MCP: `run_id`):
@@ -3702,7 +3736,7 @@ enough to need a person watching: `backup restore`, `tracks remove`, `playlists 
 (Ledger recovery, which the DJ should see). Also left out for now:
 `mytags reorder`, `mytags create-category` (always refused),
 `decisions decide`, `mutants clear`, `project --mytags`, `intensity cancel`,
-`stick lock` and `stick status` (Stick Protection state is kept beside the
+`tracks date-added`, `stick lock` and `stick status` (Stick Protection state is kept beside the
 window, not in the service), `runs spills list` and `runs spills show`,
 `backup list`, `sources list` and `sources env`, `stop`, `serve`.
 
