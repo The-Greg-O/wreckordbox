@@ -1852,11 +1852,17 @@ export const Player = memo(function Player({
   }), [loopMode, chooseLoopMode, loopBeats, resizeLoop, activeLoop, beatLoopOn, loopIn, playback.idle, playback.loop, grid.times.length,
     autoLoop, loopOfBeats, markLoopIn, loopOut]);
   // MEMORY: the cue point, or the loop playing as a memory loop with the
-  // Auto Beat Loop's length when it is the one AU set (#411).
+  // Auto Beat Loop's length when it is the one AU set (#411). The shell's
+  // player draws no cue point, so its MEMORY stores the playhead, as its hot
+  // cue pads do.
+  const storeAtHead = useMemo(
+    () => (compact ? { quantiseTo: quantize ? quantizeGrid : null } : undefined),
+    [compact, quantize, quantizeGrid],
+  );
   const memory = useMemoryCues({
     trackId: playback.idle ? null : track?.id ?? null,
     cues, positionSeconds, seek, setLoop: playback.setLoop, playingLoop, beatLoopBeats,
-    cuePoint, setCuePoint, readOnly, onError,
+    cuePoint, setCuePoint, storeAtHead, readOnly, onError,
   });
   // Editability and its explanation come from the hook, as for the hot cues.
   const memoryCueEditReason = memory.canEdit ? undefined : READ_ONLY_REASON;
