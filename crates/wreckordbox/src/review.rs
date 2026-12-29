@@ -17,7 +17,7 @@ pub struct Filter {
     /// Only this track; repeat for more.
     #[arg(long = "track", value_name = "TRACK_ID")]
     tracks: Vec<String>,
-    /// Only this field: `energy`, `prep_colour`, `title`, `artist`, `genre_field`, `tag` or
+    /// Only this field: `energy`, `prep_colour`, `title`, `artist`, `genre_field`, `label`, `tag` or
     /// `first_beat`.
     #[arg(long, value_name = "FIELD", value_parser = parse_field)]
     field: Option<Field>,
@@ -77,6 +77,9 @@ pub enum ReviewCommands {
         /// Every waiting Fact.
         #[arg(long)]
         all: bool,
+        /// An open Run of the DJ’s to record the decision in.
+        #[arg(long, value_name = "RUN_ID")]
+        run: Option<i64>,
         /// Who rejects: must be `dj`.
         #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
         source: Option<SourceArg>,
@@ -103,6 +106,9 @@ pub enum ReviewCommands {
         /// Ledger entry.
         #[arg(long, value_name = "ENTRY")]
         rejection: Option<i64>,
+        /// An open Run of the DJ’s to record the decision in.
+        #[arg(long, value_name = "RUN_ID")]
+        run: Option<i64>,
         /// Who reopens: must be `dj`.
         #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
         source: Option<SourceArg>,
@@ -112,7 +118,7 @@ pub enum ReviewCommands {
 fn parse_field(text: &str) -> Result<Field, String> {
     serde_json::from_value(json!(text)).map_err(|_| {
         format!(
-            "{text:?} is not a field: energy, prep_colour, title, artist, genre_field, tag or first_beat"
+            "{text:?} is not a field: energy, prep_colour, title, artist, genre_field, label, tag or first_beat"
         )
     })
 }
@@ -135,12 +141,19 @@ pub fn run(
     as_json: bool,
     command: &ReviewCommands,
 ) -> Result<String, ServiceError> {
-    // Only an accept edits the Library, so only it takes a Run; a
-    // rejection names its own source.
+    // An accept uses the Library edit path and its Run options.
     if let ReviewCommands::Accept { run, .. } = command {
         crate::ledger::begin(run, as_json);
     }
     let client = &mut crate::connect(config)?;
+    if let ReviewCommands::Reject { run: Some(id), .. }
+    | ReviewCommands::Reopen { run: Some(id), .. } = command
+    {
+        client.in_run(Some(wreckordbox_service::ledger::RunArg {
+            id: Some(*id),
+            ..Default::default()
+        }));
+    }
     match command {
         ReviewCommands::Waiting { filter, compact } => {
             if *compact && !as_json {
@@ -159,7 +172,10 @@ pub fn run(
                 }
                 return Ok(json!(listed).to_string());
             }
-            Ok(waiting_text(&listed))
+            Ok(crate::facts::with_kinds_warning(
+                waiting_text(&listed),
+                listed.kinds_warning.as_deref(),
+            ))
         }
         ReviewCommands::Accept {
             facts,
@@ -182,6 +198,7 @@ pub fn run(
             filter,
             all,
             source,
+            ..
         } => {
             let done: Decided = client.call(
                 commands::REVIEW_REJECT,
@@ -209,7 +226,10 @@ pub fn run(
                 return Ok(json!(listed).to_string());
             }
             if listed.rejected.is_empty() {
-                return Ok("No suggestion stands rejected.".to_owned());
+                return Ok(crate::facts::with_kinds_warning(
+                    "No suggestion stands rejected.".to_owned(),
+                    listed.kinds_warning.as_deref(),
+                ));
             }
             let mut out = format!("{} suggestion(s) rejected by the DJ:\n", listed.count);
             for r in &listed.rejected {
@@ -225,7 +245,10 @@ pub fn run(
                     r.rejection.entry
                 );
             }
-            Ok(out)
+            Ok(crate::facts::with_kinds_warning(
+                out,
+                listed.kinds_warning.as_deref(),
+            ))
         }
         ReviewCommands::Reopen {
             facts,
@@ -233,6 +256,7 @@ pub fn run(
             all,
             rejection,
             source,
+            ..
         } => {
             let mut asked = selection(facts, filter, *all, source.as_ref());
             asked.rejection = *rejection;
@@ -258,6 +282,7 @@ fn field_name(field: Field) -> &'static str {
         Field::Title => "title",
         Field::Artist => "artist",
         Field::GenreField => "genre_field",
+        Field::Label => "label",
         Field::Tag => "tag",
         Field::FirstBeat => "first_beat",
     }
@@ -268,7 +293,7 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
         .waiting
         .iter()
         .map(|h| {
-            json!({
+            let mut row = json!({
                 "fact": h.fact,
                 "track": h.track,
                 "title": h.title,
@@ -278,20 +303,31 @@ fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
                 "source": source_text(&h.source),
                 "confidence": h.confidence,
                 "stale": listed.stale.get(&h.fact),
-            })
+            });
+            if h.held {
+                row["held"] = json!(true);
+            }
+            if let Some(why) = &h.fact_reason {
+                row["fact_reason"] = json!(why);
+            }
+            row
         })
         .collect();
-    json!({
+    let mut answer = json!({
         "count": listed.count,
         "token": listed.token,
         "waiting": rows,
-    })
+    });
+    if let Some(warning) = &listed.kinds_warning {
+        answer["kinds_warning"] = json!(warning);
+    }
+    answer
 }
 
 fn line(out: &mut String, h: &Held) {
     let _ = writeln!(
         out,
-        "  Fact {}: {} {:?}  {}  {} → {}  {}  {}",
+        "  Fact {}: {} {:?}  {}  {} → {}  {}  {}{}",
         h.fact,
         h.track,
         h.title,
@@ -300,6 +336,7 @@ fn line(out: &mut String, h: &Held) {
         crate::project::shown(&h.after),
         source_text(&h.source),
         h.confidence,
+        if h.held { "  held" } else { "" },
     );
     if let Some(why) = &h.fact_reason {
         let _ = writeln!(out, "    reason: {why}");

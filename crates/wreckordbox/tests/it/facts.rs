@@ -510,6 +510,7 @@ fn every_declared_kind_says_whether_it_is_a_judgement_or_a_measurement_and_its_v
             ("title", "judgement", "text"),
             ("artist", "judgement", "text"),
             ("genre_field", "judgement", "text"),
+            ("label", "judgement", "text"),
             ("lyrics", "judgement", "object"),
             ("themes", "judgement", "texts"),
             ("first_beat", "judgement", "object"),

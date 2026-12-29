@@ -58,5 +58,8 @@ pub(crate) fn show(
         );
     }
     let _ = write!(text, "Source rules: {}", result.rules_file.display());
-    Ok(text)
+    Ok(crate::facts::with_kinds_warning(
+        text,
+        result.kinds_warning.as_deref(),
+    ))
 }

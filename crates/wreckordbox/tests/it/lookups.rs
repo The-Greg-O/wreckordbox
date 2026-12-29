@@ -150,7 +150,7 @@ fn check(sandbox: &Sandbox, id: &str, candidate: &Value, extra: &[&str]) -> Valu
     ok(sandbox, &args)
 }
 
-/// Declares the two kinds a shop's listing has beyond the built-in ones.
+/// The kinds file used for shop listings before label was built in.
 fn declare_label_and_release_date(sandbox: &Sandbox) {
     std::fs::create_dir_all(sandbox.sidecar_dir()).unwrap();
     std::fs::write(
@@ -340,8 +340,8 @@ fn another_mix_or_a_duration_outside_the_tolerance_is_held_and_makes_no_fact() {
         .filter(|fact| fact["source"]["kind"] == "web")
         .count();
     assert_eq!(
-        looked_up, 3,
-        "only the accepted check's artist, title and genre: {shown}"
+        looked_up, 4,
+        "only the accepted check's artist, title, genre and label: {shown}"
     );
 }
 
@@ -779,15 +779,19 @@ fn a_held_candidate_is_proposed_for_review_only_when_asked_with_low_confidence_a
             "{reason}"
         );
     }
+    let label = facts.iter().find(|f| f["kind"] == "label").unwrap();
+    let rows = ok(&s, &["review", "waiting", "--field", "label"]);
+    let row = &rows["waiting"][0];
+    assert_eq!(row["fact"], label["id"]);
+    assert_eq!(row["confidence"], 0.4);
+    assert_eq!(row["source"]["name"], ADDRESS);
+    assert_eq!(row["fact_reason"], label["reason"]);
+
     let said = sandbox_text(&s, &id, &no_duration);
     assert!(
         said.contains("Held for review") && said.contains("Recorded for Review, at confidence 0.4"),
         "{said}"
     );
-
-    // They wait in Review with the reason, like any proposal.
-    let waiting = ok(&s, &["review", "waiting"]).to_string();
-    assert!(waiting.contains("held by lookup check: "), "{waiting}");
 
     // A rejected candidate is never proposed, asked or not.
     let mut other = listing();
@@ -801,8 +805,6 @@ fn a_held_candidate_is_proposed_for_review_only_when_asked_with_low_confidence_a
 fn only_the_fields_asked_for_become_facts_and_every_field_is_still_compared() {
     let s = Sandbox::new();
     let (id, _) = night_signal(&s);
-    declare_label_and_release_date(&s);
-
     let checked = check(&s, &id, &listing(), &["--fields", "label,release_date"]);
     assert_eq!(checked["verdict"], "accepted", "{checked}");
     let mut kinds: Vec<&str> = checked["facts"]
@@ -812,12 +814,18 @@ fn only_the_fields_asked_for_become_facts_and_every_field_is_still_compared() {
         .map(|fact| fact["kind"].as_str().unwrap())
         .collect();
     kinds.sort_unstable();
-    assert_eq!(kinds, ["label", "release_date"], "{checked}");
-    assert_eq!(
-        checked["not_recorded"],
-        json!([]),
-        "a field not asked for is not a refusal"
-    );
+    assert_eq!(kinds, ["label"], "{checked}");
+    assert_eq!(checked["facts"][0]["confidence"], 0.9);
+    let skipped = checked["not_recorded"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{checked}");
+    assert_eq!(skipped[0]["field"], "release_date");
+    assert_eq!(skipped[0]["code"], "kind_not_declared");
+
+    let title_only = check(&s, &id, &listing(), &["--fields", "title", "--dry-run"]);
+    let proposed = title_only["proposed"].as_array().unwrap();
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(proposed[0]["kind"], "title");
+    assert_eq!(title_only["not_recorded"], json!([]));
 
     // The title is not asked for, and is compared all the same.
     let mut other = listing();
@@ -843,4 +851,26 @@ fn sandbox_text(sandbox: &Sandbox, id: &str, candidate: &Value) -> String {
             "--propose-held",
         ],
     )
+}
+
+#[test]
+fn catalogue_labels_do_not_become_terms_in_a_label_dimension() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    std::fs::create_dir_all(s.sidecar_dir()).unwrap();
+    std::fs::write(
+        s.sidecar_dir().join("tag-schema.toml"),
+        "version=1\n[dimensions.label]\nterms=[{id='lowfield',name='Lowfield'}]\n",
+    )
+    .unwrap();
+    let mut candidate = listing();
+    candidate["label"] = json!("lowfield");
+    let checked = check(&s, &id, &candidate, &["--fields", "label", "--dry-run"]);
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    assert_eq!(checked["proposed"], json!([]));
+    assert_eq!(checked["not_recorded"][0]["kind"], "label");
+    assert!(checked["not_recorded"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("dimension"));
 }

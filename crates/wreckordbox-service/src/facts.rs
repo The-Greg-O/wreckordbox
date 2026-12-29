@@ -217,6 +217,8 @@ pub struct FactsOfTrack {
 /// What `facts.of_track` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     pub track: Parent,
     /// Newest first.
     pub facts: Vec<Fact>,
@@ -231,6 +233,8 @@ pub struct TrackFacts {
 /// What `facts.kinds` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeclaredKinds {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_declarations: Vec<String>,
     /// The built-in kinds, then the kinds file's by name.
     pub kinds: Vec<Declaration>,
     /// Where the kinds file is, or would be.
@@ -357,6 +361,28 @@ pub(crate) fn recorded(
         stems.mark_stale(&fact.track_id, fingerprint)?;
     }
     Ok(())
+}
+
+/// Reads of stored Facts only require the file if they name a non-built-in kind.
+pub(crate) fn readable_kinds(
+    stems: &Stems,
+    required: Option<&str>,
+) -> Result<(Kinds, Option<String>), ServiceError> {
+    let dir = stems.sidecar_dir();
+    match Kinds::load(dir) {
+        Ok(kinds) => Ok((kinds, None)),
+        Err(error) => {
+            let kinds = Kinds::without_declarations(dir);
+            if required.is_some_and(|name| kinds.get(name).is_none()) {
+                return Err(sidecar_error(&error));
+            }
+            Ok((kinds, Some(error.to_string())))
+        }
+    }
+}
+
+pub(crate) fn declared_kinds(stems: &Stems) -> Result<Kinds, ServiceError> {
+    Kinds::load_declared(stems.sidecar_dir()).map_err(|e| sidecar_error(&e))
 }
 
 /// The Run with that identifier, if it can still be recorded in.

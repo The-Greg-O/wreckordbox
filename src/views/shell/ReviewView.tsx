@@ -739,7 +739,7 @@ function RunGroupView({ group, threshold, onThreshold, board, busy, protectedLib
               <span role="cell" className={styles.sure}>
                 <span className={styles.bar} aria-hidden="true"><span className={styles.fill} style={{ width: `${Math.round(f.confidence * 100)}%` }} /></span>
                 <span>{f.confidence.toFixed(2)}</span>
-                {low ? <span className={styles.lowTag}>low</span> : null}
+                {f.held || low ? <span className={styles.lowTag}>{f.held ? "held" : "low"}</span> : null}
               </span>
               <span role="cell" className={`${styles.dim} ${styles.why}`} title={whyText(f)}>{whyText(f)}</span>
               <span role="cell" className={styles.decide}>

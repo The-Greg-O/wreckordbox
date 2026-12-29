@@ -179,6 +179,8 @@ impl Selection {
 /// The answer of `review.waiting`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Waiting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     /// In the Library's track order, then field.
     pub waiting: Vec<Held>,
     pub count: usize,
@@ -228,6 +230,8 @@ pub struct Decided {
 /// The answer of `review.rejected`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RejectedList {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     pub rejected: Vec<Rejected>,
     pub count: usize,
 }
@@ -345,6 +349,14 @@ pub(crate) fn answer(
             Err(bad_request("skip_changed needs only listed rows")),
         );
     }
+    if matches!(
+        request.command.as_str(),
+        commands::REVIEW_ACCEPT | commands::REVIEW_REJECT | commands::REVIEW_REOPEN
+    ) {
+        if let Err(error) = crate::facts::declared_kinds(stems) {
+            return (None, Err(error));
+        }
+    }
     let (changed, result) = match request.command.as_str() {
         commands::REVIEW_WAITING => (None, waiting(library, stems, &asked)),
         commands::REVIEW_ACCEPT => {
@@ -382,7 +394,7 @@ fn bad_request(why: &str) -> ServiceError {
     ServiceError::new(service_codes::BAD_REQUEST, why)
 }
 
-fn not_the_dj(what: &str) -> ServiceError {
+pub(crate) fn not_the_dj(what: &str) -> ServiceError {
     ServiceError::new(
         codes::NOT_THE_DJ,
         format!(
@@ -410,6 +422,7 @@ fn waiting(library: &OpenLibrary, stems: &Stems, asked: &Selection) -> Result<Va
     }
     let (waiting, library_protected, _) = listing(library, stems, asked)?;
     Ok(json!(Waiting {
+        kinds_warning: crate::facts::declared_kinds(stems).err().map(|e| e.message),
         count: waiting.len(),
         token: token_of(asked, &waiting),
         runs: crate::review_runs::of(stems, &waiting)?,
@@ -580,7 +593,7 @@ fn listed(
         rows.into_iter()
             .filter(|h| {
                 if asked.facts.is_empty() {
-                    // A proposed title, artist, genre or first beat is
+                    // A proposed text field or first beat is
                     // accepted only by name, never by a filter, a confidence
                     // or `all`.
                     !crate::review_text::is_text(h.field)
@@ -727,6 +740,7 @@ struct Row {
     artist: String,
     /// The native Genre text.
     genre: String,
+    label: String,
 }
 
 fn read_row(db: &rbl_db::Library, track: &str) -> Option<Row> {
@@ -736,7 +750,8 @@ fn read_row(db: &rbl_db::Library, track: &str) -> Option<Row> {
                     COALESCE(c.Rating, 0), COALESCE(CAST(c.ColorID AS INTEGER), 0),
                     COALESCE(c.Title, ''),
                     COALESCE((SELECT a.Name FROM djmdArtist a WHERE a.ID = c.ArtistID), ''),
-                    COALESCE((SELECT g.Name FROM djmdGenre g WHERE g.ID = c.GenreID), '')
+                    COALESCE((SELECT g.Name FROM djmdGenre g WHERE g.ID = c.GenreID), ''),
+                    COALESCE((SELECT l.Name FROM djmdLabel l WHERE l.ID = c.LabelID), '')
              FROM djmdContent c WHERE c.ID = ?1 AND COALESCE(c.rb_local_deleted, 0) = 0",
             [track],
             |r| {
@@ -748,6 +763,7 @@ fn read_row(db: &rbl_db::Library, track: &str) -> Option<Row> {
                     title: r.get(4)?,
                     artist: r.get(5)?,
                     genre: r.get(6)?,
+                    label: r.get(7)?,
                 })
             },
         )
@@ -762,6 +778,7 @@ fn shows(row: &Row, field: Field, value: &Value) -> bool {
         Field::Title => value.as_str() == Some(row.title.as_str()),
         Field::Artist => value.as_str() == Some(row.artist.as_str()),
         Field::GenreField => value.as_str() == Some(row.genre.as_str()),
+        Field::Label => value.as_str() == Some(row.label.as_str()),
         // A tag's before is the panel selection, already covered by the
         // row token. It is not a column of this content row.
         Field::Tag | Field::FirstBeat => true,
@@ -979,6 +996,7 @@ fn accept_natives(
                                 Field::Title => row.title = text(),
                                 Field::Artist => row.artist = text(),
                                 Field::GenreField => row.genre = text(),
+                                Field::Label => row.label = text(),
                                 Field::Tag | Field::FirstBeat => {}
                             }
                         }
@@ -1136,7 +1154,7 @@ fn to_accept(
     Ok((chosen, watermark))
 }
 
-/// Refuses an accept by a filter naming a title, artist, genre or first beat:
+/// Refuses an accept by a filter naming a text field or first beat:
 /// those are accepted only by naming their Facts or rows (wbx-66 review).
 fn by_name(asked: &Selection) -> Result<(), ServiceError> {
     if asked.facts.is_empty()
@@ -1146,7 +1164,7 @@ fn by_name(asked: &Selection) -> Result<(), ServiceError> {
         })
     {
         return Err(bad_request(
-            "a proposed title, artist, genre or first beat is accepted only by naming it: give its Fact (or row), not a filter",
+            "a proposed text field or first beat is accepted only by naming it: give its Fact (or row), not a filter",
         ));
     }
     Ok(())
@@ -1242,6 +1260,9 @@ fn write_one(
         }
         Field::GenreField => {
             writer.set_text_if_unchanged(&held.track, CheckedText::Genre, text, &revision)
+        }
+        Field::Label => {
+            writer.set_text_if_unchanged(&held.track, CheckedText::Label, text, &revision)
         }
         Field::Tag => Err(DbError::WriteRefused(
             "a tag is applied through the tag panel, not as a track column".into(),
@@ -1362,7 +1383,10 @@ fn reject(
     let sidecar = stems
         .sidecar_if_made()?
         .ok_or_else(|| failed("there is no Sidecar to record the rejection in"))?;
-    match sidecar.reject(&rows, &source, &command).map_err(failed)? {
+    match sidecar
+        .reject_in_run(&rows, &source, &command, crate::ledger::joined_run())
+        .map_err(failed)?
+    {
         Ok(rejection) => {
             let facts: Vec<i64> = chosen.iter().map(|h| h.fact).collect();
             crate::review_runs::decided(stems, "rejected", &facts);
@@ -1407,9 +1431,13 @@ fn rejected_matching(stems: &Stems, asked: &Selection) -> Result<Vec<Rejected>, 
         .into_iter()
         .filter(|r| {
             let o = &r.offered;
-            // A rejected tag is filed under its dimension's id, which is
-            // no field's name (`offered`): it is the field `tag`.
-            let field = field_of(&o.field).unwrap_or(Field::Tag);
+            // The saved tag payload identifies its dimension even if that
+            // dimension shares a native field's name.
+            let field = if o.value.get("dimension").is_some() {
+                Field::Tag
+            } else {
+                field_of(&o.field).unwrap_or(Field::Tag)
+            };
             asked.matches(&o.track, field, &o.source, o.confidence)
         })
         .collect())
@@ -1426,6 +1454,7 @@ fn rejected(stems: &Stems, asked: &Selection) -> Result<Value, ServiceError> {
     }
     let rejected = rejected_matching(stems, asked)?;
     Ok(json!(RejectedList {
+        kinds_warning: crate::facts::declared_kinds(stems).err().map(|e| e.message),
         count: rejected.len(),
         rejected,
     }))
@@ -1474,7 +1503,10 @@ fn reopen(stems: &Stems, request: &Request, asked: &Selection) -> Result<Value, 
     let sidecar = stems
         .sidecar_if_made()?
         .ok_or_else(|| failed("there is no Sidecar to record the reopening in"))?;
-    match sidecar.reopen(&rows, &source, &command).map_err(failed)? {
+    match sidecar
+        .reopen_in_run(&rows, &source, &command, crate::ledger::joined_run())
+        .map_err(failed)?
+    {
         Ok(reopening) => {
             let facts: Vec<i64> = chosen.iter().map(|r| r.offered.fact).collect();
             crate::review_runs::decided(stems, "reopened", &facts);

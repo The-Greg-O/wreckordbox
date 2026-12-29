@@ -70,8 +70,8 @@ export interface MockReviewSource {
   colour: (id: string, colour: number) => Promise<unknown>;
   /** Whether Library Protection is on now. */
   protectedNow: () => boolean;
-  /** The mock's own title, artist or genre write. */
-  setText?: (id: string, field: "title" | "artist" | "genre", value: string) => Promise<unknown>;
+  /** The mock's own native text field write. */
+  setText?: (id: string, field: "title" | "artist" | "genre" | "label", value: string) => Promise<unknown>;
   /** The tracks proposals go on with `?proposals`: Intake's first ones. */
   proposalTracks?: () => string[];
   /** Sets a proposed tag (wbx-45.26 and tag deltas). Late-bound: the tag panel is built after Review. */
@@ -101,7 +101,7 @@ export interface MockReviewSource {
 interface Held {
   fact: number;
   track: string;
-  field: "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "tag" | "first_beat";
+  field: "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "label" | "tag" | "first_beat";
   before: unknown;
   after: unknown;
   source: { kind: string; name: string };
@@ -176,7 +176,7 @@ export function createMockReview(source: MockReviewSource) {
     const before = beforeOverride !== undefined ? beforeOverride
       : h.field === "energy" ? (row ? energy(row) : null)
         : h.field === "title" ? (row?.title ?? "")
-          : h.field === "artist" ? (row?.artist ?? "")
+          : h.field === "artist" || h.field === "label" ? (row?.[h.field] ?? "")
             : h.field === "genre_field" ? (row?.genre ?? "")
             : h.field === "tag"
               ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
@@ -382,6 +382,16 @@ export function createMockReview(source: MockReviewSource) {
     });
   }
 
+  if (url.has("labelProposal")) {
+    add({
+      track: track(0).id, field: "label", after: "Cloud Loom",
+      source: { kind: "web", name: "https://catalogue.example/release/1" },
+      confidence: 0.4, reason: "waits_for_dj",
+      fact_reason: "held by lookup check: the candidate gives no duration",
+      run: 38,
+    });
+  }
+
   if (url.has("reviewLong")) {
     const long = track(0);
     long.title = "A Long Journey Through The Stars (Northern Observatory Radio Instrumental Remix)";
@@ -444,6 +454,7 @@ export function createMockReview(source: MockReviewSource) {
       track: h.track, title: source.all.find((r) => r.id === h.track)?.title ?? h.track, field: h.field,
       before: beforeOf(h), after: afterOf(h), fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
       ...(h.threshold === undefined ? {} : { threshold: h.threshold }),
+      ...(h.fact_reason?.startsWith("held by lookup check") ? { held: true } : {}),
       ...(h.fact_reason === undefined ? {} : { fact_reason: h.fact_reason }),
     }));
     const used = runs.filter((r) => shown.some((h) => h.run === r.id));
@@ -484,7 +495,7 @@ export function createMockReview(source: MockReviewSource) {
     };
     for (const h of apply as Held[]) {
       if (h.field === "energy") await source.rate(h.track, Number(h.after));
-      else if (h.field === "title" || h.field === "artist") await source.setText?.(h.track, h.field, String(h.after));
+      else if (h.field === "title" || h.field === "artist" || h.field === "label") await source.setText?.(h.track, h.field, String(h.after));
       else if (h.field === "genre_field") await source.setText?.(h.track, "genre", String(h.after));
       else if (h.field === "tag") {
         const after = h.after as { dimension?: string; terms?: string[]; proposed_add?: string[]; proposed_remove?: string[] };
@@ -564,7 +575,7 @@ export function createMockReview(source: MockReviewSource) {
       }
       changed();
     };
-    hooks.__reviewPropose = (track: string, field: "title" | "artist" | "genre_field" | "energy", value: string | number) => {
+    hooks.__reviewPropose = (track: string, field: "title" | "artist" | "genre_field" | "label" | "energy", value: string | number) => {
       add({ track, field, after: value, source: runs[2]!.source, confidence: 0.77, reason: "waits_for_dj", run: 41 });
       changed();
       return nextFact - 1;

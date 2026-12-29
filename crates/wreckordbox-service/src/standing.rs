@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wreckordbox_sidecar::precedence::{Reason, Rules, RULES_FILE};
-use wreckordbox_sidecar::{FactsSnapshot, Kinds, Nature};
+use wreckordbox_sidecar::{FactsSnapshot, Nature};
 
 use crate::audio_check::AudioState;
 use crate::facts::{self, Fact};
@@ -39,6 +39,8 @@ pub struct Explanation {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Standing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     pub track: Parent,
     pub kind: String,
     pub standing: Option<Fact>,
@@ -71,7 +73,7 @@ pub(crate) fn answer(
     let found = lookup(&query.id)?;
     let rules =
         Rules::load(stems.sidecar_dir()).map_err(|why| ServiceError::new(RULES_INVALID, why))?;
-    let kinds = Kinds::load(stems.sidecar_dir()).map_err(|e| facts::sidecar_error(&e))?;
+    let (kinds, kinds_warning) = facts::readable_kinds(stems, Some(&query.kind))?;
     let declaration = kinds.get(&query.kind);
     if declaration.is_none() && !kinds.schema_is_broken() {
         return Err(ServiceError::new(
@@ -173,6 +175,7 @@ pub(crate) fn answer(
         }
     }
     serde_json::to_value(Standing {
+        kinds_warning,
         track: found.parent().clone(),
         kind: query.kind,
         standing,

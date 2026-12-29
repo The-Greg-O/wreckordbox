@@ -218,12 +218,24 @@ impl Sidecar {
         source: &Source,
         command: &Value,
     ) -> Result<std::result::Result<Decision, NotRecorded>> {
+        self.reject_in_run(offered, source, command, None)
+    }
+
+    /// As [`Self::reject`], optionally joining an open Run owned by the DJ.
+    pub fn reject_in_run(
+        &self,
+        offered: &[Offered],
+        source: &Source,
+        command: &Value,
+        joined: Option<RunId>,
+    ) -> Result<std::result::Result<Decision, NotRecorded>> {
         self.decide(
             REJECTED_KIND,
             "Reject waiting Facts",
             offered,
             source,
             command,
+            joined,
         )
     }
 
@@ -238,12 +250,24 @@ impl Sidecar {
         source: &Source,
         command: &Value,
     ) -> Result<std::result::Result<Decision, NotRecorded>> {
+        self.reopen_in_run(offered, source, command, None)
+    }
+
+    /// As [`Self::reopen`], optionally joining an open Run owned by the DJ.
+    pub fn reopen_in_run(
+        &self,
+        offered: &[Offered],
+        source: &Source,
+        command: &Value,
+        joined: Option<RunId>,
+    ) -> Result<std::result::Result<Decision, NotRecorded>> {
         self.decide(
             REOPENED_KIND,
             "Reopen rejected suggestions",
             offered,
             source,
             command,
+            joined,
         )
     }
 
@@ -254,6 +278,7 @@ impl Sidecar {
         offered: &[Offered],
         source: &Source,
         command: &Value,
+        joined: Option<RunId>,
     ) -> Result<std::result::Result<Decision, NotRecorded>> {
         if source.kind != SourceKind::Dj {
             return Ok(Err(NotRecorded::NotTheDj));
@@ -265,11 +290,22 @@ impl Sidecar {
         let tx = db.transaction()?;
         let at = crate::store::now();
         let count = offered.len();
-        tx.execute(
-            "INSERT INTO run (source_kind, source_name, description, started_at) VALUES (?1, ?2, ?3, ?4)",
-            params![source.kind.as_str(), source.name, format!("{label} ({count})"), at],
-        )?;
-        let run = RunId(tx.last_insert_rowid());
+        let run = if let Some(id) = joined {
+            let run = crate::store::run_in(&tx, id)?.ok_or(crate::SidecarError::NoRun(id))?;
+            if run.source.kind != SourceKind::Dj {
+                return Ok(Err(NotRecorded::NotTheDj));
+            }
+            if run.is_finished() {
+                return Err(crate::SidecarError::RunFinished(id));
+            }
+            id
+        } else {
+            tx.execute(
+                "INSERT INTO run (source_kind, source_name, description, started_at) VALUES (?1, ?2, ?3, ?4)",
+                params![source.kind.as_str(), source.name, format!("{label} ({count})"), at],
+            )?;
+            RunId(tx.last_insert_rowid())
+        };
         let payload = json!({ "suggestions": offered });
         let entry = crate::ledger::append_in(
             &tx,
@@ -290,10 +326,12 @@ impl Sidecar {
                 payload: Some(&payload),
             },
         )?;
-        tx.execute(
-            "UPDATE run SET finished_at = ?2, outcome = ?3 WHERE id = ?1",
-            params![run.0, at, format!("{count} suggestion(s)")],
-        )?;
+        if joined.is_none() {
+            tx.execute(
+                "UPDATE run SET finished_at = ?2, outcome = ?3 WHERE id = ?1",
+                params![run.0, at, format!("{count} suggestion(s)")],
+            )?;
+        }
         tx.commit()?;
         Ok(Ok(Decision {
             entry,
