@@ -144,7 +144,10 @@ pub enum Runs {
 #[must_use]
 pub fn prompt_words(agent: Agent) -> &'static str {
     match agent {
-        Agent::Claude | Agent::Codex | Agent::Grok => "-- \"$first_message\"",
+        // The Claude desktop app is opened by a link ([`claude_desktop_link`]), never by the launcher.
+        Agent::Claude | Agent::ClaudeDesktop | Agent::Codex | Agent::Grok => {
+            "-- \"$first_message\""
+        }
         Agent::Antigravity => "--prompt-interactive=\"$first_message\"",
         Agent::Custom => "\"$first_message\"",
     }
@@ -416,6 +419,42 @@ pub fn start_terminal(
     }
 }
 
+/// The link that opens the Claude desktop app on a new Code session in
+/// `folder` with `prompt` in its message box, unsent
+/// (<https://support.claude.com/en/articles/14729294>). Claude asks before
+/// it uses the folder.
+#[must_use]
+pub fn claude_desktop_link(folder: &Path, prompt: &str) -> String {
+    let encoded = |text: &str| -> String {
+        use std::fmt::Write as _;
+        text.bytes().fold(String::new(), |mut out, byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                out.push(char::from(byte));
+            } else {
+                let _ = write!(out, "%{byte:02X}");
+            }
+            out
+        })
+    };
+    format!(
+        "claude://code/new?folder={}&q={}",
+        encoded(&folder.to_string_lossy()),
+        encoded(prompt)
+    )
+}
+
+/// Where the Claude desktop app is installed on this Mac.
+#[must_use]
+pub fn claude_desktop_app(home: Option<&Path>) -> Option<PathBuf> {
+    [
+        Some(PathBuf::from("/Applications/Claude.app")),
+        home.map(|home| home.join("Applications/Claude.app")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|app| app.is_dir())
+}
+
 /// Whether iTerm is installed.
 #[must_use]
 pub fn iterm_installed(home: Option<&Path>) -> bool {
@@ -442,6 +481,14 @@ mod tests {
             Path::new(SCRIPT_PATH),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn the_claude_desktop_link_carries_the_folder_and_prompt_whole() {
+        assert_eq!(
+            claude_desktop_link(Path::new("/Users/dj/my folder"), "Hi! 1 & 2 = ñ?\n#x"),
+            "claude://code/new?folder=%2FUsers%2Fdj%2Fmy%20folder&q=Hi%21%201%20%26%202%20%3D%20%C3%B1%3F%0A%23x"
+        );
     }
 
     #[test]

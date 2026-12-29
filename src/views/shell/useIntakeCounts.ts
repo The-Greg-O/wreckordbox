@@ -19,7 +19,8 @@ import { coalescedRefresh } from "@/lib/coalescedRefresh";
 import type { IntakeCounts } from "@/lib/intakeQueue";
 
 function same(a: IntakeCounts | null, b: IntakeCounts | null): boolean {
-  return a === b || (a !== null && b !== null && a.intake === b.intake && a.problems === b.problems);
+  return a === b || (a !== null && b !== null && a.intake === b.intake && a.problems === b.problems
+    && (a.setAside ?? 0) === (b.setAside ?? 0) && (a.broughtIn ?? 0) === (b.broughtIn ?? 0));
 }
 
 export function useIntakeCounts(enabled: boolean): IntakeCounts | null {

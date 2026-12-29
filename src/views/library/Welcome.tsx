@@ -3,7 +3,7 @@ import { useTranslation } from "@/i18n";
 import { getBackend } from "@/ipc/client";
 import type { Backend, LibraryCopyProgress, LibraryProblem } from "@/ipc/types";
 import { errorMessage } from "@/lib/errorMessage";
-import { copySize, openAssistant } from "@/lib/libraryCopy";
+import { copySize } from "@/lib/libraryCopy";
 import styles from "./Welcome.module.css";
 
 /** The first start's question: a rekordbox Library to copy, or none at all. */
@@ -30,7 +30,7 @@ type Step =
  * The first start (wbx-689): what wreckordbox is, and which Library to work
  * on. "Make a copy of my Library and start" copies the rekordbox Library
  * (the size and where the copy goes are shown, then its progress) and opens
- * the copy; "Open an assistant" is offered next. "Open my real Library
+ * the copy; "Ask Claude" is offered next. "Open my real Library
  * instead" opens it with Library Protection on. With no rekordbox Library,
  * it says so and offers to make one, as the window does without it. When
  * the chosen copy is not there whole, it says so and asks: open the real
@@ -39,11 +39,13 @@ type Step =
  * Nothing else in the window works before this is answered, so Escape does
  * nothing.
  */
-export function Welcome({ problem, onCreate, onQuit, onClose }: {
+export function Welcome({ problem, onCreate, onQuit, onAskClaude, onClose }: {
   problem: WelcomeProblem;
   /** Makes a new, empty Library (no rekordbox Library at all). */
   onCreate: () => Promise<void>;
   onQuit: () => void;
+  /** The next step once the copy is open: "Ask Claude". */
+  onAskClaude: () => void;
   /** The welcome is done: the Library is opening. */
   onClose: () => void;
 }) {
@@ -133,10 +135,10 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
   } else if (step.at === "done") {
     body = <>
       <p className={styles.lead}>{t("Your copy is open. Library Protection is off on it, so you can try things.")}</p>
-      <p className={styles.text}>{t("Next: open an assistant. It works on the copy you have open, through wreckordbox.")}</p>
+      <p className={styles.text}>{t("Next: ask Claude to look at it with you. It works on the copy you have open.")}</p>
       <div className={styles.actions}>
         <button type="button" className={styles.primary} autoFocus
-          onClick={() => { if (backend) void openAssistant(backend); onClose(); }}>{t("Open an assistant")}</button>
+          onClick={() => { onClose(); onAskClaude(); }}>{t("Ask Claude")}</button>
         <button type="button" className={styles.quiet} onClick={onClose}>{t("Not now")}</button>
       </div>
     </>;
@@ -176,6 +178,7 @@ export function Welcome({ problem, onCreate, onQuit, onClose }: {
       <ul className={styles.points}>
         <li>{t("Library Protection is off on the copy, so you and an assistant can try things.")}</li>
         <li>{t("Nothing outside the copy is written: your real Library and your audio files stay as they are.")}</li>
+        <li>{t("What you do in the copy does not appear in rekordbox.")}</li>
         <li>{t("For Stick loads, use a spare stick.")}</li>
         <li>{t("Quit rekordbox before copying. rekordboxAgent, its helper in the menu bar, can stay open. You can switch to your real Library later in Preferences.")}</li>
       </ul>

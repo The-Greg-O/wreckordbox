@@ -2,8 +2,9 @@
  * The MEMORY cluster: store, call previous, call next, delete.
  *
  * rekordbox's own arrangement, from `german.lang` and the Export key map:
- * `Set Memory Cue` (`M`) stores the cue point the transport's CUE or IN set,
- * or, while a loop plays, the loop itself as a memory loop,
+ * `Set Memory Cue` (`M`) stores the cue point the transport's CUE or IN set
+ * (the playhead, in the shell's player: see `storeAtHead`), or, while a loop
+ * plays, the loop itself as a memory loop,
  * `Call Previous Memory Cue` (`B`) and `Call Next Memory Cue` (`N`) move the
  * playhead to the memory cue either side of it, and `Delete Memory Cue` (`X`)
  * removes the one the playhead is standing on. The list beside the deck has
@@ -17,6 +18,7 @@
 import { useCallback } from "react";
 
 import type { Cue } from "@/ipc/types";
+import { nearestBeatMs, type BeatGrid } from "@/lib/player";
 import { memoryCueAt, memoryCueNumber, memoryLoopAt, nextMemoryCue, previousMemoryCue } from "@/lib/cues";
 import { useCueWriter } from "./useCueWriter";
 
@@ -47,6 +49,14 @@ export interface MemoryCueDeck {
   /** Where CUE returns to, in seconds; what MEMORY stores. */
   cuePoint: number;
   setCuePoint: (seconds: number) => void;
+  /**
+   * MEMORY stores the playhead, on `quantiseTo`'s nearest beat (`null` with Q
+   * off), and makes it the cue point: IN and then MEMORY in one press. For
+   * the shell's player, which draws no cue point: storing it there put the
+   * memory cue beats away from the beat under the playhead. Absent, MEMORY
+   * stores the cue point, as rekordbox does.
+   */
+  storeAtHead?: { quantiseTo: BeatGrid | null } | undefined;
   /** Rekordbox holds the database, so nothing here can write. */
   readOnly: boolean;
   onError?: ((message: string | null) => void) | undefined;
@@ -71,14 +81,15 @@ export interface MemoryCueActions {
 
 export function useMemoryCues(deck: MemoryCueDeck): MemoryCueActions {
   const {
-    trackId, cues, positionSeconds, seek, setLoop, playingLoop, beatLoopBeats, cuePoint, setCuePoint, readOnly, onError,
+    trackId, cues, positionSeconds, seek, setLoop, playingLoop, beatLoopBeats, cuePoint, setCuePoint, storeAtHead, readOnly, onError,
   } = deck;
   const canEdit = trackId !== null && !readOnly;
   const write = useCueWriter(onError);
 
   /**
    * MEMORY stores the cue point, never the playhead, playing or paused; with
-   * a loop playing it stores the loop, as a memory loop.
+   * a loop playing it stores the loop, as a memory loop. The shell's player
+   * asks for the playhead instead (`storeAtHead`).
    * [OBS] rekordbox 7.2.19 `UiPlayer::eventMemoryCue` @0x101b9d91c reads
    * `DjEngineIF::getCueTime(channel, 0)` (the deck's current cue, the one CUE
    * and IN set; the loop's in and out while one plays, @0x100915cb8) and
@@ -105,14 +116,20 @@ export function useMemoryCues(deck: MemoryCueDeck): MemoryCueActions {
       write((edits) => edits.addLoop(trackId, "memory", inMs, outMs, beats));
       return;
     }
-    const positionMs = Math.round(Math.max(cuePoint, 0) * 1000);
+    let positionMs = Math.round(Math.max(cuePoint, 0) * 1000);
+    if (storeAtHead) {
+      const headMs = Math.max(positionSeconds(), 0) * 1000;
+      const grid = storeAtHead.quantiseTo;
+      positionMs = Math.round(Math.max(grid ? nearestBeatMs(grid, headMs) : headMs, 0));
+      setCuePoint(positionMs / 1000);
+    }
     // [OBS] Without a loop, only a plain memory cue already on the cue point
     // stops it (@0x101b9dd64 checks the entry is a cue, not a loop).
     // rekordbox compares the exact point; within the list's tolerance is the
     // nearest the rows here can tell apart.
     if (memoryCueAt(cues.filter((c) => c.outMs <= c.positionMs), positionMs)) return;
     write((edits) => edits.addCue(trackId, "memory", positionMs));
-  }, [canEdit, trackId, playingLoop, beatLoopBeats, cuePoint, cues, write]);
+  }, [canEdit, trackId, playingLoop, beatLoopBeats, cuePoint, storeAtHead, positionSeconds, setCuePoint, cues, write]);
 
   /**
    * Calling a memory cue moves the playhead there and makes it the cue

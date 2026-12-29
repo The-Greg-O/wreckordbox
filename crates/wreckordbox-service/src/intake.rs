@@ -10,7 +10,7 @@
 )]
 
 mod settings;
-pub use settings::Settings;
+pub use settings::{set_aside_existing, Settings};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -117,8 +117,16 @@ pub struct CountsOf {
 /// How many tracks wait in each queue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Counts {
-    /// Tracks with no Prep colour.
+    /// Tracks with no Prep colour, those set aside left out.
     pub intake: usize,
+    /// Tracks with no Prep colour that the Library already held when it was
+    /// first copied, and so do not wait in Intake ([`Configure`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub set_aside: usize,
+    /// Those same tracks while the DJ has them wait in Intake: how many of
+    /// `intake` they are.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub brought_in: usize,
     /// Tracks marked Problem; `null` when no colour label says which Prep
     /// colour that is, and `problems_unavailable` then says why.
     pub problems: Option<usize>,
@@ -128,6 +136,23 @@ pub struct Counts {
     /// answer. Left out when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problems_unavailable: Option<ServiceError>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// The arguments of `intake.configure`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Configure {
+    pub done: u8,
+    pub problem: u8,
+    /// Whether the tracks the Library already held when it was first copied
+    /// wait in Intake too. Left out, it stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_existing: Option<bool>,
 }
 
 /// The arguments of `tracks.set_prep_colour`: the track, and the Prep
@@ -346,7 +371,13 @@ pub(crate) fn answer(
         return Ok((to_value(&set)?, Some(changed)));
     }
     if request.command == commands::INTAKE_CONFIGURE {
-        let settings: Settings = required_arguments(request)?;
+        let wanted: Configure = required_arguments(request)?;
+        let previous = Settings::read(stems.sidecar_dir())?;
+        let settings = Settings {
+            done: wanted.done,
+            problem: wanted.problem,
+            include_existing: wanted.include_existing.unwrap_or(previous.include_existing),
+        };
         settings.validate()?;
         let labels = labels(library)?;
         let resolved = colours(&labels, &settings);
@@ -356,15 +387,14 @@ pub(crate) fn answer(
                 "Done and Problem need different colour labels.",
             ));
         }
-        let previous = Settings::read(stems.sidecar_dir())?;
         settings.write(stems.sidecar_dir())?;
         // Which colours mean done and Problem decides how Intake treats
         // the Library: recorded with the caller's source (review 2.4).
         let mut warning = None;
-        if (previous.done, previous.problem) != (settings.done, settings.problem) {
+        if previous != settings {
             let payload = serde_json::json!({"before": previous, "after": settings});
             if let Err(error) =
-                keeper.record_setting(SETTINGS_KIND, "Choose Intake colours", &payload)
+                keeper.record_setting(SETTINGS_KIND, "Change Intake settings", &payload)
             {
                 warning = Some(format!(
                     "The Intake colours were saved, but their Ledger entry could not be recorded: {}",
@@ -408,23 +438,33 @@ pub(crate) fn answer(
     let answer = match request.command.as_str() {
         commands::INTAKE_LIST => {
             let page: Page = arguments(request)?;
-            list(&rows_coloured(&index, NO_COLOUR), &page, None)?
+            list(&waiting(&index, stems, &settings)?.0, &page, None)?
         }
         commands::INTAKE_COUNTS => {
             let wanted: CountsOf = arguments(request)?;
-            let intake = rows_coloured(&index, NO_COLOUR).len();
+            let (rows, before_copy) = waiting(&index, stems, &settings)?;
+            let (set_aside, brought_in) = if settings.include_existing {
+                (0, before_copy)
+            } else {
+                (before_copy, 0)
+            };
+            let intake = rows.len();
             // The tab for Intake still needs its number when nothing says
             // which colour means Problem.
             let counts =
                 match configured_problem(&labels(library)?, &settings, wanted.label.as_deref()) {
                     Ok(problem) => Counts {
                         intake,
+                        set_aside,
+                        brought_in,
                         problems: Some(rows_coloured(&index, problem.id).len()),
                         problem_colour: Some(problem),
                         problems_unavailable: None,
                     },
                     Err(why) => Counts {
                         intake,
+                        set_aside,
+                        brought_in,
                         problems: None,
                         problem_colour: None,
                         problems_unavailable: Some(why),
@@ -728,6 +768,32 @@ fn rows_coloured(index: &Arc<rbl_index::Library>, colour: u8) -> Vec<Row> {
             },
         })
         .rows
+}
+
+/// The tracks waiting for Intake, and how many tracks with no Prep colour
+/// the Library already held when it was first copied: left out of the first
+/// unless `settings.include_existing`.
+fn waiting(
+    index: &Arc<rbl_index::Library>,
+    stems: &Stems,
+    settings: &Settings,
+) -> Result<(Vec<Row>, usize), ServiceError> {
+    let mut rows = rows_coloured(index, NO_COLOUR);
+    let existing = settings::existing(stems.sidecar_dir())?;
+    if existing.is_empty() {
+        return Ok((rows, 0));
+    }
+    let added = |row: &Row| {
+        index
+            .ids
+            .get(*row as usize)
+            .is_none_or(|id| !existing.contains(id))
+    };
+    let before_copy = rows.iter().filter(|row| !added(row)).count();
+    if !settings.include_existing {
+        rows.retain(added);
+    }
+    Ok((rows, before_copy))
 }
 
 /// The page of `rows` asked for, with its tracks still to be filled in.

@@ -142,16 +142,16 @@ const base = {
   version: "0.1.0", tag: "v0.1.0", commit: "0123456789abcdef0123", date: "2026-11-16", prerelease: true,
   previous: null, notes: parseNotes("Summary.\n## What is new\n- a\n## Known issues\n- b\n"),
   prs: [{ number: 7, title: "Release script", url: "u" }], beads: [{ id: "wbx-0r2.2", title: "Release script", issue_type: "task" }],
-  artifacts: { macos: "wreckordbox-0.1.0-macos-arm64.zip", linux: "wreckordbox-0.1.0-linux-aarch64.tar.gz" },
-  sums: "abc  wreckordbox-0.1.0-macos-arm64.zip\n", dryRun: false,
+  artifacts: { macos: "wreckordbox-0.1.0-macos-arm64.dmg", linux: "wreckordbox-0.1.0-linux-aarch64.tar.gz" },
+  sums: "abc  wreckordbox-0.1.0-macos-arm64.dmg\n", dryRun: false,
 };
 
 test("release notes carry the summary, install steps, merged work and checksums", () => {
   const md = renderNotes(base);
   for (const part of ["Summary.", "**pre-release**", "## What is new\n\n- a", "## Known issues\n\n- b",
-    "Move `wreckordbox.app` to Applications before you open it", "work on a copy", "Library Protection",
+    "Drag `wreckordbox` onto Applications before you open it", "work on a copy", "Library Protection",
     "## Install on Linux (aarch64)", "tar -xzf wreckordbox-0.1.0-linux-aarch64.tar.gz",
-    "- Release script (#7)", "`wbx-0r2.2` (task) Release script", "shasum -a 256 -c SHA256SUMS", "abc  wreckordbox-0.1.0-macos-arm64.zip",
+    "- Release script (#7)", "`wbx-0r2.2` (task) Release script", "shasum -a 256 -c SHA256SUMS", "abc  wreckordbox-0.1.0-macos-arm64.dmg",
     "Built from `v0.1.0` (0123456789ab)"]) {
     assert.ok(md.includes(part), `missing: ${part}`);
   }
@@ -169,8 +169,8 @@ test("a dry run's notes are recognised, so they are never fed back as --notes", 
 test("sha256Line is a sha256sum line: the hash, two spaces, the name", () => {
   const dir = mkdtempSync(join(tmpdir(), "wbx-release-sum-"));
   writeFileSync(join(dir, "a.zip"), "abc");
-  assert.equal(sha256Line(join(dir, "a.zip"), "wreckordbox-0.1.0-macos-arm64.zip"),
-    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  wreckordbox-0.1.0-macos-arm64.zip");
+  assert.equal(sha256Line(join(dir, "a.zip"), "wreckordbox-0.1.0-macos-arm64.dmg"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  wreckordbox-0.1.0-macos-arm64.dmg");
   writeFileSync(join(dir, "empty"), "");
   assert.equal(sha256Line(join(dir, "empty"), "e"), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  e");
   rmSync(dir, { recursive: true });

@@ -24,13 +24,17 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
-- **12** (2026-12-29): Dates added are kept and can be set.
+- **13** (2026-12-29): Dates added are kept and can be set.
   `library rebuild-from-stick` carries each track's date added from the
   Stick (value `date_added`; an earlier date in the Library stays). New
   command `tracks date-added ID=YYYY-MM-DD...` sets the date of tracks
   already in the Library, in one Run that `runs unwind` reverses.
   Sections: `tracks-date-added`, `tracks-import`,
   `library-rebuild-from-stick`, `cli-only-in-this-first-version`.
+- **12** (2026-12-29): When wreckordbox first copies a Library it never worked
+  on, the tracks already in it are set aside from Intake. `intake count` says
+  how many (`set_aside`), and `intake configure --include-existing true` has
+  them wait in Intake too. Sections: `work-through-intake`, `intake`, `intake-list`, `intake-count`, `intake-configure`.
 - **11** (2026-12-05): A lookup can propose the Library's Label field. A
   `label` Fact waits in Review until the DJ decides its row. Existing text
   Judgements declared as `label` keep their provenance. Review ranks competing
@@ -130,7 +134,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: d85937a4b8a464fa -->
+<!-- guide-content: c350c16ea517da5e -->
 
 ## Rules that bind you
 
@@ -513,7 +517,9 @@ wreckordbox --json intake colour 10001 --colour-id 4 --run 7  # use that ID (4 i
 ```
 
 A track with no Prep colour is in Intake; the chosen Problem colour
-puts it in Problems (`intake problems`). Hot cues and the beat grid are set in
+puts it in Problems (`intake problems`). `set_aside` in `intake count` is how
+many tracks the Library already held when wreckordbox first copied it: they do
+not wait in Intake. Bring them in only when the DJ asks. Hot cues and the beat grid are set in
 the window.
 
 ### Propose a track as done
@@ -2325,6 +2331,11 @@ Reads how many tracks wait in each queue. `--label NAME`.
  "problems_unavailable": {"code": "problem_colour_not_found", "message": "..."}}
 ```
 
+`set_aside` (left out when 0) is how many more tracks have no Prep colour but
+were there when wreckordbox first copied the Library, so are not in `intake`.
+`brought_in` (left out when 0) is how many of `intake` are such tracks, after
+`intake configure --include-existing true`.
+
 ### `wreckordbox intake colours`
 
 Reads the eight colour labels with the DJ's names, and which mean done (`clean`
@@ -2356,6 +2367,12 @@ Ledger: one entry of kind `intake_settings`, not reversible, with the colours
 `before` and `after`, in a Run under `--source` (or the Run given with
 `--run`); the answer carries `run`. To put it back, set the colours again.
 Choosing what is already chosen records nothing.
+
+`--include-existing true` has the tracks the Library already held when
+wreckordbox first copied it wait in Intake; `false` sets them aside again. Left
+out, it stays as it is. `--done` and `--problem` are still required: pass the
+IDs `intake colours` reads, or 0. Which tracks those are is written once, by
+the copy, to `intake-existing.txt` beside `intake.toml`.
 
 Without a file, unique labels named Clean and Problem are used automatically.
 The saved Problem choice takes precedence over the legacy service environment
