@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, writeFileSync, existsSync, readdirSync, realpa
 import path from 'node:path';
 
 export async function expanded(c) {
-  const { scenario, until, root, library, out, command, database, destination, native, load, start, stop, editable } = c;
+  const { scenario, until, root, library, out, command, database, destination, native, load, loaded, view, filter, rows, readOnly, start, stop } = c;
   const app = () => c.app();
   const tree = '[role="treeitem"]';
   const name = 'Desktop regression playlist';
@@ -33,6 +33,8 @@ export async function expanded(c) {
     command(native,['--close-window',String(c.pid()),'Preferences'],{timeout:15000});
     await until(async()=>!(await app().request({windows:true})).includes('preferences'),'Preferences closes');
   }
+  const energy=level=>`[role="radio"][aria-label="Energy ${level}"]`;
+  const statusSays=words=>state(`(() => {const text=document.querySelector('footer')?.textContent.toLowerCase()??'';return ${JSON.stringify(words)}.some(w=>text.includes(w));})()`);
   async function nativeDrop(files,targetSelector,{text,cancel=false,ignored=false}={}) {
     command(native,['--layout',String(c.pid())],{timeout:30000});
     await until(()=>state('innerWidth===1200 && innerHeight===800'),'fixed 1200 × 800 viewport');
@@ -65,38 +67,25 @@ export async function expanded(c) {
     assert.deepEqual(await state('({width:innerWidth,height:innerHeight})'),{width:1200,height:800});
   });
   await scenario('playlist creation rename undo and redo persist in SQLCipher',async()=> {
-    await context('[role="treeitem"][data-kind="collection"]',undefined,'Create New Playlist');
-    await waitText(tree,'New playlist');
-    await context(tree,'New playlist','Rename Playlist');
-    const input='input[aria-label="Rename New playlist"]';
+    await context(tree,'Playlist 0','Create New Playlist');
+    // The new row opens for its name.
+    const input='[data-testid="shell-tree"] input';
+    await until(()=>state(`!!document.querySelector('${input}')`),'new playlist asks for its name');
     await app().fill(input,name); await pressField(input,'Enter');
     await waitText(tree,name);
-    assert.ok(database().playlists.some(p=>p.name===name));
-    await app().request({menu:'undo'}); await waitText(tree,'New playlist');
-    assert.ok(!database().playlists.some(p=>p.name===name));
+    await until(()=>database().playlists.some(p=>p.name===name),'name reaches SQLCipher');
+    await app().request({menu:'undo'});
+    await until(()=>!database().playlists.some(p=>p.name===name),'undo reaches SQLCipher');
     await app().request({menu:'redo'}); await waitText(tree,name);
     assert.ok(database().playlists.some(p=>p.name===name));
   });
-  await scenario('metadata rating edit undo and redo reach the database',async()=> {
+  await scenario('Energy edit undo and redo reach the database',async()=> {
     await collection();
-    // Attribute columns differ by layout; the rating column is enabled from its header menu.
-    await app().click('[role="columnheader"]',{text:'BPM',event:'contextmenu'});
-    const ratingChoice='[role="menuitemcheckbox"]';
-    const shown=await state(`[...document.querySelectorAll('${ratingChoice}')].find(e=>e.textContent.trim().endsWith('Rating'))?.getAttribute('aria-checked')==='true'`);
-    if(!shown)await clickText(ratingChoice,'Rating');
-    await app().key('Escape');
-    await until(()=>state(`!!document.querySelector('[data-col="rating"] [aria-label="4 of 5"]')`),'rating column');
-    const selector='[role="row"]:has([role="gridcell"][data-col="title"]) [data-col="rating"] [aria-label="4 of 5"]';
-    const track=await state(`document.querySelector('[role="row"]:has([role="gridcell"][data-col="title"]) [data-col="title"]')?.textContent.trim()`);
-    await app().click(selector);
-    await until(()=>state(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-checked')==='true'`),'rating saved');
-    await until(()=>database().tracks.find(t=>t.title===track).rating===4,'rating reaches SQLCipher');
-    await app().request({menu:'undo'});
-    await until(()=>state(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-checked')==='false'`),'rating undo');
-    await until(()=>database().tracks.find(t=>t.title===track).rating===0,'rating undo reaches SQLCipher');
-    await app().request({menu:'redo'});
-    await until(()=>state(`document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-checked')==='true'`),'rating redo');
-    await until(()=>database().tracks.find(t=>t.title===track).rating===4,'rating redo reaches SQLCipher');
+    const rating=()=>database().tracks.find(t=>t.title==='Fixture Track 1').rating;
+    await state(`(() => {const row=[...document.querySelectorAll('[role="row"]')].find(r=>r.querySelector('[data-col="title"]')?.textContent.trim()==='Fixture Track 1');row.querySelector(${JSON.stringify(energy(4))}).click();return true;})()`);
+    await until(()=>rating()===4,'Energy reaches SQLCipher');
+    await app().request({menu:'undo'}); await until(()=>rating()===0,'Energy undo reaches SQLCipher');
+    await app().request({menu:'redo'}); await until(()=>rating()===4,'Energy redo reaches SQLCipher');
   });
   await scenario('native Finder input permission is available',async()=> {
     const access=JSON.parse(command(native,['--preflight']));
@@ -105,7 +94,7 @@ export async function expanded(c) {
   await scenario('Finder drops a Unicode filename into an open playlist with its real path',async()=> {
     await clickText(tree,name); await waitText(title,'(0 Tracks)');
     await nativeDrop([single],'[data-testid="track-scroll"]');
-    await waitText(title,'(1 Tracks)');
+    await waitText(title,'(1 Track)');
     assert.ok(held(single),'Imported path must resolve to the original Unicode file');
     await load('Écho café 你好');
   });
@@ -114,7 +103,7 @@ export async function expanded(c) {
     await nativeDrop([single],'[data-testid="track-scroll"]');
     await waitText('[role="alertdialog"]','Duplicate');
     await namedButton('Skip duplicates');
-    await waitText(title,'(1 Tracks)');
+    await waitText(title,'(1 Track)');
     assert.equal(database().tracks.length,before);
   });
   await scenario('Finder delivers multiple files directly to a playlist tree row',async()=> {
@@ -146,18 +135,18 @@ export async function expanded(c) {
     const folder=path.join(root,`Folder Drop ${path.basename(root)}`);mkdirSync(path.join(folder,'Nested'),{recursive:true});
     const file=path.join(folder,'Nested','Folder tone.wav');copyFileSync(single,file);
     await nativeDrop([folder],'[role="treeitem"][data-kind="collection"]');
-    await waitText(tree,path.basename(folder));await clickText(tree,path.basename(folder));await waitText(title,'(1 Tracks)');
+    await waitText(tree,path.basename(folder));await clickText(tree,path.basename(folder));await waitText(title,'(1 Track)');
     assert.ok(held(file));
   });
   await scenario('missing audio is refused without replacing the loaded deck',async()=> {
     await collection();await load('Fixture Track 0');
     await app().click('[role="gridcell"][data-col="title"]',{text:'Track 003',event:'dblclick'});
-    await until(()=>state(`document.querySelector('footer')?.textContent.toLowerCase().includes('missing') || document.querySelector('footer')?.textContent.toLowerCase().includes('could not be found')`),'missing audio explanation');
-    assert.equal(await state(`document.querySelector('${deck} [data-testid="player-title"]')?.textContent.trim()`),'Fixture Track 0');
+    await until(()=>statusSays(['missing','could not be found']),'missing audio explanation');
+    assert.equal(await loaded('Fixture Track 0'),true);
   });
   await scenario('cancelling desktop analysis settings leaves the library unchanged',async()=> {
-    await app().fill('input[aria-label="Search within this track list"]','Écho café');
-    await waitText(title,'(1 Tracks)');
+    await filter('Écho café');
+    await until(async()=>await rows()===1,'filter finds the imported track');
     await app().click('[role="gridcell"][data-col="title"]',{text:'Écho café 你好'});
     const before=database();await app().request({menu:'analyze-track'});
     await waitText('dialog','Analysis Setting');await namedButton('Cancel');
@@ -168,7 +157,7 @@ export async function expanded(c) {
     const before=database().tracks.find(t=>t.title==='Écho café 你好').analysis;
     const oldFile=before?path.join(library,'share',before.replace(/^\//,'')):null;
     const oldTime=oldFile && existsSync(oldFile)?statSync(oldFile).mtimeMs:0;
-    await app().click('[role="gridcell"][data-col="title"]',{text:'Écho café 你好'});
+    // The row is still selected; clicking its title again would edit it.
     await app().request({menu:'analyze-track'});
     await waitText('dialog','Analysis Setting');
     await namedButton('OK');
@@ -180,41 +169,57 @@ export async function expanded(c) {
     await until(()=>existsSync(file) && statSync(file).mtimeMs>oldTime,'analysis artifacts are freshly written',120000);
     assert.ok(existsSync(file)); assert.ok(existsSync(file.replace(/\.DAT$/i,'.EXT')));
   });
-  await scenario('two native decks play independently and an analysed beat loop enters and exits',async()=> {
-    await app().click('button[aria-label="Layout"]');await clickText('[role="menuitemradio"]','2 PLAYER');
-    await load('Écho café 你好',{dual:true});
-    await app().fill('input[aria-label="Search within this track list"]','');
-    await waitText(title,`(${database().tracks.length} Tracks)`);
-    await context('[role="gridcell"][data-col="title"]','Fixture Track 2','Load');
-    await clickText(menu,'Load track to player 2');
-    const b='[aria-label="Preview player B"]';
-    await until(()=>state(`document.querySelector('${b} [data-testid="player-title"]')?.textContent.trim()==='Fixture Track 2'`),'deck B load');
-    for(const region of ['[aria-label="Deck A transport"]','[aria-label="Deck B transport"]'])await app().click(`${region} button[aria-label="Play"]`);
-    const before=await state(`[...document.querySelectorAll('[data-testid="player-time"]')].map(e=>e.textContent)`);
-    await until(async()=>{const now=await state(`[...document.querySelectorAll('[data-testid="player-time"]')].map(e=>e.textContent)`);return now.length===2 && now.every((v,i)=>v!==before[i]);},'both native playheads advance');
-    await app().click(`${deck} button[aria-label$="beat loop"]`);
-    await until(()=>state(`!!document.querySelector('${deck} button[aria-label="Exit loop"]')`),'beat loop enters');
-    const position=()=>state(`(() => {const text=document.querySelector('${deck} [class*="elapsed"]')?.textContent??'';const match=/(\\d+):(\\d+(?:\\.\\d+)?)/.exec(text);return match?Number(match[1])*60+Number(match[2]):null;})()`);
-    let previous=await position();assert.notEqual(previous,null);
-    await until(async()=>{const now=await position();assert.notEqual(now,null);const wrapped=now<previous-.2;previous=now;return wrapped;},'native deck playhead wraps inside the beat loop',6000);
-    await app().click(`${deck} button[aria-label="Exit loop"]`);
-    for(const region of ['[aria-label="Deck A transport"]','[aria-label="Deck B transport"]'])await app().click(`${region} button[aria-label="Pause"]`);
-    await app().click('button[aria-label="Layout"]');await clickText('[role="menuitemradio"]','1 PLAYER');
+  await scenario('beat jumps move the native playhead on the analysed grid',async()=> {
+    await load('Écho café 你好');await filter('');
+    const elapsed=()=>state(`(() => {const m=/(-?)(\\d+):(\\d+(?:\\.\\d)?)/.exec(document.querySelector('${deck} [data-testid="compact-player-elapsed"]')?.textContent??'');return m?(m[1]?-1:1)*(Number(m[2])*60+Number(m[3])):null;})()`);
+    await app().click(`${deck} [role="radio"][aria-label="4 beats"]`);
+    const before=await elapsed();assert.notEqual(before,null);
+    // Four beats at 120 BPM are two seconds; the readout shows tenths.
+    await app().click(`${deck} button[aria-label="Jump forward"]`);
+    await until(async()=>Math.abs(await elapsed()-before-2)<=.15,'four beats forward');
+    await app().click(`${deck} button[aria-label="Jump back"]`);
+    await until(async()=>Math.abs(await elapsed()-before)<=.15,'four beats back');
+  });
+  const gate='[aria-labelledby="stick-write-title"]';
+  async function askExport() {
+    await state('(() => {window.__desktopExportStatus=[];window.__desktopExportObserver?.disconnect();window.__desktopExportObserver=new MutationObserver(()=>window.__desktopExportStatus.push(document.querySelector("footer")?.textContent??""));window.__desktopExportObserver.observe(document.querySelector("footer"),{childList:true,subtree:true,characterData:true});return true;})()');
+    await context(tree,name,'Export Playlist');await clickText(menu,path.basename(destination));
+    await until(()=>state(`!!document.querySelector('${gate}')`),'the export asks first');
+  }
+  const press=type=>state(`(() => {const el=[...document.querySelectorAll('${gate} button')].find(e=>e.textContent.startsWith('Hold to write'));if(!el)return false;el.dispatchEvent(new PointerEvent('${type}',{bubbles:true,cancelable:true,pointerId:1,button:0,isPrimary:true}));return true;})()`);
+  async function hold(ms) { await press('pointerdown');await new Promise(resolve=>setTimeout(resolve,ms));await press('pointerup'); }
+  const exported=()=>existsSync(path.join(destination,'PIONEER/rekordbox/export.pdb')) && existsSync(path.join(destination,'PIONEER/rekordbox/exportLibrary.db'));
+  await scenario('a protected Stick takes no export until it is unlocked by name and held for',async()=> {
+    const stick=path.basename(destination);
+    await filter('');await askExport();
+    const locked=()=>state(`!!document.querySelector('${gate} [data-stick-protection="protected"]')`);
+    assert.equal(await locked(),true);
+    await hold(2600);
+    assert.equal(await locked(),true,'A hold does nothing on a protected Stick');
+    await app().fill(`${gate} input`,'Another Stick');
+    await app().click(`${gate} button`,{text:`Unlock ${stick}`});
+    await until(()=>state(`!!document.querySelector('${gate} [role="alert"]')?.textContent`),'another name is refused');
+    assert.equal(await locked(),true);
+    await app().fill(`${gate} input`,stick);
+    await app().click(`${gate} button`,{text:`Unlock ${stick}`});
+    await until(async()=>!await locked(),'Stick unlocks');
+    await hold(500);
+    assert.equal(await state(`!!document.querySelector('${gate}')`),true,'Letting go early writes nothing');
+    await app().click(`${gate} button`,{text:'Cancel'});
+    await until(()=>state(`!document.querySelector('${gate}')`),'export cancelled');
+    assert.ok(!existsSync(path.join(destination,'PIONEER')),'Nothing was written to the Stick');
   });
   await scenario('desktop export menu writes both libraries to a temporary destination',async()=> {
-    await state(`(() => {window.__desktopExportStatus=[]; window.__desktopExportObserver?.disconnect(); window.__desktopExportObserver=new MutationObserver(()=>window.__desktopExportStatus.push(document.querySelector('footer')?.textContent??'')); window.__desktopExportObserver.observe(document.querySelector('footer'),{childList:true,subtree:true,characterData:true}); return true;})()`);
-    await context(tree,name,'Export Playlist');
-    await clickText(menu,path.basename(destination));
-    await until(()=>existsSync(path.join(destination,'PIONEER/rekordbox/export.pdb')) && existsSync(path.join(destination,'PIONEER/rekordbox/exportLibrary.db')),'both export databases',60000);
-    await until(()=>state(`!document.querySelector('footer progress')`),'export completes',60000);
+    await askExport();await hold(2600);
+    await until(exported,'both export databases',60000);
+    await until(()=>state(`window.__desktopExportStatus.some(s=>s.includes('Added 1 playlist'))`),'export completes',60000);
     const checked=JSON.parse(command(c.verifier,[destination]));
     assert.equal(checked.verified,true);assert.equal(checked.snapshot.legacy.tracks.length,3);assert.equal(checked.snapshot.one.tracks.length,3);
     writeFileSync(path.join(out,'export-readback.json'),JSON.stringify(checked,null,2));
   });
   await scenario('a second desktop export preserves playable files and playlist membership',async()=> {
-    await state('(() => {window.__desktopExportStatus=[];return true;})()');
-    await context(tree,name,'Export Playlist');await clickText(menu,path.basename(destination));
-    await until(()=>state(`window.__desktopExportStatus.some(s=>s.includes('Writing ')) && window.__desktopExportStatus.some(s=>s.includes('Updated') || s.includes('Already up to date'))`),'second export starts and reports completion',60000);
+    await askExport();await hold(2600);
+    await until(()=>state(`window.__desktopExportStatus.some(s=>s.includes('Updated') || s.includes('Already up to date'))`),'second export reports completion',60000);
     const checked=JSON.parse(command(c.verifier,[destination]));
     assert.equal(checked.snapshot.legacy.tracks.length,3);assert.equal(checked.snapshot.one.tracks.length,3);
   });
@@ -232,13 +237,14 @@ export async function expanded(c) {
     await closePreferences();
   });
   await scenario('Library Protection propagates from a real Preferences window',async()=> {
-    await collection();await load();await preferences();
+    await collection();await preferences();
     await clickText('[role="tab"]','Advanced','preferences');await clickText('[role="tab"]','Browse','preferences');
     const toggle='label';
+    // A backup exists by now, so turning protection off asks nothing more.
     await app().click(toggle,{text:'Protect library edit.',window:'preferences'});
-    await until(()=>state(`document.querySelector('${deck} button[aria-label="Set memory cue"]')?.disabled===true`),'protection reaches main window');
+    await until(readOnly,'protection reaches main window');
     await app().click(toggle,{text:'Protect library edit.',window:'preferences'});
-    await until(()=>state(`document.querySelector('${deck} button[aria-label="Set memory cue"]')?.disabled===false`),'unlock reaches main window');
+    await until(async()=>!await readOnly(),'unlock reaches main window');
     await closePreferences();
   });
   await scenario('imported tracks playlist metadata and analysis survive a process restart',async()=> {

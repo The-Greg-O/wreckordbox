@@ -13,7 +13,7 @@ Tool versions are pinned in [`mise.toml`](../../mise.toml) and
 
 - **Node** `24`
 - **pnpm** `10.17.1` (also pinned in `package.json`)
-- **Rust** `1.99.0` (workspace `rust-version` MSRV is `1.89`)
+- **Rust** `1.99.0` (workspace `rust-version` MSRV is `1.92`)
 
 With [mise](https://mise.jdx.dev/) installed, trust and install the pinned
 toolchain from the repository root:

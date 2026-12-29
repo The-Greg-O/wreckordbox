@@ -1,21 +1,23 @@
 # macOS desktop regression tests
 
-Run `pnpm desktop:test` in a logged-in macOS 14+ GUI session. The Apple Silicon
-CI lane runs on macOS. Requires Rust, Node/pnpm, the Swift compiler,
+Run `pnpm desktop:test` in a logged-in macOS 14+ GUI session. Requires Rust, Node/pnpm, the Swift compiler,
 Finder, an audio output, and Accessibility/event-posting permission for the
 runner. Missing input permission fails the suite; native cases are never
 silently skipped.
 
-The release workflow runs this suite during deployment validation, before
-packaging and publication. Pull-request checks and manual validation omit it.
+No CI lane runs this suite: run it by hand on a Mac before trusting a Mac
+build. It drives the default window (the view shell), not the old layout.
 
 `pnpm desktop:test --no-build` reuses the exact test binary checked by a SHA-256
-stamp. `--expanded-only` is a development filter; CI always runs the full suite.
+stamp. `--expanded-only` is a development filter; a result counts only from the full suite.
 The main WKWebView is asserted to be **1200 × 800 logical pixels**, with the
 normal app's overlay title bar. Test-only sizing and non-resizability do not
 change the normal app configuration. Native drags put Finder beside the test
 window; targets are measured from the current DOM and native window bounds.
 An exclusive per-user lock prevents two desktop suites competing for input.
+Answer any system dialog on the screen first: a drag whose start or target is
+covered fails and names the app in the way, and the cancelled drag presses
+Escape, which an open dialog could take as its answer.
 
 The embedded production frontend runs in a **debug Tauri shell**. Ordinary UI
 cases dispatch DOM events through the existing debug-only loopback bridge, then
@@ -26,16 +28,20 @@ SQLCipher, and save event evidence. No DOM `File` or `DataTransfer` is fabricate
 Finder windows opened by the helper are closed; a reused existing window is
 left open and its previous bounds are restored.
 
-The full suite has 31 scenarios. Coverage includes:
+The full suite has 30 scenarios. Coverage includes:
 
-- Default protection, hot and memory cues, keyboard editing, waveform/list
-  refresh, repeated edits, playback, search, and full-process cue persistence.
-- Playlist creation/rename and undo/redo; rating writes and undo/redo checked
+- Library Protection by default; hot cues set and cleared on the Intake pads,
+  with undo/redo, waveform markers, repeated edits, edits during playback, the
+  Track Filter, and full-process cue persistence.
+- Playlist creation/rename and undo/redo; Energy writes and undo/redo checked
   independently in the encrypted database.
 - Finder drops of Unicode filenames, multiple files and nested folders;
   duplicate handling, cancelled drags, invalid targets and unsupported files.
 - Missing audio refusal; analysis of deterministic 120 BPM audio with saved
-  analysis artifacts; independent two-deck playback and beat-loop controls.
+  analysis artifacts; beat jumps on the analysed grid.
+- Stick Protection: no export until the Stick is unlocked by its name and the
+  write is held for. The destination carries the test-only marker that makes a
+  temporary folder count as a Stick.
 - Desktop-menu export and repeat export to a temporary volume directory, with
   independent parsing/verification of Device Library and OneLibrary.
 - Preferences backup creation and ZIP integrity, cross-window Library Protection,
@@ -52,6 +58,9 @@ restarts. The first launch asserts that its preference store is empty.
 Evidence goes to `desktop-test-results/<run>/`: scenario results, process logs,
 native drag event JSON, parsed export read-back, and page HTML on failure when
 the webview responds. The printed temporary fixture is retained for inspection.
+
+Not covered: memory cues set by hand, loops and the two-deck player, which the
+default window has no controls for, and cue keys.
 
 Boundaries: DOM cases do not test physical pointer hit-testing or OS keyboard
 accelerators. Native drags require an unlocked GUI session and exclusive input.
