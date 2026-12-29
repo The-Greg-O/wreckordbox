@@ -300,6 +300,7 @@ export function Preferences({
                     type="button"
                     role="tab"
                     className={styles.pane}
+                    title={label}
                     aria-selected={pane === id}
                     onClick={() => setPane(id)}
                   >
