@@ -300,6 +300,35 @@ describe("storing a memory cue", () => {
   });
 });
 
+describe("storing at the playhead, as the shell's player does", () => {
+  const grid = {
+    times: Uint32Array.from([10_000, 10_500, 11_000]), numbers: Uint8Array.from([1, 2, 3]), tempos: Uint16Array.from([12_000, 12_000, 12_000]),
+  };
+
+  it("stores the beat nearest the playhead and makes it the cue point", async () => {
+    mount({ cuePoint: 11, positionSeconds: () => 10.26, storeAtHead: { quantiseTo: grid } });
+    act(() => memory.store());
+    await settle();
+    expect(sent).toEqual(["add:track-1:memory:10500"]);
+    expect(cuePointSet).toEqual([10.5]);
+  });
+
+  it("stores the playhead itself with Q off", async () => {
+    mount({ cuePoint: 11, positionSeconds: () => 10.26, storeAtHead: { quantiseTo: null } });
+    act(() => memory.store());
+    await settle();
+    expect(sent).toEqual(["add:track-1:memory:10260"]);
+  });
+
+  it("still stores a loop that is playing as the loop", async () => {
+    mount({ positionSeconds: () => 10.26, storeAtHead: { quantiseTo: grid }, playingLoop: () => ({ inSeconds: 10, outSeconds: 11 }) });
+    act(() => memory.store());
+    await settle();
+    expect(sent).toEqual(["loop:track-1:memory:10000-11000:-"]);
+    expect(cuePointSet).toEqual([]);
+  });
+});
+
 describe("storing a loop as a memory loop (#411)", () => {
   // [OBS] rekordbox 7.2.19 UiPlayer::eventMemoryCue @0x101b9d91c: with a loop
   // playing, MEMORY stores the loop's in and out (and the Auto Beat Loop's
