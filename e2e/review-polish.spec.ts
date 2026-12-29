@@ -47,6 +47,17 @@ for (const verb of ["Accept", "Reject"]) test(`${verb} offers row Undo without m
   await expect(page.getByTestId("review-pending")).toHaveCount(0);
 });
 
+test("deciding a line leaves its value the width it had, so tags never wrap", async ({ page }) => {
+  await open(page);
+  const value = row(page, 100).locator("dd");
+  const before = (await value.boundingBox())!;
+  await row(page, 100).getByRole("button", { name: /^Accept / }).click();
+  await expect(row(page, 100).getByRole("button", { name: "Undo" })).toBeVisible();
+  const after = (await value.boundingBox())!;
+  expect(after.height).toBe(before.height);
+  expect(Math.abs(after.width - before.width)).toBeLessThan(0.5);
+});
+
 test("a newer edit refuses accepted-row Undo instead of undoing something else", async ({ page }) => {
   await open(page);
   await row(page, 100).getByRole("button", { name: /^Accept / }).click();

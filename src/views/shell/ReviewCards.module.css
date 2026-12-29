@@ -97,6 +97,8 @@
 /* The decision on a changed line: small enough to sit inside the line's own height. */
 .hunk .yes, .hunk .no { min-height: 0; height: 22px; width: 28px; padding: 0; }
 .hunk .button { min-height: 0; height: 22px; padding: 0 var(--s-shell-space-3); }
+/* Room for "accepted" and Undo from the start: a decision must not narrow the value, or its tags wrap and the lines below move. */
+.hunk .decide { min-width: calc(12ch + var(--s-shell-space-6) + 2 * var(--s-shell-space-3) + 2 * var(--s-shell-border)); }
 
 /* Several short facts on one line, and a dimension's tags as chips. */
 .pairs { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-shell-space-5); min-width: 0; }

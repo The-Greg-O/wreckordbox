@@ -314,22 +314,6 @@ fn plain_artist_names(raw: &str) -> String {
         .join(", ")
 }
 
-#[cfg(test)]
-mod artist_name_tests {
-    use super::plain_artist_names;
-
-    #[test]
-    fn the_disambiguation_number_is_dropped_and_nothing_else() {
-        assert_eq!(
-            plain_artist_names("Ada Vale (2), Bram Holt"),
-            "Ada Vale, Bram Holt"
-        );
-        assert_eq!(plain_artist_names("Ada Vale (12)"), "Ada Vale");
-        assert_eq!(plain_artist_names("Ada Vale (Live)"), "Ada Vale (Live)");
-        assert_eq!(plain_artist_names("Ada Vale"), "Ada Vale");
-    }
-}
-
 fn parse_year(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::String(s) => {
@@ -378,4 +362,20 @@ fn release_address(web_base: &str, item: &DiscogsResult) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_or_else(|| web_base.to_owned(), str::to_owned)
+}
+
+#[cfg(test)]
+mod artist_name_tests {
+    use super::plain_artist_names;
+
+    #[test]
+    fn the_disambiguation_number_is_dropped_and_nothing_else() {
+        assert_eq!(
+            plain_artist_names("Ada Vale (2), Bram Holt"),
+            "Ada Vale, Bram Holt"
+        );
+        assert_eq!(plain_artist_names("Ada Vale (12)"), "Ada Vale");
+        assert_eq!(plain_artist_names("Ada Vale (Live)"), "Ada Vale (Live)");
+        assert_eq!(plain_artist_names("Ada Vale"), "Ada Vale");
+    }
 }
