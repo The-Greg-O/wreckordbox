@@ -121,7 +121,7 @@ Instruct any coding agent to read [`CLAUDE.md`](../../CLAUDE.md) and [`AGENTS.md
 
 ## Branch, commit, and open a pull request
 
-`main` changes only through pull requests, and CI must be green before merge. Branch off `origin/main`, commit focused changes, push your branch, and open a PR against `main`:
+`main` changes only through pull requests, and CI must be green before merge. Branch off `origin/main`, commit focused changes, push your branch, and open a **draft** PR against `main`. Drafts get the quick checks; mark it ready when it is finished to run the full ones ([test tiers](test-tiers.md)):
 
 ```sh
 git fetch origin

@@ -21,7 +21,8 @@ test("validation uses hosted runners, read-only permissions and pinned actions",
       }
     }
   }
-  assert.match(read("ci.yml"), /push:\n    branches: \[main\]/);
+  assert.match(read("ci.yml"), /schedule:\n(?: +#.*\n)* +- cron: /);
+  assert.doesNotMatch(read("ci.yml"), /^  push:/m, "a merge must not repeat what the pull request ran");
   assert.match(read("ci.yml"), /pull_request:\n    branches: \[main\]/);
   assert.doesNotMatch(read("ci.yml"), /head.repo.full_name/);
 });
@@ -36,4 +37,25 @@ test("the actual aggregate gate fails on failed or cancelled jobs, permits docs-
     });
     assert.equal(run.status, expected, result);
   }
+});
+
+test("a draft still runs the safety tests, by names that exist", () => {
+  const rust = read("validate-rust.yml");
+  const safety = rust.slice(rust.indexOf("\n  safety:"), rust.indexOf("\n  tests:"));
+  assert.match(safety, /if: inputs\.quick\n/);
+  for (const [dir, module] of [
+    ["src-tauri", "stick_protection"],
+    ["crates/wreckordbox", "library_protection"],
+  ]) {
+    // `cargo test` passes when a filter matches nothing, so a rename must fail here.
+    assert.ok(safety.includes(`--test it ${module}::`), module);
+    assert.ok(existsSync(new URL(`${dir}/tests/it/${module}.rs`, root)), module);
+  }
+});
+
+test("the browser tests are split into as many parts as there are machines", () => {
+  const frontend = read("validate-frontend.yml");
+  assert.match(frontend, /SHARD: \$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}/);
+  const runs = frontend.match(/pnpm e2e|playwright test/g);
+  assert.equal(frontend.match(/--shard "\$SHARD"/g).length, runs.length);
 });

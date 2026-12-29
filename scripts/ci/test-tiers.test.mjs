@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { lanesAlwaysRun, tiers } from "./test-tiers.mjs";
-import { planValidation, validationKeys } from "./validation-plan.mjs";
+import { planValidation, readyOnlyLanes, validationKeys } from "./validation-plan.mjs";
 
 const doc = readFileSync(new URL("../../docs/development/test-tiers.md", import.meta.url), "utf8");
 
@@ -26,6 +26,13 @@ test("every validation lane has a path that selects it on a pull request", () =>
   assert.deepEqual(Object.keys(reachedBy).sort(), [...validationKeys].sort());
   for (const lane of validationKeys) {
     assert.equal(planValidation([reachedBy[lane]])[lane], true, `${lane} via ${reachedBy[lane]}`);
+  }
+});
+
+test("a draft leaves only the slow lanes for later, and marking it ready restores them", () => {
+  for (const lane of validationKeys) {
+    const plan = planValidation([reachedBy[lane]], { draft: true });
+    assert.equal(plan[lane], !readyOnlyLanes.includes(lane), lane);
   }
 });
 
