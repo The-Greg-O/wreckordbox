@@ -5,7 +5,13 @@
 //! control side and read by both. Atomics rather than a lock: the callback is
 //! realtime and must never wait for a reader.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
+
+/// The deck is playing: what the callback goes by.
+const PLAYING: u8 = 1;
+/// The last press asked it to play. Stays set where the deck stops by itself
+/// or a seek stops it, which no press asked for.
+const ASKED: u8 = 2;
 
 /// One deck's shared state.
 #[derive(Debug, Default)]
@@ -23,7 +29,9 @@ pub struct DeckClock {
     /// The device rate, which is the rate everything downstream of the
     /// resampler is in.
     sample_rate: AtomicU32,
-    playing: AtomicBool,
+    /// [`PLAYING`] and [`ASKED`], in one word so that neither is read or
+    /// changed on the strength of a stale other.
+    transport: AtomicU8,
     scrubbing: AtomicBool,
     loaded: AtomicBool,
     /// The newest load the control side asked for. A decoder that finishes an
@@ -104,7 +112,7 @@ impl DeckClock {
             total_frames: self.total.load(Ordering::Relaxed),
             generation: self.generation.load(Ordering::Relaxed),
             sample_rate: self.sample_rate.load(Ordering::Relaxed),
-            playing: self.playing.load(Ordering::Relaxed),
+            playing: self.playing(),
             loaded: self.loaded.load(Ordering::Relaxed),
             load_id: self.load_id(),
             tempo: self.tempo(),
@@ -244,21 +252,55 @@ impl DeckClock {
     }
 
     pub fn playing(&self) -> bool {
-        self.playing.load(Ordering::Relaxed)
+        self.transport.load(Ordering::Relaxed) & PLAYING != 0
     }
 
     pub fn set_playing(&self, playing: bool) {
         if playing {
             self.played_out.store(false, Ordering::Relaxed);
+            self.transport.fetch_or(PLAYING, Ordering::Relaxed);
+        } else {
+            self.transport.fetch_and(!PLAYING, Ordering::Relaxed);
         }
-        self.playing.store(playing, Ordering::Relaxed);
+    }
+
+    /// The transport as the DJ last asked for it, PLAY or PAUSE. It takes
+    /// effect at once; the deck thread hears of it later, in a command.
+    pub fn ask(&self, play: bool) {
+        if play {
+            self.played_out.store(false, Ordering::Relaxed);
+        }
+        let asked = if play { PLAYING | ASKED } else { 0 };
+        self.transport.store(asked, Ordering::Relaxed);
+    }
+
+    /// Brings the deck back to what was last asked for, and answers whether
+    /// that is `play`. The deck thread handles a command after the press that
+    /// sent it: by then a later press may have asked for the opposite, and
+    /// the older command must not undo it. The device was started or stopped
+    /// for the later one, and nothing would put it right.
+    pub fn settle_on(&self, play: bool) -> bool {
+        let mut now = self.transport.load(Ordering::Relaxed);
+        while (now & ASKED != 0) == play {
+            let settled = if play { now | PLAYING } else { now & !PLAYING };
+            match self.transport.compare_exchange_weak(
+                now,
+                settled,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(changed) => now = changed,
+            }
+        }
+        false
     }
 
     /// Stops the deck because the track has run out: the callback's stop,
     /// which the interface tells from a pause to go on to the next track.
     pub fn play_out(&self) {
         self.played_out.store(true, Ordering::Relaxed);
-        self.playing.store(false, Ordering::Relaxed);
+        self.transport.fetch_and(!PLAYING, Ordering::Relaxed);
     }
 
     /// Whether the deck stopped at the end of its track; see `play_out`.
@@ -303,7 +345,7 @@ impl DeckClock {
         self.requested_load.store(request, Ordering::Release);
         self.load_id.store(0, Ordering::Release);
         self.loaded.store(false, Ordering::Release);
-        self.playing.store(false, Ordering::Release);
+        self.transport.store(0, Ordering::Release);
     }
 
     pub fn load_id(&self) -> u64 {
