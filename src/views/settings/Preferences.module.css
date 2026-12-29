@@ -725,7 +725,7 @@ button.keyBadge:hover { background: var(--c-button-hover, var(--c-raised)); }
    A tiling desktop gives the window its column's width, whatever width it
    asks for, so every pane has to work at a third of a screen: rows of
    controls wrap, and nothing keeps a width of its own. */
-@media (max-width: 640px) {
+@media (max-width: 797px) {
   .section { padding-right: 16px; padding-left: 16px; }
   .actions, .row, .selectRow, .note, .path, .facts, .meters { margin-left: 0; }
   .row[data-nested], .selectRow[data-nested] { margin-left: 16px; }

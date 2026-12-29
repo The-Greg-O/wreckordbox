@@ -9,7 +9,7 @@ import { expect, test } from "@playwright/test";
 // Use the built mock on Playwright's preview server.
 test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
 
-for (const width of [360, 470, 640]) {
+for (const width of [360, 470, 670, 797]) {
   test(`every pane fits a window ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/#preferences/view");
