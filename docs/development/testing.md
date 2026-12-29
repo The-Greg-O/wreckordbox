@@ -82,6 +82,28 @@ Note that Linux is the reference platform: crates with Linux mount/theme hooks
 compiled and tested on Linux (or in an `aarch64` Linux VM when developing on
 macOS).
 
+## Parser proofs
+
+`rbl-pdb` and `rbl-anlz` read files off Sticks that may be damaged, so each has
+two checks beyond its ordinary tests:
+
+- `tests/damaged_files.rs` damages files from the crate's own writer at random,
+  the same way every run, and fails if the reader panics. It is part of
+  `cargo test`.
+- `src/proofs.rs` holds [Kani](https://model-checking.github.io/kani/) proofs.
+  Each covers every input inside the bounds stated above it, and nothing
+  outside them. CI does not run them. Run them after changing a reader:
+
+```sh
+cargo install --locked kani-verifier && cargo kani setup   # once
+cargo kani -p rbl-pdb -j 4 --output-format terse            # one to two minutes
+cargo kani -p rbl-anlz -j 4 --output-format terse
+```
+
+State what an answer must be, not only that it is safe: a wrong bounds check can
+still satisfy "never reads past the end". A `kani::cover!` that is not satisfied
+means the proof never reached the case it is about.
+
 ## Real USB sticks
 
 > **Agents: stop here.** Per [`AGENTS.md`](../../AGENTS.md), an agent must never
