@@ -1328,6 +1328,7 @@ fn review_read_tools_refuse_a_caller_supplied_write_switch() {
             json!({"paths":["/nowhere-at-all/one.wav"], "dry_run":false}),
         ),
         ("read_analyze", json!({"tracks":["10001"], "dry_run":false})),
+        ("read_apply", json!({"tracks":[{"id":"10001"}], "dry_run":false})),
     ] {
         assert_eq!(refused(&server.call(tool, args))["code"], "bad_request");
     }
@@ -2909,6 +2910,49 @@ fn an_agent_finds_the_unanalysed_track_and_analyses_it() {
 
     let after = structured(&server.call("read_analyze", json!({"unanalysed": true}))).clone();
     assert!(waiting(&after).is_empty(), "{after}");
+}
+
+#[test]
+fn an_agent_previews_and_applies_many_changes_and_backs_up_first() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.server();
+    server.start();
+    let category = structured(&server.call("read_mytags", json!({})))["categories"][0].clone();
+    let name = category["name"].as_str().unwrap();
+    let changes = json!({
+        "create_tags": [{"category": category["id"], "name": "Rooftop"}],
+        "tracks": [
+            {"id": "10001", "rating": 5, "add_tags": [format!("{name}/Rooftop")]},
+            {"id": "10002", "add_tags": [format!("{name}/Rooftop")]},
+        ],
+    });
+
+    let read = structured(&server.call("read_apply", changes.clone())).clone();
+    assert_eq!(read["changed"], 2, "{read}");
+    let none = structured(&server.call("read_backups", json!({}))).clone();
+    assert_eq!(none["backups"], json!([]), "{none}");
+    let backup = structured(&server.call("change_backup_create", json!({}))).clone();
+    assert!(backup["unwind"].is_null(), "{backup}");
+    let listed = structured(&server.call("read_backups", json!({}))).clone();
+    assert_eq!(listed["backups"][0]["path"], backup["path"], "{listed}");
+
+    let mut few = changes.clone();
+    few["max"] = json!(1);
+    assert_eq!(
+        refused(&server.call("change_apply", few))["code"],
+        "max_exceeded"
+    );
+    let done = structured(&server.call("change_apply", changes)).clone();
+    assert_eq!(done["affected_count"], 2, "{done}");
+    assert_eq!(done["tracks"], read["tracks"], "{done}");
+    let run = done["run_id"].as_i64().unwrap();
+    // The tag made stays, and that is said beside a command that works.
+    let note = done["unwind_note"].as_str().unwrap();
+    assert!(note.contains("reverses part"), "{note}");
+    server.call("change_run_unwind", json!({"id": run}));
+    let track = structured(&server.call("read_track", json!({"id": "10001"}))).clone();
+    assert_ne!(track["rating"], 5, "{track}");
+    assert!(!track.to_string().contains("Rooftop"), "{track}");
 }
 
 /// An import whose Ledger entry could not be written is committed all the

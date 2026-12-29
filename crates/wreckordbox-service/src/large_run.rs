@@ -369,7 +369,7 @@ fn decide(
     let (mut run, run_backup) = run_so_far(stems)?;
     run.extend(mine.iter().cloned());
     let (backup, mark) = if (uncounted || run.len() > above) && run_backup.is_none() {
-        let (taken, mark) = take(library, stems)?;
+        let (taken, mark) = take(library, stems, For::Run)?;
         hold("backed-up", library.for_backup().0);
         (Some(taken), Some(mark))
     } else {
@@ -524,14 +524,36 @@ pub(crate) fn answered(result: Result<Value, ServiceError>) -> Result<Value, Ser
     }
 }
 
-fn failed(destination: &Path, error: impl std::fmt::Display) -> ServiceError {
-    ServiceError::new(
-        codes::BACKUP_FAILED,
-        format!(
-            "this Run would change more tracks than the backup threshold, and its backup to {} failed: {error}; nothing was changed",
-            destination.display()
-        ),
-    )
+/// Why a backup is taken: what its failure means for the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum For {
+    /// The write of a Run, which its failure stops.
+    Run,
+    /// The caller asked for the backup itself (`backup.create`).
+    Itself,
+}
+
+impl For {
+    fn failed(self, destination: &Path, error: impl std::fmt::Display) -> ServiceError {
+        let to = destination.display();
+        ServiceError::new(
+            codes::BACKUP_FAILED,
+            match self {
+                Self::Run => format!("this Run needs a backup first, and its backup to {to} failed: {error}; nothing was changed"),
+                Self::Itself => format!("the backup to {to} failed: {error}"),
+            },
+        )
+    }
+
+    fn stick_refused(self, why: &str) -> ServiceError {
+        ServiceError::new(
+            service_codes::STICK_PROTECTED,
+            match self {
+                Self::Run => format!("this Run needs a backup first, and it could not be made: {why}; nothing was changed"),
+                Self::Itself => format!("the backup could not be made: {why}"),
+            },
+        )
+    }
 }
 
 /// Takes the backup: both stores and the trees staged under the edit gate
@@ -540,7 +562,7 @@ fn failed(destination: &Path, error: impl std::fmt::Display) -> ServiceError {
 /// authorization. Lock order, as every backup writer's: the edit gate,
 /// then a Stick, then the analysis-file lock; here the Stick is never held
 /// with the other two.
-fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceError> {
+fn take(library: &OpenLibrary, stems: &Stems, why: For) -> Result<(Taken, Mark), ServiceError> {
     let started = Instant::now();
     let (state_dir, location, analysis_files) = library.for_backup();
     let state_dir = state_dir.to_path_buf();
@@ -550,21 +572,23 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
             rbl_library::NOT_LOADED.to_owned(),
         )
     })?;
-    if crate::protection::is_on(&rbl_library::protection::dir_for(&state_dir, &location)) {
+    // A backup writes nothing of the Library's: asked for by itself, it is
+    // made while the Library is protected too, as the window's is.
+    if why == For::Run
+        && crate::protection::is_on(&rbl_library::protection::dir_for(&state_dir, &location))
+    {
         return Err(crate::protection::refusal());
     }
     let destination = rbl_backup::default_destination(&state_dir);
     let sidecar_dir = stems.sidecar_dir();
     let sidecar_dir = sidecar_dir.is_dir().then_some(sidecar_dir);
     rbl_backup::create::refuse_overlap(&location, Some(stems.sidecar_dir()), &destination)
-        .map_err(|e| failed(&destination, e))?;
+        .map_err(|e| why.failed(&destination, e))?;
     // A protected Stick is refused before anything is staged; the
     // authorization itself is taken for the archive, after the gate.
     if let Some(stick) = wreckordbox_stick_protection::stick_root(&destination) {
         if wreckordbox_stick_protection::status(&state_dir, &stick).protected {
-            return Err(stick_refused(&wreckordbox_stick_protection::refusal(
-                &stick,
-            )));
+            return Err(why.stick_refused(&wreckordbox_stick_protection::refusal(&stick)));
         }
     }
     let gated = Instant::now();
@@ -573,7 +597,7 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
         let _files = analysis_files.lock();
         // Before the Sidecar is read: a Fact recorded, or a Run begun or
         // ended, meanwhile moves it.
-        let (ledger, runs) = sidecar_mark(stems)?.map_err(|e| failed(&destination, e))?;
+        let (ledger, runs) = sidecar_mark(stems)?.map_err(|e| why.failed(&destination, e))?;
         let staged = rbl_backup::create::stage(&rbl_backup::create::Stage {
             location: &location,
             sidecar_dir,
@@ -582,7 +606,7 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
             link_fault: fault().as_deref() == Some("link_fails"),
             at: &|point| hold(point, &state_dir),
         })
-        .map_err(|e| failed(&destination, e))?;
+        .map_err(|e| why.failed(&destination, e))?;
         let mark = Mark {
             update_count: staged.update_count,
             generation: library.generation(),
@@ -594,7 +618,7 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
     let gate_ms = millis(gated);
     let published = Instant::now();
     let authorized = wreckordbox_stick_protection::authorize(&state_dir, &destination)
-        .map_err(|why| stick_refused(&why.to_string()))?;
+        .map_err(|refused| why.stick_refused(&refused.to_string()))?;
     hold("stick-held", &state_dir);
     let fault = fault();
     let writes = std::cell::Cell::new(0_u64);
@@ -620,7 +644,7 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
             app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         },
     )
-    .map_err(|e| failed(&destination, e))?;
+    .map_err(|e| why.failed(&destination, e))?;
     drop(authorized);
     let publish_ms = millis(published);
     Ok((
@@ -636,20 +660,16 @@ fn take(library: &OpenLibrary, stems: &Stems) -> Result<(Taken, Mark), ServiceEr
     ))
 }
 
+/// A backup taken because the caller asked for one, of this moment.
+pub(crate) fn take_now(library: &OpenLibrary, stems: &Stems) -> Result<Taken, ServiceError> {
+    take(library, stems, For::Itself).map(|(taken, _)| taken)
+}
+
 /// The test fault asked for ([`FAULT_ENV`]), in test mode only.
 fn fault() -> Option<String> {
     rbl_db::test_mode()
         .then(|| std::env::var(FAULT_ENV).ok())
         .flatten()
-}
-
-fn stick_refused(why: &str) -> ServiceError {
-    ServiceError::new(
-        service_codes::STICK_PROTECTED,
-        format!(
-            "this Run would change more tracks than the backup threshold, and its backup could not be made: {why}; nothing was changed"
-        ),
-    )
 }
 
 fn millis(since: Instant) -> u64 {

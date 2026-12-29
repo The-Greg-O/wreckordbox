@@ -1,6 +1,7 @@
-//! `backup restore` and `backup list`: backups of the Library and its
-//! Sidecar, from a terminal. These never start a Library service: a restore
-//! needs the Library to be owned by nothing else.
+//! `backup create`, `backup restore` and `backup list`: backups of the
+//! Library and its Sidecar, from a terminal. Making one is asked of the
+//! Library service, or of the window hosting it. The other two never start
+//! a service: a restore needs the Library to be owned by nothing else.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -8,10 +9,18 @@ use std::path::PathBuf;
 
 use clap::Subcommand;
 use serde_json::json;
-use wreckordbox_service::{backup, codes, Config, ServiceError};
+use wreckordbox_service::{backup, codes, Client, Config, ServiceError};
 
 #[derive(Subcommand)]
 pub enum BackupCommands {
+    /// Back up the Library and its Sidecar now, into the backup folder.
+    ///
+    /// The backup is a `.zip` of the Library's database, analysis, artwork
+    /// and settings files and of the Sidecar, like the window's own; Stem
+    /// audio is in it when the window's Preferences > Backups says so. It
+    /// works while the window is open and while Library Protection is on,
+    /// and changes nothing in the Library. Older backups are kept.
+    Create,
     /// Restore a backup as the Library, and its Sidecar with it.
     ///
     /// The whole backup is put back: the Library's database, analysis,
@@ -42,6 +51,11 @@ pub enum BackupCommands {
 pub fn run(config: &Config, json: bool, command: &BackupCommands) -> Result<String, ServiceError> {
     let library = wreckordbox_service::locate_library()?;
     match command {
+        // Answered by `create`, which has the service.
+        BackupCommands::Create => Err(ServiceError::new(
+            codes::BAD_REQUEST,
+            "backup create needs the Library service",
+        )),
         BackupCommands::Restore { archive, yes } => {
             let archive = std::path::absolute(archive).unwrap_or_else(|_| archive.clone());
             if !*yes {
@@ -76,6 +90,16 @@ pub fn run(config: &Config, json: bool, command: &BackupCommands) -> Result<Stri
             })
         }
     }
+}
+
+/// `backup create`, asked of the service that has the Library.
+pub fn create(client: &mut Client, json: bool) -> Result<String, ServiceError> {
+    let made: backup::Backup = client.call(backup::BACKUP_CREATE, json!({}))?;
+    Ok(if json {
+        json!({ "backup": made }).to_string()
+    } else {
+        format!("Backed up:\n{}", list_text(&[made]))
+    })
 }
 
 fn phase_text(phase: &str) -> &'static str {

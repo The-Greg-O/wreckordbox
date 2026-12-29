@@ -49,6 +49,7 @@ mod stick;
 mod stick_load;
 mod stick_rebuild;
 mod track_analyze;
+mod track_apply;
 mod track_fields;
 mod track_import;
 mod tracks;
@@ -277,7 +278,7 @@ enum Commands {
         #[command(subcommand)]
         command: review::ReviewCommands,
     },
-    /// Restore and list backups of the Library and its Sidecar.
+    /// Make, restore and list backups of the Library and its Sidecar.
     Backup {
         #[command(subcommand)]
         command: backup::BackupCommands,
@@ -431,6 +432,31 @@ enum TrackCommands {
     /// `--force`, and a locked one always is.
     #[command(visible_alias = "analyse")]
     Analyze(track_analyze::AnalyzeArgs),
+    /// Change many tracks' MyTags and ratings at once, from a JSON file.
+    ///
+    /// The file holds `tracks`, each with an `id` and any of `rating` (0
+    /// to 5), `add_tags` and `remove_tags`, and may hold `create_tags`,
+    /// each a `category` and `name`, to make first. A tag is named by its
+    /// identifier or as `Category/Name`:
+    ///
+    ///   {"create_tags": [{"category": "Genre", "name": "Dub"}],
+    ///    "tracks": [{"id": "10001", "rating": 4,
+    ///                "add_tags": ["Genre/Dub"], "remove_tags": ["700003"]}]}
+    ///
+    /// Everything is checked before anything is written: one change that
+    /// cannot be made refuses the file (`invalid_changes`, with every
+    /// problem) and changes nothing. A track already as asked is left
+    /// alone. `--dry-run` says what each track would get.
+    ///
+    /// It is one Run, and `runs unwind` puts back every tag and rating; a
+    /// MyTag it created stays. Refused while Library Protection is on.
+    #[command(verbatim_doc_comment)]
+    #[allow(
+        clippy::doc_markdown,
+        clippy::doc_link_with_quotes,
+        reason = "this is the command's help: MyTag is a word, and the brackets are JSON"
+    )]
+    Apply(track_apply::ApplyArgs),
 }
 
 fn main() -> ExitCode {
@@ -640,6 +666,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             ..
         } => print(&track_analyze::run(&mut connect(&config)?, cli.json, args)?),
         Commands::Tracks {
+            command: TrackCommands::Apply(args),
+            ..
+        } => print(&track_apply::run(&mut connect(&config)?, cli.json, args)?),
+        Commands::Tracks {
             command: TrackCommands::Import(args),
             ..
         } => print(&track_import::run(&mut connect(&config)?, cli.json, args)?),
@@ -733,6 +763,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         }
         Commands::Projection { command } => print(&barriers::run(&config, cli.json, command)?),
         Commands::Review { command } => print(&review::run(&config, cli.json, command)?),
+        Commands::Backup {
+            command: backup::BackupCommands::Create,
+        } => print(&backup::create(&mut connect(&config)?, cli.json)?),
         Commands::Backup { command } => print(&backup::run(&config, cli.json, command)?),
         Commands::Stop => stop(&config, cli.json)?,
         Commands::Serve { spawned: true } => {
