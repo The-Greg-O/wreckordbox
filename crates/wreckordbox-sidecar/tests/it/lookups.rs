@@ -41,12 +41,14 @@ fn record(sidecar: &Sidecar) -> Result<wreckordbox_sidecar::lookups::LookupRecor
             value: json!("Night Signal"),
             source: &shop,
             confidence: 0.9,
+            reason: None,
         },
         LookupFact {
             kind: Kind::judgement("genre"),
             value: json!(["Tech House"]),
             source: &shop,
             confidence: 0.9,
+            reason: None,
         },
     ];
     sidecar.record_lookup_check(&LookupCheck {

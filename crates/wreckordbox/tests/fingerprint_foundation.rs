@@ -103,9 +103,19 @@ fn foundation_evidence_stays_current_in_reads_preview_load_and_intensity_reuse()
         "load must not upgrade old evidence"
     );
     for (format, id) in &tracks {
+        // The foundation's Intensity is method version 2's: current evidence
+        // does not make an older method's value this one's, so it is
+        // measured again, once, and reused from then on.
+        let again = ok(&s, &["intensity", "measure", id]);
+        assert_eq!(again["decoded"], 1, "{format}: {again}");
+        assert_eq!(again["tracks"][0]["replaced_version"], 2, "{format}");
         let reused = ok(&s, &["intensity", "measure", id]);
         assert_eq!(reused["decoded"], 0, "{format}: {reused}");
-        assert_eq!(reused["tracks"][0]["fingerprint"], golden[format]["a1"]);
+        assert_eq!(reused["tracks"][0]["status"], "reused", "{format}");
+        assert_eq!(
+            reused["tracks"][0]["fingerprint"],
+            again["tracks"][0]["fingerprint"]
+        );
     }
     assert_eq!(s.engine_runs(), 0);
 }

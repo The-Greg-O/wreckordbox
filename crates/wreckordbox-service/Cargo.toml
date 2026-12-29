@@ -27,6 +27,11 @@ rbl-backup = { path = "../rbl-backup" }
 wreckordbox-sidecar = { path = "../wreckordbox-sidecar" }
 # Intensity: the measurement itself, and the beat grid it is aligned to.
 wreckordbox-intensity = { path = "../wreckordbox-intensity" }
+# Sound profile: the stored shape and the similarity, never the model.
+wreckordbox-sound = { path = "../wreckordbox-sound" }
+# First-beat measurement and its audio decoder (bounded mount probes below).
+rbl-analysis = { path = "../rbl-analysis" }
+rbl-audio = { path = "../rbl-audio" }
 # Recipes and the Set plan sequencer (wbx-39), pure.
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
 rbl-anlz = { path = "../rbl-anlz" }
@@ -34,6 +39,10 @@ rbl-anlz = { path = "../rbl-anlz" }
 # drives because it owns the Sidecar the Stems are in.
 wreckordbox-native-stems = { path = "../wreckordbox-native-stems" }
 wreckordbox-stick-protection = { path = "../wreckordbox-stick-protection" }
+# Offline copies: what the Stems and artwork readers open in a track's place.
+wreckordbox-offline = { path = "../wreckordbox-offline" }
+# Bounded probes: reading audio files without hanging on a silent mount.
+wreckordbox-bounded = { path = "../wreckordbox-bounded" }
 # Loading a Stick (wbx-70): the window's planner, export selection and
 # confirmation, shared; the export itself, unchanged (ADR 0003); the
 # volumes the window offers; the Stick read without recovering it.
@@ -62,9 +71,12 @@ socket2 = { version = "0.6", features = ["all"] }
 unicode-normalization = "0.1"
 # The DJ's projection policy file (`projection-policy.toml`).
 toml = "0.8"
+tempfile = "3"
+# Checking an embedded cover is a JPEG or PNG that decodes before it is
+# filled into the Library (`tracks.artwork.fill`), as the import does.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # Only to tell a locked Library from a damaged one by SQLite's result code.
 rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
 wreckordbox-service = { path = ".", features = ["test-faults"] }
-tempfile = "3"

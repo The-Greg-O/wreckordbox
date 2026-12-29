@@ -12,7 +12,7 @@ import { audit, shortfalls, type Seen } from "./lightAudit";
 import { load } from "./compactPlayer";
 import { LATTE, WHITE, TOKYO_NIGHT, announce, rgb } from "./lightPalettes";
 
-const VIEWS = ["Library", "Intake", "Review", "Stick"] as const;
+const VIEWS = ["Library", "Intake", "Review", "Tags", "Stick"] as const;
 
 /** Colours that carry meaning: bands, phrases, cues, Prep colours, key lights, Energy, meters, Mutant magenta. */
 const MEANING = [
@@ -49,8 +49,11 @@ async function showView(page: Page, view: (typeof VIEWS)[number]): Promise<void>
     if (await first.getAttribute("aria-selected") !== "true") await first.click();
     await expect(page.getByRole("region", { name: "Tags" }).getByRole("group").first()).toBeVisible();
   }
+  if (view === "Tags") await expect(page.getByTestId("tags-view")).toBeVisible();
+  if (view === "Stick") await expect(page.getByTestId("stick-name")).toBeVisible();
   if (view === "Review") {
-    // The waiting Facts drawn, a low-confidence row among them (wbx-74).
+    // Pick a track with a low-confidence Fact so the Proposed card shows it.
+    await page.getByTestId("review-cards").locator('[role="option"][data-low]').first().click();
     await expect(page.getByTestId("review-view").locator('[role="row"][data-low]').first()).toBeVisible();
   }
 }
@@ -60,7 +63,7 @@ async function openShell(page: Page): Promise<void> {
   await load(page);
   await page.locator('[role="gridcell"][data-col="title"]').nth(1).click();
   // The second list beside the first.
-  await page.keyboard.press("Control+Backslash");
+  await page.keyboard.press("ControlOrMeta+Backslash");
   await expect(page.getByRole("region", { name: "Second list" })).toBeVisible();
 }
 
@@ -88,8 +91,9 @@ test("under a light theme the Stick view with a Stick selected, a load chosen an
   const view = page.getByTestId("stick-view");
   await expect(view.getByTestId("stick-name")).toHaveText("TEST");
   // A playlist chosen, so the load's summary (its counts and the space it adds) is drawn.
-  await view.getByRole("button", { name: /^Choose playlists/ }).click();
-  await view.getByTestId("stick-choose").getByRole("checkbox", { name: "Melodic Vox" }).check();
+  const step = view.getByRole("region", { name: "Step 2: choose playlists" });
+  await expect(step.getByRole("button", { name: /Choose playlists/ })).toHaveAttribute("aria-expanded", "true");
+  await step.getByTestId("stick-choose").getByRole("checkbox", { name: "Melodic Vox" }).check();
   await expect(view.getByTestId("stick-summary")).toBeVisible();
   // Upstream's device panel inside it.
   await view.getByRole("button", { name: "TEST's settings and tools" }).click();
@@ -146,6 +150,20 @@ test("under a light theme the device panel's image buttons are drawn as buttons,
   }
 });
 
+/**
+ * Whether a colour is the theme's accent as the shell fills and writes with
+ * it under a light theme: the same hue, darkened until it can be read (the
+ * measure the focus ring is held to below). The Track Filter's lit Energy
+ * choice is filled with it.
+ */
+function accentInk(colour: string): boolean {
+  const [r, g, b] = (/^rgb\((\d+), (\d+), (\d+)\)$/.exec(colour) ?? []).slice(1).map(Number);
+  if (r === undefined || g === undefined || b === undefined) return false;
+  const accent = [1, 3, 5].map((at) => Number.parseInt(LATTE.accent.slice(at, at + 2), 16));
+  const factor = b / accent[2]!;
+  return factor > 0.5 && factor <= 1 && Math.abs(r - accent[0]! * factor) <= 2 && Math.abs(g - accent[1]! * factor) <= 2;
+}
+
 test("under a light theme every view is drawn on the theme's own grounds, with its text, selection and accent", async ({ page }) => {
   await openShell(page);
   await announce(page, { roles: LATTE, font: null });
@@ -154,9 +172,22 @@ test("under a light theme every view is drawn on the theme's own grounds, with i
     ...MEANING, "--c-phrase-verse", "--c-phrase-bridge", "--c-phrase-up2", "--c-phrase-up3", "--c-phrase-down", "--c-phrase-outro",
     "--c-energy-2", "--c-energy-4",
   ])).concat([rgb("#9ece6a"), rgb("#e0af68")])); // the key lights' fixed fills (LibraryKey.module.css)
+  // Review highlights the changed lines on each card with a translucent theme colour.
+  const roles = await resolved(page, ["--role-selection", "--role-accent"]);
+  const tint = (colour: string, opacity: number) => {
+    const base = rgb(LATTE.working).match(/\d+/g)!.map(Number);
+    const channels = colour.match(/\d+/g)!.map((value, i) => Math.round(Number(value) * opacity + base[i]! * (1 - opacity)));
+    return `rgb(${channels.join(", ")})`;
+  };
+  const now = tint(roles["--role-selection"]!, 0.4);
+  const proposed = tint(roles["--role-accent"]!, 0.12);
   const allowed = (s: Seen) => s.well || s.meaningGround || themeGrounds.has(s.ground) || meaning.has(s.ground)
+    || (s.what.endsWith(" in review-card-now") && s.ground === now)
+    || (s.what.endsWith(" in review-card-proposed") && s.ground === proposed)
+    // Intake's Mark done button uses the Clean green mixed with black (48% green).
+    || (s.what === 'button "Mark done and next" in intake-actions' && s.ground === "rgb(0, 108, 0)")
     // An accent-filled control, or a lit one drawn in the text colour with the ground's colour on it.
-    || s.ground === rgb(LATTE.accent) || s.ground === rgb(LATTE.text);
+    || s.ground === rgb(LATTE.accent) || accentInk(s.ground) || s.ground === rgb(LATTE.text);
 
   // The regions of the frame: no dark panel left behind.
   for (const region of ["shell-top-bar", "shell-tree", "shell-working", "shell-status", "shell-player"]) {
@@ -258,6 +289,7 @@ test("switching between a dark and a light theme while open changes every view w
   const marker = await page.evaluate(() => ((window as unknown as { __noReload: number }).__noReload = Math.random()));
   for (const view of VIEWS) {
     await showView(page, view);
+    if (view === "Review") await page.getByRole("button", { name: "Show the Tree" }).click();
     await announce(page, { roles: TOKYO_NIGHT, font: null });
     const tree = page.getByRole("tree", { name: "Tree" }).getByRole("treeitem").first();
     expect(await tree.evaluate((el) => getComputedStyle(el).color), view).toBe(rgb(TOKYO_NIGHT.text));

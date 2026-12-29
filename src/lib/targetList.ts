@@ -34,13 +34,15 @@ type KeyLike = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shi
 export function targetKeyAction(event: KeyLike, platform: Platform, focus?: FocusTarget | null): Action | null {
   // The other platform's modifier is never this platform's command key.
   if (platform.mac ? event.ctrlKey : event.metaKey) return null;
-  if (isTyping(focus)) return null;
+
   if (focus?.closest?.('[role="dialog"], [role="alertdialog"], dialog')) return null;
   if (event.key === "Enter" && focus?.closest?.(`[${OWN_ACTIVATION}], button, a[href]`)) return null;
   const chord: KeyChord = {
     key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
   };
-  return TARGET_ACTIONS.find((entry) => chordMatches(entry.chord, chord, platform))?.action ?? null;
+  const action = TARGET_ACTIONS.find((entry) => chordMatches(entry.chord, chord, platform))?.action ?? null;
+  // The global show/hide shortcut remains usable from the search field.
+  return isTyping(focus) && action !== "toggleTargetList" ? null : action;
 }
 
 /** "1h18m", "42m": a playlist's length as the design's heading draws it. */

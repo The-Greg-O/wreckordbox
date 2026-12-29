@@ -9,7 +9,9 @@ import {
 export type FilterCount =
   | { state: "known"; matching: number; total: number }
   | { state: "reading" }
-  | { state: "failed"; message: string };
+  | { state: "failed"; message: string }
+  /** No Library is open (none yet, or still loading): nothing to count, and nothing went wrong. */
+  | { state: "noLibrary" };
 
 export interface ShellTrackFilter {
   /** The model, with the list's search text as its `text`. */
@@ -43,7 +45,10 @@ const COLLECTION: ViewSpec = { source: { kind: "collection" }, sort: "trackNo", 
  * The Library view's Track Filter (wbx-57): the bar's model, what the list is
  * sent, the choices it can offer, and the "n of m" count.
  *
- * - The text is the list's own search (`query` / `setQuery`).
+ * - The text is the list's own search (`query` / `setQuery`). `listQuery` is
+ *   the text the list has been sent, which may trail the typing (the window
+ *   defers it); the bar's reads and its count follow that one, so a key
+ *   pressed in the Text field starts nothing but the field's own redraw.
  * - `base` is the list's spec with no query and no filter: "of m" is
  *   everything the open list holds. It is read once per list and Library
  *   state (`generation`, `tagListRevision`), not on every keystroke.
@@ -57,29 +62,38 @@ const COLLECTION: ViewSpec = { source: { kind: "collection" }, sort: "trackNo", 
  *   kept for the Library. Until the Stick's categories are read for this
  *   list, the count reads; if they cannot be read, it says why.
  *
+ * While no Library is open (`libraryOpen` false: none on this machine, the
+ * chosen copy missing, or still loading) nothing is read and nothing is
+ * said to have failed (wbx-m4v): a missing Library is not the filter's
+ * error. The count says so quietly; the reads start when it opens.
+ *
  * Reads settle for `SETTLE_MS` after a change; an answer for an earlier
  * state is dropped, and a read that fails is shown as failed rather than
  * leaving the last number up.
  */
 export function useShellTrackFilter({
-  enabled, base, query, setQuery, generation, tagListRevision, loaded,
+  enabled: shellOn, libraryOpen = true, base, query, listQuery = query, setQuery, generation, tagListRevision, loaded,
 }: {
   enabled: boolean;
+  /** Whether a Library is open to read; while not, the bar reads nothing. */
+  libraryOpen?: boolean;
   base: ViewSpec;
   query: string;
+  listQuery?: string;
   setQuery: (text: string) => void;
   generation: number;
   tagListRevision: number;
   loaded: LoadedTrack;
 }): ShellTrackFilter {
+  const enabled = shellOn && libraryOpen;
   const [picks, setPicks] = useState<ShellFilter>(EMPTY_SHELL_FILTER);
-  const model = useMemo(() => ({ ...picks, text: query }), [picks, query]);
+  const [allCategories, setAllCategories] = useState<string[]>([]);
   const [answered, setValues] = useState<{ base: string; values: FilterValues } | null>(null);
   const [valuesError, setValuesError] = useState<string | null>(null);
   const [library, setLibrary] = useState<FilterValues | null>(null);
   const [dropped, setDropped] = useState<string[]>([]);
   const [total, setTotal] = useState<FilterCount>({ state: "reading" });
-  const [narrowed, setNarrowed] = useState<FilterCount>({ state: "reading" });
+  const [counted, setCounted] = useState<{ of: string; count: FilterCount } | null>(null);
 
   const onStick = base.source.kind === "device";
   const baseKey = JSON.stringify(base);
@@ -89,18 +103,27 @@ export function useShellTrackFilter({
   const stickTags = onStick && values !== null && valuesError === null ? values.tags : null;
   const categories = useMemo(() => (onStick ? stickTags ?? [] : library?.tags ?? []), [onStick, stickTags, library]);
   const categoryNames = useMemo(() => categories.map((c) => c.name), [categories]);
+  // New dimensions use Any; explicit All choices survive playlist/Stick switches.
+  const model = useMemo(() => ({ ...picks, text: query,
+    anyCategories: categoryNames.filter((name) => !allCategories.includes(name)),
+  }), [picks, query, categoryNames, allCategories]);
   const loadedKey = loaded.key;
   const loadedBpm = loaded.bpmX100;
   // On a Stick, the picks it holds; the rest wait for the Library.
   const tagsPending = onStick && stickTags === null && picks.myTags.length > 0;
   const viewFilter = useMemo(() => {
-    const sent = !onStick ? picks : stickTags === null ? { ...picks, myTags: [] } : dropStale(picks, stickTags).filter;
+    const sent = !onStick ? model : stickTags === null ? { ...model, myTags: [] } : dropStale(model, stickTags).filter;
     // Picks only: the text reaches the list through `query`.
     return toViewFilter({ ...sent, text: "" }, categoryNames, { key: loadedKey, bpmX100: loadedBpm }).filter;
-  }, [picks, categoryNames, loadedKey, loadedBpm, onStick, stickTags]);
-  const filtering = query.trim() !== "" || viewFilter !== undefined;
+  }, [model, categoryNames, loadedKey, loadedBpm, onStick, stickTags]);
+  const filtering = listQuery.trim() !== "" || viewFilter !== undefined;
 
   const filterKey = JSON.stringify(viewFilter ?? null);
+  // "n" is read for one state of the list; for any other it is still being
+  // read. Derived, not set on each change: a change of the text must not
+  // start a second redraw of the window behind the first.
+  const countedOf = JSON.stringify([baseKey, filterKey, listQuery, generation, tagListRevision]);
+  const narrowed: FilterCount = counted?.of === countedOf ? counted.count : { state: "reading" };
 
   // The Library's categories, for the bar's MyTag controls and stale picks.
   useEffect(() => {
@@ -133,7 +156,7 @@ export function useShellTrackFilter({
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    const spec: ViewSpec = { ...(JSON.parse(baseKey) as ViewSpec), query };
+    const spec: ViewSpec = { ...(JSON.parse(baseKey) as ViewSpec), query: listQuery };
     const timer = setTimeout(() => {
       void (async () => {
         try {
@@ -151,7 +174,7 @@ export function useShellTrackFilter({
       live = false;
       clearTimeout(timer);
     };
-  }, [enabled, baseKey, query, generation, tagListRevision]);
+  }, [enabled, baseKey, listQuery, generation, tagListRevision]);
 
   // "of m": the open list unfiltered, once per list and Library state.
   useEffect(() => {
@@ -173,16 +196,15 @@ export function useShellTrackFilter({
   useEffect(() => {
     if (!enabled || !filtering) return;
     let live = true;
-    setNarrowed({ state: "reading" });
     const spec = JSON.parse(baseKey) as ViewSpec;
     const filter = JSON.parse(filterKey) as TrackFilter | null;
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const view = await (await getBackend()).openView({ ...spec, query, ...(filter ? { filter } : {}) });
-          if (live) setNarrowed({ state: "known", matching: view.len, total: view.len });
+          const view = await (await getBackend()).openView({ ...spec, query: listQuery, ...(filter ? { filter } : {}) });
+          if (live) setCounted({ of: countedOf, count: { state: "known", matching: view.len, total: view.len } });
         } catch (error) {
-          if (live) setNarrowed({ state: "failed", message: error instanceof Error ? error.message : String(error) });
+          if (live) setCounted({ of: countedOf, count: { state: "failed", message: error instanceof Error ? error.message : String(error) } });
         }
       })();
     }, SETTLE_MS);
@@ -190,9 +212,11 @@ export function useShellTrackFilter({
       live = false;
       clearTimeout(timer);
     };
-  }, [enabled, filtering, baseKey, filterKey, query, generation, tagListRevision]);
+  }, [enabled, filtering, baseKey, filterKey, listQuery, generation, tagListRevision, countedOf]);
 
-  const count: FilterCount = tagsPending && valuesError !== null
+  const count: FilterCount = !libraryOpen
+    ? { state: "noLibrary" }
+    : tagsPending && valuesError !== null
     ? { state: "failed", message: `this Stick's MyTags could not be read: ${valuesError}` }
     : total.state !== "known"
     ? total
@@ -205,10 +229,16 @@ export function useShellTrackFilter({
         : { state: "known", matching: narrowed.matching, total: total.total };
 
   const onChange = useMemo(() => (next: ShellFilter) => {
+    setAllCategories((previous) => next === EMPTY_SHELL_FILTER ? [] : [
+      ...previous.filter((name) => !categoryNames.includes(name)),
+      ...categoryNames.filter((name) => !next.anyCategories.includes(name)),
+    ]);
     setPicks({ ...next, text: "" });
     setDropped([]);
     if (next.text !== query) setQuery(next.text);
-  }, [query, setQuery]);
+  }, [query, setQuery, categoryNames]);
 
-  return { model, onChange, viewFilter, values, valuesError, categories, dropped, onStick, filtering, count };
+  // An answer from before the Library closed is not this Library's problem.
+  const shownError = libraryOpen ? valuesError : null;
+  return { model, onChange, viewFilter, values, valuesError: shownError, categories, dropped, onStick, filtering, count };
 }

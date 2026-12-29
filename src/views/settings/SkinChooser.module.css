@@ -1,0 +1,111 @@
+/* Preferences > View > Color > Skin (wbx-k5r). The cards are drawn in the
+   Preferences window's own tokens; only a swatch is drawn in a skin's. */
+.skins {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 4px 0 2px calc(var(--s-pref-control-inset) - var(--s-pref-section-pad-x));
+}
+
+.skin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--c-raised);
+  border-radius: 3px;
+  background: var(--c-top);
+  cursor: default;
+}
+.skin:hover { border-color: var(--c-pref-control-off); }
+.skin[data-checked] {
+  border-color: var(--c-pref-select);
+  box-shadow: inset 0 0 0 1px var(--c-pref-select);
+}
+/* The radio itself is kept for the keyboard and for assistive technology; the card is what is seen. */
+.input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: default;
+}
+.skin:has(.input:focus-visible) { outline: 1px solid var(--c-accent); outline-offset: 1px; }
+
+.swatch {
+  flex: none;
+  position: relative;
+  width: 64px;
+  height: 42px;
+  overflow: hidden;
+  border: 1px solid var(--sw-hairline, var(--c-pref-control-off));
+  border-radius: 2px;
+  background: var(--sw-working);
+}
+.swatch i, .swatch b { position: absolute; display: block; }
+.bar {
+  inset: 0 0 auto 0;
+  height: 8px;
+  background: var(--sw-ground);
+  border-bottom: 1px solid var(--sw-hairline);
+}
+/* The active tab's line. */
+.bar::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 16px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--sw-from), var(--sw-to));
+}
+.tree {
+  inset: 9px auto 0 0;
+  width: 16px;
+  background: var(--sw-panel);
+  border-right: 1px solid var(--sw-hairline);
+}
+.list { inset: 9px 0 0 17px; }
+.list b {
+  left: 0;
+  right: 0;
+  height: 8px;
+}
+.list b::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  width: 22px;
+  height: 2px;
+  background: var(--sw-text);
+}
+.list b:nth-child(1) { top: 0; }
+.list b:nth-child(2) { top: 8px; background: var(--sw-panel); }
+.list b:nth-child(2)::after { width: 30px; background: var(--sw-dim); }
+.list b:nth-child(3) { top: 16px; }
+.list b:nth-child(4) { top: 24px; background: var(--sw-panel); }
+.list b:nth-child(4)::after { width: 16px; background: var(--sw-dim); }
+.list b[data-selected] { background: var(--sw-selection); box-shadow: inset 2px 0 0 var(--sw-accent); }
+
+/* System: no colours of its own, so half a dark frame and half a light one. */
+.swatch[data-system] {
+  --sw-ground: #000000; --sw-panel: #0F0F0F; --sw-working: #1E1E1E; --sw-hairline: #323232;
+  --sw-selection: #314B67; --sw-text: #E6E6E6; --sw-dim: #9A9A9A; --sw-accent: #1373EB;
+  --sw-from: #1373EB; --sw-to: #1373EB;
+}
+.swatch[data-system]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, transparent 50%, #E8E8E8 50%);
+}
+
+.words { display: grid; gap: 3px; min-width: 0; }
+.name { font-weight: 700; }
+.mood {
+  color: var(--c-text-dim);
+  font-size: var(--f-size-pref-small);
+  line-height: 1.25;
+}

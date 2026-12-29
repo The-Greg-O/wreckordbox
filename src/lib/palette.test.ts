@@ -134,7 +134,8 @@ describe("finding an entry", () => {
 
   it("finds an entry by its translated name", () => {
     const german = (text: string) => (text === "Backups" ? "Sicherungen" : text);
-    expect(filterPalette(PALETTE_ENTRIES, "sicher", german).map((found) => found.id)).toEqual(["backups"]);
+    // First: "Switch to my real Library" holds s-i-c-h-e-r loosely too.
+    expect(filterPalette(PALETTE_ENTRIES, "sicher", german).map((found) => found.id)[0]).toBe("backups");
   });
 });
 
@@ -204,9 +205,12 @@ describe("whether an entry is available", () => {
     expect(paletteAvailability(entry("export-xml"), context({ readOnly: true })).available).toBe(true);
   });
 
+  it("opens Information inside the view shell", () => {
+    expect(paletteAvailability(entry("info"), context({ shell: true }))).toEqual({ available: true });
+  });
   it("runs a part of the old layout from the view shell by switching to the old layout", () => {
     expect(paletteAvailability(entry("layout-two"), context())).toEqual({ available: true });
-    for (const id of ["info", "sub", "tempo-slider", "layout-one", "layout-two", "layout-simple", "layout-browser"]) {
+    for (const id of ["sub", "tempo-slider", "layout-one", "layout-two", "layout-simple", "layout-browser"]) {
       expect(paletteAvailability(entry(id), context({ shell: true })), id)
         .toEqual({ available: true, note: "Switches to the old layout" });
     }
@@ -217,6 +221,16 @@ describe("whether an entry is available", () => {
     expect(paletteAvailability(entry("use-old-layout"), context()).available).toBe(false);
     expect(paletteAvailability(entry("use-view-shell"), context())).toEqual({ available: true });
     expect(paletteAvailability(entry("use-view-shell"), context({ shell: true })).available).toBe(false);
+  });
+
+  it("has an entry for each skin and for System, and greys the one in force", () => {
+    for (const id of ["system", "graphite", "midnight", "ember", "ultraviolet", "vinyl", "booth"]) {
+      expect(entry(`skin-${id}`)).toMatchObject({ group: "View", run: { kind: "skin", to: id } });
+      expect(paletteAvailability(entry(`skin-${id}`), context({ skin: id === "booth" ? "system" : "booth" }))).toEqual({ available: true });
+    }
+    expect(entry("skin-midnight").label).toBe("Skin: Midnight");
+    expect(paletteAvailability(entry("skin-booth"), context({ skin: "booth" }))).toEqual({ available: false, why: "Already the skin" });
+    expect(paletteAvailability(entry("skin-system"), context({ skin: "system" })).available).toBe(false);
   });
 
   it("is not for a Track or Playlist edit, or Analyze, under Library Protection", () => {
@@ -268,6 +282,27 @@ describe("whether an entry is available", () => {
   it("is always for Preferences and the panes the views do not show", () => {
     for (const id of ["settings", "pro-dj-link", "device-settings", "backups", "about"]) {
       expect(paletteAvailability(entry(id), context({ shell: true, readOnly: true, has: () => false })).available, id).toBe(true);
+    }
+  });
+});
+
+describe("Library Protection and interface scale in the palette", () => {
+  const found = (query: string) => filterPalette(PALETTE_ENTRIES, query).map((e) => e.id);
+  it("finds the protection switch by protect, lock and read-only, and offers only the turn that changes it", () => {
+    for (const word of ["protect", "lock", "read-only"]) {
+      expect(found(word), word).toEqual(expect.arrayContaining(["library-protection-on", "library-protection-off"]));
+    }
+    const on = PALETTE_ENTRIES.find((e) => e.id === "library-protection-on")!;
+    const off = PALETTE_ENTRIES.find((e) => e.id === "library-protection-off")!;
+    expect(paletteAvailability(on, context({ protection: true }))).toEqual({ available: false, why: "Library Protection is already on" });
+    expect(paletteAvailability(off, context({ protection: true }))).toEqual({ available: true });
+    expect(paletteAvailability(off, context({ protection: false }))).toEqual({ available: false, why: "Library Protection is already off" });
+    // Turning protection off must be possible while the Library is locked by it.
+    expect(paletteAvailability(off, context({ protection: true, readOnly: true }))).toEqual({ available: true });
+  });
+  it("finds the interface scale by the words a DJ tries", () => {
+    for (const word of ["scale", "zoom", "size", "bigger", "smaller", "text size"]) {
+      expect(found(word).some((id) => id.startsWith("ui-scale")), word).toBe(true);
     }
   });
 });

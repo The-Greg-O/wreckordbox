@@ -184,6 +184,16 @@ for (const size of [12, 16, 24]) {
     await expect(list.locator('[role="gridcell"][data-col="bpm"]').first()).toBeVisible();
     expect(await overflowing(list.locator(numbers))).toEqual([]);
     expect(await overflowing(list.getByRole("columnheader"))).toEqual([]);
+    const artwork = list.getByRole("columnheader", { name: "Artwork", exact: true });
+    await expect(artwork).toHaveAttribute("title", "Artwork");
+    const icon = artwork.locator("svg");
+    await expect(icon).toBeVisible();
+    const headerBox = (await artwork.boundingBox())!;
+    const iconBox = (await icon.boundingBox())!;
+    expect(iconBox.x).toBeGreaterThanOrEqual(headerBox.x);
+    expect(iconBox.x + iconBox.width).toBeLessThanOrEqual(headerBox.x + headerBox.width);
+    expect(iconBox.y).toBeGreaterThanOrEqual(headerBox.y);
+    expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
     expect(await overflowing(page.getByRole("tree", { name: "Tree" }).getByRole("treeitem"))).toEqual([]);
     expect(await overflowing(page.getByRole("tablist", { name: "Views" }).getByRole("tab"))).toEqual([]);
   });

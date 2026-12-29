@@ -10,10 +10,17 @@ description = "The headless wreckordbox command: a thin client of the Library se
 workspace = true
 
 [dependencies]
+wreckordbox-lookup = { path = "../wreckordbox-lookup" }
 wreckordbox-service = { path = "../wreckordbox-service" }
+wreckordbox-sources = { path = "../wreckordbox-sources" }
 wreckordbox-stick-protection = { path = "../wreckordbox-stick-protection" }
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
+# `sound measure`: the model, its fetch, and the measuring (ADR 0010).
+wreckordbox-sound-model = { path = "../wreckordbox-sound-model" }
+# The guides for an agent, read in pieces (`wreckordbox guide`).
+wreckordbox-guide = { path = "../wreckordbox-guide" }
 clap = { version = "4", features = ["derive"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

@@ -31,6 +31,7 @@ import { useTranslation } from "@/i18n";
 import type { TreeNode } from "@/ipc/types";
 import { isShellTreePlace, shellTreeRows, type ShellSetPlan, type ShellStick, type ShellTreeRow } from "@/lib/shellTree";
 import { keyTarget, treeLayout, visibleRange, type TreeSizes } from "@/lib/shellTreeNav";
+import { splitMiddleEllipsis } from "@/lib/setPlanTreeHelpers";
 import styles from "./ShellTree.module.css";
 import { useShellTreeActions, type ShellTreeActionProps } from "./ShellTreeActions";
 import { setBrowserFocus } from "@/lib/browserFocus";
@@ -60,6 +61,8 @@ export interface ShellTreeProps {
   queueCounts?: { intake: number | null; problems: number | null } | null | undefined;
   /** The second list's target playlist, marked in orange (wbx-59). */
   targetId?: string | null;
+  /** Playlists created from a Set plan: shown with a small mark. */
+  plannedPlaylistIds?: ReadonlySet<string> | undefined;
 }
 
 /** No actions: a tree that only opens rows. */
@@ -106,7 +109,7 @@ function groupRows(rows: readonly ShellTreeRow[], t: (text: string) => string): 
 
 /** The queues, the libraries' names and the empty lines are the shell's own words; everything else is a name. */
 function rowName(row: ShellTreeRow, t: (text: string) => string): string {
-  return row.kind === "intake" || row.kind === "problems" || row.kind === "empty" || row.kind === "stickLibrary"
+  return row.kind === "intake" || row.kind === "problems" || row.kind === "empty" || row.kind === "stickLibrary" || row.kind === "setPlansGroup"
     ? t(row.name)
     : row.name;
 }
@@ -129,15 +132,15 @@ function readSizes(element: HTMLElement | null): TreeSizes {
 
 export function ShellTree({
   library, sticks, setPlans = NO_SET_PLANS, selectedId, onOpen, queueCounts, actions = NO_ACTIONS, selectedNode = null,
-  collapsed: keptCollapsed, onFolderOpen, stickRefusal, targetId = null,
+  collapsed: keptCollapsed, onFolderOpen, stickRefusal, targetId = null, plannedPlaylistIds,
 }: ShellTreeProps) {
   const t = useTranslation();
   const [ownCollapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const collapsed = keptCollapsed ?? ownCollapsed;
   const act = useShellTreeActions({ actions, library, sticks, selectedNode, stickRefusal });
   const treeRows = useMemo(
-    () => shellTreeRows({ library, sticks, setPlans, collapsed, queueCounts }),
-    [library, sticks, setPlans, collapsed, queueCounts],
+    () => shellTreeRows({ library, sticks, setPlans, collapsed, queueCounts, plannedPlaylistIds }),
+    [library, sticks, setPlans, collapsed, queueCounts, plannedPlaylistIds],
   );
   const groups = useMemo(() => groupRows(treeRows, t), [treeRows, t]);
   const root = useRef<HTMLDivElement>(null);
@@ -200,6 +203,52 @@ export function ShellTree({
     }
   });
 
+  // Reveal a row in the scroll viewport without changing focus (used when a
+  // newly saved playlist or external selection lands off-screen).
+  const revealRow = useCallback((id: string) => {
+    const element = root.current;
+    if (element === null || element.clientHeight <= 0) return;
+    groups.forEach((group, g) => {
+      const index = group.rows.findIndex((row) => row.id === id);
+      const box = layout.groups[g];
+      if (index < 0 || box === undefined) return;
+      const top = box.rowsTop + index * sizes.row;
+      if (top < element.scrollTop) {
+        element.scrollTop = top - (group.heading !== undefined && index === 0 ? sizes.heading : 0);
+        setView({ scroll: element.scrollTop, height: element.clientHeight });
+      } else if (top + sizes.row > element.scrollTop + element.clientHeight) {
+        element.scrollTop = top + sizes.row - element.clientHeight;
+        setView({ scroll: element.scrollTop, height: element.clientHeight });
+      }
+    });
+  }, [groups, layout.groups, sizes.heading, sizes.row]);
+
+  const lastRevealedSelected = useRef<string | null>(null);
+  const sawInitialSelection = useRef(false);
+  useEffect(() => {
+    if (!selectedId) return;
+    const exists = groups.some((group) => group.rows.some((row) => row.id === selectedId));
+    if (!exists) return;
+    if (!sawInitialSelection.current) {
+      sawInitialSelection.current = true;
+      lastRevealedSelected.current = selectedId;
+      return;
+    }
+    if (selectedId === lastRevealedSelected.current) return;
+    lastRevealedSelected.current = selectedId;
+    if (document.querySelector('[role="menu"]')) return;
+    revealRow(selectedId);
+  }, [selectedId, groups, revealRow]);
+
+  useEffect(() => {
+    const id = actions.renameCreatedId;
+    if (!id) return;
+    // Reveal virtual rows before their inline editor can take focus.
+    moveFocus(id);
+    wantFocus.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one reveal per creation, not on scroll
+  }, [actions.renameCreatedId]);
+
   const toggle = (id: string, open: boolean) => {
     onFolderOpen?.(id, open);
     if (keptCollapsed !== undefined) return;
@@ -221,7 +270,8 @@ export function ShellTree({
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Enter" || event.key === " ") {
-      onOpen(row);
+      if (row.kind === "setPlansGroup") toggle(row.id, !row.open);
+      else onOpen(row);
     } else {
       const target = keyTarget(treeRows, row.id, event.key, isStop);
       if (target === null) return;
@@ -259,6 +309,9 @@ export function ShellTree({
       return <div key={row.id} className={row.kind === "stickLibrary" ? styles.library : styles.empty}>{name}</div>;
     }
     const selected = row.id === selectedId;
+    const isSavedDraft = row.kind === "setPlan" && row.id !== "set-plan:error" && Boolean(row.saved || row.savedPlaylistId);
+    const rowTooltip = isSavedDraft ? `${name} — ${t("saved as playlist")}` : name;
+    const nameParts = row.kind === "stick" ? null : splitMiddleEllipsis(name);
     return (
       <div
         key={row.id}
@@ -267,16 +320,21 @@ export function ShellTree({
         aria-level={row.depth + 1}
         aria-selected={selected}
         aria-expanded={row.branch ? row.open : undefined}
-        aria-description={row.id === targetId ? t("Target playlist") : undefined}
+        aria-description={row.id === targetId ? t("Target playlist") : isSavedDraft ? t("Saved as playlist") : undefined}
         data-target={row.id === targetId || undefined}
         data-kind={row.kind}
+        data-new-draft={row.pulse || undefined}
         data-row-id={row.id}
+        data-saved-draft={isSavedDraft || undefined}
         tabIndex={row.id === tabStop ? 0 : -1}
-        title={name}
+        title={rowTooltip}
         className={row.kind === "stick" ? styles.stick : styles.row}
         style={{ "--depth": Math.min(row.depth, MAX_INDENT) } as CSSProperties}
         {...act.row(row)}
-        onClick={() => { onOpen(row); }}
+        onClick={() => {
+          if (row.kind === "setPlansGroup") toggle(row.id, !row.open);
+          else onOpen(row);
+        }}
         onFocus={() => { setFocusedId(row.id); }}
         onKeyDown={(event) => { onKeyDown(event, row); }}
       >
@@ -295,7 +353,26 @@ export function ShellTree({
           </button>
         ) : null}
         {row.kind === "stick" ? <span className={styles.stickLabel} aria-hidden>{t("Stick")} ·</span> : null}
-        {act.rename(row, name) ?? <span className={styles.name} data-name>{name}</span>}
+        {row.kind === "smartPlaylist" ? <SmartGlyph title={t("Intelligent playlist: its tracks follow a rule")} /> : null}
+        {row.kind === "setPlan" && row.id !== "set-plan:error" ? (
+          <DraftGlyph title={isSavedDraft ? t("Draft Set plan (saved as a playlist)") : t("Draft Set plan (not a playlist yet)")} />
+        ) : null}
+        {row.kind === "playlist" && row.fromPlan ? <FromPlanGlyph title={t("Created from a Set plan — opens in Set view")} /> : null}
+        {act.rename(row, name) ?? (
+          nameParts ? (
+            <span className={styles.nameMid} data-name>
+              <span className={styles.nameStart}>{nameParts.start}</span>
+              <span className={styles.nameEnd}>{nameParts.end}</span>
+            </span>
+          ) : (
+            <span className={styles.name} data-name>{name}</span>
+          )
+        )}
+        {isSavedDraft ? (
+          <span className={styles.savedMark} data-saved-mark="" title={t("Saved as a playlist")}>
+            ✓
+          </span>
+        ) : null}
         {row.count !== undefined ? <span className={styles.count} aria-hidden>{row.count}</span> : null}
         {row.protection === undefined ? null : (
           <span className={styles.protection} data-stick-protection={row.protection}
@@ -365,6 +442,39 @@ export function ShellTree({
       </div>
       {act.menu}
     </div>
+  );
+}
+
+/** A funnel before an intelligent playlist's name: its tracks are what passes a rule. */
+function SmartGlyph({ title }: { title: string }) {
+  return (
+    <span className={styles.smart} data-smart-glyph="" title={title}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <path d="M1.5 2h9L7 6.2v3.3L5 10.5V6.2z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/** A dashed ring before a draft Set plan's name: work in progress, held in the Sidecar. */
+function DraftGlyph({ title }: { title: string }) {
+  return (
+    <span className={styles.draftMark} data-draft-mark="" title={title}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.2 1.8" />
+      </svg>
+    </span>
+  );
+}
+
+/** A small arc beside a playlist created from a Set plan: opens in Set view by default. */
+function FromPlanGlyph({ title }: { title: string }) {
+  return (
+    <span className={styles.fromPlanMark} data-from-plan="" title={title}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+        <path d="M1.5 9C3.5 3.5 8.5 3.5 10.5 9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    </span>
   );
 }
 

@@ -1,0 +1,21 @@
+[package]
+name = "wreckordbox-lookup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Pure HTTP clients for outside metadata and lyrics lookup sources (LRCLIB, MusicBrainz, Discogs, AcoustID). Used only by CLI/MCP, never by the Library service (ADR 0009)."
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json", "form", "query", "gzip"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+url = "2"
+wreckordbox-sources = { path = "../wreckordbox-sources" }
+
+[dev-dependencies]
+tempfile = "3"

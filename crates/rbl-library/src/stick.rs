@@ -13,7 +13,7 @@ use std::path::Path;
 use wreckordbox_stick_protection::{Authorization, Refused};
 
 /// The words every refusal here starts its reason with: the Stick's own.
-const MARK: &str = "is protected: nothing is written to it until it is unlocked";
+pub(crate) const MARK: &str = "is protected: nothing is written to it until it is unlocked";
 
 /// Leave to write the Library at `location` (its database's folder): held
 /// for as long as it lives. `state_dir` is the shared state folder.

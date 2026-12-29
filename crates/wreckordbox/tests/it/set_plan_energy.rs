@@ -10,6 +10,7 @@ name = "Rising on Energy"
 tracks = 3
 
 [intensity]
+version = 3
 shape = [{ at = 0.0, intensity = 0.0 }, { at = 1.0, intensity = 1.0 }]
 max_step = 0.6
 missing = "energy"

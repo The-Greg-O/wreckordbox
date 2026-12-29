@@ -7,8 +7,8 @@
  * (`<html data-wave-theme>`, set by the window from `useWaveformTheme`) and
  * the stored preference. A theme file that names a waveform wins, and the
  * chooser is greyed with the reason Preferences gives. It is worked by
- * pointer and keyboard in every view, owns Space and Enter (the deck does
- * not start), stays inside the top bar at 1280, 900, 640 and 436 px and
+ * pointer and keyboard in every view, keeps Enter for the chooser
+ * and Space for playback outside the menu, stays inside the top bar at 1280, 900, 640 and 436 px and
  * 0.8, 1, 1.25 (at the narrowest as a glyph, wbx-45.22: `top-bar-narrow.spec.ts`),
  * and reads under a light theme.
  */
@@ -81,12 +81,15 @@ test("in every view the top bar shows the waveform theme in force and chooses am
   await expectInForce(page, "theme");
 });
 
-test("by keyboard: it owns Space and Enter, arrows move, Escape leaves the choice alone", async ({ page }) => {
+test("by keyboard: Space controls playback, Enter opens, arrows move, Escape cancels", async ({ page }) => {
   await load(page);
   await expect(playButton(page)).toBeVisible();
-  await chooser(page).focus();
-  // Space opens the menu and does not reach the deck.
-  await page.keyboard.press("Space");
+  await chooser(page).press("Space");
+  await expect(pauseButton(page)).toBeVisible();
+  await expect(menu(page)).toBeHidden();
+  await chooser(page).press("Space");
+  await expect(playButton(page)).toBeVisible();
+  await chooser(page).press("Enter");
   await expect(menu(page)).toBeVisible();
   await expect(choice(page, "3band")).toBeFocused();
   await expect(pauseButton(page)).toHaveCount(0);
@@ -169,7 +172,7 @@ for (const width of [1280, 900, 640, 436]) {
       expect(o.x + o.width).toBeLessThanOrEqual(width + 0.5);
       for (const tab of await page.getByRole("tablist", { name: "Views" }).getByRole("tab").all()) expect(apart(await box(tab), c)).toBe(true);
       // Where it has room its name is drawn whole; elsewhere the glyph stands in.
-      const named = layout > 720 || (layout <= 600 && layout > 460);
+      const named = layout > 720;
       await expect(chooser(page).locator("[data-wave-name]")).toBeVisible({ visible: named });
 
       await chooser(page).click();

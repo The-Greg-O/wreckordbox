@@ -1,0 +1,26 @@
+[package]
+name = "wreckordbox-offline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Offline copies: local copies of tracks whose originals are on a cloud or network mount, kept in one folder and read in their place."
+
+[lints]
+workspace = true
+
+[dependencies]
+# The data folder the window, the Library service and the CLI share.
+rbl-db = { path = "../rbl-db" }
+# Durable writes of the manifest and the settings.
+rbl-core = { path = "../rbl-core" }
+# Which mount a path is on without asking it, and questions to a mount
+# that may never answer.
+wreckordbox-bounded = { path = "../wreckordbox-bounded" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

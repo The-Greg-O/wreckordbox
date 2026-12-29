@@ -1,3 +1,4 @@
+import { LIBRARY_ENERGY } from "./libraryEnergy";
 /**
  * The command palette's registry (ticket #54, ADR 0007).
  *
@@ -25,13 +26,18 @@
 import type { BrowserSide } from "./browserFocus";
 import type { CommandScope } from "./commands";
 import { menuBarItem } from "./menuBar";
-import { SHELL_VIEWS, shellViewChord } from "./shellViews";
+import { SHELL_VIEWS, shellViewChord, shellViewHolds } from "./shellViews";
+import { SKIN_IDS, SKINS, type SkinChoice } from "./skins";
 import { TARGET_ACTIONS } from "./targetList";
 import { GO_TO_TREE } from "./shellTreeOverlay";
+import { TOGGLE_PLAYLIST_SET_VIEW } from "./playlistSetView";
 import {
   BINDINGS, chordMatches, type Action, type Binding, type KeyChord, type KeyOverrides, type Platform,
 } from "./shortcuts";
 import { INTAKE_ACTIONS } from "./intakeEdits";
+import { asksToOpenPalette, PALETTE_OPEN_CHORD, PALETTE_SURFACE } from "./paletteSurface";
+
+export { PALETTE_OPEN_CHORD, PALETTE_SURFACE };
 
 /** The items the shell does itself (`SHELL_ITEMS` in `menu.rs`). */
 export type ShellItem = "fullscreen" | "close-window" | "quit";
@@ -50,6 +56,18 @@ export type PaletteRun =
   | { kind: "command"; action: Action; scope?: "a" | "b" | "browser" }
   /** Show the view shell, or upstream's old layout. */
   | { kind: "layout"; to: "shell" | "old" }
+  /** Put the window in a skin, or back to following the desktop theme (`view.skin`). */
+  | { kind: "skin"; to: SkinChoice }
+  /**
+   * Library Protection on or off: the DJ's own switch (Preferences ›
+   * Advanced › Browse), from the window's palette only.
+   */
+  | { kind: "protection"; on: boolean }
+  /**
+   * Switch to the rekordbox Library or to the copy of it (wbx-689): asked
+   * first, then the app starts again on it.
+   */
+  | { kind: "libraryCopy"; to: "real" | "copy" }
   /** The Preferences window at a pane (`PreferencesTarget`). */
   | { kind: "preferences"; pane: string }
   /** A text field's own clipboard and selection, as the Edit menu's were. */
@@ -89,17 +107,6 @@ export interface PaletteEntry {
 const menu = (id: string): PaletteRun => ({ kind: "menu", id });
 const binding = (id: string, handled: "window" | "palette" = "window"): PaletteKey => ({ from: "binding", id, handled });
 const chord = (value: KeyChord, handled: "window" | "palette"): PaletteKey => ({ from: "chord", chord: value, handled });
-
-/**
- * The attribute on the palette's own surface. A part of the window that
- * gives up the keyboard when the focus or a press goes elsewhere (the
- * compact player's arming) ignores the palette, which is only passing
- * through: closing it gives the keyboard back as it was.
- */
-export const PALETTE_SURFACE = "data-command-palette";
-
-/** The key that opens the palette, on every platform. */
-export const PALETTE_OPEN_CHORD: KeyChord = { key: "p", metaKey: true, shiftKey: true };
 
 /** The Track and Playlist menus' items, in their menus' order (`menu.rs`). */
 const TRACK_ITEMS: readonly [string, string][] = [
@@ -159,6 +166,26 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     run: { kind: "command", action: GO_TO_TREE.action },
     key: chord(GO_TO_TREE.chord, "window"),
   },
+  ...([
+    ["setPlanMoveUp", "Set plan: move selected track up"],
+    ["setPlanMoveDown", "Set plan: move selected track down"],
+    ["setPlanSwap", "Set plan: swap selected track"],
+    ["setPlanReset", "Set plan: reset what-if order"],
+    ["setPlanPrevTrack", "Set plan: previous track"],
+    ["setPlanNextTrack", "Set plan: next track"],
+    ["setPlanAudition", "Set plan: audition transition"],
+    ["setPlanToggleOrder", "Set plan: toggle play in order"],
+  ] as const).map(([action, label]): PaletteEntry => ({
+    id: action, label, group: "Library", keywords: ["journey", "lanes", "set plan", "not saved", "audition"], run: { kind: "command", action },
+  })),
+  {
+    id: "toggle-playlist-set-view",
+    label: TOGGLE_PLAYLIST_SET_VIEW.label,
+    group: "Library",
+    keywords: ["set view", "lanes", "playlist", "list", "set plan"],
+    run: { kind: "command", action: TOGGLE_PLAYLIST_SET_VIEW.action },
+    key: chord(TOGGLE_PLAYLIST_SET_VIEW.chord, "window"),
+  },
   // The Library view's second list (wbx-59): registered by the shell while
   // the Library view shows, so greyed elsewhere.
   ...TARGET_ACTIONS.map((entry): PaletteEntry => ({
@@ -169,6 +196,12 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     run: { kind: "command", action: entry.action },
     key: chord(entry.chord, "window"),
     ...(entry.action === "toggleTargetList" || entry.action === "swapTargetLists" ? {} : { writes: true }),
+  })),
+
+  ...LIBRARY_ENERGY.map((entry): PaletteEntry => ({
+    id: `library-energy${entry.level}`, label: entry.label, group: "Library",
+    keywords: ["energy", "rating", "stars"], run: { kind: "command", action: entry.action },
+    key: chord(entry.chord, "window"), writes: true,
   })),
 
   // The Intake view's actions (wbx-63): live while the view shows.
@@ -280,7 +313,7 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
   // View.
   {
     id: "info", label: "Information Window", group: "View", run: menu("info"), menu: "info",
-    key: binding("menu.info"), oldLayoutOnly: true,
+    key: binding("menu.info"),
   },
   {
     id: "sub", label: "Sub-Browser Window", group: "View", run: menu("sub"), menu: "sub",
@@ -319,17 +352,39 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["layout", "two-deck", "decks", "classic", "back"],
     run: { kind: "layout", to: "old" },
   },
+  // The window's skin (wbx-k5r): one entry each, applied at once.
   {
-    id: "ui-scale-smaller", label: "Smaller Interface", group: "View", keywords: ["scale", "zoom"],
+    id: "skin-system", label: "Skin: System", group: "View",
+    keywords: ["theme", "colour", "color", "appearance", "desktop", "omarchy"],
+    run: { kind: "skin", to: "system" },
+  },
+  ...SKIN_IDS.map((id): PaletteEntry => ({
+    id: `skin-${id}`, label: `Skin: ${SKINS[id].name}`, group: "View",
+    keywords: ["theme", "colour", "color", "appearance", SKINS[id].roles.mode],
+    run: { kind: "skin", to: id },
+  })),
+  // The whole-interface scale (round 3 of the user tests: a tester looked
+  // for "scale" and found only the lists' font size). Each entry answers to
+  // the words a DJ tries: scale, zoom, size, bigger, smaller, text size.
+  {
+    id: "ui-scale-smaller", label: "Interface scale: Smaller", group: "View",
+    keywords: ["scale", "zoom", "zoom out", "size", "smaller", "text size", "font size", "shrink", "interface"],
     run: { kind: "command", action: "uiScaleSmaller" }, key: binding("uiScaleSmaller"),
   },
   {
-    id: "ui-scale-larger", label: "Larger Interface", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-larger", label: "Interface scale: Larger", group: "View",
+    keywords: ["scale", "zoom", "zoom in", "size", "bigger", "larger", "text size", "font size", "enlarge", "interface"],
     run: { kind: "command", action: "uiScaleLarger" }, key: binding("uiScaleLarger"),
   },
   {
-    id: "ui-scale-reset", label: "Reset Interface Size", group: "View", keywords: ["scale", "zoom"],
+    id: "ui-scale-reset", label: "Interface scale: Reset to 100%", group: "View",
+    keywords: ["scale", "zoom", "size", "bigger", "smaller", "text size", "font size", "default", "interface"],
     run: { kind: "command", action: "uiScaleReset" }, key: binding("uiScaleReset"),
+  },
+  {
+    id: "ui-scale-preferences", label: "Interface scale… (Preferences)", group: "View",
+    keywords: ["scale", "zoom", "size", "bigger", "smaller", "text size", "font size", "interface"],
+    run: { kind: "preferences", pane: "view" },
   },
   {
     id: "search", label: "Search", group: "View", keywords: ["find"],
@@ -356,6 +411,28 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     id: "library-protection", label: "Library Protection", group: "Preferences", keywords: ["protect", "lock", "unlock", "read-only", "edit"],
     run: { kind: "preferences", pane: "libraryProtection" },
   },
+  // The switch itself, in one step (round 3 of the user tests).
+  {
+    id: "library-protection-on", label: "Library Protection: Turn On", group: "Preferences",
+    keywords: ["protect", "lock", "read-only", "readonly", "edit", "safe"],
+    run: { kind: "protection", on: true },
+  },
+  {
+    id: "library-protection-off", label: "Library Protection: Turn Off", group: "Preferences",
+    keywords: ["protect", "unprotect", "lock", "unlock", "read-only", "readonly", "edit"],
+    run: { kind: "protection", on: false },
+  },
+  // Both ways, the copy kept on disk (wbx-689).
+  {
+    id: "library-copy-real", label: "Switch to my real Library", group: "Library",
+    keywords: ["copy", "rekordbox", "real", "original", "switch", "library"],
+    run: { kind: "libraryCopy", to: "real" },
+  },
+  {
+    id: "library-copy-copy", label: "Switch to the copy", group: "Library",
+    keywords: ["copy", "try", "sandbox", "switch", "library"],
+    run: { kind: "libraryCopy", to: "copy" },
+  },
   {
     id: "backups", label: "Backups", group: "Preferences", keywords: ["restore", "archive"],
     run: { kind: "preferences", pane: "backups" },
@@ -364,6 +441,36 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     id: "keyboard", label: "Keyboard", group: "Preferences", keywords: ["keys", "shortcuts"],
     run: { kind: "preferences", pane: "keyboard" },
   },
+  // Preferences › Assistant: set up and open an AI agent on this Library.
+  // The palette takes the DJ there, where the agent, folder and prompt are
+  // seen before anything starts.
+  {
+    id: "assistant", label: "Open an assistant in a terminal", group: "Preferences",
+    keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "mcp", "chat"],
+    run: { kind: "preferences", pane: "assistant" },
+  },
+  // Straight to the terminal, with what Preferences › Assistant holds; that
+  // pane opens instead when something there still needs the DJ.
+  {
+    id: "assistantLaunch", label: "Launch the assistant now", group: "Assistant",
+    keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "start", "open", "run"],
+    run: { kind: "command", action: "assistantLaunch" },
+  },
+  // Preferences › Sources: lookup accounts and keys for outside agents.
+  {
+    id: "sources", label: "Sources", group: "Preferences",
+    keywords: ["sources", "lookup", "keys", "api", "token", "musicbrainz", "acoustid", "discogs"],
+    run: { kind: "preferences", pane: "sources" },
+  },
+  // Offline copies of the list's selection (`lib/offline.ts`): live while a
+  // track list is on screen; none of them changes the Library.
+  ...([
+    ["offlineMake", "Make available offline", ["offline", "copy", "download", "local", "cloud", "drive"]],
+    ["offlineRefresh", "Refresh offline copy", ["offline", "stale", "copy again", "update"]],
+    ["offlineRemove", "Remove offline copy", ["offline", "delete copy", "streaming", "free space"]],
+  ] as const).map(([action, label, keywords]): PaletteEntry => ({
+    id: action, label, group: "Track", keywords, run: { kind: "command", action, scope: "browser" },
+  })),
 ];
 
 /** The commands the explicit entries already run, so the key map's rows for them are not listed twice. */
@@ -426,6 +533,8 @@ export function paletteChord(entry: PaletteEntry, overrides: KeyOverrides = {}):
   let found: KeyChord | undefined;
   if (key.from === "binding") {
     found = overrides[key.id] ?? BINDINGS.find((row) => row.id === key.id)?.chord;
+    // The palette is the shell's, where a view's key never reaches the deck.
+    if (found !== undefined && shellViewHolds(found, overrides)) return null;
   } else if (key.from === "view") {
     const view = SHELL_VIEWS.find((candidate) => candidate.action === key.action);
     found = view ? shellViewChord(view.id, overrides) : undefined;
@@ -537,6 +646,12 @@ export interface PaletteContext {
   history: { undo: boolean; redo: boolean };
   /** Whether each deck holds a track. */
   loaded: { a: boolean; b: boolean };
+  /** The skin in force (`view.skin`); absent where the caller does not know it. */
+  skin?: SkinChoice;
+  /** Whether Library Protection is on; absent where the caller does not know it. */
+  protection?: boolean;
+  /** Which Library is open, and whether a copy is there (wbx-689); absent where the caller does not know it. */
+  libraryCopy?: { copyOpen: boolean; copyExists: boolean; canSwitch: boolean };
 }
 
 /** Whether an entry can run now, and if not, why, in words for the DJ. */
@@ -559,6 +674,23 @@ export function paletteAvailability(entry: PaletteEntry, context: PaletteContext
     return here
       ? { available: false, why: run.to === "shell" ? "Already showing the view shell" : "Already showing the old layout" }
       : { available: true };
+  }
+  if (run.kind === "skin") {
+    return context.skin === run.to ? { available: false, why: "Already the skin" } : { available: true };
+  }
+  if (run.kind === "protection") {
+    return context.protection === run.on
+      ? { available: false, why: run.on ? "Library Protection is already on" : "Library Protection is already off" }
+      : { available: true };
+  }
+  if (run.kind === "libraryCopy") {
+    const copy = context.libraryCopy;
+    if (!copy?.canSwitch) return { available: false, why: "There is no copy of your Library" };
+    if (run.to === "copy") {
+      if (copy.copyOpen) return { available: false, why: "The copy is already open" };
+      return copy.copyExists ? { available: true } : { available: false, why: "There is no copy of your Library" };
+    }
+    return copy.copyOpen ? { available: true } : { available: false, why: "Your real Library is already open" };
   }
   if (entry.writes === true && context.readOnly) {
     return { available: false, why: "The Library is locked for editing" };
@@ -606,7 +738,7 @@ export function paletteKey(
   overrides: KeyOverrides = {},
 ): string | null {
   if (platform.mac ? pressed.ctrlKey === true : pressed.metaKey === true) return null;
-  if (chordMatches(PALETTE_OPEN_CHORD, pressed, platform)) return "open";
+  if (asksToOpenPalette(pressed, platform)) return "open";
   if (platform.mac || platform.linux !== true) return null;
   for (const entry of PALETTE_ENTRIES) {
     const key = entry.key;

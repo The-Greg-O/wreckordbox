@@ -21,6 +21,7 @@ test.use({
       localStorage: [{
         name: "rbl.preferences",
         value: JSON.stringify({
+          view: { viewShell: false },
           advanced: { protectLibrary: false },
           keyboard: {
             preset: "export",

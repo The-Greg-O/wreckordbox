@@ -15,7 +15,7 @@ issue first can save you work, but it is not required.
 
 ## Orientation
 
-Start with:
+On macOS (Apple silicon), follow [Start here](docs/development/start-here.md) for toolchain setup, running against a throwaway Library, and tests. Start with:
 
 1. [`CONTEXT.md`](CONTEXT.md): the project glossary. Use its terms (`Library`, `Stick`, `Sidecar`, `Fact`, `Projection`, `Run`, `Ledger`, `Unwind`, `Intake`, `Mutant`, and so on).
 2. [`AGENTS.md`](AGENTS.md) (`CLAUDE.md`): safety rules that bind every human and agent working on the codebase.
@@ -60,3 +60,7 @@ The built binaries already carry wreckordbox's names:
 Preserve upstream copyright and licence notices and submit only code you may
 license under GPL-2.0-or-later. See the [fork distribution checklist](LICENSING.md#fork-distribution-checklist)
 for current compliance evidence and remaining distribution checks.
+
+Opening or merging a pull request does not publish a release. Releases are
+GitHub pre-releases made by the owner from a version tag on `main`; see
+[Releases](docs/development/releases.md).

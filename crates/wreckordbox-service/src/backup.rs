@@ -61,21 +61,29 @@ pub struct Backup {
 /// worked on.
 pub type Progress<'a> = dyn FnMut(&str, u64, u64, &str) + 'a;
 
-/// What the Library's lock file says while a restore holds it.
+/// What the note of the Library's lock says while a restore holds it.
 pub const RESTORING: &str = "restoring a backup";
 
 /// The Library owned for a restore: its ownership lock, the one every
 /// service (by itself or hosted by the window) holds for as long as it has
-/// the Library, with [`RESTORING`] written in it. Released when dropped.
+/// the Library, with [`RESTORING`] as what its note says. Released when
+/// dropped.
 pub struct Owned {
-    _lock: std::fs::File,
+    _lock: crate::LibraryLock,
 }
 
 impl Owned {
     /// Takes the Library for a restore. Refused ([`codes::RESTORE_REFUSED`])
     /// while a service, the window or another restore has it.
     pub fn take(library: &LibraryLocation) -> Result<Self, ServiceError> {
-        let lock = crate::server::take_lock(&library.master_db, Path::new(RESTORING)).map_err(|error| {
+        Self::take_with(library, &rbl_backup::state_dir())
+    }
+
+    /// [`Owned::take`], with the shared state folder (where Stick
+    /// Protection is kept, and the note of a holder whose Library is on a
+    /// Stick that is not unlocked).
+    pub fn take_with(library: &LibraryLocation, state_dir: &Path) -> Result<Self, ServiceError> {
+        let lock = crate::library_lock::take(&library.master_db, state_dir, Path::new(RESTORING), crate::release_wait::deadline()).map_err(|error| {
             if error.code == codes::SERVICE_ALREADY_RUNNING {
                 ServiceError::new(
                     codes::RESTORE_REFUSED,
@@ -93,26 +101,14 @@ impl Owned {
 }
 
 /// Whether a restore owns the Library now: its lock is held, and what the
-/// holder wrote in it is [`RESTORING`]. A window that cannot host the
+/// holder wrote of itself is [`RESTORING`]. A window that cannot host the
 /// service asks this to know it must wait rather than read.
 #[must_use]
 pub fn restoring(library: &LibraryLocation) -> bool {
-    use std::io::Read as _;
-    let Ok(mut file) = std::fs::File::open(crate::lock_path(&library.master_db)) else {
-        return false;
-    };
-    let mut note = String::new();
-    if file.read_to_string(&mut note).is_err() || note.lines().nth(1) != Some(RESTORING) {
-        return false;
-    }
-    // Held, by someone: a shared try fails while the holder has it.
-    match file.try_lock_shared() {
-        Ok(()) => {
-            let _ = file.unlock();
-            false
-        }
-        Err(_) => true,
-    }
+    crate::library_lock::Note::read(&library.master_db, &rbl_backup::state_dir())
+        .says
+        .as_deref()
+        == Some(Path::new(RESTORING))
 }
 
 /// Finishes or rolls back a restore that stopped midway, if there is one,
@@ -319,7 +315,7 @@ pub fn restore(
     archive: &Path,
     progress: &mut Progress<'_>,
 ) -> Result<Restored, ServiceError> {
-    let _owned = Owned::take(library)?;
+    let _owned = Owned::take_with(library, &config.recovery_dir)?;
     restore_owned(library, config, archive, progress)
 }
 
@@ -330,7 +326,12 @@ pub fn restore_owned(
     archive: &Path,
     progress: &mut Progress<'_>,
 ) -> Result<Restored, ServiceError> {
-    let protected = || crate::protection::is_on(&config.recovery_dir);
+    let protected = || {
+        crate::protection::is_on(&rbl_library::protection::dir_for(
+            &config.recovery_dir,
+            library,
+        ))
+    };
     if protected() {
         return Err(protection_refusal());
     }
@@ -404,6 +405,36 @@ fn protection_refusal() -> ServiceError {
             crate::protection::MESSAGE
         ),
     )
+}
+
+/// A managed snapshot shown by the window’s Backups preference.
+#[must_use]
+pub fn is_listed_backup(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.starts_with("rbexport-"))
+        && path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("zip"))
+        && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// Uses the same destination, naming and Library manifest as the unlock dialog.
+pub(crate) fn found(database: &Path, recovery: &Path) -> Option<bool> {
+    let entries = match std::fs::read_dir(rbl_backup::default_destination(recovery)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let path = entry.ok()?.path();
+        if is_listed_backup(&path)
+            && rbl_backup::manifest::Manifest::read(&path).is_ok_and(|m| m.library == database)
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// The backups of `library` in the backup folder the window saves new ones

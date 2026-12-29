@@ -63,7 +63,7 @@ it("names read-only as a library state", () => {
 
   const badge = host.querySelector<HTMLButtonElement>("footer > button");
   expect(badge?.textContent).toBe("Library read-only");
-  expect(badge?.title).toContain("Editing is locked while rekordbox is running");
+  expect(badge?.title).toContain("Editing is locked while rekordbox or rekordboxAgent");
 });
 
 it("offers no donation, bug report or update action", () => {

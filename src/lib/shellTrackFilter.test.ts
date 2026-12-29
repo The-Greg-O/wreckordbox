@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_SHELL_FILTER,
   NO_TRACK,
+  clickEnergy,
   dropStale,
+  energyReadout,
   isFiltering,
   keyChoicePicked,
   keyChoices,
@@ -64,6 +66,38 @@ describe("Energy", () => {
   it("orders a reversed range, and Any clears it", () => {
     expect(setEnergyRange(EMPTY_SHELL_FILTER, 5, 2).energy).toEqual({ min: 2, max: 5 });
     expect(setEnergyRange(setEnergyRange(EMPTY_SHELL_FILTER, 2, 5), null, null).energy).toBeNull();
+  });
+});
+
+describe("clicking Energy levels", () => {
+  const clicks = (...levels: number[]) => levels.reduce((f, level) => clickEnergy(f, level), EMPTY_SHELL_FILTER);
+
+  it("one click is that level, a second the range between them, in either order", () => {
+    expect(clicks(3).energy).toEqual({ min: 3, max: 3 });
+    expect(clicks(3, 5).energy).toEqual({ min: 3, max: 5 });
+    expect(clicks(4, 2).energy).toEqual({ min: 2, max: 4 });
+  });
+
+  it("a third click outside the range stretches it: 1, 2, 3 is 1 to 3", () => {
+    expect(clicks(1, 2, 3).energy).toEqual({ min: 1, max: 3 });
+    expect(clicks(3, 4, 1).energy).toEqual({ min: 1, max: 4 });
+  });
+
+  it("a click inside a range starts again from that level; the one level again clears", () => {
+    expect(clicks(1, 5, 3).energy).toEqual({ min: 3, max: 3 });
+    expect(clicks(2, 4, 4).energy).toEqual({ min: 4, max: 4 });
+    expect(clicks(3, 3).energy).toBeNull();
+  });
+
+  it("leaves Unrated as it is", () => {
+    expect(clickEnergy(filter({ unrated: true }), 4)).toMatchObject({ unrated: true, energy: { min: 4, max: 4 } });
+  });
+
+  it("says the pick in words", () => {
+    expect(energyReadout(EMPTY_SHELL_FILTER)).toBe("");
+    expect(energyReadout(clicks(3))).toBe("3 only");
+    expect(energyReadout(clicks(1, 2, 3))).toBe("1 to 3");
+    expect(energyReadout(filter({ unrated: true }))).toBe("");
   });
 });
 

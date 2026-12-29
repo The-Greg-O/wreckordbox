@@ -125,6 +125,16 @@ impl Client {
         self.call(commands::TRACKS_LIST, json!(query))
     }
 
+    /// Tracks in the Library as full records (with `full: true`), for field projection.
+    pub fn tracks_full(
+        &mut self,
+        query: &TrackQuery,
+    ) -> Result<crate::protocol::FullTrackList, ServiceError> {
+        let mut query = query.clone();
+        query.full = true;
+        self.call(commands::TRACKS_LIST, json!(query))
+    }
+
     /// Sets a track's rating, 0 to 5 stars, by its identifier. Every
     /// subscribed client is told the Library changed.
     pub fn rate_track(&mut self, id: &str, rating: u8) -> Result<RatedTrack, ServiceError> {
@@ -151,6 +161,14 @@ impl Client {
     /// A service the window hosts answers [`codes::STOP_REFUSED`].
     pub fn stop(&mut self) -> Result<(), ServiceError> {
         self.call::<Value>(commands::STOP, json!({})).map(|_| ())
+    }
+
+    /// Asks a service running by itself to stop only if it is idle: no Run
+    /// active, no separation or Stick load under way, and no client but
+    /// this one. [`codes::SERVICE_BUSY`] when it is not; nothing stops.
+    pub fn stop_if_idle(&mut self) -> Result<(), ServiceError> {
+        self.call::<Value>(commands::STOP, json!({ "if_idle": true }))
+            .map(|_| ())
     }
 
     /// Asks the service to send this connection its events; read them with

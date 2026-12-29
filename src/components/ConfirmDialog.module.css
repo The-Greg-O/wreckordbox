@@ -19,9 +19,12 @@
 }
 .title { font-weight: 700; }
 .message { margin: 10px 0 18px; line-height: 1.4; }
-.buttons { display: flex; justify-content: flex-end; gap: var(--s-pref-button-gap); }
+.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-pref-button-gap); }
 .button {
-  height: var(--s-pref-button-h);
+  min-height: var(--s-pref-button-h);
+  height: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
   min-width: 96px;
   padding: 0 18px;
   border: 1px solid var(--c-pref-button-border);
@@ -33,6 +36,14 @@
 }
 .button:hover:not(:disabled) { border-color: var(--c-accent); }
 .primary { border-color: var(--c-accent); }
+/* A yes/no question (ConfirmHost): the outline belongs to the button that
+   has the keyboard, which is the one Enter presses. The answer that acts is
+   told apart by its weight, not by an outline. */
+[data-confirm-buttons] .button { border-color: var(--c-pref-button-border); }
+[data-confirm-buttons] .primary { font-weight: 700; }
+[data-confirm-buttons] .button:focus { outline: 2px solid var(--c-accent); outline-offset: 1px; border-color: var(--c-accent); }
 .remember { display: flex; align-items: center; gap: 8px; margin: -6px 0 18px; }
 /* rekordbox's free space when the files do not fit (0xFFC00000). */
 .short { color: var(--c-device-copy-short); }
+
+.duplicates { width: 480px; }

@@ -1,3 +1,4 @@
+import { useMissingAudio } from "@/store/audioAvailability";
 /**
  * How the Library view draws its rows (ticket #55): the look it hands the
  * list (`ListLook`). The list keeps its behaviour; this decides the density,
@@ -9,12 +10,15 @@
  * Energy five pips coloured by level, unset pips in the hairline colour.
  */
 import type { KeyboardEvent } from "react";
+import { ImageIcon } from "lucide-react";
 
 import { energyLevel, LIBRARY_MENU, LIBRARY_REQUIRED, prepColour, rowMyTags } from "@/lib/libraryColumns";
 import { EXTRA_COLUMNS, type ColumnKey } from "@/lib/columns";
 import type { RowDto } from "@/ipc/types";
 import type { ListLook } from "@/views/browser/listLook";
 import styles from "./LibraryList.module.css";
+import { TrackArtwork } from "./TrackArtwork";
+import { LibraryMyTags } from "./LibraryMyTags";
 import { LibraryKey } from "./LibraryKey";
 import { measuredKeyColumnWidth } from "./keyColumnWidth";
 
@@ -45,7 +49,7 @@ export function EnergyPips({ rating, onRate }: { rating: number; onRate: ((stars
     if (e.key === "Enter" || e.key === " ") e.stopPropagation();
   };
   return (
-    <span className={styles.pips} data-level={level} role="radiogroup" aria-label={label} data-own-activation="">
+    <span className={styles.pips} data-level={level} role="radiogroup" aria-label={label} title="Energy is the rekordbox star rating. Shift+0–5 sets selected tracks; 0 clears it." data-own-activation="">
       {PIPS.map((pip) => (
         <button
           key={pip}
@@ -71,31 +75,23 @@ export function EnergyPips({ rating, onRate }: { rating: number; onRate: ((stars
   );
 }
 
-function MyTags({ row }: { row: RowDto }) {
-  const tags = rowMyTags(row);
-  if (tags.length === 0) return null;
-  return (
-    <span className={styles.tags}>
-      {tags.map((tag) => (
-        <span key={tag.id} className={styles.tag} data-tag={tag.id} title={`${tag.category}: ${tag.name}`}>
-          {tag.name}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 function cell(key: ColumnKey, row: RowDto, rate: ((stars: number) => void) | undefined) {
+  if (key === "artwork") return <TrackArtwork row={row} />;
   if (key === "rating") return <EnergyPips rating={row.rating} onRate={rate} />;
-  if (key === "myTag") return <MyTags row={row} />;
+  if (key === "myTag") return <LibraryMyTags tags={rowMyTags(row)} />;
   return undefined;
 }
 
-function edge(row: RowDto) {
+function RowEdge({ row }: { row: RowDto }) {
   const colour = prepColour(row);
-  if (colour === null) return null;
-  return <span className={styles.prep} data-prep={colour} role="img" aria-label={`Prep colour: ${colour}`} />;
+  const missing = useMissingAudio(row.id, row.missing === true);
+  return <>
+    {colour === null ? null : <span className={styles.prep} data-prep={colour} role="img" aria-label={`Prep colour: ${colour}`} />}
+    {missing ? <span className={styles.missingAudio} role="img" aria-label="File is Missing" title="Audio file missing — locate the file before loading">!</span> : null}
+  </>;
 }
+function edge(row: RowDto) { return <RowEdge row={row} />; }
 
 /** The fields the rows need: the shown columns' own, the colour for the stripe, and MyTags structured, not joined. */
 function fetch(shown: readonly ColumnKey[]): readonly string[] {
@@ -112,6 +108,7 @@ export const LIBRARY_LOOK: ListLook = {
   fetch,
   menu: { columns: LIBRARY_MENU, required: LIBRARY_REQUIRED },
   cell,
+  heading: (key) => key === "artwork" ? <ImageIcon className={styles.artworkHeading} aria-hidden="true" /> : undefined,
   keyCell: (stored, loaded, text) => <LibraryKey stored={stored} loaded={loaded} text={text} />,
   columnFloor: (key) => (key === "key" ? measuredKeyColumnWidth() : undefined),
   edge,

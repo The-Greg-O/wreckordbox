@@ -414,7 +414,7 @@ test("hiding the full-waveform phrase bar keeps the detail waveform and its heig
   expect(on?.height).toBeGreaterThan(20);
 
   await page.addInitScript(() =>
-    localStorage.setItem("rbl.preferences", JSON.stringify({ view: { phraseFull: false } })),
+    localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false, phraseFull: false } })),
   );
   await page.reload();
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");

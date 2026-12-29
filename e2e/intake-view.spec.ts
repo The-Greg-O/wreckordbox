@@ -12,6 +12,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { engine, player, seedShell } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 const tabs = (page: Page) => page.getByRole("tablist", { name: "Views" });
 const tab = (page: Page, name: string) => tabs(page).getByRole("tab", { name });
 const tabCount = (page: Page) => page.getByTestId("shell-tab-count-intake");
@@ -96,7 +99,7 @@ test("selecting a queued track loads it into the large player: detail waveform, 
   await expect(canvas).toBeAttached();
 });
 
-test("the large player is Intake's: the other views keep the compact player, and the track plays on across the switch", async ({ page }) => {
+test("playback continues between Intake and the Library with its detail waveform open or closed", async ({ page }) => {
   await openIntake(page);
   const row = options(page).filter({ hasText: /· \d{2,3} ·/ }).first();
   const title = await row.locator("span").first().innerText();
@@ -106,6 +109,10 @@ test("the large player is Intake's: the other views keep the compact player, and
   await expect(player(page).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 
   await tab(page, "Library").click();
+  await expect(player(page).getByRole("region", { name: "Detail waveform" }).getByTestId("large-player-detail")).toBeVisible();
+  await expect(player(page).getByTestId("stems-control")).toHaveCount(0);
+  await expect(playing(page)).toBeVisible();
+  await player(page).getByRole("button", { name: "Hide detail waveform" }).click();
   await expect(detail(page)).toHaveCount(0);
   await expect(loadedTitle(page)).toHaveText(title);
   await expect(player(page).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
@@ -116,7 +123,7 @@ test("the large player is Intake's: the other views keep the compact player, and
   await expect(queue(page).getByRole("option", { selected: true })).toContainText(title);
 });
 
-test("the queue's keys move the selection and load the track, and stop there", async ({ page }) => {
+test("queue arrows select and load tracks, while Space controls playback", async ({ page }) => {
   await openIntake(page);
   await options(page).first().click();
   const second = await options(page).nth(1).locator("span").first().innerText();
@@ -125,16 +132,19 @@ test("the queue's keys move the selection and load the track, and stop there", a
   await queue(page).press("ArrowDown");
   await expect(options(page).nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(loadedTitle(page)).toHaveText(second);
-  // The tree's selection did not move, and Space did not start playback.
+  // The tree stays put. Space plays and pauses the selected track.
   await expect(tree(page).getByRole("treeitem", { selected: true })).toHaveAttribute("data-row-id", treeSelected!);
-  await queue(page).press(" ");
+  await queue(page).press("Space");
+  await expect(playing(page)).toBeVisible();
+  await expect(loadedTitle(page)).toHaveText(second);
+  await queue(page).press("Space");
   await expect(player(page).getByRole("button", { name: "Play", exact: true })).toBeVisible();
   // Up comes back; the deck's arrows (beat jumps) did not hear any of it.
   await queue(page).press("ArrowUp");
   await expect(options(page).first()).toHaveAttribute("aria-selected", "true");
   // A fresh load is at the start; a beat jump would have moved it seconds on.
   expect(Math.abs((await engine(page)).a)).toBeLessThan(1);
-  // 1 to 4 still switch views from the queue.
+  // 1 to 5 still switch views from the queue.
   await queue(page).press("1");
   await expect(tab(page, "Library")).toHaveAttribute("aria-selected", "true");
 });
@@ -164,7 +174,7 @@ test("Problems from the tree uses the same view; with no colour named Problem it
 
   await openIntake(page, "?noProblemColour");
   await treeItem(page, "Problems").click();
-  await expect(page.getByTestId("intake-empty")).toContainText("No colour label is named Problem");
+  await expect(page.getByTestId("intake-empty")).toContainText("Choose which of your colour labels");
   await page.getByRole("button", { name: "Show Intake" }).click();
   await expect(page.getByTestId("intake-view")).toHaveAttribute("data-queue", "intake");
 });
@@ -212,6 +222,11 @@ test("a Library still loading at start shows the counts and the queue once it is
   await openIntake(page, "?slow");
   await expect(tabCount(page)).toHaveCount(0);
   await expect(page.getByTestId("intake-loading")).toBeVisible();
+  // Loading is not a failure: no backend refusal and no Retry (wbx-m4v).
+  await expect(page.getByTestId("intake-loading")).toContainText("Loading the library…");
+  await page.waitForTimeout(300);
+  await expect(page.getByText(/not finished loading/i)).toHaveCount(0);
+  await expect(page.getByTestId("intake-loading").getByRole("button", { name: "Retry" })).toHaveCount(0);
 
   await call(page, "__libraryReady");
 
@@ -245,6 +260,7 @@ for (const state of ["paused", "playing"] as const) {
     expect(Math.abs(before.headOffset)).toBeLessThanOrEqual(2);
 
     await tab(page, "Library").click();
+    await player(page).getByRole("button", { name: "Hide detail waveform" }).click();
     await expect(detail(page)).toHaveCount(0);
     await tab(page, "Intake").click();
     await expect(detail(page)).toBeVisible();
@@ -261,7 +277,9 @@ for (const state of ["paused", "playing"] as const) {
 for (const key of ["Enter", " "] as const) {
   test(`the next page of the queue is reached by keyboard (${key === " " ? "Space" : key}), without loading a track`, async ({ page }) => {
     await openIntake(page);
-    await expect(options(page)).toHaveCount(200);
+    await expect(options(page).first()).toBeVisible();
+    expect(await options(page).count()).toBeLessThan(30);
+    await expect(page.getByTestId("intake-page")).toContainText("1–200");
     const firstTitle = await rowTitle(options(page).first());
     const next = page.getByRole("button", { name: /Next/ });
     await next.focus();
@@ -273,7 +291,7 @@ for (const key of ["Enter", " "] as const) {
   });
 }
 
-test("the empty state's buttons are pressed by Space without playing or pausing the deck", async ({ page }) => {
+test("Space pauses and resumes playback and Enter opens Problems from empty Intake", async ({ page }) => {
   await seedShell(page);
   await page.goto("/?intake=empty");
   await page.locator('[role="gridcell"][data-col="title"]').nth(3).dblclick();
@@ -281,8 +299,13 @@ test("the empty state's buttons are pressed by Space without playing or pausing 
   await expect(playing(page)).toBeVisible();
   await tab(page, "Intake").click();
 
-  await page.getByRole("button", { name: /Show Problems/ }).focus();
-  await page.keyboard.press(" ");
+  const problems = page.getByRole("button", { name: /Show Problems/ });
+  await problems.press("Space");
+  await expect(playButton(page)).toBeVisible();
+  await expect(page.getByTestId("intake-empty")).toBeVisible();
+  await problems.press("Space");
+  await expect(playing(page)).toBeVisible();
+  await problems.press("Enter");
   await expect(page.getByTestId("intake-view")).toHaveAttribute("data-queue", "problems");
   await expect(playing(page)).toBeVisible();
 });
@@ -310,14 +333,16 @@ test("a track that cannot load leaves the queue on the track that did, and says 
   await expect(loadedTitle(page)).toHaveText(title);
   const broken = analysedRow(page, 1);
   const brokenId = await broken.getAttribute("data-track");
+  const brokenTitle = await rowTitle(broken);
   await call(page, "__setFileMissing", brokenId, true);
 
   await broken.click();
 
-  await expect(page.getByTestId("intake-load-failed")).toContainText(await rowTitle(broken));
+  await expect(page.getByTestId("intake-load-failed")).toContainText(brokenTitle);
   await expect(loadedTitle(page)).toHaveText(title);
   await expect(loaded).toHaveAttribute("aria-selected", "true");
   await expect(broken).toHaveAttribute("aria-selected", "false");
+  await expect(broken.getByRole("img", { name: "File is Missing" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Track" }).getByRole("textbox", { name: "Title" })).toHaveValue(title);
   await expect(page.getByTestId("shell-status")).toContainText(/could not be found/i);
 });
@@ -347,14 +372,16 @@ test("a burst of a hundred Library changes while a read is held costs at most on
 test("a refresh that fails keeps what was read, marked stale, with a retry", async ({ page }) => {
   await openIntake(page);
   await expect(options(page).first()).toBeVisible();
-  const rows = await options(page).count();
+  const firstTrack = await options(page).first().getAttribute("data-track");
+  const position = await page.getByTestId("intake-position").innerText();
 
   await call(page, "__failIntakeReads", true);
   await call(page, "__emitLibraryChanged", 1);
 
   await expect(page.getByTestId("intake-stale")).toContainText(/could not be refreshed/i);
   await expect(page.getByTestId("intake-view")).toHaveAttribute("data-stale", "");
-  await expect(options(page)).toHaveCount(rows);
+  await expect(options(page).first()).toHaveAttribute("data-track", firstTrack!);
+  await expect(page.getByTestId("intake-position")).toHaveText(position);
   await expect(page.getByTestId("shell-status")).toContainText(/Intake/);
 
   await call(page, "__failIntakeReads", false);

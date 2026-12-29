@@ -130,7 +130,11 @@ impl Preview {
         path: &std::path::Path,
         position_ms: f64,
     ) -> AppResult<()> {
-        if !path.is_file() {
+        // Asked through the missing-file probe first, by the file's mount: a
+        // mount that does not answer refuses the preview in a few seconds
+        // and keeps no thread of the shared pool (wbx-u4v). Only a disk
+        // that has just answered is then looked at directly.
+        if crate::relocate::missing_for_load(path)? || !path.is_file() {
             return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
                 .with_detail(path.display().to_string()));
         }

@@ -3,10 +3,9 @@
  *
  * In the view shell the Library lists a playlist or All Tracks with the
  * columns the DJ chooses tracks by: title, artist, BPM, key, Energy, MyTags,
- * time and date added, after the row's place in the list. Prep colour is a
- * stripe at the row's left edge, Energy is five pips coloured by level, and
- * artwork, album, label, bitrate and the preview waveform are optional
- * columns, off until the DJ turns them on from the headings' menu.
+ * time, date added and Offline. Artwork and preview waveforms start visible.
+ * Prep colour is a stripe at the row's left edge, Energy is five pips coloured
+ * by level, and album, label and bitrate start off in the headings' menu.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { enableViewShell } from "./helpers";
@@ -18,7 +17,7 @@ const columnMenu = (page: Page) => page.getByRole("menu", { name: "Columns" });
 
 /** The headings as the DJ reads them, left to right. */
 async function headingNames(page: Page): Promise<string[]> {
-  return (await headings(page).allInnerTexts()).map((text) => text.replace(/[▲▼↑↓]/g, "").trim().toLowerCase());
+  return (await headings(page).evaluateAll(elements => elements.map(el => el.getAttribute("aria-label") ?? (el as HTMLElement).innerText))).map((text) => text.replace(/[▲▼↑↓]/g, "").trim().toLowerCase());
 }
 
 async function open(page: Page) {
@@ -29,7 +28,7 @@ async function open(page: Page) {
   await expect(rows(page).first()).toBeVisible();
 }
 
-const DEFAULTS = ["#", "title", "artist", "bpm", "key", "energy", "mytags", "time", "date added"];
+const DEFAULTS = ["#", "artwork", "title", "artist", "preview waveform", "bpm", "key", "energy", "mytags", "time", "date added", "offline"];
 
 /** A colour as the browser computes it, for comparing with a token. */
 async function background(locator: Locator): Promise<string> {
@@ -219,7 +218,7 @@ test("the optional columns are offered off, and turning one on shows it in its p
   await headings(page).filter({ hasText: /^artist/i }).click({ button: "right" });
   const menu = columnMenu(page);
   await expect(menu).toBeVisible();
-  for (const name of ["Artwork", "Album", "Label", "Bitrate", "Preview"]) {
+  for (const name of ["Album", "Label", "Bitrate"]) {
     await expect(menu.getByRole("menuitemcheckbox", { name })).toHaveAttribute("aria-checked", "false");
   }
   // Only what the Library view offers: no upstream catalogue.
@@ -227,7 +226,7 @@ test("the optional columns are offered off, and turning one on shows it in its p
 
   await menu.getByRole("menuitemcheckbox", { name: "Album" }).click();
   await page.keyboard.press("Escape");
-  const withAlbum = ["#", "title", "artist", "album", "bpm", "key", "energy", "mytags", "time", "date added"];
+  const withAlbum = ["#", "artwork", "title", "artist", "preview waveform", "album", "bpm", "key", "energy", "mytags", "time", "date added", "offline"];
   expect(await headingNames(page)).toEqual(withAlbum);
   await expect(working(page).locator('[role="gridcell"][data-col="album"]').filter({ hasText: /\S/ }).first()).toBeVisible();
 
@@ -260,4 +259,51 @@ test("the old layout's columns are not changed by the Library view's", async ({ 
   await expect(page.getByTestId("shell")).toHaveCount(0);
   await expect(page.getByRole("columnheader", { name: "Track Title" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Bitrate" })).toHaveCount(0);
+});
+
+test("an older saved layout gains media once and keeps a later decision to hide it", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("rbl.columns.v2.libraryView")) {
+      localStorage.setItem("rbl.columns.v2.libraryView", JSON.stringify({ order: ["title", "artist", "myTag"], widths: {} }));
+    }
+  });
+  await open(page);
+  expect(await headingNames(page)).toEqual(["#", "artwork", "title", "artist", "preview waveform", "mytags", "offline"]);
+  for (const label of ["Artwork", "Preview waveform"]) {
+    await headings(page).filter({ hasText: /^title/i }).click({ button: "right" });
+    await columnMenu(page).getByRole("menuitemcheckbox", { name: label, exact: true }).click();
+    await page.keyboard.press("Escape");
+  }
+  await page.reload();
+  await expect(rows(page).first()).toBeVisible();
+  expect(await headingNames(page)).toEqual(["#", "title", "artist", "mytags", "offline"]);
+});
+
+test("MyTags and their overflow count stay on one line with the same baseline", async ({ page }) => {
+  await open(page);
+  const cells = rows(page).locator('[data-col="myTag"]').filter({ has: page.locator('[data-tag]') });
+  await expect(cells.nth(1)).toBeVisible();
+  // Whole tag names and +N deliberately replace truncated summary strings.
+  // Resize real cells: replacing their textContent would erase that renderer.
+  await cells.first().locator('[data-tag]').first().evaluate(el => { el.textContent = "A very long tag name ".repeat(30); });
+  await cells.first().evaluate(el => { (el as HTMLElement).style.width = "30px"; });
+  await cells.nth(1).evaluate(el => { (el as HTMLElement).style.width = "500px"; });
+  const more = cells.first().locator('[data-more]:not([data-hidden])');
+  const tag = cells.nth(1).locator('[data-tag]:not([data-hidden])').first();
+  await expect(more).toBeVisible();
+  await expect(tag).toBeVisible();
+  const measure = (element: Locator) => element.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const cell = el.closest('[role="gridcell"]')!;
+    return { height: el.getBoundingClientRect().height,
+      lines: new Set([...range.getClientRects()].map(rect => rect.top)).size,
+      offset: range.getBoundingClientRect().top - cell.getBoundingClientRect().top,
+      whiteSpace: getComputedStyle(el).whiteSpace };
+  });
+  expect(await measure(more)).toEqual(await measure(tag));
+  expect(await measure(tag)).toMatchObject({ lines: 1, whiteSpace: "nowrap" });
+  for (const item of [more, tag]) {
+    expect(await item.evaluate(el => el.getBoundingClientRect().right <= el.closest('[role="gridcell"]')!.getBoundingClientRect().right)).toBe(true);
+  }
 });

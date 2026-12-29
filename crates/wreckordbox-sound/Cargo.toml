@@ -1,0 +1,24 @@
+[package]
+name = "wreckordbox-sound"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Sound: a measurement of how a track sounds, as an audio embedding of each ten seconds of it, and similarity read from it."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+# The decoder the tempo, key and waveform analysis reads through.
+rbl-audio = { path = "../rbl-audio" }
+# The transform `rbl-analysis` uses, and the resampler `rbl-audio` uses.
+realfft = "3"
+rubato = "0.16"
+base64 = "0.22"
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tempfile = "3"

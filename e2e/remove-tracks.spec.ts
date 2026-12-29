@@ -190,7 +190,7 @@ test("Delete in the Tag List asks first, and Cancel keeps every track", async ({
   });
   await page.keyboard.press("Backspace");
   await expect(status(page)).toContainText("Removed 2 tracks from the Tag List.");
-  await expect(page.getByTestId("browser-title")).toHaveText("Tag List (1 Tracks)");
+  await expect(page.getByTestId("browser-title")).toHaveText("Tag List (1 Track)");
 });
 
 test("a read-only library explains the lock and writes nothing", async ({ page }) => {

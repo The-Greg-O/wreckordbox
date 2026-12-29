@@ -192,7 +192,7 @@ static WATCHING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 fn tells_the_queue(event: &str) -> bool {
     matches!(
         event,
-        "sidecar_changed" | "facts_reattached" | "library_changed"
+        "sidecar_changed" | "facts_reattached" | "library_changed" | "grid_changed"
     ) || event == wreckordbox_service::review_runs::REVIEW_DECIDED
 }
 
@@ -266,9 +266,21 @@ pub async fn review_waiting(
 pub async fn review_accept(
     state: tauri::State<'_, Arc<AppState>>,
     rows: Vec<RowToken>,
+    skip_changed: Option<bool>,
 ) -> AppResult<Value> {
     let state = Arc::clone(&state);
-    blocking("review_accept", move || accept(&state, &rows)).await
+    blocking("review_accept", move || {
+        if skip_changed.unwrap_or(false) {
+            Ok(decision(ask(
+                &state,
+                commands::REVIEW_ACCEPT,
+                json!({"rows": rows, "skip_changed": true, "source": dj()}),
+            )?))
+        } else {
+            accept(&state, &rows)
+        }
+    })
+    .await
 }
 
 /// Rejects the chosen Facts.
@@ -280,9 +292,21 @@ pub async fn review_accept(
 pub async fn review_reject(
     state: tauri::State<'_, Arc<AppState>>,
     facts: Vec<i64>,
+    rows: Option<Vec<RowToken>>,
 ) -> AppResult<Value> {
     let state = Arc::clone(&state);
-    blocking("review_reject", move || reject(&state, &facts)).await
+    blocking("review_reject", move || {
+        if let Some(rows) = rows {
+            Ok(decision(ask(
+                &state,
+                commands::REVIEW_REJECT,
+                json!({"rows": rows, "skip_changed": true, "source": dj()}),
+            )?))
+        } else {
+            reject(&state, &facts)
+        }
+    })
+    .await
 }
 
 /// The suggestions standing rejected.

@@ -158,18 +158,20 @@ fn device_thread(
     underruns: &Arc<Underruns>,
 ) {
     let probe = Arc::new(SignalProbe::default());
-    let stream = match build_stream(render, wanted, wish, health, Arc::clone(&probe), Arc::clone(underruns)) {
-        Ok((stream, rate)) => {
+    let (stream, route) = match build_stream(render, wanted, wish, health, Arc::clone(&probe), Arc::clone(underruns)) {
+        Ok((stream, rate, route)) => {
             if ready.send(Ok(rate)).is_err() {
                 return;
             }
-            stream
+            (stream, route)
         }
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
+
+    send_to_output(route.as_deref());
 
     // A stop is not taken at once: see `LINGER`. Until it is due, the thread
     // waits on the channel rather than on the clock, so a start that arrives
@@ -214,6 +216,9 @@ fn device_thread(
                 if let Err(e) = stream.play() {
                     tracing::error!(error = %e, "the audio device would not start");
                 }
+                // Sent again at each start: a stream the sound server made
+                // only now is sent as soon as it appears.
+                send_to_output(route.as_deref());
             }
             Ask::Stop => due = Some(Instant::now() + LINGER),
             Ask::Quit => break,
@@ -230,6 +235,17 @@ fn device_thread(
 /// the signal left the callback and was lost after it.
 fn log_signal(what: &str, report: SignalReport) {
     tracing::info!(callbacks = report.callbacks, peak = report.peak, audible = report.audible(), "{what}");
+}
+
+/// Sends this app's streams to the sound server's output chosen for them,
+/// where there is one (Linux; see `system_output`).
+fn send_to_output(route: Option<&str>) {
+    #[cfg(target_os = "linux")]
+    if let Some(sink) = route {
+        crate::system_output::send_to(sink);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = route;
 }
 
 /// One output the audio can go to.
@@ -249,6 +265,15 @@ pub struct AudioDevice {
 /// offering it would be offering a choice that does not survive a restart.
 #[must_use]
 pub fn output_devices() -> Vec<AudioDevice> {
+    // On a Linux desktop the choice is among the sound server's outputs,
+    // not ALSA's names: see `system_output`.
+    #[cfg(target_os = "linux")]
+    {
+        let sinks = crate::system_output::sinks();
+        if !sinks.is_empty() {
+            return sinks;
+        }
+    }
     let host = cpal::default_host();
     let Ok(devices) = host.output_devices() else { return Vec::new() };
     devices
@@ -262,6 +287,12 @@ pub fn output_devices() -> Vec<AudioDevice> {
 /// The one the engine opens when nothing has been chosen.
 #[must_use]
 pub fn default_output_device() -> Option<AudioDevice> {
+    // On Linux, the machine's own speakers when the sound server has them:
+    // the app's sound stays apart from the desktop's unless the DJ says otherwise.
+    #[cfg(target_os = "linux")]
+    if let Some(own) = crate::system_output::own_speakers(&crate::system_output::sinks()) {
+        return Some(own.clone());
+    }
     let device = cpal::default_host().default_output_device()?;
     let id = device.id().ok()?;
     Some(AudioDevice { id: id.to_string(), name: device.to_string() })
@@ -327,8 +358,23 @@ fn build_stream(
     health: Arc<HealthMeter>,
     probe: Arc<SignalProbe>,
     underruns: Arc<Underruns>,
-) -> Result<(cpal::Stream, u32)> {
+) -> Result<(cpal::Stream, u32, Option<String>)> {
     let host = cpal::default_host();
+    // A sound server's output (Linux, `system_output`) is not a device cpal
+    // opens: the stream is opened on the default device and sent there by
+    // `route` once it exists. With none chosen, that is the machine's own
+    // speakers where the server has them.
+    #[cfg(not(target_os = "linux"))]
+    let route: Option<String> = None;
+    #[cfg(target_os = "linux")]
+    let (wanted, route) = {
+        let sink = match wanted {
+            Some(id) => crate::system_output::sink_of(id).map(str::to_owned),
+            None => crate::system_output::own_speakers(&crate::system_output::sinks())
+                .and_then(|own| crate::system_output::sink_of(&own.id).map(str::to_owned)),
+        };
+        (if sink.is_some() { None } else { wanted }, sink)
+    };
     // The named one if it is there, and the default if it is not: a device
     // that has been unplugged since it was chosen should not stop the app
     // making a sound.
@@ -380,7 +426,7 @@ fn build_stream(
         Ok(period) => tracing::info!(period, rate, "audio output period"),
         Err(e) => tracing::debug!(error = %e, "the audio device would not say its period"),
     }
-    Ok((stream, rate))
+    Ok((stream, rate, route))
 }
 
 /// The device's own buffer never reaches this in practice; a callback asking

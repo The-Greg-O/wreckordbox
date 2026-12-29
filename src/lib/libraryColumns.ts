@@ -23,9 +23,10 @@ import { COLOR_NAMES } from "@/lib/trackFilter";
  */
 export const LIBRARY_CATALOGUE: readonly ColumnSpec[] = [
   { key: "trackNo", label: "#", width: 36, align: "right", sortable: true, fixed: true },
-  { key: "artwork", label: "Artwork", width: 32, sortable: false },
+  { key: "artwork", label: "Artwork", width: 28, sortable: false },
   { key: "title", label: "Title", width: 260, sortable: true },
   { key: "artist", label: "Artist", width: 160, sortable: true },
+  { key: "preview", label: "Preview waveform", width: 144, sortable: false },
   { key: "album", label: "Album", width: 180, sortable: true },
   { key: "label", label: "Label", width: 140, sortable: true },
   { key: "bpm", label: "BPM", width: 52, align: "right", sortable: true },
@@ -35,12 +36,15 @@ export const LIBRARY_CATALOGUE: readonly ColumnSpec[] = [
   { key: "duration", label: "Time", width: 56, align: "right", sortable: true },
   { key: "bitrate", label: "Bitrate", width: 80, align: "right", sortable: true },
   { key: "dateAdded", label: "Date added", width: 100, align: "right", sortable: true },
-  { key: "preview", label: "Preview", width: 128, sortable: false },
+  // Offline copies (`lib/offline.ts`): offline, streaming, copying or STALE.
+  { key: "offline", label: "Offline", width: 104, sortable: false },
 ];
 
 /** On show in a fresh profile, after `#`: design/requirements.md, "Library". */
 const DEFAULT_ORDER: readonly ColumnKey[] = [
-  "title", "artist", "bpm", "key", "rating", "myTag", "duration", "dateAdded",
+  "artwork", "title", "artist", "preview", "bpm", "key", "rating", "myTag", "duration", "dateAdded",
+  // On show by default (DJ, 2026-11-28): which tracks are local must be obvious.
+  "offline",
 ];
 
 /** Offered in the headings' menu, off by default. */
@@ -59,6 +63,28 @@ const OFFERED = new Set(LIBRARY_MENU.map((column) => column.key));
 
 /** Where the Library view keeps its choice, apart from the old layout's tables. */
 export const LIBRARY_COLUMNS_STORAGE_KEY = "rbl.columns.v2.libraryView";
+
+/** Version of the default-on additions already offered to this profile. */
+export const LIBRARY_COLUMNS_VERSION = 2;
+
+/** Run additions only on older stored layouts; later hiding is a lasting choice. */
+export function migrateLibraryColumns(value: unknown): Layout {
+  const layout = sanitiseLibrary(value);
+  const version = typeof value === "object" && value !== null && "version" in value
+    ? value.version : 0;
+  if (typeof version === "number" && version >= LIBRARY_COLUMNS_VERSION) return layout;
+  const order = [...layout.order];
+  if (typeof version !== "number" || version < 1) {
+    if (!order.includes("artwork")) order.splice(order.indexOf("title"), 0, "artwork");
+    if (!order.includes("preview")) {
+      const artist = order.indexOf("artist");
+      order.splice(artist < 0 ? slotOf(order, "preview") : artist + 1, 0, "preview");
+    }
+  }
+  // Version 2: the Offline column, at the end.
+  if (!order.includes("offline")) order.push("offline");
+  return { ...layout, order };
+}
 
 export function libraryDefaultLayout(): Layout {
   return { order: [...DEFAULT_ORDER], widths: {} };

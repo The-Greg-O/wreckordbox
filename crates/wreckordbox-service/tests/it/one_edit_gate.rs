@@ -82,14 +82,14 @@ fn the_host_every_edit_needs_is_lent_only_by_the_protected_gate() {
         .unwrap();
 
     // Every writing method of the core takes the host. It is read once, in
-    // `change`, which maps the core's protection refusal to
-    // `library_protected`.
+    // `guarded` (what `change` and an import's edit both go through), which
+    // maps the core's protection refusal to `library_protected`.
     assert_eq!(
         library.matches("self.host").count(),
         1,
-        "library.rs reads `self.host` outside `OpenLibrary::change`"
+        "library.rs reads `self.host` outside `OpenLibrary::guarded`"
     );
-    let gate = &library[library.find("fn change<").expect("OpenLibrary::change")..];
+    let gate = &library[library.find("fn guarded<").expect("OpenLibrary::guarded")..];
     let gate = &gate[..gate.find("\n    }\n").unwrap()];
     assert!(gate.contains("self.host"));
     assert!(

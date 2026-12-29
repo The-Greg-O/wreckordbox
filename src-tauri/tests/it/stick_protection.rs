@@ -419,7 +419,7 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
         run(commands::back_up_library(rig.app.state())),
     );
     call("start_backup");
-    protected("start_backup", commands::start_backup(rig.app.state()));
+    protected("start_backup", run(commands::start_backup(rig.app.state())));
     call("delete_backup");
     protected(
         "delete_backup",
@@ -456,6 +456,14 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
         undo.to_string().contains("GIGSTICK is protected"),
         "undo_edit: {undo}"
     );
+    // Row Undo cannot traverse an unrelated entry (including a key edit
+    // with audio on this Stick), even with a guessed receipt. This rig has
+    // no Ledger, so the refusal here is the receipt's; the guard on the
+    // kind of edit and Stick Protection are reached with real receipts in
+    // `row_undo_with_a_real_receipt_...` below (review 5.1).
+    call("undo_edit_bound");
+    let bound = run(commands::undo_edit_bound(handle.clone(), rig.app.state(), i64::MAX)).unwrap_err();
+    assert_eq!(bound.kind, rbxport_lib::ErrorKind::Conflict);
     call("analyse_track");
     // Analysis writes the key tag through this, after the Library has it.
     assert!(rbxport_lib::key_tag::write_analysis_key_tag(
@@ -489,6 +497,290 @@ fn every_writer_is_refused_on_a_protected_stick_and_writes_nothing() {
     listed.sort_unstable();
     called.sort_unstable();
     assert_eq!(called, listed, "this test calls every Stick writer");
+}
+
+/// As [`rig`], hosting the Library service, so every edit has a Ledger
+/// entry and Review's row Undo a real receipt. The Library is in `library`
+/// under the rig's folder.
+fn hosted_rig(library: &str) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(library);
+    std::fs::create_dir_all(&folder).unwrap();
+    let location = fixture::build(&folder, Shape::default()).unwrap();
+    let state = AppState::with_backups(dir.path().join("backups"));
+    let db = Db::open(location.clone(), OpenMode::ReadOnly).unwrap();
+    let (index, _) = rbl_index::load(&db).unwrap();
+    state.set_library(index, false, db.schema().db_version, 0, location.clone());
+    let app = tauri::test::mock_app();
+    app.manage(Arc::new(state));
+    app.manage(Arc::new(rbxport_lib::grid::GridEditor::at(
+        &dir.path().join("editor"),
+    )));
+    let config = wreckordbox_service::Config {
+        runtime_dir: dir.path().join("run"),
+        idle_exit: None,
+        recovery_dir: dir.path().join("backups"),
+    };
+    rbxport_lib::service_host::host_with(app.handle(), &location, &config).unwrap();
+    run(rbxport_lib::service_host::set_library_protection(
+        app.state::<Arc<AppState>>(),
+        false,
+    ))
+    .unwrap();
+    let sticks = tempfile::tempdir().unwrap();
+    let stick = sticks.path().join("GIGSTICK");
+    std::fs::create_dir_all(stick.join("Contents")).unwrap();
+    std::fs::write(stick.join("Contents/keep.txt"), b"the DJ's").unwrap();
+    std::fs::write(stick.join(STAND_IN_MARKER), b"").unwrap();
+    Rig {
+        dir,
+        app,
+        sticks,
+        stick,
+    }
+}
+
+/// The receipt Review's row Undo would hold for the edit now first in Undo.
+fn receipt(rig: &Rig) -> i64 {
+    rig.state()
+        .core()
+        .history()
+        .lock()
+        .latest_ledger_entry()
+        .expect("the edit first in Undo has a Ledger entry")
+}
+
+/// Review 5.1: with the real receipt of the edit first in Undo, the row
+/// Undo still refuses a key edit (it takes back only what Review accepts:
+/// a track's values, its tags, a Sidecar-only dimension), whether the
+/// Stick holding the audio is locked or not, and nothing on the Stick or in
+/// the Library changes. The plain Undo then takes it back.
+/// The Assistant's commands refuse a working folder on a protected Stick,
+/// in the Library, or one whose files are links onto the Stick, before
+/// they write anything (wbx-daa), through the app's own checks
+/// (`assistant::forbidden` and `assistant::removable`), not stand-ins.
+#[test]
+fn the_assistant_refuses_a_folder_on_a_stick_in_the_library_or_linked_onto_a_stick() {
+    use rbxport_lib::assistant::{self, files::Agent, launch::Terminal};
+    fn refused<T: std::fmt::Debug>(
+        name: &str,
+        result: Result<T, rbxport_lib::AppError>,
+        says: &str,
+    ) {
+        let error = result.expect_err(name);
+        assert!(error.message.contains(says), "{name}: {}", error.message);
+    }
+    let rig = rig();
+    let before = bytes(&rig.stick);
+    let library = rig
+        .state()
+        .location()
+        .unwrap()
+        .master_db
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let library_before = bytes(&library);
+    let text = |p: &Path| Some(p.to_string_lossy().into_owned());
+    let launch = |agent: Agent, folder: &Path| {
+        run(assistant::assistant_launch(
+            rig.app.state(),
+            agent,
+            None,
+            text(folder),
+            "hi".into(),
+            Terminal::Custom,
+            Some("/usr/bin/true".into()),
+            None,
+        ))
+    };
+    for (folder, says) in [
+        (rig.stick.join("assistant"), "Stick"),
+        (rig.stick.clone(), "Stick"),
+        (library.join("assistant"), "inside the Library"),
+    ] {
+        for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::Grok] {
+            refused(
+                "assistant_plan",
+                run(assistant::assistant_plan(
+                    rig.app.state(),
+                    agent,
+                    text(&folder),
+                )),
+                says,
+            );
+            refused(
+                "assistant_set_up",
+                run(assistant::assistant_set_up(
+                    rig.app.state(),
+                    agent,
+                    text(&folder),
+                    Vec::new(),
+                )),
+                says,
+            );
+            refused("assistant_launch", launch(agent, &folder), says);
+        }
+    }
+    // A folder of its own whose managed files are links onto the Stick.
+    let work = tempfile::tempdir().unwrap();
+    let linked = work.path().join("assistant");
+    std::fs::create_dir(&linked).unwrap();
+    std::os::unix::fs::symlink(&rig.stick, linked.join(".codex")).unwrap();
+    std::os::unix::fs::symlink(&rig.stick, linked.join(".wreckordbox")).unwrap();
+    std::os::unix::fs::symlink(
+        rig.stick.join("Contents/keep.txt"),
+        linked.join("AGENTS.md"),
+    )
+    .unwrap();
+    refused(
+        "assistant_plan",
+        run(assistant::assistant_plan(
+            rig.app.state(),
+            Agent::Codex,
+            text(&linked),
+        )),
+        "link",
+    );
+    refused(
+        "assistant_set_up",
+        run(assistant::assistant_set_up(
+            rig.app.state(),
+            Agent::Codex,
+            text(&linked),
+            Vec::new(),
+        )),
+        "link",
+    );
+    refused("assistant_launch", launch(Agent::Claude, &linked), "link");
+    // A link to the Stick as the folder itself is refused as the Stick.
+    let shortcut = work.path().join("shortcut");
+    std::os::unix::fs::symlink(&rig.stick, &shortcut).unwrap();
+    refused(
+        "assistant_plan",
+        run(assistant::assistant_plan(
+            rig.app.state(),
+            Agent::Claude,
+            text(&shortcut),
+        )),
+        "Stick",
+    );
+    assert_eq!(
+        bytes(&rig.stick),
+        before,
+        "nothing was written to the Stick"
+    );
+    assert_eq!(
+        bytes(&library),
+        library_before,
+        "nothing was written in the Library"
+    );
+}
+
+#[test]
+fn row_undo_with_a_real_receipt_refuses_a_key_edit_and_writes_nothing_to_the_stick() {
+    let rig = hosted_rig("library");
+    let handle = rig.app.handle().clone();
+    let (_audio, track) = track_on_stick(&rig);
+    rig.unlock();
+    run(details::set_track_field(
+        handle.clone(),
+        rig.app.state(),
+        vec![track.clone()],
+        "key".into(),
+        "Fm".into(),
+        Some(true),
+    ))
+    .unwrap();
+    let entry = receipt(&rig);
+    let key = || {
+        run(details::track_details(rig.app.state(), track.clone()))
+            .unwrap()
+            .key
+    };
+    let key_set = key();
+    for locked in [true, false] {
+        if locked {
+            rig.lock();
+        } else {
+            rig.unlock();
+        }
+        let before = bytes(&rig.stick);
+        assert_eq!(receipt(&rig), entry, "the key edit is still first in Undo");
+        let bound = run(commands::undo_edit_bound(
+            handle.clone(),
+            rig.app.state(),
+            entry,
+        ))
+        .unwrap_err();
+        assert_eq!(
+            bound.kind,
+            rbxport_lib::ErrorKind::Conflict,
+            "locked={locked}: {bound:?}"
+        );
+        assert_eq!(bytes(&rig.stick), before, "locked={locked}: the Stick");
+        assert_eq!(key(), key_set, "locked={locked}: the Library's key");
+    }
+    // It was the kind of edit that was refused: the menu's Undo takes the
+    // same entry back (the Stick is unlocked now).
+    run(commands::undo_edit(handle.clone(), rig.app.state())).unwrap();
+    assert_ne!(key(), key_set);
+}
+
+/// Review 5.1: with the real receipt of a track edit, the row Undo on a
+/// Library that is on a protected Stick is refused by Stick Protection,
+/// and the edit stays.
+#[test]
+fn row_undo_with_a_real_receipt_is_refused_on_a_library_on_a_protected_stick() {
+    let rig = hosted_rig("GIGSTICK");
+    let handle = rig.app.handle().clone();
+    let track = track_id(0);
+    let title = || {
+        run(details::track_details(rig.app.state(), track.clone()))
+            .unwrap()
+            .title
+    };
+    let original = title();
+    run(details::set_track_field(
+        handle.clone(),
+        rig.app.state(),
+        vec![track.clone()],
+        "title".into(),
+        "Renamed".into(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(title(), "Renamed");
+    let entry = receipt(&rig);
+    // The Library's folder is a Stick now, and nobody unlocked it.
+    let library = rig.dir.path().join("GIGSTICK");
+    std::fs::write(library.join(STAND_IN_MARKER), b"").unwrap();
+    let database = std::fs::read(library.join("master.db")).ok();
+    // The Library's own refusal for a Stick it is on (not a Conflict: the
+    // receipt is right and the edit is of a kind the row Undo takes back).
+    let refused = run(commands::undo_edit_bound(
+        handle.clone(),
+        rig.app.state(),
+        entry,
+    ))
+    .unwrap_err();
+    assert_ne!(
+        refused.kind,
+        rbxport_lib::ErrorKind::Conflict,
+        "{refused:?}"
+    );
+    assert!(
+        refused.message.contains("GIGSTICK is protected") && refused.message.contains("unlock"),
+        "{refused:?}"
+    );
+    assert_eq!(title(), "Renamed", "the edit stays");
+    if let Some(database) = database {
+        assert_eq!(std::fs::read(library.join("master.db")).unwrap(), database);
+    }
+    // Not the receipt: with the Stick's marker gone the same receipt undoes it.
+    std::fs::remove_file(library.join(STAND_IN_MARKER)).unwrap();
+    run(commands::undo_edit_bound(handle, rig.app.state(), entry)).unwrap();
+    assert_eq!(title(), original);
 }
 
 #[test]
@@ -986,10 +1278,19 @@ fn registered() -> BTreeSet<String> {
 /// chooses: a new file-writing command fails the guard until it is guarded
 /// or added here after that check.
 const APP_FILE_WRITERS: &[&str] = &[
+    // The copy of the Library (wbx-689): copied into the app's own data
+    // folder, then loaded as at startup (the Library's caches); the
+    // rekordbox Library is only read.
+    "make_library_copy",
+    "open_real_library",
     // The Library, its analysis files and caches, under Library Protection
     // (and, on a Stick-classified volume, Stick Protection at the Library's
     // own edit boundary); the app's state folder (stick_unlock's record).
     "add_artwork",
+    // The Assistant's working folder, which it refuses on a Stick or any
+    // removable drive, in the Library, the Sidecar or the app's folders.
+    "assistant_launch",
+    "assistant_set_up",
     "add_cue",
     "add_loop",
     "add_to_tag_list",
@@ -1035,7 +1336,12 @@ const APP_FILE_WRITERS: &[&str] = &[
     "set_track_rating",
     "stick_unlock",
     "undo_edit",
+    "undo_edit_bound",
     "use_default_library",
+    // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs):
+    // a fixed folder in the DJ's home, never a chosen place or a Stick.
+    "cli_tool_install",
+    "cli_tool_remove",
     // Stick load reports kept in the app's state folder (wbx-71), never on a Stick.
     "stick_load_report_dismiss",
     "stick_load_report_reserve",
@@ -1045,6 +1351,29 @@ const APP_FILE_WRITERS: &[&str] = &[
 /// Every registered command that cannot write to a Stick: a new command
 /// must be added here or to `STICK_WRITERS`, after deciding which it is.
 const NOT_STICK_WRITERS: &[&str] = &[
+    // Refuse a folder on a Stick or removable drive before writing (assistant/files.rs).
+    "assistant_launch",
+    "assistant_plan",
+    "assistant_register",
+    "assistant_set_up",
+    "assistant_status",
+    // Per-user lookup sources config file, never on a Stick (sources.rs).
+    "sources_read",
+    "sources_save",
+    "sources_clear",
+    "sources_set_cli_read",
+    // Links in ~/.local/bin to the CLI inside the macOS app (cli_tool.rs).
+    "cli_tool_install",
+    "cli_tool_remove",
+    "cli_tool_status",
+    // The copy of the Library (wbx-689): the app's own data folder and the
+    // choice in it, read from the rekordbox Library; never a Stick.
+    "cancel_library_copy",
+    "library_copy_state",
+    "make_library_copy",
+    "make_library_copy_mine",
+    "open_real_library",
+    "switch_library_copy",
     "begin_ledger_operation",
     "finish_ledger_operation",
     "add_artwork",
@@ -1055,6 +1384,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "add_tracks_to_playlist",
     "adopt_library_protection",
     "analysis_stages",
+    "app_build",
     "app_diagnostics",
     "app_version",
     "audio_devices",
@@ -1077,6 +1407,18 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "deck_clear_loop",
     "deck_key_shift",
     "deck_load",
+    // Offline copies (offline.rs): the settings are in the data folder and
+    // the copies in the offline folder, which is wreckordbox's own unless the
+    // DJ chooses one. A chosen folder is checked with stick_guard when it is
+    // chosen, and every copy, refresh and removal enters stick_guard for it
+    // as well, so a folder on a protected Stick is refused. Not called by the
+    // protected-Stick test above: under test there is no data folder.
+    "offline_check",
+    "offline_make",
+    "offline_refresh",
+    "offline_remove",
+    "offline_set_settings",
+    "offline_status",
     "deck_loop_active",
     "deck_master_tempo",
     "deck_metronome",
@@ -1131,6 +1473,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "import_usb",
     "import_xml",
     "intake_colours",
+    "intake_configure",
     "intake_counts",
     "intake_queue",
     "intake_set_prep_colour",
@@ -1142,6 +1485,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "intake_tag_panel",
     "itunes_default_library",
     "itunes_library_at",
+    "assistants_propose_only",
     "library_problem",
     "library_protection",
     "library_summary",
@@ -1205,6 +1549,9 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "review_reject",
     "review_rejected",
     "review_reopen",
+    "set_plan_read",
+    "set_plan_change",
+    "set_plan_rows",
     "review_waiting",
     "run_edit_command",
     "run_menu_item",
@@ -1221,6 +1568,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "set_channel_band",
     "set_channel_kill",
     "set_channel_trim",
+    "set_assistants_propose_only",
     "set_crossfade",
     "set_cue_colour",
     "set_cue_comment",
@@ -1264,12 +1612,15 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "track_cues",
     "track_details",
     "track_lookups",
+    // Reads the Sidecar's lyrics through the service; writes nothing.
+    "track_lyrics",
     "track_missing",
     "track_pcm_waveform",
     "track_phrases",
     "track_playlists",
     "track_vocals",
     "track_waveform",
+    "tracks_missing",
     "unanalysed_tracks",
     "use_default_library",
     "validate_export_files",
@@ -1350,6 +1701,7 @@ fn every_registered_command_is_classified_and_every_stick_writer_passes_the_guar
         let indirect = [
             "set_track_field",
             "undo_edit",
+            "undo_edit_bound",
             "redo_edit",
             "analyse_track",
             "back_up_library",
@@ -1531,11 +1883,13 @@ const SERVICE_GUARDS: &[&str] = &[
 const SERVICE_STICK_WRITERS: &[&str] = &["stems.write", "sticks.load"];
 
 const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
+    "mcp.snapshot",
     "decisions.answer", "decisions.create", "decisions.decide", "decisions.get", "decisions.list",
     "facts.kinds", "facts.of_track", "facts.record", "facts.standing",
     "history.list", "history.tracks",
-    "intake.colours", "intake.counts", "intake.list", "intake.problems", "intake.set_tags", "intake.tag_panel",
-    "intensity.cancel", "intensity.measure", "intensity.show",
+    "intake.colours", "intake.configure", "intake.counts", "intake.list", "intake.problems", "intake.set_tags", "intake.tag_panel",
+    "intensity.calibration", "intensity.cancel", "intensity.list", "intensity.measure", "intensity.show",
+    "grid.first_beat",
     // Rebuild from a Stick (wbx-b1d): the Stick only read, without recovery
     // or a lock made; the Library written through the core.
     "library.rebuild_from_stick",
@@ -1544,6 +1898,10 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // Lyrics (wbx-f6v): Sidecar records and reads; audio tags are only read.
     "lyrics.import_embedded", "lyrics.list", "lyrics.search", "lyrics.set", "lyrics.show",
     "mutants.clear", "mutants.create", "mutants.edit", "mutants.get", "mutants.list", "mutants.remove",
+    // The Name style check: a read, and Facts recorded in the Sidecar.
+    "names.check", "names.propose",
+    // Sound profiles: Sidecar records and reads; audio is only read.
+    "sound.list", "sound.prepare", "sound.record", "sound.show", "sound.similar",
     "mytags.assign", "mytags.create", "mytags.create_category", "mytags.delete", "mytags.list",
     "mytags.merge", "mytags.move", "mytags.of_track", "mytags.rename", "mytags.reorder",
     "mytags.tracks", "mytags.unassign",
@@ -1553,8 +1911,17 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // refuses a Library on a protected Stick; it writes no Stick itself.
     "projection.apply", "projection.plan",
     "projection.mytags.apply", "projection.mytags.plan",
+    // Filling missing artwork (wbx-gpx): embedded covers are only read from
+    // the audio files; the sleeve is written through the Library core's one
+    // edit, whose write guard refuses a Library on a protected Stick.
+    "tracks.artwork.fill",
+    // Import (s-import): the audio files are only read where they stand;
+    // the new rows are written through the Library core's one edit, whose
+    // write guard refuses a Library on a protected Stick.
+    "tracks.import",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
+    "assistants.propose_only.get", "assistants.propose_only.set",
     "protection.get", "protection.set",
     // Review (wbx-27): a read, a Library edit through the core, a Sidecar entry.
     "review.accept", "review.reject", "review.rejected", "review.reopen", "review.waiting",
@@ -1564,12 +1931,39 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     "runs.spills.list", "runs.spills.show", "runs.spills.replay", "runs.spills.discard",
     "schema.check", "schema.convert",
     // Set plans (wbx-39): Sidecar only; never the Library or a Stick.
-    "setplans.build", "setplans.check", "setplans.list", "setplans.show",
-    "stems.separate", "stems.show", "stems.status",
-    "sticks.dry_run", "sticks.list",
-    "tracks.get", "tracks.list", "tracks.query", "tracks.rate", "tracks.remove_from_collection",
+    "setplans.playlist",
+    "setplans.to_playlist",
+    "setplans.from_playlist",
+    "setplans.build",
+    "setplans.check",
+    "setplans.delete",
+    "setplans.edit",
+    "setplans.rename",
+    "setplans.history",
+    "setplans.suggest",
+    "setplans.unlink",
+    "setplans.list",
+    "setplans.show",
+    "stems.separate",
+    "stems.show",
+    "stems.status",
+    "sticks.dry_run",
+    "sticks.list",
+    "tracks.get",
+    "tracks.list",
+    "tracks.query",
+    "tracks.rate",
+    "tracks.remove_from_collection",
     "tracks.set_prep_colour",
-    "status", "subscribe", "stop",
+    // Audio file tags (h-file-tags): read only, from an offline copy or the
+    // original through bounded probes; nothing is written anywhere.
+    "tracks.file_tags",
+    // Cues (n-agent-fit): a read of the index, and a Library edit through
+    // the core, whose write guard refuses a Library on a protected Stick.
+    "cues.list", "cues.remove",
+    // What an agent is told about its own proposals: reads only.
+    "facts.preview", "facts.stale",
+    "status", "subscribe", "stop", "whereabouts",
 ];
 
 /// Every command name the service's sources declare: each `const` naming a
@@ -1595,7 +1989,11 @@ fn service_commands(sources: &[(PathBuf, String)]) -> BTreeSet<String> {
             let protocol = path.ends_with("protocol.rs")
                 && matches!(value, "status" | "subscribe" | "stop");
             if protocol
+                || (path.ends_with("whereabouts.rs") && value == "whereabouts")
                 || (value.contains('.')
+                    && !std::path::Path::new(value)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
                     && value
                         .chars()
                         .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.'))

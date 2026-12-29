@@ -32,16 +32,8 @@
   color: var(--c-text-dim);
 }
 
-/* The controls wrap when the window is narrow (wbx-60); the count and
-   Clear follow them, on the last line. */
-.controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-shell-space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
+/* The controls and action group share available space and wrap only when needed. */
+.controls { display: contents; }
 
 .control,
 .choice,
@@ -89,7 +81,7 @@
 }
 
 .text {
-  flex: 0 1 140px;
+  flex: 0 0 14ch;
   min-width: 80px;
   font: inherit;
   color: var(--c-text);
@@ -197,4 +189,53 @@
 .control[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Picks never change a control's footprint. Only chosen values need a summary line. */
+.control { width: max-content; text-align: left; }
+.summary {
+  max-height: 2.6em;
+  overflow: auto;
+  padding: 0 var(--s-shell-space-4);
+  color: var(--role-text-dim);
+  line-height: 1.3;
+}
+.summary:empty { display: none; }
+.count { text-align: right; }
+.actions { display: flex; align-items: center; gap: var(--s-shell-space-2); margin-left: auto; flex: none; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+.energy { display: flex; align-items: center; gap: var(--s-shell-space-2); flex: none; color: var(--role-text); }
+.energy .choice { padding-inline: 0.4em; }
+.energy .choice[aria-pressed="true"] { background: var(--role-accent); color: var(--role-on-accent); border-color: var(--role-accent); }
+
+/* The Energy pick in words ("2 to 4"): a slot wide enough for the longest,
+   so a pick never moves the controls after it. */
+.energySaid {
+  flex: none;
+  min-width: 7ch;
+  color: var(--role-text);
+  white-space: nowrap;
+}
+
+/* One height for every control on the bar, so the row reads as one line of
+   chips rather than boxes of four sizes. */
+.control, .choice, .clear, .text { min-height: 20px; line-height: 16px; }
+.row { padding-block: var(--s-shell-space-3); gap: var(--s-shell-space-3) var(--s-shell-space-4); }
+.text { flex: 1 1 10ch; max-width: 20ch; min-width: 10ch; padding-inline: var(--s-shell-space-3); }
+.text::placeholder { color: var(--role-text-dim); opacity: 1; }
+/* "Any" is how the bar rests, so it is not lit: the accent fill is kept for
+   a level that narrows the list. What is picked is said after the group. */
+.energy .choice[aria-label="Any Energy"][aria-pressed="true"] {
+  background: transparent;
+  color: var(--role-text);
+  border-color: var(--role-control);
+}
+.energySaid { order: 1; min-width: 6ch; color: var(--role-accent); }
+.count { color: var(--role-text); }
+/* With no filter set, Clear and Save have nothing to act on. Where the bar is
+   wide enough to hold them on its one row they are not drawn until the first
+   filter; on a narrower bar they stay, dimmed, so the first pick does not
+   wrap them onto a new row and move the open choices down. */
+.bar { container: filter-bar / inline-size; }
+@container filter-bar (min-width: 1580px) {
+  .actions > button:disabled { display: none; }
 }

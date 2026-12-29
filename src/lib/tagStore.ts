@@ -17,7 +17,8 @@
  * retries them; an unrelated success never clears one, a later success of
  * the same dimension does. A refused write drops what was asked for that
  * dimension (it is not shown as made); a stale one also reads the panel
- * again. A Fact the service could not record is a failure of its own kind.
+ * again. A separate Fact the service could not record is reported by the caller,
+ * not retained as a failed native edit.
  * `settled(track)` waits for every write of a track and answers why any of
  * them failed, so "Mark Clean and next" can wait and stop.
  */
@@ -278,12 +279,8 @@ export class TagStore {
           entry.drop = entry.drop.filter((value) => !write.dropUnmapped.includes(value));
           this.panels.set(entry.track, { panel: answer.panel, failed: null, readAt: new Date() });
           this.failed.delete(key);
-          if (answer.factsNotRecorded.length > 0) {
-            this.failed.set(key, {
-              key, track: write.track, dimension: write.dimension, label: entry.dimension.label,
-              message: answer.factsNotRecorded.join("; "), kind: "not_recorded", terms: write.terms, dropUnmapped: [],
-            });
-          }
+          // The caller reports partial recording once in the status line.
+          // Saved native tags need no retry and must not accumulate as failures.
           if (same(entry.wanted, entry.written) && entry.drop.length === 0) this.entries.delete(key);
         } catch (error) {
           const { message, code } = tagError(error);

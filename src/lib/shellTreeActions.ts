@@ -24,10 +24,19 @@ import { childrenOf, containerOf, subtreeIds } from "./tree";
 export type ShellTreeMenu =
   /** The old tree's menu for a Library list, or the Playlists heading's. */
   | { kind: "tree"; menu: "playlist" | "smartPlaylist" | "folder" | "collection"; node: TreeNode }
+  /** A Set plan draft's menu: Rename, Save as playlist…, Delete. */
+  | { kind: "setPlan"; id: number; row: ShellTreeRow }
   /** The old Devices tree's menu for a Stick's list or Playlists heading; `eject` on the Stick row. */
   | { kind: "stick"; menu: "devicePlaylists" | "deviceFolder" | "devicePlaylist"; node: TreeNode; eject?: TreeNode }
   /** A Stick that can only be ejected from here. */
   | { kind: "eject"; eject: TreeNode };
+
+/** Parse a numeric Set plan id from a tree row id (`set-plan:12`), or null for non-numeric rows (like error). */
+export function setPlanIdFromRowId(rowId: string): number | null {
+  if (!rowId.startsWith("set-plan:")) return null;
+  const n = Number(rowId.slice("set-plan:".length));
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
 
 /** What a drop on a row does. */
 export type ShellDrop =
@@ -85,6 +94,10 @@ export function shellRowMenu(row: ShellTreeRow, sticks: readonly ShellStick[]): 
     case "smartPlaylist":
     case "folder":
       return node ? { kind: "tree", menu: row.kind, node } : null;
+    case "setPlan": {
+      const id = setPlanIdFromRowId(row.id);
+      return id !== null ? { kind: "setPlan", id, row } : null;
+    }
     case "stickPlaylist":
     case "stickFolder":
       return node && (node.kind === "devicePlaylist" || node.kind === "deviceFolder")
@@ -137,8 +150,9 @@ export function shellRowDrop(row: ShellTreeRow, sticks: readonly ShellStick[], d
   return null;
 }
 
-/** Library lists and a Stick's own lists rename in place. */
+/** Library lists, Set plans, and a Stick's own lists rename in place. */
 export function shellRowRenamable(row: ShellTreeRow): boolean {
+  if (row.kind === "setPlan") return setPlanIdFromRowId(row.id) !== null;
   return row.kind === "playlist" || row.kind === "smartPlaylist" || row.kind === "folder" ||
     row.kind === "stickPlaylist" || row.kind === "stickFolder";
 }

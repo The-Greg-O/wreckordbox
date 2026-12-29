@@ -6,6 +6,8 @@
    height, set from the same tokens the component reads, and each group is
    placed at the offset the component works out. */
 .tree {
+  container-type: inline-size;
+  container-name: shell-tree;
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;
@@ -14,6 +16,16 @@
   font-variant-numeric: tabular-nums;
   color: var(--c-text);
 }
+
+/* The tree's own scrollbar: a slim thumb on the panel, in its own column so
+   it never lies over the counts. The default overlay bar drew an outlined
+   thumb on top of the counts, which beside the width handle read as two
+   scrollbars (DJ, hands-on 2026-11-28). */
+.tree::-webkit-scrollbar { width: var(--s-filter-scrollbar-w); }
+.tree::-webkit-scrollbar-track { background: transparent; }
+.tree::-webkit-scrollbar-thumb { background: var(--c-scroll-thumb); border-radius: var(--s-filter-scrollbar-w); }
+.tree::-webkit-scrollbar-thumb:hover { background: var(--c-scrub); }
+.tree::-webkit-scrollbar-button { display: none; }
 
 .content { position: relative; }
 .group { position: absolute; left: 0; right: 0; }
@@ -56,6 +68,10 @@
   border-left-color: var(--c-accent);
   color: var(--c-text);
 }
+/* Under a skin (wbx-k5r): the selected place is written in the emphasised ink. */
+:global(:root[data-skin]) .row[aria-selected="true"], :global(:root[data-skin]) .stick[aria-selected="true"] {
+  color: var(--role-text-bright);
+}
 /* The second list's target (wbx-59): an orange edge, as the design marks it. */
 .row[data-target] {
   border-left-color: var(--c-comment-orange);
@@ -91,14 +107,34 @@
   white-space: nowrap;
 }
 
-/* A Stick's row gives way in order (wbx-45.15): the "Stick ·" word first,
-   then its protection word down to the padlock, and only then the name,
-   whose whole text is the row's title and its name to a reader. */
-.stickLabel {
-  flex: 0 1 auto;
+/* Middle-ellipsis for long Tree labels so shared prefixes keep their ending visible. */
+.nameMid {
+  flex: 1;
   min-width: 0;
+  display: flex;
   overflow: hidden;
   white-space: nowrap;
+}
+.nameStart {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.nameEnd {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+/* A Stick's row gives way cleanly: at narrow Tree widths hide the redundant
+   "Stick ·" prefix entirely rather than clipping it mid-word ("STIC"). */
+.stickLabel {
+  flex: none;
+  white-space: nowrap;
+}
+@container shell-tree (max-width: 245px) {
+  .stickLabel { display: none; }
 }
 /* Never shrunk while the others can give way; clipped with an ellipsis only
    past the room left beside the padlock and Eject. */
@@ -192,3 +228,25 @@
 .row[data-move="into"] { background: var(--c-select); }
 .row[data-move="above"] { box-shadow: inset 0 calc(2 * var(--s-shell-border)) 0 var(--c-accent); }
 .row[data-move="below"] { box-shadow: inset 0 calc(-2 * var(--s-shell-border)) 0 var(--c-accent); }
+
+/* The funnel before an intelligent playlist's name. */
+.smart { flex: none; display: inline-flex; align-items: center; margin-right: var(--s-shell-space-2); color: var(--role-accent); }
+.smart svg { width: 0.85em; height: 0.85em; }
+
+/* The dashed ring before a draft Set plan's name, the saved badge on a linked draft, and the arc on a playlist created from one. */
+.draftMark, .fromPlanMark { flex: none; display: inline-flex; align-items: center; }
+.draftMark { color: var(--c-text-dim); }
+.fromPlanMark { color: var(--role-accent); }
+.draftMark svg, .fromPlanMark svg { width: 0.85em; height: 0.85em; }
+.savedMark {
+  flex: none;
+  font-size: 0.78em;
+  line-height: 1.1;
+  color: var(--role-accent);
+  text-transform: lowercase;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-new-draft="true"] { animation: newDraft 1.2s ease-out 1; }
+}
+@keyframes newDraft { from { background: var(--role-selection); } }

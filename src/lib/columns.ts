@@ -15,7 +15,7 @@ import type { ArtworkMode } from "@/lib/session";
 /** Keys that name a real column. Sortable ones match `SortColumn`. */
 export type ColumnKey =
   | SortColumn
-  | "attr" | "preview" | "artwork" | "summary" | "hotCue" | "myTag" | "cloud";
+  | "attr" | "preview" | "artwork" | "summary" | "hotCue" | "myTag" | "cloud" | "offline";
 
 export interface ColumnSpec {
   key: ColumnKey;
@@ -111,6 +111,10 @@ export const CATALOGUE: readonly ColumnSpec[] = [
   // when the file was created on this machine's file system, read from the
   // file. Not rekordbox's Date Created, which is a date stored in the library.
   { key: "fileCreated", label: "File Created", width: 128, align: "right", sortable: true },
+  // wreckordbox's own: whether the track plays from its offline copy, is
+  // streamed from a cloud mount, is being copied, or has a STALE copy
+  // (`lib/offline.ts`). A row field, not an extra column.
+  { key: "offline", label: "Offline", width: 104, sortable: false },
 ];
 
 /** Ticked in the header menu when nothing has been customised. */
@@ -173,7 +177,9 @@ const MENU_ORDER: readonly ColumnKey[] = [
   "originalArtist", "key", "sampleRate", "bitrate", "bitDepth", "fileName",
   "location", "dateAdded", "dateCreated", "hotCue", "publishTrackInfo", "message",
   "color", "djPlayCount", "myTag", "album", "cloud",
-  // Not in rekordbox's menu: RBXport's own column (#308), after all of its.
+  // Not in rekordbox's menu: RBXport's own column (#308), after all of its,
+  // and wreckordbox's offline copies before it.
+  "offline",
   "fileCreated",
 ];
 export const MENU_COLUMNS: readonly ColumnSpec[] = MENU_ORDER

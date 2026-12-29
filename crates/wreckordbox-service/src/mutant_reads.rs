@@ -85,6 +85,16 @@ impl Store<'_> {
             Self::Absent => Ok(Vec::new()),
         }
     }
+    pub(super) fn live_facts_of_kind(
+        &self,
+        kind: &str,
+    ) -> Result<Vec<wreckordbox_sidecar::Fact>, SidecarError> {
+        match self {
+            Self::Open(s) => s.live_facts_of_kind(kind),
+            Self::Snapshot(s) => s.live_facts_of_kind(kind),
+            Self::Absent => Ok(Vec::new()),
+        }
+    }
 }
 
 /// Bounded wait without poisoning unrelated future requests.

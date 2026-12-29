@@ -44,6 +44,8 @@ fn tracks_show_as_json_is_every_field_of_the_track_under_stable_names() {
             "location": "/fixture/audio/track003.mp3",
             "file_name": "track003.mp3",
             "analysed": true,
+            "memory_cues": 0,
+            "hot_cues": 0,
             "my_tags": [{ "id": "700002", "category": "Situation", "tag": "Peak" }],
             "playlists": [
                 { "id": "900000", "name": "Playlist 0" },

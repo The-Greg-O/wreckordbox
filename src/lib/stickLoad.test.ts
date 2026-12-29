@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   chosenAfterToggle,
   outcomeLines,
+  playlistCount,
+  playlistDisposition,
   formatBytes,
   fromServiceDryRun,
   fromServiceLoad,
@@ -57,7 +59,7 @@ describe("fromServiceSticks", () => {
   it("reads the service's Sticks in the view's terms", () => {
     expect(fromServiceSticks({ sticks: [serviceStick({ kind: "spare", protected: false })] })).toEqual([{
       path: "/media/GIGSTICK", name: "GIGSTICK", kind: "spare", protected: false, unfinishedWrite: false,
-      lastLoaded: "2026-11-07 21:04:00.000 +00:00", freeBytes: 40_000_000_000, totalBytes: null, tracks: 1204, playlists: 38,
+      lastLoaded: "2026-11-07 21:04:00.000 +00:00", freeBytes: 40_000_000_000, totalBytes: null, tracks: 1204, playlists: 38, folders: null, standIn: false,
     }]);
   });
 
@@ -220,7 +222,7 @@ describe("fromServiceLoad", () => {
       written: { tracks: ["Alpha"], playlists: ["Friday warm-up"] },
       notWritten: { tracks: ["Beta"], playlists: [] },
       unchanged: { tracks: ["Gamma"], playlists: ["Melodic Vox"] },
-      holds: { tracks: 3, playlists: 1 },
+      holds: { tracks: 3, playlists: 1, folders: null },
       nativeStems: [
         { title: "Alpha", outcome: "written", reason: null },
         { title: "Beta", outcome: "failed", reason: "Its Stems changed since the dry run." },
@@ -263,5 +265,22 @@ describe("fromServiceLoad", () => {
       "Already as planned: 2 tracks, 1 playlist",
       "GIGSTICK now holds 3 tracks in 1 playlist",
     ]);
+  });
+});
+
+
+describe("trustworthy counts", () => {
+  it("keeps folders separate, and an unreadable playlist total unknown", () => {
+    expect(playlistCount(2, 2)).toBe("2 playlists · 2 folders");
+    expect(playlistCount(null, null)).toBe("an unknown number of playlists");
+  });
+  it("includes another writer's kept playlists in the disposition", () => {
+    const p = plan();
+    p.changes.playlists.kept = ["Other collection"];
+    p.changes.playlists.rewritten = [{ name: "Existing set", added: 0, removed: 0, reordered: false }];
+    expect(playlistDisposition(p)).toBe("Playlists: keep 2 already on this Stick · add 2 · remove 1.");
+  });
+  it("does not present an unknown zero capacity as a zero-sized Stick", () => {
+    expect(spaceLine(plan().space, 0)).toBe("Free now 40.0 GB · after this load 37.0 GB");
   });
 });

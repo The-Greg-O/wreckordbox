@@ -13,6 +13,7 @@ const read = vi.fn<() => Promise<IntakeCounts>>();
 vi.mock("@/ipc/client", () => ({
   getBackend: async () => ({
     intakeCounts: read,
+    onSidecarChanged: () => () => undefined,
     onLibraryChanged: (listener: () => void) => { changed = listener; return () => undefined; },
     onLibraryReady: (listener: () => void) => { ready = listener; return () => undefined; },
   }),

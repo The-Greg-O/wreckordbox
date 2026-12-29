@@ -123,32 +123,63 @@ export function fromServicePage(raw: ServiceQueuePage): IntakeQueuePage {
   };
 }
 
-/** What each need is called on a queue row. */
+/**
+ * What makes a track "enough" for Intake (the service's `intake::needs`;
+ * the window only words it). A track needs nothing when all of these hold:
+ *
+ * - no proposed title or artist is still waiting for a decision;
+ * - it has an Energy (a star rating);
+ * - it has at least one tag in every tag dimension that reaches the deck:
+ *   with a Tag schema, the schema's deck categories; without one, every
+ *   MyTag category of the Library that holds tags (the columns the tag
+ *   panel marks with a diamond);
+ * - it has at least one hot cue;
+ * - its beat grid is checked: the DJ locked it (rekordbox's Analysis Lock,
+ *   "Mark grid checked" beside the grid's controls).
+ *
+ * None of it blocks marking a track done.
+ */
+export const INTAKE_RULE = "Intake asks for Energy, a tag in each ◆ column, a hot cue and a checked grid. None of it blocks Mark done.";
+
+/** What each need is called. */
 const NEED_WORDS: Record<IntakeNeed, string> = {
-  title: "title",
-  artist: "artist",
+  title: "proposed title",
+  artist: "proposed artist",
   energy: "Energy",
   tags: "tags",
   hot_cues: "cues",
-  grid: "grid",
+  grid: "grid check",
 };
 
-/** The needs that, all missing together, read as "everything". */
+/** The needs that, all missing together, read as "everything" on a queue row. */
 const EVERYTHING: readonly IntakeNeed[] = ["energy", "tags", "hot_cues", "grid"];
 
 /**
- * What a queued track still needs, as one line: "needs title · Energy ·
- * cues". A single empty dimension is named ("needs Situation"). It informs;
+ * Each thing a queued track still needs, by name: every empty tag
+ * dimension is named ("Situation", "Sound"), never a bare "tags" while the
+ * service says which; a grid never analysed is "analysis", one not yet
+ * confirmed "grid check".
+ */
+export function needsWords(track: QueuedTrack): string[] {
+  const known = track.needs.filter((need): need is IntakeNeed => need in NEED_WORDS);
+  return known.flatMap((need) => {
+    if (need === "tags" && track.emptyDimensions.length > 0) return track.emptyDimensions.map((dimension) => dimension.name);
+    if (need === "grid" && track.grid === "not_analysed") return ["analysis"];
+    return [NEED_WORDS[need]];
+  });
+}
+
+/**
+ * What a queued track still needs, as one line: "needs proposed title ·
+ * Energy · Situation · cues · grid check". On a queue row, where there is
+ * little room, a track missing all four reads "needs everything"; `exact`
+ * (the track panel, beside "Mark done") always names each one. It informs;
  * it never blocks anything.
  */
-export function needsLine(track: QueuedTrack): string {
-  const known = track.needs.filter((need): need is IntakeNeed => need in NEED_WORDS);
-  if (known.length === 0) return "nothing missing";
-  if (EVERYTHING.every((need) => known.includes(need))) return "needs everything";
-  const words = known.map((need) => {
-    const only = track.emptyDimensions.length === 1 ? track.emptyDimensions[0] : undefined;
-    return need === "tags" && only !== undefined ? only.name : NEED_WORDS[need];
-  });
+export function needsLine(track: QueuedTrack, exact = false): string {
+  const words = needsWords(track);
+  if (words.length === 0) return "nothing missing";
+  if (!exact && EVERYTHING.every((need) => track.needs.includes(need))) return "needs everything";
   return `needs ${words.join(" · ")}`;
 }
 

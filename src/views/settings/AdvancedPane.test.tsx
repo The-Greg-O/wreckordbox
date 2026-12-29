@@ -22,7 +22,10 @@ beforeEach(() => {
   listBackups = vi.fn().mockResolvedValue([]);
   setLibraryProtection = vi.fn((on: boolean) => Promise.resolve({ protectLibrary: on, revision: 7 }));
   libraryProtection = vi.fn(() => Promise.resolve({ protectLibrary: true, revision: 6 }));
-  __setBackend({ listBackups, setLibraryProtection, libraryProtection } as unknown as Backend);
+  __setBackend({ listBackups, setLibraryProtection, libraryProtection,
+    intakeColours: () => Promise.resolve({ labels: [], clean: null, problem: null }),
+    onSidecarChanged: () => () => undefined, onLibraryReady: () => () => undefined,
+  } as unknown as Backend);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -198,7 +201,10 @@ describe("My Tag", () => {
   const LABEL = 'Add "My Tag" to the "Comments"';
 
   function mountMyTag(backend: Partial<Backend>, myTagComments = false) {
-    __setBackend({ listBackups, ...backend } as unknown as Backend);
+    __setBackend({ listBackups,
+      intakeColours: () => Promise.resolve({ labels: [], clean: null, problem: null }),
+      onSidecarChanged: () => () => undefined, onLibraryReady: () => () => undefined,
+      ...backend } as unknown as Backend);
     const preferences = { ...DEFAULT_PREFERENCES, advanced: { ...DEFAULT_PREFERENCES.advanced, myTagComments } };
     act(() => root.render(
       <PreferencesProvider value={{ preferences, update, reset: vi.fn() }}>

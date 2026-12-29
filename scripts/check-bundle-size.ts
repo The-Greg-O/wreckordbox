@@ -18,6 +18,9 @@ const budgets = JSON.parse(readFileSync(root("perf-budgets.json"), "utf8")) as {
 const limits = budgets.gates.bundle;
 
 // src/main.tsx awaits the main window's App chunk before its first render.
+// A window that starts in the old layout (`view.viewShell` off) also awaits
+// that layout's own chunk (`oldLayoutParts`); the budget is for the default
+// start, the view shell, so that chunk is listed as loaded on demand.
 const AWAITED_BEFORE_FIRST_RENDER = ["App"];
 
 const dir = root("dist/assets");

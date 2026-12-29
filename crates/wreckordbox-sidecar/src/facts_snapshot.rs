@@ -84,7 +84,8 @@ impl FactsSnapshot {
         let version: String = db
             .prepare_cached("SELECT value FROM meta WHERE key = 'schema_version'")?
             .query_row([], |row| row.get(0))?;
-        if version != SCHEMA_VERSION.to_string() {
+        // Schema 13 adds indexes only. Schema 12 has every column these reads use.
+        if version != SCHEMA_VERSION.to_string() && !(SCHEMA_VERSION == 13 && version == "12") {
             return Ok(Self::Unknown(format!(
                 "the Sidecar is at schema version {version}; this build reads {SCHEMA_VERSION} and only the service's own opening of it may change it"
             )));
@@ -101,6 +102,18 @@ impl FactsReader {
         ))?;
         let facts = statement
             .query_map(params![track_id, kind], read_fact)?
+            .collect::<rusqlite::Result<Vec<Fact>>>()?;
+        Ok(facts)
+    }
+
+    /// Every live, non-stale Fact of `kind` across all tracks, newest first.
+    pub fn live_facts_of_kind(&self, kind: &str) -> Result<Vec<Fact>> {
+        let mut statement = self.db.prepare_cached(&select(
+            "WHERE fact.kind = ?1 AND fact.superseded_at IS NULL AND fact.stale_at IS NULL \
+             ORDER BY fact.id DESC",
+        ))?;
+        let facts = statement
+            .query_map([kind], read_fact)?
             .collect::<rusqlite::Result<Vec<Fact>>>()?;
         Ok(facts)
     }

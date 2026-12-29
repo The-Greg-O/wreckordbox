@@ -26,17 +26,17 @@
 .frame {
   display: grid;
   height: 100%;
-  grid-template-columns: var(--s-shell-tree-w) minmax(0, 1fr);
+  grid-template-columns: var(--shell-tree-width, var(--s-shell-tree-w)) 6px minmax(0, 1fr);
   grid-template-rows:
     var(--s-shell-top-bar-h)
     minmax(var(--s-shell-player-h), auto)
     minmax(0, 1fr)
     minmax(var(--s-shell-status-h), auto);
   grid-template-areas:
-    "top top"
-    "player player"
-    "tree working"
-    "status status";
+    "top top top"
+    "player player player"
+    "tree resize working"
+    "status status status";
 }
 
 .topBar {
@@ -156,6 +156,8 @@
 
 .status {
   grid-area: status;
+  position: relative;
+  z-index: 2;
   min-width: 0;
   background: var(--c-top);
 }
@@ -182,6 +184,20 @@
   color: var(--c-text-dim);
   line-height: 1.5;
 }
+
+/* Under a skin (wbx-k5r, styles/shell-skin.css): the frame's areas are told
+   apart by hairlines rather than by the deepest ground alone, the player
+   strip's lower edge is warmed by the accent, and the active tab is lit
+   from its line. Lines are inset shadows or recoloured borders, so no size
+   changes. */
+:global(:root[data-skin]) .topBar { border-bottom-color: var(--skin-edge); }
+:global(:root[data-skin]) .tab[aria-selected="true"] {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--role-tab-from) 16%, var(--c-panel)), var(--c-panel) 85%);
+  color: var(--role-text-bright);
+}
+:global(:root[data-skin]) .player { border-bottom-color: var(--skin-edge-lit); }
+:global(:root[data-skin]) .tree { border-right-color: var(--skin-edge); }
+:global(:root[data-skin]) .status { box-shadow: inset 0 var(--s-shell-border) 0 var(--skin-edge); }
 
 /* docs/design/tokens.md, Breakpoints: at 800px and below the tree gives way.
    The number is `--s-shell-narrow-max` (tokens-shell.css), written out
@@ -214,11 +230,12 @@
   }
 }
 
-/* Narrow (about 436, wbx-69; 600 since wbx-60, where the four tabs with
-   their caps and the opener stop fitting): the tabs drop their key caps so
+/* Leave room for the longer macOS command hint and Intake count at 640px: the tabs drop their key caps so
    they and the palette's opener share the bar without running off its end.
    The keys still work; the palette lists them. */
-@container shell (max-width: 600px) {
+/* 760 and not less: with a count on Intake and on Review the key caps are the
+   first thing to go, before the Stick tab meets the waveform chooser. */
+@container shell (max-width: 760px) {
   .tab { padding: 0 var(--s-shell-space-4); }
   .tab .key { display: none; }
 }
@@ -240,4 +257,72 @@
   .tabs { flex: none; gap: 0; min-height: var(--s-shell-top-bar-h); }
   .tab { padding: 0 var(--s-shell-space-2); gap: var(--s-shell-space-2); }
   .topBarEnd { gap: var(--s-shell-space-2); min-height: var(--s-shell-top-bar-h); }
+}
+
+.treeResize { grid-area: resize; }
+@container shell (max-width: 800px) { .treeResize { display: none; } }
+
+/* While a track is being dragged, the whole band above the working area
+   takes it: the top bar and the player (strip and expanded wave). */
+.topBar[data-drop-band],
+.player[data-drop-band] { box-shadow: inset 0 0 0 1px var(--c-accent); }
+
+/* The Tree's head: one slim row above the rows with the button that puts
+   the Tree away (DJ, hands-on 2026-11-28: the button belongs with the Tree,
+   where it is obvious what it does). */
+.tree { grid-template-rows: auto minmax(0, 1fr); }
+.treeHead {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  border-bottom: var(--s-shell-border) solid var(--c-black);
+}
+.treeToggle {
+  flex: none;
+  width: 22px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-text-dim);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.treeToggle:hover, .treeToggle:focus-visible { color: var(--c-text); background: var(--c-raised); outline: none; }
+
+/* Put away in this view (`shellTreeHiddenIn`): the Tree is a rail as wide as
+   its button, which brings it back. "Go to the Tree" draws the whole Tree
+   over the view from the rail. */
+/* Only where the Tree has a column at all: the narrow shell (800px and below) already draws none. */
+@container shell (min-width: 801px) {
+  .frame[data-tree-collapsed] { grid-template-columns: 22px 0 minmax(0, 1fr); }
+  .frame[data-tree-collapsed] .treeResize { display: none; }
+  .frame[data-tree-collapsed]:not([data-tree-open]) .tree > :not(.treeHead) { display: none; }
+  .frame[data-tree-collapsed]:not([data-tree-open]) .treeHead { border-bottom: 0; }
+  .frame[data-tree-collapsed][data-tree-open] .tree {
+    position: relative;
+    z-index: 30;
+    justify-self: start;
+    width: var(--shell-tree-width, var(--s-shell-tree-w));
+    box-shadow: 4px 0 12px rgb(0 0 0 / 0.45);
+  }
+}
+
+/* A tab's count is a quiet chip beside its name, lit on the open tab, so the
+   number never runs into the word in a skin whose tab line is the text colour. */
+.count {
+  padding: 0 var(--s-shell-space-2);
+  border-radius: var(--s-shell-radius);
+  background: var(--role-hairline);
+  color: var(--role-text-dim);
+  font-size: var(--f-size-shell-label);
+}
+.tab[aria-selected="true"] .count { color: var(--role-text-bright); }
+
+/* The smallest window (288 px: 360 at 125%): two counts and five names only
+   fit with the tabs and the chips drawn tight. */
+@container shell (max-width: 330px) {
+  .tab { padding: 0 var(--s-shell-space-1); gap: var(--s-shell-space-1); }
+  .count { padding: 0 1px; }
 }

@@ -148,6 +148,18 @@ describe("TagStore", () => {
     expect(await waiting).toContain("Not allowed");
   });
 
+  it("keeps saved tags without collecting partial-recording warnings as failed edits", async () => {
+    const fake = fakeService();
+    const write = fake.backend.write.bind(fake.backend);
+    fake.backend.write = async (change) => ({ ...await write(change), factsNotRecorded: ["No Tag schema is set up."] });
+    const store = new TagStore(fake.backend);
+    await ready(store, "t1");
+    store.toggle("t1", dim(store, "t1", "deck"), "a");
+    expect(await store.settled("t1")).toBeNull();
+    expect(store.shown("t1", dim(store, "t1", "deck"))).toEqual(["a"]);
+    expect(store.failures()).toEqual([]);
+  });
+
   it("a single-tag dimension replaces its tag and clears it", async () => {
     const fake = fakeService();
     const store = new TagStore(fake.backend);

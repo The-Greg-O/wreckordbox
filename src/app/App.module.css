@@ -255,3 +255,21 @@
   inset: 0 -5px;
 }
 .splitter:hover { background: var(--c-raised); }
+
+.shellLibrary { display: flex; flex: 1; min-width: 0; min-height: 0; position: relative; }
+.shellList { display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); flex: 1; min-width: 0; min-height: 0; }
+.shellInfo {
+  position: relative; flex: none;
+  display: flex; flex-direction: column; width: 340px; max-width: 70%; min-height: 0;
+  border-left: 1px solid var(--role-border); background: var(--role-panel); color: var(--role-text);
+}
+.shellInfo > header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
+.shellInfo > header button { color: var(--role-text); background: transparent; border: 0; font: inherit; cursor: pointer; }
+.shellInfo > aside { flex: 1; overflow: auto; }
+@media (max-width: 800px) {
+  .shellInfo { position: absolute; inset: 0 0 0 auto; width: 340px; max-width: 100%; z-index: 3; }
+}
+
+/* With the view shell on, the instrumentation is set in the shell's face
+   like the rest of the window. */
+.shellWindow .cost { font-family: var(--f-shell); font-size: var(--f-size-shell-label); letter-spacing: 0.02em; }

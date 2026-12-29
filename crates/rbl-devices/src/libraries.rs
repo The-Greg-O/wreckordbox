@@ -38,7 +38,7 @@ pub fn discover() -> Vec<DriveLibrary> {
     // disk list. That list is refreshed only when a library is on such a
     // drive, as one refresh can take seconds while a card reader wakes.
     if found.iter().any(|library| crate::is_drive_root(&library.volume.to_string_lossy())) {
-        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let disks = crate::disks::Disks::new_with_refreshed_list();
         let labels: Vec<(PathBuf, String)> = disks
             .list()
             .iter()
@@ -56,7 +56,7 @@ pub fn discover() -> Vec<DriveLibrary> {
 /// disk's mount point when it has no label worth showing.
 #[must_use]
 pub fn drive_name_of(dir: &Path) -> String {
-    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let disks = crate::disks::Disks::new_with_refreshed_list();
     let mounts: Vec<(PathBuf, String)> = disks
         .list()
         .iter()

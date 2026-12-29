@@ -14,14 +14,14 @@
 //!   "none".
 //! - **Intensity** is `summary.intensity` of the track's current Intensity:
 //!   a live Fact from `wreckordbox-intensity`, valid for this method
-//!   version, of the audio the file holds now (each such track's file is
-//!   fingerprinted once; nothing is recorded or marked).
+//!   version (never an older version's: such a track is named as waiting
+//!   to be measured again, and a Recipe says which version its numbers are
+//!   for), of the audio the file holds now (by the evidence a measuring
+//!   left of the file's size and time, `audio_check`; a file that has
+//!   changed since is fingerprinted once; nothing is recorded or marked).
 //!
-//! Only `setplans.build` writes, and only the Sidecar: one Run and one
-//! `set_plan` row, in one transaction. It never touches the Library (no
-//! `library_changed`, no generation, no `tell_host`), and like every Sidecar
-//! recording it is refused for a Library hosted on a Stick
-//! (`sidecar_on_stick`, `sidecar_stick::RECORDS`). The reads only read.
+//! Each revision of a draft is a Sidecar change. Saving it as a playlist is a
+//! recorded Library edit with the usual protection, host notification and Undo.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -42,7 +42,24 @@ use crate::protocol::{codes as service_codes, Request, ServiceError};
 use crate::stems::{self, Stems};
 use crate::tracks::TrackSelection;
 
+mod changes;
+pub mod editing;
+pub(crate) mod playlists;
+pub mod summary;
+
 pub mod commands {
+    pub const SETPLANS_PLAYLIST: &str = "setplans.playlist";
+    pub const SETPLANS_TO_PLAYLIST: &str = "setplans.to_playlist";
+    pub const SETPLANS_FROM_PLAYLIST: &str = "setplans.from_playlist";
+    pub const SETPLANS_EDIT: &str = "setplans.edit";
+    pub const SETPLANS_RENAME: &str = "setplans.rename";
+    pub const SETPLANS_DELETE: &str = "setplans.delete";
+    /// The best replacements for one position: `{"id", "position", "count"}`.
+    pub const SETPLANS_SUGGEST: &str = "setplans.suggest";
+    /// A draft's revisions, newest first: `{"id": N}`.
+    pub const SETPLANS_HISTORY: &str = "setplans.history";
+    /// A playlist forgets the Recipe it was saved with: `{"playlist", "source"}`.
+    pub const SETPLANS_UNLINK: &str = "setplans.unlink";
     /// Check a Recipe: `{"recipe": text}` → [`Checked`](super::Checked).
     pub const SETPLANS_CHECK: &str = "setplans.check";
     /// Build and keep a Set plan → [`Built`](super::Built).
@@ -71,6 +88,11 @@ pub mod events {
 pub struct Check {
     /// The Recipe's text.
     pub recipe: String,
+    /// The Recipe of a Set plan already built, to be read as it was
+    /// written: its `[intensity] version` may be missing or an older one.
+    /// For showing a kept plan; a Recipe to build from is checked without.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stored: bool,
 }
 
 /// What `setplans.check` answers. A Recipe with mistakes is an answer
@@ -87,6 +109,9 @@ pub struct Checked {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Build {
+    #[serde(default)]
+    pub dry_run: bool,
+    pub description: Option<String>,
     /// The Recipe's text.
     pub recipe: String,
     /// Where it was read from, kept with the plan.
@@ -110,6 +135,11 @@ pub struct Built {
     pub built: bool,
     pub set_plan: Option<SetPlan>,
     pub unsatisfiable: Option<Unsatisfiable>,
+    /// The pool's tracks whose Intensity was measured by an older method
+    /// version: they are waiting to be measured again (`intensity measure`)
+    /// and were not used, because versions are never mixed in a plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_remeasure: Vec<String>,
 }
 
 /// Arguments of `setplans.show`.
@@ -135,6 +165,8 @@ pub struct Listed {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct List {
     pub set_plans: Vec<Listed>,
+    #[serde(default)]
+    pub linked_playlists: Vec<wreckordbox_sidecar::set_plans::LinkedPlaylist>,
 }
 
 /// Whether `command` is one of this module's.
@@ -142,6 +174,11 @@ pub(crate) fn answers(command: &str) -> bool {
     matches!(
         command,
         commands::SETPLANS_CHECK
+            | commands::SETPLANS_EDIT
+            | commands::SETPLANS_SUGGEST
+            | commands::SETPLANS_HISTORY
+            | commands::SETPLANS_DELETE
+            | commands::SETPLANS_RENAME
             | commands::SETPLANS_BUILD
             | commands::SETPLANS_SHOW
             | commands::SETPLANS_LIST
@@ -150,6 +187,8 @@ pub(crate) fn answers(command: &str) -> bool {
 
 /// One track of the pool as the Library has it.
 pub(crate) struct PoolTrack {
+    artist: String,
+    duration_seconds: u32,
     id: String,
     title: String,
     bpm: Option<f64>,
@@ -185,6 +224,8 @@ pub(crate) fn pool(library: &OpenLibrary, build: &Build) -> Result<Vec<PoolTrack
             let record = crate::tracks::record(&index, row);
             let found = stems::audio_at(&index, row);
             PoolTrack {
+                artist: record.artist,
+                duration_seconds: record.duration_seconds,
                 bpm: record.bpm,
                 key: Camelot::from_rank(rbl_index::key::camelot_rank(&record.key)),
                 genre: record.genre,
@@ -192,7 +233,7 @@ pub(crate) fn pool(library: &OpenLibrary, build: &Build) -> Result<Vec<PoolTrack
                 energy: record.energy,
                 path: found.path().to_path_buf(),
                 id: record.id,
-                title: record.title,
+                title: record.title.trim().to_owned(),
             }
         })
         .collect())
@@ -204,40 +245,39 @@ pub(crate) fn answer(
     stems: &Stems,
     request: &Request,
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
+    playlist_name: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Value, ServiceError> {
     let value = match request.command.as_str() {
+        commands::SETPLANS_EDIT => editing::edit(stems, request, lookup),
+        commands::SETPLANS_SUGGEST => editing::suggest(stems, request, lookup),
+        commands::SETPLANS_HISTORY => editing::history(stems, request),
+        commands::SETPLANS_DELETE | commands::SETPLANS_RENAME => {
+            changes::change(stems, request, playlist_name)
+        }
         commands::SETPLANS_CHECK => {
             let check: Check = facts::arguments(request)?;
-            to_value(&checked(stems, &check.recipe))
+            let answer = checked(stems, &check, lookup)?;
+            to_value(&answer)
         }
         commands::SETPLANS_BUILD => {
             let wanted: Build = facts::arguments(request)?;
-            to_value(&build(stems, &wanted, lookup)?)
+            build(stems, &wanted, lookup)
         }
         commands::SETPLANS_SHOW => {
             let show: Show = facts::arguments(request)?;
-            let found = inspect(stems, |store| match store {
-                Store::Open(sidecar) => sidecar.set_plan(show.id),
-                Store::Snapshot(reader) => reader.set_plan(show.id),
-                Store::Absent => Ok(None),
-            })?;
-            match found {
-                Some(plan) => to_value(&plan),
-                None => {
-                    return Err(ServiceError::new(
-                        codes::SET_PLAN_NOT_FOUND,
-                        format!("there is no Set plan {}", show.id),
-                    ))
-                }
-            }
+            let mut kept = changes::find(stems, show.id)?;
+            changes::complete_legacy_tracks(&mut kept, lookup)?;
+            changes::complete_legacy_diagnostics(&mut kept);
+            to_value(&kept)
         }
         _ => {
-            let plans = inspect(stems, |store| match store {
-                Store::Open(sidecar) => sidecar.set_plans(),
-                Store::Snapshot(reader) => reader.set_plans(),
-                Store::Absent => Ok(Vec::new()),
+            let (plans, linked_playlists) = inspect(stems, |store| match store {
+                Store::Open(s) => Ok((s.set_plans()?, s.linked_playlists()?)),
+                Store::Snapshot(s) => Ok((s.set_plans()?, s.linked_playlists()?)),
+                Store::Absent => Ok((Vec::new(), Vec::new())),
             })?;
             to_value(&List {
+                linked_playlists,
                 set_plans: plans
                     .into_iter()
                     .map(|plan| Listed {
@@ -263,8 +303,15 @@ fn to_value<T: Serialize>(value: &T) -> Result<Value, ServiceError> {
 
 /// Reads a Recipe and checks the Situations it names against the Tag
 /// schema's `situation` dimension, when a valid schema has one.
-fn read_recipe(stems: &Stems, text: &str) -> Result<Recipe, Vec<Problem>> {
-    let recipe = Recipe::parse(text)?;
+fn read_recipe(stems: &Stems, text: &str, stored: bool) -> Result<Recipe, Vec<Problem>> {
+    if stored && text.is_empty() {
+        return Ok(Recipe::draft(0));
+    }
+    let recipe = if stored {
+        Recipe::parse_stored(text)?
+    } else {
+        Recipe::parse(text)?
+    };
     let path = stems.sidecar_dir().join(TAG_SCHEMA_FILE);
     if !path.is_file() {
         return Ok(recipe);
@@ -302,27 +349,85 @@ fn read_recipe(stems: &Stems, text: &str) -> Result<Recipe, Vec<Problem>> {
     }
 }
 
-fn checked(stems: &Stems, text: &str) -> Checked {
-    match read_recipe(stems, text) {
-        Ok(recipe) => Checked {
-            valid: true,
-            problems: Vec::new(),
-            recipe: serde_json::to_value(&recipe).ok(),
-        },
-        Err(problems) => Checked {
-            valid: false,
-            problems,
-            recipe: None,
-        },
+fn checked(
+    stems: &Stems,
+    check: &Check,
+    lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
+) -> Result<Checked, ServiceError> {
+    let mut recipe = match read_recipe(stems, &check.recipe, check.stored) {
+        Ok(recipe) => recipe,
+        Err(problems) => {
+            return Ok(Checked {
+                valid: false,
+                problems,
+                recipe: None,
+            })
+        }
+    };
+    // A check has no selected pool. Test pin feasibility against the whole Library;
+    // the read used by the window to open an existing plan only parses its saved Recipe.
+    if !check.stored && !recipe.pin.is_empty() {
+        let wanted = Build {
+            dry_run: false,
+            description: None,
+            recipe: check.recipe.clone(),
+            recipe_file: None,
+            ids: Vec::new(),
+            selection: Some(TrackSelection::default()),
+            source: facts::SourceArg {
+                kind: facts::SourceKind::Tool,
+                name: "set-plan check".into(),
+            },
+        };
+        resolve_sections(&mut recipe, &wanted, lookup)?;
+        let pool = lookup(&wanted)?;
+        let (candidates, _, _) = candidates(stems, &recipe, &pool)?;
+        if let Err(why) = sequence::plan(&recipe, &candidates) {
+            return Ok(Checked {
+                valid: false,
+                problems: vec![Problem {
+                    line: None,
+                    message: why.message,
+                }],
+                recipe: None,
+            });
+        }
     }
+    Ok(Checked {
+        valid: true,
+        problems: Vec::new(),
+        recipe: Some(to_value(&recipe)?),
+    })
+}
+
+fn resolve_sections(
+    recipe: &mut Recipe,
+    wanted: &Build,
+    lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
+) -> Result<(), ServiceError> {
+    for section in &mut recipe.section {
+        let query = Build {
+            ids: Vec::new(),
+            selection: Some(TrackSelection {
+                playlist: section.playlist.clone(),
+                genre: section.genre.clone(),
+                my_tags: section.my_tags.clone(),
+                energy: section.energy.clone(),
+                ..TrackSelection::default()
+            }),
+            ..wanted.clone()
+        };
+        section.members = lookup(&query)?.into_iter().map(|t| t.id).collect();
+    }
+    Ok(())
 }
 
 fn build(
     stems: &Stems,
     wanted: &Build,
     lookup: &dyn Fn(&Build) -> Result<Vec<PoolTrack>, ServiceError>,
-) -> Result<Built, ServiceError> {
-    let recipe = read_recipe(stems, &wanted.recipe).map_err(|problems| {
+) -> Result<Value, ServiceError> {
+    let mut recipe = read_recipe(stems, &wanted.recipe, false).map_err(|problems| {
         let listed: Vec<String> = problems.iter().map(ToString::to_string).collect();
         ServiceError::new(
             codes::RECIPE_INVALID,
@@ -341,8 +446,13 @@ fn build(
             "a source other than the DJ needs a name",
         ));
     }
-    let pool = lookup(wanted)?;
-    let (candidates, why) = candidates(stems, &recipe, &pool)?;
+    resolve_sections(&mut recipe, wanted, lookup)?;
+    let mut with_pins = wanted.clone();
+    with_pins
+        .ids
+        .extend(recipe.pin.iter().map(|p| p.track.clone()));
+    let pool = lookup(&with_pins)?;
+    let (candidates, why, waiting_remeasure) = candidates(stems, &recipe, &pool)?;
     let pool_ids: Vec<String> = pool.iter().map(|t| t.id.clone()).collect();
     let explain = |left_out: &mut Vec<sequence::LeftOut>| {
         for out in left_out {
@@ -356,14 +466,20 @@ fn build(
     match sequence::plan(&recipe, &candidates) {
         Err(mut unsatisfiable) => {
             explain(&mut unsatisfiable.left_out);
-            Ok(Built {
+            to_value(&Built {
                 built: false,
                 set_plan: None,
                 unsatisfiable: Some(*unsatisfiable),
+                waiting_remeasure,
             })
         }
         Ok(mut plan) => {
             explain(&mut plan.left_out);
+            if wanted.dry_run {
+                return Ok(
+                    json!({"dry_run":true,"built":true,"set_plan":{"name":recipe.name,"plan":plan},"waiting_remeasure":waiting_remeasure}),
+                );
+            }
             let kept = keep(stems, wanted, &recipe, &pool_ids, &plan)?;
             stems.publish(
                 events::SET_PLAN_BUILT,
@@ -371,14 +487,16 @@ fn build(
                     "id": kept.id,
                     "run": kept.run,
                     "name": kept.name,
+                    "created_by_agent": wanted.source.kind == facts::SourceKind::Agent,
                     "tracks": plan.tracks.len(),
                     "score": plan.score,
                 }),
             );
-            Ok(Built {
+            to_value(&Built {
                 built: true,
                 set_plan: Some(kept),
                 unsatisfiable: None,
+                waiting_remeasure,
             })
         }
     }
@@ -404,7 +522,7 @@ fn keep(
     };
     let description = format!(
         "Build a Set plan from the Recipe {name:?} ({} tracks from a pool of {})",
-        recipe.tracks,
+        plan.tracks.len(),
         pool.len()
     );
     let outcome = format!(
@@ -424,7 +542,7 @@ fn keep(
     sidecar
         .record_set_plan(&NewSetPlan {
             source: &source,
-            description: &description,
+            description: wanted.description.as_deref().unwrap_or(&description),
             name: &name,
             recipe: &wanted.recipe,
             recipe_file: wanted.recipe_file.as_deref(),
@@ -435,16 +553,30 @@ fn keep(
         .map_err(|e| stems::sidecar_error(&e))
 }
 
+/// A Recipe's Intensity numbers are written for the version the service
+/// measures with: the two crates must name the same one.
+const _: () = assert!(
+    wreckordbox_setplan::recipe::INTENSITY_VERSION == wreckordbox_intensity::METHOD_VERSION
+);
+
+/// What [`candidates`] answers: the sequencer's view of each pool track;
+/// for each track with no usable Intensity, why; and the tracks whose
+/// Intensity is of an older method version, waiting to be measured again.
+type Candidates = (Vec<Candidate>, BTreeMap<String, String>, Vec<String>);
+
 /// The sequencer's view of each pool track, and for each track with no
 /// usable Intensity, why.
 fn candidates(
     stems: &Stems,
     recipe: &Recipe,
     pool: &[PoolTrack],
-) -> Result<(Vec<Candidate>, BTreeMap<String, String>), ServiceError> {
+) -> Result<Candidates, ServiceError> {
     let rules = Rules::load(stems.sidecar_dir())
         .map_err(|why| ServiceError::new(crate::standing::RULES_INVALID, why))?;
-    let wants_intensity = recipe.intensity.is_some();
+    let wants_intensity = recipe
+        .intensity
+        .as_ref()
+        .is_some_and(|i| i.version == Some(wreckordbox_setplan::recipe::INTENSITY_VERSION));
     // Facts first, through the open writer or a read-only snapshot; the
     // audio is read afterwards, with the Sidecar's slot free.
     let stored: Vec<(Vec<Fact>, Vec<Fact>, Vec<Fact>)> = inspect(stems, |store| {
@@ -453,7 +585,7 @@ fn candidates(
                 Ok((
                     store.facts(&track.id, "situation")?,
                     store.facts(&track.id, "genre")?,
-                    if wants_intensity {
+                    if wants_intensity || recipe.intensity.is_none() {
                         store.facts(&track.id, "intensity")?
                     } else {
                         Vec::new()
@@ -463,6 +595,7 @@ fn candidates(
             .collect()
     })?;
     let mut why = BTreeMap::new();
+    let mut waiting = Vec::new();
     let mut out = Vec::with_capacity(pool.len());
     for (track, (situations, genres, intensities)) in pool.iter().zip(stored) {
         let situations = rules.standing(&situations).0.map(|fact| terms(&fact.value));
@@ -472,17 +605,24 @@ fn candidates(
             .map(|fact| terms(&fact.value))
             .or_else(|| (!track.genre.trim().is_empty()).then(|| vec![track.genre.clone()]));
         let intensity = if wants_intensity {
-            match current_intensity(track, &intensities) {
+            match current_intensity(stems, track, &intensities) {
                 Ok(value) => Some(value),
-                Err(reason) => {
+                Err(NoIntensity { reason, older }) => {
                     why.insert(track.id.clone(), reason);
+                    if older {
+                        waiting.push(track.id.clone());
+                    }
                     None
                 }
             }
+        } else if recipe.intensity.is_none() && !intensities.is_empty() {
+            current_intensity(stems, track, &intensities).ok()
         } else {
             None
         };
         out.push(Candidate {
+            artist: track.artist.clone(),
+            duration_seconds: track.duration_seconds,
             id: track.id.clone(),
             title: track.title.clone(),
             bpm: track.bpm,
@@ -494,7 +634,7 @@ fn candidates(
             added: track.added.clone(),
         });
     }
-    Ok((out, why))
+    Ok((out, why, waiting))
 }
 
 /// A Fact's value as a list of terms (a single text is a list of one).
@@ -509,8 +649,24 @@ fn terms(value: &Value) -> Vec<String> {
     }
 }
 
+/// Why a pool track has no Intensity a plan can use.
+struct NoIntensity {
+    reason: String,
+    /// It has one of this audio, by an older method version.
+    older: bool,
+}
+
+impl From<String> for NoIntensity {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            older: false,
+        }
+    }
+}
+
 /// The track's current Intensity summary, or why it has none.
-fn current_intensity(track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
+fn current_intensity(stems: &Stems, track: &PoolTrack, facts: &[Fact]) -> Result<f64, NoIntensity> {
     let ours: Vec<&Fact> = facts
         .iter()
         .filter(|fact| crate::intensity::is_ours(fact) && fact.is_live())
@@ -519,16 +675,22 @@ fn current_intensity(track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
         return Err(format!(
             "never measured: `wreckordbox intensity measure {}` measures it",
             track.id
-        ));
+        )
+        .into());
     }
     if !track.path.is_file() {
         return Err(format!(
             "its audio file is missing: there is no {}",
             track.path.display()
-        ));
+        )
+        .into());
     }
-    let audio = wreckordbox_sidecar::fingerprint_file(&track.path)
-        .map_err(|e| format!("its audio file cannot be read: {e}"))?;
+    // From the evidence a measuring left while the file is as it was then;
+    // read only when it is not (wbx-2ce). A build holds nothing meanwhile.
+    let audio = stems
+        .audio
+        .current(&track.path)
+        .map_err(|e| NoIntensity::from(format!("its audio file cannot be read: {e}")))?;
     let current: Vec<&Fact> = ours
         .into_iter()
         .filter(|fact| {
@@ -541,15 +703,24 @@ fn current_intensity(track: &PoolTrack, facts: &[Fact]) -> Result<f64, String> {
         return Err(format!(
             "its audio has changed since it was measured: `wreckordbox intensity measure {}` measures it again",
             track.id
-        ));
+        )
+        .into());
     }
     current
-        .into_iter()
+        .iter()
         .find_map(|fact| crate::intensity::valid(fact).map(|value| value.summary.intensity))
         .ok_or_else(|| {
-            format!(
-                "it was measured by an older method: `wreckordbox intensity measure {}` measures it again",
-                track.id
-            )
+            let stored = current
+                .iter()
+                .find_map(|fact| crate::intensity::version_of(&fact.value));
+            NoIntensity {
+                reason: format!(
+                    "waiting to be measured again: its Intensity is of method version {}, this build measures version {}, and the two are never mixed; `wreckordbox intensity measure {}` measures it again",
+                    stored.map_or_else(|| "?".to_owned(), |version| version.to_string()),
+                    wreckordbox_intensity::METHOD_VERSION,
+                    track.id
+                ),
+                older: true,
+            }
         })
 }

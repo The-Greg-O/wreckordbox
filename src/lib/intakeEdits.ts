@@ -76,7 +76,7 @@ const energy = (level: 1 | 2 | 3 | 4 | 5): IntakeActionInfo => ({
 
 /** The view's actions, in the order the palette lists them. */
 export const INTAKE_ACTIONS: readonly IntakeActionInfo[] = [
-  { action: "intakeMarkClean", label: "Mark Clean and Next", chord: { key: "Enter", metaKey: true }, writes: true },
+  { action: "intakeMarkClean", label: "Mark done and next", chord: { key: "Enter", metaKey: true }, writes: true },
   { action: "intakeMarkProblem", label: "Mark Problem and Next", chord: { key: "p" }, writes: true },
   { action: "intakeSkip", label: "Skip to Next Track", chord: { key: "]" }, writes: false },
   energy(1), energy(2), energy(3), energy(4), energy(5),

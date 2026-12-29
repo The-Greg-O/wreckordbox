@@ -1,8 +1,9 @@
 //! The Library service (ADR 0002): one process owns the Library, and every
 //! front end is a client of it.
 //!
-//! - [`Service::start`] takes the Library's lock, opens it and listens on a
-//!   Unix socket in the user's runtime directory.
+//! - [`Service::start`] takes the Library's lock (on the folder holding
+//!   `master.db`; taking it writes nothing), opens it and listens on a Unix
+//!   socket in the user's runtime directory.
 //! - [`Client`] connects to that socket; [`Client::connect_or_start`] starts
 //!   a service first when none is running.
 //! - [`protocol`] is what goes over the socket.
@@ -10,35 +11,48 @@
 //! This crate has no dependency on the desktop framework and needs no
 //! display.
 
+pub mod artwork;
 mod attachments;
+pub mod audio_check;
 pub mod backup;
 mod client;
+pub mod compact;
 pub mod decider;
 pub mod decisions;
 mod entries;
 mod fact_hold;
 pub mod facts;
+pub mod file_tags;
+pub mod file_tags_read;
 pub mod intake;
 pub mod intensity;
+pub mod intensity_reads;
+pub mod sound;
 pub mod large_run;
 pub mod ledger;
 mod library;
+mod library_lock;
 pub mod lookup_match;
 pub mod lookups;
 pub mod lyrics;
 mod lyrics_tags;
+mod mcp_guard;
 pub mod mutant_edits;
 mod mutant_follow;
 mod mutant_reads;
 pub mod mutants;
 pub mod mytag_edits;
 pub mod mytag_projection;
+pub mod name_style;
+pub mod names;
 pub mod native_stems;
 pub mod playlist_edits;
 pub mod playlist_making;
+mod playlist_ref;
 pub mod preview_fingerprints;
 pub mod projection;
 pub mod projection_barriers;
+pub mod propose_only;
 pub mod protection;
 pub mod protocol;
 pub mod reading;
@@ -61,7 +75,9 @@ pub mod stems_status;
 pub mod stick_load;
 pub mod stick_rebuild;
 pub mod tag_panel;
+mod track_extras;
 pub mod track_filter;
+pub mod track_import;
 pub mod tracks;
 
 use std::path::{Path, PathBuf};
@@ -70,6 +86,7 @@ use std::time::Duration;
 use rbl_db::LibraryLocation;
 
 pub use client::{Client, Launcher, DEFAULT_LOADING_WAIT, LOADING_RETRY};
+pub use library_lock::{LibraryLock, Shared as SharedLibraryLock};
 pub use protocol::{
     codes, events, ChangeKind, Event, LibraryChanged, RateTrack, RatedTrack, ServiceError, Status,
     Track, TrackList, TrackQuery, DEFAULT_TRACK_LIMIT,
@@ -144,10 +161,13 @@ impl Config {
     /// Libraries can each have a service.
     #[must_use]
     pub fn socket_path(&self, library: &LibraryLocation) -> PathBuf {
-        let master_db = library
-            .master_db
+        self.socket_for_database(&library.master_db)
+    }
+
+    pub(crate) fn socket_for_database(&self, database: &std::path::Path) -> PathBuf {
+        let master_db = database
             .canonicalize()
-            .unwrap_or_else(|_| library.master_db.clone());
+            .unwrap_or_else(|_| database.to_owned());
         self.runtime_dir.join(format!(
             "{:016x}.sock",
             fnv1a(master_db.as_os_str().as_encoded_bytes())
@@ -173,7 +193,12 @@ pub fn locate_library_with(recovery_dir: &Path) -> Result<LibraryLocation, Servi
     use rbl_db::locate::{locate, Located, Sources};
     let located = locate().map_err(|e| server::open_error(&e))?;
     let master_db = match &located {
-        Located::Unavailable { master_db, .. } | Located::Absent { master_db } => master_db.clone(),
+        // A copy of the Library (wbx-689) whose `master.db` a restore set
+        // aside is recovered the same way; otherwise it is refused with the
+        // plain reason, and the rekordbox Library is never opened instead.
+        Located::Unavailable { master_db, .. }
+        | Located::Absent { master_db }
+        | Located::CopyMissing { master_db } => master_db.clone(),
         _ => return located.into_location().map_err(|e| server::open_error(&e)),
     };
     let named = std::fs::read(rbl_backup::journal::path(recovery_dir))
@@ -221,32 +246,61 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// The file whose lock says a service has the Library: beside `master.db`,
-/// so the rule holds whatever runtime directory a service was given.
-fn lock_path(master_db: &Path) -> PathBuf {
-    master_db
-        .parent()
-        .map_or_else(|| PathBuf::from(LOCK_FILE), |dir| dir.join(LOCK_FILE))
-}
-
-const LOCK_FILE: &str = ".wreckordbox-service.lock";
-
 /// Whether no service holds the Library's lock now. A service answers
 /// `stop` before it lets go of the Library, so whoever stops one and then
 /// needs the Library to itself (a restore) waits for this. Probes with a
-/// shared lock, let go at once.
+/// shared lock, let go at once; nothing is written, wherever the Library is.
 #[must_use]
 pub fn library_released(master_db: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(lock_path(master_db)) else {
-        return true;
-    };
-    match file.try_lock_shared() {
-        Ok(()) => {
-            let _ = file.unlock();
-            true
-        }
-        Err(_) => false,
+    library_lock::released(master_db)
+}
+
+/// Lets go of the Library at `library` before something needs it to stay
+/// still (a copy of it being made, wbx-689): a service running by itself
+/// for it (one the command line or the MCP server started, waiting out its
+/// idle time) is asked to stop, and waited for, up to ten seconds. Refused,
+/// with the reason, when a window hosts it (`STOP_REFUSED`), when it is
+/// working (`SERVICE_BUSY`: a Run, a separation or a Stick load under way,
+/// or another client connected; nothing is stopped), or when it does not
+/// let go in time. Nothing to do when no service has it.
+pub fn release_library(library: &LibraryLocation, config: &Config) -> Result<(), ServiceError> {
+    if library_released(&library.master_db) {
+        return Ok(());
     }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Ok(mut running) = Client::connect(&config.socket_path(library)) {
+            match running.stop_if_idle() {
+                Err(refused)
+                    if refused.code == codes::STOP_REFUSED || refused.code == codes::SERVICE_BUSY =>
+                {
+                    return Err(refused)
+                }
+                _ => {}
+            }
+        }
+        if library_released(&library.master_db) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(ServiceError::new(
+                codes::SERVICE_ALREADY_RUNNING,
+                "Another wreckordbox has your Library open and did not let go of it.",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Holds the Library's lock shared while something must keep every service
+/// from starting on it (a copy being made): a service takes it exclusive,
+/// so none starts until this is dropped. Refused, with the reason, when a
+/// service has it (`SERVICE_ALREADY_RUNNING`) or when the lock cannot be
+/// asked for at all (`SERVICE_FAILED`): there is no guard then, and what
+/// needed one must not go on. Nothing is made or written in the Library's
+/// folder.
+pub fn hold_released(master_db: &Path) -> Result<SharedLibraryLock, ServiceError> {
+    library_lock::hold_shared(master_db)
 }
 
 mod dj_facts;
@@ -254,4 +308,11 @@ mod dj_facts;
 mod query_reads;
 
 pub mod unwind;
+mod unwind_library;
 mod unwind_values;
+pub mod first_beat;
+pub mod review_first_beat;
+pub mod cues;
+pub mod retry;
+pub mod fact_warnings;
+pub mod whereabouts;

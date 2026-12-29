@@ -411,10 +411,10 @@ test("the header menu lists every column and toggles one on", async ({ page }) =
   const menu = page.getByRole("menu", { name: "Columns" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "Auto-size all columns" })).toBeVisible();
-  // The 39 columns transcribed from rekordbox's own menu, then File Created
-  // (#308), which rbx appends after them.
+  // The 39 rekordbox columns, then Offline and File Created.
   const items = menu.getByRole("menuitemcheckbox");
-  await expect(items).toHaveCount(40);
+  await expect(items).toHaveCount(41);
+  await expect(items.nth(39)).toHaveAccessibleName("Offline");
   await expect(items.last()).toHaveAccessibleName("File Created");
   await expect(menu.getByRole("menuitemcheckbox", { name: "Track Title" })).toBeDisabled();
   await expect(menu.getByRole("menuitemcheckbox", { name: "Size", exact: true })).toBeEnabled();
@@ -564,7 +564,7 @@ test("Color can be edited from a selected collection row and cancelled", async (
 });
 
 test("Color follows the double-click editing preference", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { doubleClickToEdit: true, protectLibrary: false } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { doubleClickToEdit: true, protectLibrary: false } })));
   await page.goto("/?writable");
   await page.getByRole("columnheader", { name: "Track Title" }).click({ button: "right" });
   await page.getByRole("menu", { name: "Columns" })
@@ -838,7 +838,7 @@ test("a device shows what is on it, and a second write only syncs the difference
   // A stick with nothing on it: the DJ System switch that would give it an
   // empty database on open is off here, so the first write is a full export.
   await page.addInitScript(() => {
-    window.localStorage.setItem("rbl.preferences", JSON.stringify({ djSystem: { createDatabaseFolders: false } }));
+    window.localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, djSystem: { createDatabaseFolders: false } }));
   });
   await page.goto("/");
   await page.getByRole("tablist", { name: "Library sources" })
@@ -1549,7 +1549,7 @@ test("editing follows rekordbox opening and closing without reloading", async ({
   await cell.click();
   await cell.click();
   const warning = page.getByRole("contentinfo").getByRole("alert");
-  await expect(warning).toContainText("rekordbox is running");
+  await expect(warning).toContainText("Editing is locked while rekordbox or rekordboxAgent");
 
   // Change the mock process state without remounting the app.
   await page.evaluate(() => history.replaceState(null, "", "/?writable=1"));
@@ -1567,7 +1567,7 @@ test("editing follows rekordbox opening and closing without reloading", async ({
   await expect(cell).toHaveText(originalTitle);
   await cell.click();
   await expect(cell.locator("input")).toHaveCount(0);
-  await expect(warning).toContainText("rekordbox is running");
+  await expect(warning).toContainText("Editing is locked while rekordbox or rekordboxAgent");
 });
 
 test("with the library held by rekordbox the cells are not editable at all", async ({ page }) => {
@@ -1576,14 +1576,14 @@ test("with the library held by rekordbox the cells are not editable at all", asy
   await page.locator('[role="gridcell"][data-col="artist"]').nth(3).dblclick();
   await expect(page.locator('[role="gridcell"][data-col="artist"] input')).toHaveCount(0);
   const warning = page.getByRole("contentinfo").getByRole("alert");
-  await expect(warning).toHaveText("Editing is locked while rekordbox is running. Quit rekordbox to enable editing.");
+  await expect(warning).toHaveText("Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing.");
   await expect(warning).toHaveCount(0, { timeout: 12000 });
 
   const title = page.locator('[role="gridcell"][data-col="title"]').nth(3);
   await title.click();
   await title.click();
   await expect(title.locator("input")).toHaveCount(0);
-  await expect(warning).toHaveText("Editing is locked while rekordbox is running. Quit rekordbox to enable editing.");
+  await expect(warning).toHaveText("Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing.");
 });
 
 test("the player marks a track's cues on its waveforms", async ({ page }) => {
@@ -3255,7 +3255,7 @@ test("errors go to the status bar in red, not over the deck", async ({ page }) =
   expect(colour).toBe(expected);
 });
 
-test("single-deck RST resets the zoom and never plays or pauses (#832)", async ({ page }) => {
+test("single-deck RST resets zoom by click or Enter, while Space controls playback", async ({ page }) => {
   // rekordbox 7.2.18 manual p.75: RST is "Reset the zoom ratio".
   await page.locator('[role="gridcell"][data-col="title"]').nth(3).dblclick();
   const detail = page.getByTestId("player-detail");
@@ -3272,7 +3272,7 @@ test("single-deck RST resets the zoom and never plays or pauses (#832)", async (
   await expect.poll(beats).toBe(normal);
   await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
 
-  // Playing: a click and Space/Enter on the focused RST leave it playing.
+  // Playing: clicking RST or pressing Enter on it leaves the deck playing.
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
@@ -3280,10 +3280,12 @@ test("single-deck RST resets the zoom and never plays or pauses (#832)", async (
   await expect.poll(beats).toBe(normal);
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
-  await reset.focus();
-  await page.keyboard.press("Space");
-  await expect.poll(beats).toBe(normal);
+  await reset.press("Space");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await expect.poll(beats).not.toBe(normal);
+  await reset.press("Space");
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-  await page.keyboard.press("Enter");
+  await reset.press("Enter");
+  await expect.poll(beats).toBe(normal);
   await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
 });

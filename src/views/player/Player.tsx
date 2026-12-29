@@ -12,7 +12,12 @@
  * than an unfinished panel. Controls with nothing behind them yet are drawn
  * the same way, for the same reason.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ResizeHandle } from "@/views/shared/ResizeHandle";
+import { SET_VIEW_WAVEFORM_HEIGHT, WAVEFORM_HEIGHT } from "@/lib/shellDimensions";
+import { LibraryWaveformTools } from "./LibraryWaveformTools";
+import { isTyping } from "@/lib/shortcuts";
+
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TimeReadouts } from "./TimeReadouts";
 import { useEventCallback } from "@/store/useEventCallback";
@@ -44,7 +49,6 @@ import {
   type JumpSize,
   jumpSizeById,
   jumpStepSeconds,
-  shiftByGridBeats,
   movedLoopByBeats,
   zoomBy,
   createWheelZoomGate,
@@ -96,16 +100,16 @@ import { loadDeckQuantize, saveDeckQuantize } from "@/lib/deckQuantize";
 import {
   beatNudgeFor, beatWait, inPhaseAt, MAX_TEMPO, MIN_TEMPO, syncTo, tempoFor, type Deck as SyncDeck,
 } from "@/lib/sync";
-import { detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
-import { PALETTE_SURFACE } from "@/lib/palette";
+import { BINDINGS, describeChord, detectPlatform, dispatchBinding, FIXED_JUMPS, matchBinding, type Action } from "@/lib/shortcuts";
+import { shellViewHolds } from "@/lib/shellViews";
+import { PALETTE_SURFACE } from "@/lib/paletteSurface";
 import { runCommand, type CommandHandler, type CommandHandlers, type CommandInput } from "@/lib/commands";
 import { useCommands } from "@/store/useCommands";
 import { keyMap } from "@/lib/keyPresets";
 import { WaveformDetail } from "./WaveformDetail";
-import { SimplePlayer } from "./SimplePlayer";
 import { CompactPlayer } from "./CompactPlayer";
 import { DetailPhrases, LARGE_PHRASE_H, LargePlayer, largePlayerStyles } from "./LargePlayer";
-import { IntakeCueRow, useTrackWriteFailures } from "./IntakeCueRow";
+import { useTrackWriteFailures } from "./cueRowShared";
 import { StemsControl } from "./StemsControl";
 import { compactJumpBeats, compactJumpSizeId, type CompactJumpBeats } from "@/lib/compactPlayer";
 import { JumpMenu } from "./JumpMenu";
@@ -115,13 +119,15 @@ import { usePlayRecorder } from "./usePlayRecorder";
 import { previousRestarts } from "@/lib/continuousPlay";
 import { useTrackDetails } from "./useTrackDetails";
 import { useTrackGrid } from "./useTrackGrid";
+import { cuesWithProposed, earlierMemoryCues, gridWithBarAt, useProposedGrid } from "@/lib/proposedGrid";
 import { useGridEditor } from "./useGridEditor";
 import { nudgeGrid } from "@/lib/gridEdit";
+import { gridOffReason } from "@/lib/gridOffReason";
 import { registerDeck } from "@/lib/scripting";
 import { useHoldRepeat } from "./useHoldRepeat";
 import { jumpHead } from "./beatJump";
 import { DeckInfo } from "./DeckInfo";
-import { DualControls, DualHead } from "./DualDeck";
+import { useOldLayout } from "@/app/oldLayout";
 import { READ_ONLY_REASON, useMemoryCues } from "./useMemoryCues";
 import { type DeckLoopRange, useHotCues } from "./useHotCues";
 import { useCueWriter } from "./useCueWriter";
@@ -154,6 +160,10 @@ export interface PlayerProps {
    * and the loaded track survive the view switch that turns it on and off.
    */
   large?: boolean;
+  /** Library-only, remembered detail drawer; shares this deck with Intake. */
+  libraryDrawer?: boolean;
+  /** Set view (draft Set plan or playlist in Set mode): collapses empty Wave and keeps its own split height. */
+  setView?: boolean;
   /**
    * Take the track out of the deck.
    *
@@ -314,6 +324,8 @@ export interface PlayerProps {
    * drawn and disabled, with the same reason the menus give.
    */
   readOnly?: boolean;
+  /** Opens Preferences at Library Protection: offered beside a control Protection turned off. */
+  onOpenProtection?: (() => void) | undefined;
   /**
    * The track was not analysed when it was loaded and is being analysed for
    * this deck now: its waveform is drawn as the analysis decodes it.
@@ -656,6 +668,12 @@ const PHASE_SETTLE_MS = 250;
  */
 const CALL_DRIFT = 0.15;
 
+/**
+ * The large player's control row (pads, grid), loaded with the first large
+ * player: Intake's, or the Library's waveform drawer. Not start-up code.
+ */
+const IntakeCueRow = lazy(() => import("./IntakeCueRow").then((m) => ({ default: m.IntakeCueRow })));
+
 /** No cues: the loaded track's own have not been read yet. */
 const NO_CUE_LIST: Cue[] = [];
 
@@ -907,14 +925,40 @@ export const Player = memo(function Player({
   track, onEject, onError, onAnalyse, onDropTrack, onLoadSelected, onSkipTrack, selectedTrackId = null,
   onExportTrack, devices = [], onExportLoop,
   dragging = false, deck = "a",
-  simple: simpleLayout = false, compact = false, large: largeFace = false, transportSlot, flipped = false, dual = false, publishZoom, onWheelZoom,
+  simple: simpleLayout = false, compact = false, large: largeFace = false, libraryDrawer = false, setView = false, transportSlot, flipped = false, dual = false, publishZoom, onWheelZoom,
   bars: linkedBars, onBars, jumpSize: linkedJump, onJumpSize,
   publishSync, peerSync, isMaster = false, onMaster, synced = false, syncOn = synced, onSyncToggle, onStartPlaying,
   leaderBpmX100 = null, onPlayingBpm, onKeyShift, onGridNudge, publishGridFollow, readOnly = false,
-  drawing = false,
+  onOpenProtection, drawing = false,
 }: PlayerProps) {
   const simple = simpleLayout || compact;
-  const large = compact && largeFace;
+  // The old layout's faces of the deck (its strip and the two-deck rows) come
+  // with the old layout's own chunk; the shell's compact deck never draws them.
+  const { parts: old } = useOldLayout(!compact);
+  const { preferences, update: updatePreferences } = usePreferencesContext();
+  const drawerOpen = compact && libraryDrawer && preferences.view.libraryWaveformOpen;
+  const large = compact && (largeFace || drawerOpen);
+  const drawerKey = useEventCallback((event: KeyboardEvent) => {
+    if (!compact || !libraryDrawer || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (isTyping(target) || target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog')) return;
+    const toggle = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && (event.code === "KeyW" || event.key.toLowerCase() === "w");
+    // Escape is the narrow tree's first while it is drawn over the view.
+    const close = event.key === "Escape" && drawerOpen && !target?.closest("[data-tree-open]");
+    if (!toggle && !close) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    updatePreferences("view", { libraryWaveformOpen: toggle ? !drawerOpen : false });
+    if (close && target?.closest('#library-waveform-drawer')) {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-waveform-toggle]')?.focus());
+    }
+  });
+  useEffect(() => {
+    globalThis.addEventListener("keydown", drawerKey, true);
+    return () => globalThis.removeEventListener("keydown", drawerKey, true);
+  }, [drawerKey]);
   // In the large face the deck's element is the large player around the
   // strip; the strip's own element is then just a part of it.
   const stripShell = useRef<HTMLElement>(null);
@@ -1021,7 +1065,6 @@ export const Player = memo(function Player({
   const [quantize, setQuantize] = useState(() => loadDeckQuantize(deck));
   useEffect(() => saveDeckQuantize(deck, quantize), [deck, quantize]);
   const toggleQuantize = useCallback(() => setQuantize((on) => !on), []);
-  const { preferences, update: updatePreferences } = usePreferencesContext();
   const [metronomeMenu, setMetronomeMenu] = useState<{x: number; y: number} | null>(null);
   const [metronome, setMetronome] = useState(false);
   const [metronomeBusy, setMetronomeBusy] = useState(false);
@@ -1170,10 +1213,26 @@ export const Player = memo(function Player({
 
   // The beats the detail window actually draws, found by binary search rather
   // than by filtering the whole grid on every tick.
+  // A first-beat proposal Review asked to see: drawn in place of the saved
+  // bar lines and with its memory cue, and nothing else. Loops, jumps, the
+  // metronome and the GRID panel keep working on the saved grid.
+  const proposedAny = useProposedGrid();
+  const proposed = proposedAny !== null && proposedAny.track === track?.id && gridTrackId === track.id ? proposedAny : null;
+  const drawnGrid = useMemo(() => (proposed ? gridWithBarAt(grid, proposed.timeMs) : grid), [grid, proposed]);
   const beats = useMemo(
-    () => (total > 0 ? beatsIn(grid, window.from * total * 1000, window.to * total * 1000) : []),
-    [grid, window, total],
+    () => (total > 0 ? beatsIn(drawnGrid, window.from * total * 1000, window.to * total * 1000) : []),
+    [drawnGrid, window, total],
   );
+  const drawnCues = useMemo(
+    () => (proposed ? cuesWithProposed(cues, proposed.timeMs, proposed.addsCue) : cues),
+    [cues, proposed],
+  );
+  const proposedNote = useMemo(() => {
+    if (!proposed) return null;
+    const earlier = earlierMemoryCues(cues, proposed.timeMs).length;
+    return `Showing the proposed grid and entry cue · not saved${earlier > 0
+      ? ` · accepting removes ${earlier} earlier memory cue${earlier === 1 ? "" : "s"}` : ""}`;
+  }, [cues, proposed]);
 
   // The tempo, for the bar count the frame loop prints.
   const bpm = bpmX100 / 100;
@@ -1393,17 +1452,9 @@ export const Player = memo(function Player({
           (moved.headMs - now * 1000) / 1000, Array.from(grid.times), beats);
         return;
       }
-      // The compact player does not jump past the track's end: a jump that
-      // would land there is not made (#51). The old deck is unchanged.
-      if (compact && size.beats > 0 && direction > 0 && total > 0) {
-        const targetMs = grid.times.length >= 2
-          ? shiftByGridBeats(grid, now * 1000, beats)
-          : (now + jumpStepSeconds(size, bpmX100)) * 1000;
-        if (targetMs !== null && targetMs / 1000 > total) return;
-      }
       jumpHead(playback, grid, size, bpmX100, now, direction, phaseLocked, seekInPhase);
     },
-    [bpmX100, playback, seekInPhase, grid, beatLoop, phaseLocked, compact, total],
+    [bpmX100, playback, seekInPhase, grid, beatLoop, phaseLocked],
   );
   const jump = useCallback(
     (direction: number) => jumpBySize(jumpSizeById(jumpSizeId), direction),
@@ -1606,6 +1657,42 @@ export const Player = memo(function Player({
     durationMs: totalMs,
     isDynamicFrom,
     onNudge,
+  });
+  // The grid's first downbeat (round 3 of the user tests: a tester needed
+  // three tries, CUE, the overview and a drag, to get onto it): the first
+  // beat numbered 1, else the first beat there is.
+  const firstBeatMs = useMemo(() => {
+    if (grid.times.length === 0) return null;
+    const one = grid.numbers.indexOf(1);
+    return grid.times[one >= 0 ? one : 0] ?? null;
+  }, [grid]);
+  const toFirstBeat = useEventCallback(() => {
+    if (firstBeatMs !== null && !playback.idle) playback.seek(firstBeatMs / 1000);
+  });
+  // Why the grid's controls are off, said beside them, and what lifts it.
+  const gridOff = gridOffReason({
+    hasTrack: track !== null,
+    canLoadSelected: Boolean(onLoadSelected) && selectedTrackId !== null,
+    idle: playback.idle,
+    missing: track?.missing === true,
+    analysing: drawing,
+    analysed: (track?.analysed ?? 0) > 0,
+    canAnalyse: Boolean(onAnalyse) && !readOnly,
+    gridRead: gridOwned,
+    hasGrid: gridEditor.hasGrid,
+    readOnly,
+    protection: preferences.advanced.protectLibrary,
+    canOpenProtection: Boolean(onOpenProtection),
+    locked: gridEditor.state?.locked ?? false,
+  });
+  const liftGridOff = useEventCallback(() => {
+    switch (gridOff?.action) {
+      case "load": onLoadSelected?.(); break;
+      case "analyse": if (track) onAnalyse?.(track.id, track.title); break;
+      case "protection": onOpenProtection?.(); break;
+      case "unlock": gridEditor.toggleLock(); break;
+      default: break;
+    }
   });
   // Ctrl+Z and Edit › Undo take back the latest step of the one shared
   // history, grid edits among them, whatever has the focus (wbx-64 review
@@ -1816,15 +1903,18 @@ export const Player = memo(function Player({
     // PLAY while a CUE preview is held: the preview becomes real playback, so
     // letting go of CUE no longer snaps back to the cue point. A running deck
     // stays running; pausing it here would defeat the gesture. One whose
-    // preview ran out at the end of the track is started, as any stopped deck
-    // is, and stays where it is when CUE comes up. rekordbox 7 does both
-    // [OBS chris-win11, parity/issue-202].
+    // preview ran out at the end of the track stays at the end, here and
+    // when CUE comes up: rekordbox 7 does both [OBS chris-win11,
+    // parity/issue-202]. It is not started: PLAY on a deck standing at its
+    // end starts the track again from zero (wbx-3cm F8), which is not what
+    // keeping a preview asks for.
     // PLAY lines the deck up itself, so a load still waiting to be is done.
     alignAfterLoad.current = null;
     globalThis.clearTimeout(alignTimer.current);
     if (previewing.current) {
       previewing.current = false;
       if (playback.playing) return;
+      if (playback.duration > 0 && playback.positionRef.current >= playback.duration - 0.05) return;
     }
     if (!playback.playing && synced) {
       const leader = peerSync?.();
@@ -1920,11 +2010,12 @@ export const Player = memo(function Player({
   const scriptPlaying = useEventCallback(() => playback.wantsPlaying());
   const scriptError = useEventCallback(() => playback.error);
   const scriptPlay = useEventCallback(() => togglePlay());
+  const scriptSeek = useEventCallback((seconds: number) => playback.seek(seconds));
   useEffect(
     () => registerDeck(deck, {
-      track: scriptTrack, idle: scriptIdle, playing: scriptPlaying, error: scriptError, togglePlay: scriptPlay,
+      track: scriptTrack, idle: scriptIdle, playing: scriptPlaying, error: scriptError, togglePlay: scriptPlay, seek: scriptSeek,
     }),
-    [deck, scriptTrack, scriptIdle, scriptPlaying, scriptError, scriptPlay],
+    [deck, scriptTrack, scriptIdle, scriptPlaying, scriptError, scriptPlay, scriptSeek],
   );
 
 
@@ -1991,13 +2082,20 @@ export const Player = memo(function Player({
     const held = grab.current;
     grab.current = null;
     const click = held !== null && event.type === "pointerup" && isClick(event.clientX - held.x, event.clientY - held.y);
-    // A click is PLAY or CUE, not a move, so it is left where it is. A drag
-    // on a locked deck lands on the master's beat: see `inPhase`.
-    playback.scrubEnd(!click && phaseLocked && playback.playing ? inPhase : undefined);
+    // In the Library's expanded wave a click moves the head to where it
+    // landed. It is aimed as the last move of the press's own drag, so it is
+    // what the drag lands on: a separate seek raced the drag's end, which put
+    // the head back where the press began (hands-on 2026-11-28).
+    const box = event.currentTarget.getBoundingClientRect();
+    const moves = click && drawerOpen && held !== null && box.width > 0;
+    if (moves) playback.scrubTo(held.at + ((event.clientX - box.left) / box.width - headPercent() / 100) * span * total);
+    // Otherwise a click is PLAY or CUE, not a move, so it is left where it
+    // is. A drag on a locked deck lands on the master's beat: see `inPhase`.
+    playback.scrubEnd((moves || !click) && phaseLocked && playback.playing ? inPhase : undefined);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    if (click) clickDetail();
+    if (click && !moves) clickDetail();
   };
 
   // A beat's length, for phrases whose time the grid did not resolve.
@@ -2150,6 +2248,20 @@ export const Player = memo(function Player({
    * been clicked, which is what turns the playhead red.
    */
   const keyOverrides = keyMap(preferences.keyboard);
+  // Each hot cue pad's key as printed, or null: A to C have 1 to 3 in the
+  // Export preset, the rest none until the DJ gives them one. In the view
+  // shell (`compact`) a key a view holds is not the pad's, so it is not said.
+  const padKey = useCallback((letter: string): string | null => {
+    const binding = BINDINGS.find((b) => b.deck === deck && b.action === `hotCue${letter}`);
+    const chord = binding === undefined ? undefined : keyOverrides[binding.id] ?? binding.chord;
+    if (chord === undefined || chord.key === "") return null;
+    if (compact && shellViewHolds(chord, keyOverrides)) return null;
+    return describeChord(chord, platform);
+  }, [compact, deck, keyOverrides, platform]);
+  const padKeysSaid = ["A", "B", "C", "D"].map((letter) => [letter, padKey(letter)] as const)
+    .filter(([, key]) => key !== null).map(([letter, key]) => `${letter} ${key}`).join(" · ");
+  // The key printed on "First beat": the DJ's own, else the binding's U.
+  const firstBeatChord = deck === "a" ? keyOverrides["a.firstBeat"] ?? { key: "u" } : undefined;
   /*
    * The deck's commands (see `src/lib/commands.ts`), registered for this
    * deck: the keys run them, and the buttons below call the same functions.
@@ -2241,10 +2353,14 @@ export const Player = memo(function Player({
     // arrows with the modifier shift the grid a millisecond (a held key
     // repeats, one write at a time), and `Shift Beatgrid to the center` puts
     // the nearest beat under the head.
-    adjustGrid: live(() => setPadMode("grid")),
+    adjustGrid: live(() => {
+      setPadMode("grid");
+      if (compact && libraryDrawer) updatePreferences("view", { libraryWaveformOpen: true });
+    }),
     shiftGridLeft: live(() => gridEditor.shift(-1)),
     shiftGridRight: live(() => gridEditor.shift(1)),
     shiftGridToCenter: once(gridEditor.align),
+    firstBeat: once(toFirstBeat),
     // TAP from the palette or a key the DJ gave it: registered only while the
     // button is on, so the palette greys it exactly when the button is
     // (wbx-64 review 8). A key's repeats do not tap.
@@ -2367,11 +2483,29 @@ export const Player = memo(function Player({
         jumpBeats={compactJump}
         onJumpBeats={setCompactJump}
         onJump={jump}
+        onPhrase={fraction => playback.seekFraction(fraction)}
+        drawer={libraryDrawer ? { open: drawerOpen, toggle: () => updatePreferences("view", { libraryWaveformOpen: !drawerOpen }) } : undefined}
       />
     );
     if (!large) return strip;
+    // An empty deck is its strip alone, in every view: the detail well, the
+    // cue and grid tools and Stems have nothing to act on, and the list
+    // below gets their room until a track is loaded.
+    const collapseEmptySetWave = !track;
+    const waveHeight = setView ? preferences.view.setViewWaveformHeight : preferences.view.libraryWaveformHeight;
+    const waveBounds = setView ? SET_VIEW_WAVEFORM_HEIGHT : WAVEFORM_HEIGHT;
     return (
       <LargePlayer shell={shell} armed={armed} empty={!track} strip={strip}>
+        <section
+          className={largePlayerStyles.detailSection}
+          id={drawerOpen ? "library-waveform-drawer" : undefined}
+          aria-label={drawerOpen ? "Detail waveform" : undefined}
+          data-wave-collapsed={collapseEmptySetWave ? "empty" : undefined}
+          style={drawerOpen ? { "--lp-wave-h": `min(${waveHeight}px, var(--drawer-height-cap, ${setView ? "42vh" : "32vh"}))` } as React.CSSProperties : undefined}
+        >
+        {drawerOpen && track ? <LibraryWaveformTools cues={cues} bars={bars} zoom={zoom} seek={seek} ready={cuesOwned && !playback.idle} padKeys={padKeysSaid} /> : null}
+        {collapseEmptySetWave ? null : (
+        <>
         <div
           ref={detailRef}
           className={largePlayerStyles.band}
@@ -2385,7 +2519,7 @@ export const Player = memo(function Player({
           onPointerCancel={endDrag}
         >
           <div ref={scroller} className={styles.scroller}>
-            <DetailPhrases phrases={compactPhrases} window={window} />
+            <DetailPhrases phrases={compactPhrases} window={window} onPhrase={fraction => playback.seekFraction(fraction)} />
             <div className={largePlayerStyles.wave} data-testid="large-player-wave">
               {track && hasWaveform && detail.height > LARGE_PHRASE_H ? (
                 <WaveformDetail
@@ -2411,20 +2545,23 @@ export const Player = memo(function Player({
                 />
               ) : null}
               <BeatGrid
-                grid={grid}
+                grid={drawnGrid}
                 beats={beats}
                 totalMs={total * 1000}
                 window={window}
                 everyBeat={showsEveryBeat(bars)}
                 fromMs={gridEditor.fromMs}
               />
-              <CueMarkers cues={cues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              <CueMarkers cues={drawnCues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              {proposedNote ? <span className={styles.proposedNote} data-testid="wave-proposed-note">{proposedNote}</span> : null}
             </div>
           </div>
           {track ? null : <span className={largePlayerStyles.blank}>No track loaded</span>}
           <span ref={detailHead} className={styles.playhead} data-testid="large-player-head" aria-hidden />
         </div>
-        <IntakeCueRow
+        <div className={styles.cueBand}>
+        <Suspense fallback={<div style={{ minHeight: 59, flex: "1 0 100%" }} aria-hidden />}><IntakeCueRow key={track?.id ?? "empty"}
+          gridOnly={drawerOpen}
           ready={cuesOwned && !playback.idle}
           at={hot.at}
           pending={hot.pending}
@@ -2432,16 +2569,23 @@ export const Player = memo(function Player({
           clear={hot.clear}
           canEdit={hot.canEdit}
           editReason={hotCueEditReason}
+          padKey={padKey}
           padStyle={(cue) => cueStyle(undefined, cue, viewPrefs.hotCueColor)}
           grid={{
             ready: gridOwned && !playback.idle,
             bpmX100: gridEditor.tapBpmX100 ?? gridEditor.state?.bpmX100 ?? 0,
             tapping: gridEditor.tapBpmX100 !== null,
             canEdit: gridEditor.canEdit,
-            reason: !gridOwned ? "Reading this track's beat grid"
-              : !gridEditor.hasGrid ? "This track has no beat grid to edit"
-                : readOnly ? READ_ONLY_REASON
-                  : gridEditor.state?.locked ? "The beat grid is locked" : "",
+            off: gridOff,
+            onOffAction: liftGridOff,
+            locked: gridEditor.hasGrid && (gridEditor.state?.locked ?? false),
+            canLock: gridEditor.hasGrid && !readOnly,
+            toggleLock: gridEditor.toggleLock,
+            firstBeat: {
+              ready: firstBeatMs !== null && gridOwned && !playback.idle,
+              run: toFirstBeat,
+              key: firstBeatChord === undefined || firstBeatChord.key === "" ? null : describeChord(firstBeatChord, platform),
+            },
             // A pointer press moves the grid SHIFT_MS; held, each repeat
             // HELD_SHIFT_MS, all one hold.
             earlier: hold((repeat) => gridEditor.shift(-1, repeat)),
@@ -2449,10 +2593,26 @@ export const Player = memo(function Player({
             // A key moves it SHIFT_MS a press and a repeat, a held key one hold.
             key: (direction, repeat) => gridEditor.shift(direction, false, repeat),
             tap: gridEditor.tap,
+            setBpm: gridEditor.setBpm,
+            double: gridEditor.double,
+            halve: gridEditor.halve,
           }}
           failures={writeFailures}
-        />
-        <StemsControl track={track ? { id: track.id, title: track.title } : null} />
+        /></Suspense>
+        {drawerOpen ? null : <StemsControl track={track ? { id: track.id, title: track.title } : null} />}
+        </div>
+        {drawerOpen ? (
+          <ResizeHandle
+            label="Waveform height"
+            axis="y"
+            value={waveHeight}
+            bounds={waveBounds}
+            onChange={height => updatePreferences("view", setView ? { setViewWaveformHeight: height } : { libraryWaveformHeight: height })}
+          />
+        ) : null}
+        </>
+        )}
+        </section>
       </LargePlayer>
     );
   }
@@ -2460,9 +2620,10 @@ export const Player = memo(function Player({
   // The simple player is this deck drawn as one strip. Everything above —
   // the engine, the cues, the frame loop, the keys — is still this
   // component's, which is what keeps the track playing across the switch.
+  if (old === null) return null;
   if (simple) {
     return (
-      <SimplePlayer
+      <old.SimplePlayer
         track={track}
         deck={deck}
         shell={shell}
@@ -2695,7 +2856,7 @@ export const Player = memo(function Player({
                   half={viewPrefs.overviewWaveform === "half"}
                 />
               ) : null}
-              <CueMarkers cues={cues} totalMs={total * 1000} loop={playback.loop} />
+              <CueMarkers cues={drawnCues} totalMs={total * 1000} loop={playback.loop} />
               <OverviewTempoMarkers grid={grid} totalMs={total * 1000} />
             </div>
             {/* How far through the track the head is, under the overview. */}
@@ -2739,7 +2900,7 @@ export const Player = memo(function Player({
 
       <div className={styles.main}>
         {dual ? (
-          <DualHead
+          <old.DualHead
             track={track}
             positionSource={playback}
             total={total}
@@ -2831,7 +2992,7 @@ export const Player = memo(function Player({
             the capture has it: the detail is the last row, and takes what is
             left. */}
         {dual ? (
-          <DualControls
+          <old.DualControls
             gridEditor={gridEditor}
             readOnly={readOnly}
             memory={memory}
@@ -2896,7 +3057,7 @@ export const Player = memo(function Player({
                 />
               ) : null}
               <BeatGrid
-                grid={grid}
+                grid={drawnGrid}
                 beats={beats}
                 totalMs={total * 1000}
                 window={window}
@@ -2907,7 +3068,8 @@ export const Player = memo(function Player({
               {gridEditor.fromMs !== null && total > 0 ? (
                 <GridEditBoundary fromMs={gridEditor.fromMs} totalMs={total * 1000} window={window} />
               ) : null}
-              <CueMarkers cues={cues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              <CueMarkers cues={drawnCues} totalMs={total * 1000} band="detail" window={window} loop={playback.loop} />
+              {proposedNote ? <span className={styles.proposedNote} data-testid="wave-proposed-note">{proposedNote}</span> : null}
             </div>
             {/* Bars elapsed, printed to the left of the playhead. Its text and
                 its position are both the frame loop's, so React renders it

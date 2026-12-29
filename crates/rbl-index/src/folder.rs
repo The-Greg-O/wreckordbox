@@ -334,18 +334,25 @@ impl Library {
             // Only this folder's files are read, not the whole library's.
             SortColumn::FileCreated => {
                 let files = &view.files;
-                let mut keyed: Vec<(Option<i64>, FolderEntry)> = view
+                // One read for the folder, each mount with a deadline: a
+                // folder on a mount that has stopped answering sorts with
+                // its times unknown instead of holding this thread.
+                let paths: Vec<String> = view
                     .entries
                     .iter()
-                    .map(|&entry| {
-                        let created = match entry {
-                            FolderEntry::Track(row) => self.file_created(row),
-                            FolderEntry::File(index) => files
-                                .get(index)
-                                .and_then(|f| crate::file_time::created_secs(&f.path)),
-                        };
-                        (created, entry)
+                    .map(|&entry| match entry {
+                        FolderEntry::Track(row) => self.folder_path.get(row as usize).to_owned(),
+                        FolderEntry::File(index) => files
+                            .get(index)
+                            .map(|f| f.path.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
                     })
+                    .collect();
+                let created =
+                    crate::file_time::created_within(paths, crate::file_time::PAGE_BUDGET * 4);
+                let mut keyed: Vec<(Option<i64>, FolderEntry)> = created
+                    .into_iter()
+                    .zip(view.entries.iter().copied())
                     .collect();
                 keyed.sort_by_key(|&(created, _)| created);
                 view.entries = keyed.into_iter().map(|(_, entry)| entry).collect();

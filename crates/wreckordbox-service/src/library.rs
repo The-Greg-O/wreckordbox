@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rbl_db::{DbError, LibraryLocation, OpenMode};
+use rbl_db::{DbError, LibraryLocation};
 use rbl_index::{SortColumn, TrackFilter, TrackSource, ViewSpec};
 use rbl_library::history::{LibraryEdit, TRACK_EDIT};
 use rbl_library::{History, Host, LibraryCore, NoHost, Touched};
@@ -32,7 +32,8 @@ pub(crate) struct OpenLibrary {
     /// either is the same edit under one generation.
     core: Arc<LibraryCore>,
     /// A read-only connection a service by itself keeps open; every write
-    /// opens its own inside the core and closes it again.
+    /// opens its own inside the core and closes it again. None is kept for
+    /// a Library on a Stick.
     db: Option<rbl_db::Library>,
     /// What the core borrows for an edit: nothing for a service by itself,
     /// the window's recovery and edit history when the window hosts.
@@ -70,11 +71,17 @@ impl OpenLibrary {
         location: LibraryLocation,
         recovery_dir: PathBuf,
     ) -> Result<Self, ServiceError> {
-        let db = rbl_db::Library::open(location.clone(), OpenMode::ReadOnly)
-            .map_err(|e| open_error(&e))?;
+        // On a Stick that is not unlocked the Library is read without a
+        // byte written beside it, or not at all when it was left in the
+        // middle of a write (`rbl_library::locked_stick_read`).
         let started = std::time::Instant::now();
-        let (index, _) = rbl_index::load(&db).map_err(|e| open_error(&DbError::from(e)))?;
+        let (index, db, frozen) =
+            rbl_library::locked_stick_read::read_whole(&recovery_dir, &location, |db| {
+                Ok(rbl_index::load(db)?.0)
+            })
+            .map_err(|e| open_error(&e))?;
         let load_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let keep = !frozen && !rbl_library::locked_stick_read::on_a_stick(&location);
         let core = LibraryCore::new(recovery_dir);
         core.set_library(
             &NoHost,
@@ -86,7 +93,13 @@ impl OpenLibrary {
         );
         Ok(Self {
             core: Arc::new(core),
-            db: Some(db),
+            // No connection is kept to a Library on a Stick: a frozen one
+            // would not see what is written once the DJ unlocks the Stick,
+            // and an ordinary one would write (SQLite's own files) once
+            // the DJ locks it again. Each read there opens its own, as for
+            // a service the window hosts, frozen or not as the Stick is at
+            // that moment.
+            db: keep.then_some(db),
             host: Arc::new(NoHost),
         })
     }
@@ -173,8 +186,47 @@ impl OpenLibrary {
     }
 
     /// The collection in its own order, narrowed as the window's search box
-    /// narrows it, then cut to the query's limit.
-    pub(crate) fn tracks(&self, query: &TrackQuery) -> Result<TrackList, ServiceError> {
+    /// narrows it (plus optional Intake missing/unrated filters), then cut to
+    /// the query's limit.
+    pub(crate) fn tracks_filtered(
+        &self,
+        stems: &crate::stems::Stems,
+        query: &TrackQuery,
+    ) -> Result<TrackList, ServiceError> {
+        let (index, rows) = self.filtered_rows(stems, query)?;
+        let total = rows.len();
+        let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
+        let tracks = rows
+            .into_iter()
+            .take(limit)
+            .map(|row| track(&index, row))
+            .collect();
+        Ok(TrackList { tracks, total })
+    }
+
+    /// [`Self::tracks_filtered`] returning full [`crate::tracks::TrackRecord`] rows.
+    pub(crate) fn tracks_full(
+        &self,
+        stems: &crate::stems::Stems,
+        query: &TrackQuery,
+    ) -> Result<crate::protocol::FullTrackList, ServiceError> {
+        let (index, rows) = self.filtered_rows(stems, query)?;
+        let total = rows.len();
+        let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
+        let tracks = rows
+            .into_iter()
+            .take(limit)
+            .map(|row| crate::tracks::record(&index, row))
+            .collect();
+        Ok(crate::protocol::FullTrackList { tracks, total })
+    }
+
+    fn filtered_rows(
+        &self,
+        stems: &crate::stems::Stems,
+        query: &TrackQuery,
+    ) -> Result<(Arc<rbl_index::Library>, Vec<rbl_index::Row>), ServiceError> {
+        let missing = crate::intake::parse_missing(&query.missing)?;
         let index = self.index()?;
         let view = index.open_view(&ViewSpec {
             source: TrackSource::Collection,
@@ -183,16 +235,15 @@ impl OpenLibrary {
             query: query.filter.clone(),
             filter: TrackFilter::default(),
         });
-        let limit = query.limit.unwrap_or(DEFAULT_TRACK_LIMIT);
-        let tracks = view
-            .window(0, limit)
-            .iter()
-            .map(|&row| track(&index, row))
-            .collect();
-        Ok(TrackList {
-            tracks,
-            total: view.len(),
-        })
+        let rows = crate::intake::filter_missing(
+            self,
+            stems,
+            &index,
+            view.rows,
+            &missing,
+            query.unrated,
+        )?;
+        Ok((index, rows))
     }
 
     /// The service's one way to change the Library: every command that
@@ -216,15 +267,40 @@ impl OpenLibrary {
     /// path: a command that joined a named Run has the write counted with
     /// the Run first, and the Run's backup taken when this write takes it
     /// over the threshold (wbx-25, [`crate::large_run::before_joined_write`]).
+    /// Refuses direct Library edits from `agent:*` sources while "Assistants
+    /// may only propose" is on.
+    pub(crate) fn check_propose_only(&self) -> Result<(), ServiceError> {
+        if self.core.propose_only().propose_only && crate::ledger::current_is_agent() {
+            return Err(crate::propose_only::refusal());
+        }
+        Ok(())
+    }
+
     fn change<T>(
         &self,
         planned: crate::large_run::Planned,
         write: impl FnOnce(&LibraryCore, &dyn Host) -> Result<(T, rbl_library::Change), DbError>,
     ) -> Result<(T, LibraryChanged), ServiceError> {
-        let _gate = crate::large_run::before_joined_write(self, planned)?;
-        write(&self.core, &*self.host)
+        self.guarded(planned, write)
             .map(|(value, change)| (value, change.into()))
-            .map_err(|e| edit_error(&e))
+    }
+
+    /// [`Self::change`] for a write that answers in its own shape (an
+    /// import, which may change nothing): the same checks and the same
+    /// gate, with the core's refusals mapped by `edit_error`.
+    fn guarded<R>(
+        &self,
+        planned: crate::large_run::Planned,
+        write: impl FnOnce(&LibraryCore, &dyn Host) -> Result<R, DbError>,
+    ) -> Result<R, ServiceError> {
+        self.check_propose_only()?;
+        let _gate = crate::large_run::before_joined_write(self, planned)?;
+        let _count_gate = self.core.edit_gate().lock();
+        self.check_propose_only()?;
+        crate::mcp_guard::check(self.generation())?;
+        let result = write(&self.core, &*self.host).map_err(|e| edit_error(&e));
+        crate::mcp_guard::advance(self.generation());
+        result
     }
 
     /// Gives the core's edit history `ledger` to tell of every edit from
@@ -272,6 +348,39 @@ impl OpenLibrary {
         self.core.watch_protection(watcher);
     }
 
+    /// "Assistants may only propose" as the core holds it.
+    pub(crate) fn propose_only(&self) -> crate::propose_only::ProposeOnly {
+        self.core.propose_only().into()
+    }
+
+    /// Turns "Assistants may only propose" on or off through the core, for the
+    /// service and the window alike.
+    pub(crate) fn set_propose_only(
+        &self,
+        on: bool,
+    ) -> Result<crate::propose_only::ProposeOnlySet, ServiceError> {
+        let turned = self.core.set_propose_only(on).map_err(|e| {
+            ServiceError::new(
+                codes::SERVICE_FAILED,
+                format!("could not record assistants propose-only setting: {e}"),
+            )
+        })?;
+        Ok(crate::propose_only::ProposeOnlySet {
+            propose_only: turned.now.propose_only,
+            previous: turned.previous,
+            revision: turned.now.revision,
+        })
+    }
+
+    /// Hears every change of "Assistants may only propose" made through the
+    /// core, in order.
+    pub(crate) fn watch_propose_only(
+        &self,
+        watcher: impl FnMut(rbl_library::propose_only::ProposeOnlyState) -> bool + Send + 'static,
+    ) {
+        self.core.watch_propose_only(watcher);
+    }
+
     /// Makes `action`'s writes through the Library's single edit path (the
     /// write guards, the writes, the re-read of what they `touched`), and
     /// answers its result beside what to tell every client. Outside the edit
@@ -286,6 +395,37 @@ impl OpenLibrary {
         let planned = crate::large_run::Planned::of(&touched, &[]);
         self.change(planned, |core, host| {
             core.edit(host, History::Outside, touched, action)
+        })
+    }
+
+    /// [`Self::edit`] for an import (`tracks.import`): `action` adds the
+    /// files of `paths` as new tracks and changes none the Library holds.
+    /// Each path stands for the track it becomes in a large Run's count
+    /// (wbx-25), as the Run's Ledger entry then names it. The index is read
+    /// again, and a change answered to tell clients of, only when a track
+    /// was added. Outside the edit history, as the window's own import is.
+    pub(crate) fn import_edit(
+        &self,
+        paths: Vec<String>,
+        action: impl FnOnce(
+            &mut rbl_db::write::Writer,
+        ) -> Result<Vec<rbl_db::write::ImportOutcome>, DbError>,
+    ) -> Result<(Vec<rbl_db::write::ImportOutcome>, Option<LibraryChanged>), ServiceError> {
+        let planned = crate::large_run::Planned::Tracks(paths);
+        self.guarded(planned, |core, host| {
+            core.write_then(host, History::Outside, action, |db, outcomes| {
+                let added = outcomes
+                    .iter()
+                    .any(|outcome| matches!(outcome, rbl_db::write::ImportOutcome::Added(_)));
+                let change = if added {
+                    let generation = core.refresh_after_edit(host, db, Touched::Tracks)?;
+                    let kind = Touched::Tracks.change_kind();
+                    Some(rbl_library::Change { kind, generation }.into())
+                } else {
+                    None
+                };
+                Ok((outcomes, change))
+            })
         })
     }
 
@@ -374,6 +514,21 @@ impl OpenLibrary {
         let planned = crate::large_run::Planned::of(&touched, &[]);
         self.change(planned, |core, host| {
             core.permanent_edit(host, touched, action)
+        })
+    }
+
+    /// Applies `Edit::Downbeat { time_ms }` to `track` through the Library
+    /// core's guarded, journalled, history-recorded grid edit path.
+    pub(crate) fn apply_grid_downbeat(
+        &self,
+        track: &str,
+        time_ms: u32,
+        expected_grid_hash: Option<&str>,
+    ) -> Result<(rbl_library::grid_edit::DownbeatOutcome, LibraryChanged), ServiceError> {
+        let planned =
+            crate::large_run::Planned::of(&Touched::Metadata(vec![track.to_owned()]), &[]);
+        self.change(planned, |core, host| {
+            core.apply_grid_downbeat(host, track, time_ms, expected_grid_hash)
         })
     }
 
@@ -471,6 +626,10 @@ fn edit_error(error: &DbError) -> ServiceError {
             ServiceError::new(codes::STICK_PROTECTED, why.clone())
         }
         DbError::WriteRefused(why) => ServiceError::new(codes::WRITE_REFUSED, why.clone()),
+        DbError::Conflict(why) => ServiceError::new(
+            crate::review::codes::CHANGED,
+            format!("{why}: nothing was written; list the waiting Facts again"),
+        ),
         // The core has no Library yet: a hosting window is still reading it.
         DbError::NotInstalled(why) if why == rbl_library::NOT_LOADED => {
             ServiceError::new(codes::LIBRARY_LOADING, why.clone())

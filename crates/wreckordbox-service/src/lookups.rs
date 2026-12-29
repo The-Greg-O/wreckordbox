@@ -156,6 +156,18 @@ pub struct CheckCandidate {
     /// Check and say what would be recorded, recording nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    /// When the candidate is held: record its fields as Facts all the
+    /// same, at the low confidence
+    /// [`HELD_PROBABILITY`](crate::lookup_match::HELD_PROBABILITY) and with
+    /// the reason it was held, for the DJ's Review. The verdict stays
+    /// `held`. Changes nothing for an accepted or a rejected candidate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub propose_held: bool,
+    /// The only fields of the candidate that may become Facts, by their
+    /// names in `candidate` (`label`, `release_date`, ...). The check still
+    /// compares every field it compares. Left out: every field may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<Vec<String>>,
 }
 
 /// A field of an accepted candidate as a Fact.
@@ -197,6 +209,10 @@ pub struct CandidateChecked {
     /// The Facts the candidate's fields became; empty unless accepted, and
     /// on a dry run.
     pub facts: Vec<Fact>,
+    /// Whether the Facts are a held candidate's, proposed for Review at
+    /// low confidence because the caller asked (`propose_held`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub proposed_held: bool,
     /// The fields that become (on a dry run, would become) Facts.
     pub proposed: Vec<ProposedFact>,
     /// The fields that do not, and why.
@@ -436,11 +452,17 @@ fn kind_of(field: &str) -> &str {
 /// (checked as `facts.record` checks a value) and those that do not.
 fn proposed(
     candidate: &Map<String, Value>,
+    only: Option<&[String]>,
     kinds: &Kinds,
 ) -> (Vec<ProposedFact>, Vec<NotRecorded>) {
     let mut yes = Vec::new();
     let mut no = Vec::new();
     for (field, value) in candidate {
+        // The caller asked for some fields only: the others are neither
+        // recorded nor reported as refused.
+        if only.is_some_and(|only| !only.iter().any(|name| name == field)) {
+            continue;
+        }
         // The mix name and its alias are one Fact, the mix name's.
         if field == "version"
             && candidate
@@ -472,6 +494,13 @@ fn proposed(
             no.push(refuse(&refused.code, refused.message));
             continue;
         };
+        if kind == "label" && declared.closed {
+            no.push(refuse(
+                facts::codes::KIND_RESERVED,
+                "The Tag schema uses label for a dimension. This catalogue Label has no separate native Fact kind.".into(),
+            ));
+            continue;
+        }
         if declared.reserved {
             no.push(refuse(
                 facts::codes::KIND_RESERVED,
@@ -487,6 +516,10 @@ fn proposed(
             continue;
         }
         let value = declared.normalise(match value {
+            // A catalogue's number after an artist's name is not the name.
+            Value::String(text) if field == "artist" => {
+                Value::String(lookup_match::credit_without_catalogue_numbers(text))
+            }
             Value::String(text) => Value::String(text.trim().to_owned()),
             other => other.clone(),
         });
@@ -543,8 +576,9 @@ fn check(
     let checked = lookup_match::check(&track_side(&track), &candidate, tolerance);
     let reason = checked.reason();
     let kinds = Kinds::load(stems.sidecar_dir()).map_err(|e| facts::sidecar_error(&e))?;
-    let (proposed, not_recorded) = if checked.verdict == Verdict::Accepted {
-        proposed(&given.candidate, &kinds)
+    let proposed_held = given.propose_held && checked.verdict == Verdict::Held;
+    let (proposed, not_recorded) = if checked.verdict == Verdict::Accepted || proposed_held {
+        proposed(&given.candidate, given.fields.as_deref(), &kinds)
     } else {
         (Vec::new(), Vec::new())
     };
@@ -559,6 +593,7 @@ fn check(
         decision: None,
         run: None,
         facts: Vec::new(),
+        proposed_held,
         proposed,
         not_recorded,
     };
@@ -605,6 +640,19 @@ fn record(
                 .ok_or_else(|| facts::not_declared(&fact.kind, &kinds))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    // A held candidate's Facts say why they were held, cut to what a
+    // reason may hold.
+    let held_reason: Option<String> = answer.proposed_held.then(|| {
+        format!("held by lookup check: {}", answer.reason)
+            .chars()
+            .take(wreckordbox_sidecar::MAX_REASON_CHARS)
+            .collect()
+    });
+    let confidence = if answer.proposed_held {
+        lookup_match::HELD_PROBABILITY
+    } else {
+        lookup_match::CHECK_PROBABILITY
+    };
     let lookup_facts: Vec<LookupFact> = answer
         .proposed
         .iter()
@@ -613,7 +661,8 @@ fn record(
             kind: declaration.kind(),
             value: fact.value.clone(),
             source: &from,
-            confidence: lookup_match::CHECK_PROBABILITY,
+            confidence,
+            reason: held_reason.as_deref(),
         })
         .collect();
     let context = json!({

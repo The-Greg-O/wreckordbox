@@ -1,6 +1,7 @@
 /* Geometry and colour come from design/tokens; nothing here is a literal. */
 .browser {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   /* The column header lives inside the scroller now, so it is not a row here.
      The middle row is the Track Filter bar, nothing when it is closed. */
   grid-template-rows: calc(var(--s-browser-head-h) + var(--s-browser-head-gap)) auto 1fr;
@@ -216,6 +217,8 @@
   position: relative;
   background: var(--c-black);
   min-height: 0;
+  padding-bottom: var(--s-shell-space-4);
+  scroll-padding-bottom: var(--s-shell-space-4);
   /* Pinned to the `1fr` row. With the Track Filter closed there is nothing
      in the `auto` row, and auto-placement put the scroller there instead:
      content-high, its horizontal bar directly under the last row of a short
@@ -287,6 +290,15 @@
 .row[data-even] { background: var(--c-panel); }
 .row[data-selected] { background: var(--c-select); }
 .row:hover:not([data-selected]) { background: var(--c-button); }
+/* Under a skin, in the view shell (wbx-k5r): a selected row carries a fine
+   accent-tinted line above and below its fill, and a row under the pointer
+   a quieter tint than a control's fill. */
+:global(:root[data-skin] [data-shell-roles]) .row[data-selected] {
+  box-shadow: inset 0 1px 0 var(--skin-select-line), inset 0 -1px 0 var(--skin-select-line);
+}
+:global(:root[data-skin] [data-shell-roles]) .row:hover:not([data-selected]) {
+  background: color-mix(in srgb, var(--role-selection) 45%, var(--role-working));
+}
 
 /* Where a dragged row would land: a line on the edge it would go in at,
    drawn inside the row so it cannot widen the scroller. */
@@ -547,3 +559,6 @@
   outline: 1px solid var(--c-accent);
   outline-offset: -1px;
 }
+
+/* Keep the filter and its explanation in the same auto-sized grid row. */
+.filterArea { min-width: 0; }

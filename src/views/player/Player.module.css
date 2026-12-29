@@ -1416,3 +1416,35 @@ button.cueDelete:disabled { color: var(--c-icon-off); }
   /* Drawn as shapes (borders, pseudo-elements): a halo that follows them. */
   filter: drop-shadow(1px 0 0 rgb(0 0 0 / 0.85)) drop-shadow(-1px 0 0 rgb(0 0 0 / 0.85)) drop-shadow(0 1px 0 rgb(0 0 0 / 0.85));
 }
+
+/* Review is showing a first-beat proposal on the Wave: said on the Wave
+   itself, so the drawn bar lines are never taken for the saved ones. */
+.proposedNote {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  padding: 1px 8px;
+  border: 1px dashed var(--role-accent);
+  background: color-mix(in srgb, var(--role-accent) 22%, var(--role-surface, #000));
+  color: var(--role-text, #fff);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The large player's control band: the pads and grid, then Stems on the
+   same line where the window has room for both, on its own line where it
+   has not. */
+.cueBand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  min-width: 0;
+}
+.cueBand > * { flex: 1 1 auto; }
+.cueBand > [data-testid="stems-control"] {
+  flex: 1 1 22em;
+  border-left: var(--s-shell-border) solid var(--role-hairline, var(--c-raised));
+}

@@ -23,7 +23,12 @@ pub fn of(path: &Path) -> u64 {
 /// The value rekordbox stores: the identifier as a signed 64-bit decimal,
 /// as `juce::String (long long)` writes it.
 pub fn column(path: &Path) -> String {
-    i64::from_ne_bytes(of(path).to_ne_bytes()).to_string()
+    stored(of(path))
+}
+
+/// An identifier as [`column`] stores it, for one already read.
+pub fn stored(id: u64) -> String {
+    i64::from_ne_bytes(id.to_ne_bytes()).to_string()
 }
 
 /// A stored `rb_file_id` read back as rekordbox does

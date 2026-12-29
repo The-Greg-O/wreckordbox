@@ -92,8 +92,10 @@ test("Library Protection refuses a key edit while notation and lights still work
 test("editing a displayed Camelot key saves the stored key through the existing edit and Undo", async ({ page }) => {
   await open(page);
   await load(page, 1);
+  // The lazy cue tools replace a taller placeholder, moving the table by a row.
+  await expect(player(page).getByTestId("intake-cue-row")).toBeVisible();
   await key(page, 6).dblclick();
-  const editor = page.getByRole("combobox", { name: "Key", exact: true });
+  const editor = key(page, 6).getByRole("combobox", { name: "Key", exact: true });
   await editor.selectOption({ label: "10A" });
   await expect(key(page, 6).locator("[data-key-text]")).toHaveText("10A");
   await light(page, 6, "yellow");
@@ -232,10 +234,7 @@ test("review: shell omits the legacy traffic source selector", async ({ page }) 
 test("a fresh install gets Camelot without a seeded preferences object", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("rbl.preferences"));
   await page.goto("/?keyLights=1");
-  await expect(page.getByTestId("browser-title")).toContainText("Tracks)");
-  await page.getByRole("button", { name: "Command palette", exact: true }).click();
-  await page.getByRole("combobox", { name: "Search actions" }).fill("Use the view shell");
-  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tablist", { name: "Views" })).toBeVisible();
   await page.getByRole("treeitem", { name: "All Tracks", exact: true }).click();
   await expect(key(page, 1).locator("[data-key-text]")).toHaveText("8A");
 });
@@ -247,9 +246,8 @@ test("stored notation is separate, keyboard operable, and survives a display cha
   await dialog.getByRole("tab", { name: "Analysis", exact: true }).click();
   const stored = dialog.getByRole("combobox", { name: "Stored key notation", exact: true });
   await expect(stored).toHaveValue("classic");
-  await stored.focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
+  // Type ahead in the native select. ArrowDown opens the picker on macOS.
+  await stored.pressSequentially("ca");
   await expect(stored).toHaveValue("alphanumeric");
   await dialog.getByRole("tab", { name: "View", exact: true }).click();
   await dialog.getByRole("radio", { name: "Classic", exact: true }).click();

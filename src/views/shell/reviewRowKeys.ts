@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState, type FocusEvent, type Keyboar
 
 import { isTyping } from "@/lib/shortcuts";
 import type { ReviewListing } from "@/lib/reviewQueue";
-import { modalOwnsInput } from "@/views/palette/CommandPalette";
+import { modalOwnsInput } from "@/views/palette/CommandPaletteHost";
 
 const ROW = '[role="row"][data-fact]';
 

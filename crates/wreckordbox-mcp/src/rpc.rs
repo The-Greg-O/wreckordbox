@@ -24,8 +24,9 @@ nothing; tools starting change_ change the Library or its Sidecar through the sa
 and the wreckordbox command use, honour Library Protection and are recorded in the Ledger. Group a \
 piece of work in a Run (change_run_start, pass `run`, change_run_finish). Never claim to be the DJ. \
 Unlocking a Stick, clearing a Projection barrier, accepting, rejecting or reopening a waiting Fact, \
-turning Library Protection off and restoring a backup are the DJ's own decisions: they are not tools. \
-Read docs/agents/guide.md in the wreckordbox repository for every command and recipe.";
+restoring a backup are the DJ's own decisions: they are not tools. Only call change_protection_off when the DJ explicitly asked for exactly that. \
+The guide for every command and recipe is read_guide: its table of contents, one section at a time, \
+or only what changed since the version you last read.";
 
 /// Serves one client: reads requests from `input` until it ends, writing
 /// each response to `output` on a line of its own.
@@ -113,7 +114,10 @@ impl Session {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "wreckordbox-mcp", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": INSTRUCTIONS,
+            // Where this server is working comes first: an agent started in
+            // a folder that points at another Library or an old build must
+            // see it before it writes.
+            "instructions": format!("{}\n\n{INSTRUCTIONS}", crate::whereabouts::at_start()),
         })
     }
 
@@ -163,7 +167,80 @@ impl Session {
         crate::schema::check(&tool.input_schema(), &Value::Object(arguments.clone()), "")
             .map_err(|why| bad_request(format!("{}: {why}", tool.name)))?;
         if tool.command == crate::tools::SET_PLANNING_GUIDE {
-            return Ok(wreckordbox_setplan::guide::sections());
+            return crate::guides::read(wreckordbox_guide::SET_PLANNING, &arguments);
+        }
+        if tool.command == crate::tools::GUIDE {
+            return crate::guides::read(wreckordbox_guide::AGENT, &arguments);
+        }
+        if tool.cut_to_budget {
+            let asked = crate::budget::Asked::take(&mut arguments, false);
+            // A read changes nothing, so one that loses the service (the
+            // window restarting) is asked once more before it fails.
+            let mut result =
+                wreckordbox_service::retry::once(|| self.read(tool, arguments.clone()))?;
+            crate::budget::fit(&mut result, asked);
+            return Ok(result);
+        }
+        if tool.effect == crate::tools::Effect::Read {
+            return wreckordbox_service::retry::once(|| self.run_checked(tool, arguments.clone()));
+        }
+        self.run_checked(tool, arguments)
+    }
+
+    /// A read with no pages of its own, before the answer budget cuts it.
+    fn read(&self, tool: &Tool, arguments: Map<String, Value>) -> Result<Value, ServiceError> {
+        if tool.name == "read_status" {
+            return crate::whereabouts::read_status(&mut connect()?);
+        }
+        self.run_checked(tool, arguments)
+    }
+
+    /// The tool's command, its arguments already checked against its schema.
+    fn run_checked(
+        &self,
+        tool: &Tool,
+        mut arguments: Map<String, Value>,
+    ) -> Result<Value, ServiceError> {
+        if tool.command == crate::tools::LOOKUP_FETCH {
+            return crate::fetch::lookup_fetch(&mut connect()?, &arguments);
+        }
+        if tool.command == crate::tools::LYRICS_FETCH {
+            let run = arguments.remove("run").and_then(|v| v.as_i64());
+            let description = arguments
+                .remove("description")
+                .and_then(|v| v.as_str().map(str::to_owned));
+            let source = match arguments.remove("source") {
+                Some(Value::String(text)) => Some(source(&text)?),
+                Some(_) => return Err(invalid_source()),
+                None => None,
+            };
+            let by_us = || json!({"kind": "agent", "name": self.agent});
+            let source = source.or_else(|| run.is_none().then(by_us));
+            let mut client = connect()?;
+            if let Some(id) = run {
+                refuse_the_djs_run(&mut client, id)?;
+            }
+            let mut result = crate::fetch::lyrics_fetch(
+                &mut client,
+                &arguments,
+                run,
+                source.as_ref(),
+                description.as_deref(),
+            )?;
+            crate::guardrails::receipt(tool, &arguments, &mut result);
+            return Ok(result);
+        }
+        if matches!(
+            tool.name,
+            "read_tracks"
+                | "read_tracks_query"
+                | "read_mytag_tracks"
+                | "read_playlist_tracks"
+                | "read_history_tracks"
+                | "read_intake"
+                | "read_problems"
+        ) {
+            return crate::guardrails::read(tool, arguments, &mut connect()?);
         }
         let run = arguments.remove("run");
         // `runs.start` takes its description as its own argument.
@@ -180,11 +257,30 @@ impl Session {
         // Without a Run or a source, a change is this agent's own work.
         let by_us = || json!({"kind": "agent", "name": self.agent});
         let source = source.or_else(|| run.is_none().then(by_us));
-        let mut args = tool.fixed.clone();
-        args.extend(arguments);
+        let mut args = arguments;
+        // A bulk change's `dry_run` is the caller's preview switch: a tool
+        // whose command has a fixed `dry_run` of its own (a rebuild, an
+        // artwork fill) must not have the preview overridden into a write.
+        let preview = args.get("dry_run").cloned();
+        args.extend(tool.fixed.clone());
+        if let Some(preview) = preview {
+            args.insert("dry_run".into(), preview);
+        }
         let mut client = connect()?;
         if let Some(id) = run.as_ref().and_then(Value::as_i64) {
             refuse_the_djs_run(&mut client, id)?;
+        }
+        let snapshot: Option<Value> = if tool.changes()
+            && (crate::tools::bulk_tracks(tool.command) || crate::tools::bulk_other(tool.command))
+        {
+            Some(client.call("mcp.snapshot", json!({}))?)
+        } else {
+            None
+        };
+        let ceiling = args.get("max").cloned().unwrap_or(Value::Null);
+        let affected = crate::guardrails::bulk(tool, &mut args, &mut client)?;
+        if let Some((count, true)) = affected.filter(|_| tool.command != "setplans.to_playlist") {
+            return bulk_preview(tool, &mut client, args, run, source, count);
         }
         match tool.who {
             Who::Nobody => {}
@@ -211,12 +307,82 @@ impl Session {
             Who::Starts => insert(&mut args, "source", source.or_else(|| Some(by_us()))),
             Who::Run => insert(&mut args, "run", run),
         }
-        let mut result: Value = client.call(tool.command, Value::Object(args))?;
+        if let Some(snapshot) = snapshot {
+            args.insert(
+                "_mcp_guard".into(),
+                json!({"generation":snapshot["generation"], "max":ceiling}),
+            );
+        }
+        if tool.name == "change_intensity_measure" {
+            return crate::tools::intensity::measure(&mut client, &args);
+        }
+        if tool.name == "change_sound_measure" {
+            return crate::tools::sound::measure(&mut client, &args);
+        }
+        let curve = tool.name == "read_intensity"
+            && args.remove("curve").as_ref().and_then(Value::as_bool) == Some(true);
+        let summarize = crate::tools::set_plan::compact(tool.command, &mut args);
+        let mut result: Value = client.call(tool.command, Value::Object(args.clone()))?;
         if let (Some(run), Value::Object(object)) = (client.last_run(), &mut result) {
             object.entry("run").or_insert_with(|| json!(run));
         }
+        if tool.changes() {
+            crate::guardrails::receipt(tool, &args, &mut result);
+            crate::unwind_hint::settle(&mut client, tool.command, &mut result);
+            if let Some((count, _)) = affected {
+                result["affected_count"] = json!(count);
+                result["count_is_upper_bound"] = json!(matches!(
+                    tool.command,
+                    "runs.unwind" | "library.rebuild_from_stick"
+                ));
+            }
+        }
+        if tool.command == "runs.unwind" {
+            crate::unwind_hint::applied(&mut result);
+        }
+        crate::tools::set_plan::summarize_if(summarize, tool.command, &mut result);
+        if tool.name == "read_intensity" && !curve {
+            crate::tools::intensity::compact(&mut result);
+        }
         Ok(result)
     }
+}
+
+fn bulk_preview(
+    tool: &Tool,
+    client: &mut Client,
+    mut args: Map<String, Value>,
+    run: Option<Value>,
+    source: Option<Value>,
+    count: usize,
+) -> Result<Value, ServiceError> {
+    let mut preview = json!({"dry_run": true, "affected_count": count,
+        "count_is_upper_bound": matches!(tool.command, "runs.unwind" | "library.rebuild_from_stick"),
+        "run_id": null, "unwind": null, "unwind_note": "Preview only; nothing changed."});
+    if let Some(note) = crate::unwind_hint::beforehand(tool.command) {
+        preview["unwind_note"] = json!(format!("Preview only; nothing changed. {note}"));
+    }
+    if tool.command == "setplans.build" {
+        args.insert("dry_run".into(), json!(true));
+        insert(&mut args, "source", source);
+        let compact = crate::tools::set_plan::compact(tool.command, &mut args);
+        let mut built: Value = client.call(tool.command, Value::Object(args))?;
+        crate::tools::set_plan::summarize_if(compact, tool.command, &mut built);
+        if let (Some(preview), Some(fields)) = (preview.as_object_mut(), built.as_object()) {
+            preview.extend(fields.clone());
+        }
+    } else if tool.command == "facts.record" {
+        // Report whether the DJ already rejected the proposed value.
+        let mut asked = args;
+        insert(&mut asked, "run", run);
+        insert(&mut asked, "source", source);
+        let said: Value = client.call(
+            wreckordbox_service::fact_warnings::PREVIEW,
+            Value::Object(asked),
+        )?;
+        preview["warnings"] = said["warnings"].clone();
+    }
+    Ok(preview)
 }
 
 /// An agent's change never joins the DJ's Run: it would be recorded with

@@ -59,6 +59,7 @@ test("the Playlists heading offers Sort Items, and an empty folder does not", as
 test("Sort Items from a key refuses over a searched tree, as the menu's does", async ({ page }) => {
   // Bind the unbound command (0x500d) to a key, as the Keyboard pane would.
   await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({
+    view: { viewShell: false },
     keyboard: { preset: "export", overrides: { sortItems: { key: "y", shiftKey: true, altKey: true } } },
   })));
   await open(page);
@@ -82,10 +83,11 @@ test("Sort Items from a key refuses over a searched tree, as the menu's does", a
 
 for (const { name, writable, protectLibrary, message } of [
   { name: "Library Protection", writable: true, protectLibrary: true, message: "Editing is locked by Library Protection. Turn it off in Preferences to edit." },
-  { name: "a read-only library", writable: false, protectLibrary: false, message: "Editing is locked while rekordbox is running. Quit rekordbox to enable editing." },
+  { name: "a read-only library", writable: false, protectLibrary: false, message: "Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing." },
 ]) {
   test(`Sort Items from a key refuses with ${name}`, async ({ page }) => {
     await page.addInitScript((protect) => localStorage.setItem("rbl.preferences", JSON.stringify({
+      view: { viewShell: false },
       advanced: { protectLibrary: protect },
       keyboard: { preset: "export", overrides: { sortItems: { key: "y", shiftKey: true, altKey: true } } },
     })), protectLibrary);

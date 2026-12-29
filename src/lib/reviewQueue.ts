@@ -11,9 +11,10 @@
  * decide again.
  */
 import type { RowDto } from "@/ipc/types";
+import { firstBeatValueText } from "@/views/shell/reviewFirstBeat";
 
-/** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles and artists (wbx-66). */
-export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | (string & {});
+/** The fields Review decides on (`projection::Field`): Projection's two, and proposed titles, artists, native genres, tags and first beats. */
+export type ReviewField = "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "label" | "tag" | "first_beat" | (string & {});
 
 export interface ReviewSource {
   kind: string;
@@ -35,6 +36,9 @@ export interface WaitingFact {
   /** Why Projection held it back: `waits_for_dj`, `below_confidence`, or another the service names. */
   reason: string;
   threshold: number | undefined;
+  /** Optional plain-text reason from whoever proposed the Fact. */
+  factReason?: string | undefined;
+  held?: boolean;
 }
 
 /** A Run some waiting Facts were recorded in. */
@@ -89,8 +93,10 @@ export function fromServiceListing(answer: unknown): ReviewListing {
         after: w.after ?? null,
         source: source(w.source),
         confidence: num(w.confidence),
+        ...(w.held === true ? { held: true } : {}),
         reason: str(w.reason),
         threshold: typeof w.threshold === "number" ? w.threshold : undefined,
+        ...(typeof w.fact_reason === "string" && w.fact_reason.trim() !== "" ? { factReason: w.fact_reason } : {}),
       };
     }),
     token: str(listing.token),
@@ -111,6 +117,25 @@ export function fromServiceListing(answer: unknown): ReviewListing {
     libraryProtected: listing.library_protected === true,
     decks,
   };
+}
+
+/** Compare alternatives for one track and field, including alternatives from different Runs. */
+export function surestFirst(a: WaitingFact, b: WaitingFact): number {
+  return b.confidence - a.confidence || b.fact - a.fact;
+}
+
+/** Keep other rows in place while ranking alternative spellings within a Run. */
+function rankSpellings(facts: WaitingFact[]): WaitingFact[] {
+  const alternatives = new Map<string, WaitingFact[]>();
+  const key = (f: WaitingFact) => `${f.track}:${f.field}`;
+  for (const fact of facts) {
+    if (!["title", "artist", "genre_field", "label"].includes(fact.field)) continue;
+    const group = alternatives.get(key(fact));
+    if (group) group.push(fact);
+    else alternatives.set(key(fact), [fact]);
+  }
+  for (const group of alternatives.values()) group.sort((a, b) => surestFirst(b, a));
+  return facts.map(fact => alternatives.get(key(fact))?.pop() ?? fact);
 }
 
 /** A Run's waiting Facts; `run` is `null` for Facts whose Run was not named. */
@@ -134,10 +159,10 @@ export function groupByRun(listing: ReviewListing): RunGroup[] {
       .filter((f): f is WaitingFact => f !== undefined && !placed.has(f.fact))
       .sort((a, b) => a.fact - b.fact);
     for (const f of facts) placed.add(f.fact);
-    if (facts.length > 0) groups.push({ run, facts });
+    if (facts.length > 0) groups.push({ run, facts: rankSpellings(facts) });
   }
   const rest = listing.facts.filter((f) => !placed.has(f.fact)).sort((a, b) => a.fact - b.fact);
-  if (rest.length > 0) groups.push({ run: null, facts: rest });
+  if (rest.length > 0) groups.push({ run: null, facts: rankSpellings(rest) });
   return groups;
 }
 
@@ -146,13 +171,44 @@ export function atOrAbove(facts: readonly WaitingFact[], threshold: number): num
   return facts.filter((f) => f.confidence >= threshold - 1e-9).map((f) => f.fact);
 }
 
+/** The listed rows at or below the rejection ceiling. */
+export function atOrBelow(facts: readonly WaitingFact[], threshold: number): number[] {
+  return facts.filter(f => f.confidence <= threshold + 1e-9).map(f => f.fact);
+}
+
+/** A compact text diff: common ends stay quiet, the changed span is marked. */
+export function changedText(value: string, other: string): [string, string, string] {
+  const a = Array.from(value), b = Array.from(other);
+  let start = 0, end = 0;
+  while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++;
+  while (end < Math.min(a.length, b.length) - start && a[a.length - end - 1] === b[b.length - end - 1]) end++;
+  return [a.slice(0, start).join(""), a.slice(start, a.length - end).join(""), end ? a.slice(-end).join("") : ""];
+}
+
+/** Names the fields actually included, not fields excluded by bulk acceptance. */
+export function bulkLabel(verb: "accept" | "reject", facts: readonly WaitingFact[], ids: readonly number[], threshold: number): string {
+  const fields = [...new Set(facts.filter(f => ids.includes(f.fact)).map(f => fieldText(f.field)))];
+  return `${verb === "accept" ? "Accept" : "Reject"} ${ids.length} ${fields.length ? fields.join(" / ") + " " : ""}suggestion${ids.length === 1 ? "" : "s"} at ${threshold.toFixed(2)} or ${verb === "accept" ? "above" : "below"}`;
+}
+
+/**
+ * The fields decided only by their own row: a proposed title, artist, native
+ * Genre or Label field, or first beat is never taken by a bulk accept (the service
+ * refuses one by a filter, a confidence or `all` too).
+ */
+export const ROW_ONLY_FIELDS: readonly string[] = ["title", "artist", "genre_field", "label", "first_beat"];
+
+export function isRowOnly(field: string): boolean {
+  return ROW_ONLY_FIELDS.includes(field);
+}
+
 /**
  * What a confidence-based bulk accept takes: the Facts at or above the
- * threshold, but never a proposed title or artist (wbx-66 review), which
- * the DJ accepts only by choosing its row.
+ * threshold, but never a field in {@link ROW_ONLY_FIELDS}, which the DJ
+ * accepts only by choosing its row.
  */
 export function bulkAcceptable(facts: readonly WaitingFact[], threshold: number): number[] {
-  return atOrAbove(facts.filter((f) => f.field !== "title" && f.field !== "artist"), threshold);
+  return atOrAbove(facts.filter((f) => !isRowOnly(f.field)), threshold);
 }
 
 /** Below this an agent was unsure: drawn to stand out (docs/design/screens/review). */
@@ -169,26 +225,71 @@ export function valueText(field: ReviewField, value: unknown): string {
     const v = value as { label?: unknown; colour?: unknown };
     return str(v.label) || str(v.colour) || "—";
   }
-  // A proposed tag carries its dimension and the label the chip would show.
+  // A proposed tag carries its dimension and the label the chip would show,
+  // plus `accept` / `adds_label` / `removes_label` when removing or replacing.
   if (field === "tag" && typeof value === "object" && value !== null) {
-    const v = value as { dimension_label?: unknown; label?: unknown };
+    const v = value as {
+      dimension_label?: unknown;
+      label?: unknown;
+      accept?: unknown;
+      adds_label?: unknown;
+      removes_label?: unknown;
+    };
     const dimension = str(v.dimension_label);
     const label = str(v.label);
+    const accept = str(v.accept);
+    const addsLabel = str(v.adds_label);
+    const removesLabel = str(v.removes_label);
+    if (accept === "remove" && removesLabel) {
+      return dimension ? `${dimension}: removes ${removesLabel}` : `removes ${removesLabel}`;
+    }
+    if (accept === "replace" && addsLabel && removesLabel) {
+      const summary = `${addsLabel} (removes ${removesLabel})`;
+      return dimension ? `${dimension}: ${summary}` : summary;
+    }
     if (dimension && label) return `${dimension}: ${label}`;
     return label || dimension || "—";
   }
+  if (field === "first_beat") return firstBeatValueText(value);
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * What accepting a proposed tag does to the tags set (wbx-hpd and tag deltas),
+ * as the service's row says it (`after.accept`): "adds to “Peak”",
+ * "removes “Progressive”", or "replaces “Progressive”"; "" when nothing is set
+ * or the row is not a tag.
+ */
+export function acceptNote(field: ReviewField, before: unknown, after: unknown): string {
+  if (field !== "tag" || typeof after !== "object" || after === null) return "";
+  const a = after as { accept?: unknown; removes_label?: unknown };
+  const held = typeof before === "object" && before !== null ? str((before as { label?: unknown }).label) : "";
+  const removesLabel = str(a.removes_label);
+  if (a.accept === "remove") {
+    const target = removesLabel || held;
+    return target ? `removes “${target}”` : "";
+  }
+  if (a.accept === "replace") {
+    const target = removesLabel || held;
+    return target ? `replaces “${target}”` : "";
+  }
+  if (held === "") return "";
+  if (a.accept === "add") return `adds to “${held}”`;
+  return "";
 }
 
 /** What a field is called on the row. */
 export function fieldText(field: ReviewField): string {
   if (field === "energy") return "Energy";
   if (field === "prep_colour") return "Prep colour";
-  // Proposed titles and artists wait here too (wbx-66).
+  // Proposed titles, artists and native genres wait here too.
   if (field === "title") return "Title";
   if (field === "artist") return "Artist";
+  if (field === "genre_field") return "Genre";
+  if (field === "label") return "Label";
   // A proposed tag (wbx-45.26). The dimension is in the value, not the field name.
   if (field === "tag") return "Tag";
+  if (field === "first_beat") return "First beat";
   return field;
 }
 
@@ -201,13 +302,62 @@ export function reasonText(fact: Pick<WaitingFact, "reason" | "threshold">): str
   return `held: ${fact.reason.replace(/_/g, " ")}`;
 }
 
+/**
+ * The Why column in plain words: the proposer's own reason (when given), then
+ * who proposed the value, how sure they were, and what it would replace, add to,
+ * or remove. A Fact held for another reason says that too.
+ */
+export function whyText(
+  fact: Pick<WaitingFact, "reason" | "threshold" | "source" | "confidence" | "field" | "before"> & {
+    after?: unknown;
+    factReason?: string | undefined;
+  },
+): string {
+  const who = fact.source.name ? `${fact.source.kind}:${fact.source.name}` : fact.source.kind;
+  const now = valueText(fact.field, fact.before);
+  const afterObj = fact.field === "tag" && typeof fact.after === "object" && fact.after !== null
+    ? (fact.after as { accept?: unknown; removes_label?: unknown })
+    : null;
+  const accept = afterObj?.accept;
+  const removesLabel = str(afterObj?.removes_label);
+  const holds = accept === "remove"
+    ? `removes “${removesLabel || now}”`
+    : accept === "replace" && removesLabel
+      ? `replaces “${removesLabel}”`
+      : now === "—" || now.trim() === ""
+        ? "your value is empty"
+        : `${accept === "add" ? "adds to" : "replaces"} “${now}”`;
+  const said = `${who} suggested this at ${fact.confidence.toFixed(2)} · ${holds}`;
+  const generated = fact.reason === "waits_for_dj" ? said : `${said} · ${reasonText(fact)}`;
+  const why = typeof fact.factReason === "string" ? fact.factReason.trim() : "";
+  return why ? `${why} · ${generated}` : generated;
+}
+
+/** The fields the Review filter offers, always in this order; one this view does not know goes after them, by name. */
+const FIELD_ORDER: readonly string[] = ["energy", "prep_colour", "title", "artist", "genre_field", "label", "tag", "first_beat"];
+
+/**
+ * The Field menu's entries: the fields waiting now (and the one chosen,
+ * while it has none left), in a fixed order, so an entry never changes
+ * place between two openings of the menu.
+ */
+export function fieldChoices(waiting: readonly string[], chosen: string): string[] {
+  const present = new Set(waiting);
+  if (chosen !== "all") present.add(chosen);
+  const rank = (field: string) => {
+    const at = FIELD_ORDER.indexOf(field);
+    return at < 0 ? FIELD_ORDER.length : at;
+  };
+  return [...present].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
 export function sourceText(s: ReviewSource): string {
   return s.name ? `${s.kind} ${s.name}` : s.kind;
 }
 
 /** Everything about a row that decides what accepting it would do. */
 function rowKey(f: WaitingFact): string {
-  return JSON.stringify([f.track, f.field, f.before, f.after, f.source, f.confidence, f.reason, f.threshold ?? null]);
+  return JSON.stringify([f.track, f.field, f.before, f.after, f.source, f.confidence, f.reason, f.threshold ?? null, f.factReason ?? null]);
 }
 
 export interface ListingChanges {
@@ -316,16 +466,19 @@ export function afterDecision(board: Board, listing: ReviewListing, facts: reado
   if (board.held) return { ...board, latest: listing };
   if (!board.shown || !board.pinned) return show(board, listing, null);
   const c = listingChanges(board.shown, listing);
-  const ours = new Set(facts);
+  const ours = new Map([...board.deciding, ...facts.map(id => [id, verb] as const)]);
   if (c.added.length > 0 || c.changed.length > 0 || !c.gone.every((id) => ours.has(id))) {
-    return { ...board, latest: listing };
+    return { ...decidedNow(board, facts, verb), latest: listing };
   }
   const ghosts = new Map(board.ghosts);
   for (const id of c.gone) {
     const fact = board.shown.facts.find((f) => f.fact === id);
-    if (fact) ghosts.set(id, { fact, run: board.shown.runs.find((r) => r.facts.includes(id)) ?? null, verb });
+    if (fact) ghosts.set(id, { fact, run: board.shown.runs.find((r) => r.facts.includes(id)) ?? null, verb: ours.get(id) ?? verb });
   }
-  return show({ ...board, ghosts }, listing, null);
+  const next = show({ ...board, ghosts }, listing, null);
+  // A slower read can predate another confirmed decision. Keep that receipt
+  // until a read actually observes its removal.
+  return { ...next, deciding: new Map([...ours].filter(([id]) => listing.facts.some(f => f.fact === id))) };
 }
 
 /** The DJ's decision on `facts` came back applied: drawn inert at once, before any read. */
@@ -386,6 +539,7 @@ export function shownGroups(board: Board): ShownGroup[] {
 export function pendingChanges(board: Board): ListingChanges | null {
   if (!board.shown || !board.latest || board.latest === board.shown) return null;
   const changes = listingChanges(board.shown, board.latest);
+  changes.gone = changes.gone.filter(id => !board.deciding.has(id));
   return nothing(changes) ? null : changes;
 }
 
@@ -411,7 +565,7 @@ export function clearSelected(board: Board): Board {
 
 /** What a decision came to. */
 export type DecisionOutcome =
-  | { kind: "done"; count: number; facts: number[]; rejection: number | null }
+  | { kind: "done"; undoEntry?: number; skipped?: number[]; notices?: string[]; count: number; facts: number[]; rejection: number | null }
   | { kind: "refused"; code: string; message: string }
   | { kind: "partial"; message: string; applied: number[] | null; notApplied: number[] | null };
 
@@ -425,7 +579,16 @@ export function outcomeOf(answer: unknown): DecisionOutcome {
       return num(row.fact ?? obj(row.offered).fact);
     });
     const rejection = obj(a.rejection).entry;
-    return { kind: "done", count: num(a.count, decided.length), facts: decided, rejection: typeof rejection === "number" ? rejection : null };
+    const notices = arr(a.notices).filter((n): n is string => typeof n === "string" && n.trim() !== "");
+    return {
+      kind: "done",
+      ...(typeof a.undo_entry === "number" ? { undoEntry: a.undo_entry } : {}),
+      ...(Array.isArray(a.skipped) ? { skipped: ids(a.skipped) ?? [] } : {}),
+      ...(notices.length > 0 ? { notices } : {}),
+      count: num(a.count, decided.length),
+      facts: decided,
+      rejection: typeof rejection === "number" ? rejection : null,
+    };
   }
   const error = obj(a.error);
   const code = str(error.code) || "failed";
@@ -468,4 +631,23 @@ export function fromServiceRejected(answer: unknown): RejectedFact[] {
       entry: num(obj(row.rejection).entry),
     };
   });
+}
+
+/** Restore only the row the DJ undid; unrelated arrivals remain held. */
+export function restoredRow(board: Board, listing: ReviewListing, fact: number): Board {
+  if (!board.shown || !board.pinned) return show(board, listing, null);
+  const ghosts = new Map(board.ghosts), deciding = new Map(board.deciding);
+  ghosts.delete(fact); deciding.delete(fact);
+  const restored = listing.facts.filter(f => f.fact === fact);
+  const runs = board.shown.runs.map(run => ({ ...run, facts: [...run.facts] }));
+  const origin = listing.runs.find(run => run.facts.includes(fact));
+  if (origin) {
+    const existing = runs.find(run => run.id === origin.id);
+    if (existing && !existing.facts.includes(fact)) existing.facts.push(fact);
+    else if (!existing) runs.push({ ...origin, facts: [fact] });
+  }
+  const shown = { ...board.shown, facts: [...board.shown.facts.filter(f => f.fact !== fact), ...restored],
+    rowTokens: { ...board.shown.rowTokens, [fact]: listing.rowTokens[fact] ?? "" },
+    runs, decks: { ...board.shown.decks, ...listing.decks } };
+  return { ...board, shown, latest: listing, ghosts, deciding };
 }

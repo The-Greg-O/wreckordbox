@@ -63,7 +63,9 @@ map, safety contracts, and focused checks.
 | `wreckordbox` | The headless `wreckordbox` CLI client and background service entry point (`serve`). |
 | `wreckordbox-mcp` | Stdio Model Context Protocol server wrapping safe `wreckordbox-service` operations for AI assistants (omitting DJ-only destructive/unlock decisions). |
 | `wreckordbox-sidecar` | The Sidecar store beside `master.db`: Facts, Judgements vs Measurements, audio fingerprints, Tag schema, Decisions, Runs, durable Ledger, Unwind, Stems, and Mutants. |
-| `wreckordbox-intensity` | Measured continuous Intensity over a track's length, calibrated against Energy. |
+| `wreckordbox-intensity` | Measured continuous Intensity over a track's length, on one fixed scale, checked against Energy. |
+| `wreckordbox-sound` | Sound profile: an audio model's vector for each ten seconds of a track and their mean, the model's log-mel front end, the stored shape and cosine similarity. No model runtime and no network: the Library service uses it. |
+| `wreckordbox-sound-model` | The sound model itself, for the `wreckordbox` CLI and `wreckordbox-mcp` only (ADR 0010): the ONNX Runtime embedder, where the model file is fetched from and how it is checked, and the measuring a client does. |
 | `wreckordbox-render` | Offline rendering of Stem/Mutant audio with key shift and tempo stretch via `rbl-deck`'s stretcher. |
 | `wreckordbox-native-stems` | Writes separated Stems to a Spare stick in the published AZ-MODS Ogg Vorbis layout (implemented from specification only; no GPL-3.0 code). |
 | `wreckordbox-setplan` | Builds ordered Set plans and transition notes from plain-text Recipes. |
@@ -97,21 +99,26 @@ map, safety contracts, and focused checks.
 
 ## The view shell
 
-The window is moving from upstream's classic rekordbox-style layout to a
-four-view shell ([ADR 0007](../adr/0007-the-window-is-four-views-in-the-omarchy-look.md)):
-one frame (top bar with view tabs, compact/expanded player, tree, status line)
-whose working area switches between **Library**, **Intake**, **Review**, and
-**Stick**. The shell lives in `src/views/shell/ViewShell.tsx` (`src/lib/shellViews.ts`)
-beside the classic layout and is enabled when the preference `view.viewShell`
-is true (the classic layout remains the default while the view shell's spacing
-and density are refined with the DJ; browser specs enable it via
-`enableViewShell` in `e2e/helpers.ts`).
-
-`AppBody` in `src/app/App.tsx` owns playback, the loaded track, dialogs, and
-selection across both layouts. `ShellTree.tsx` (`src/lib/shellTree.ts`) shows
-the Library with its Intake and Problems queues, playlists, Set plans, and
-mounted Sticks, adapting to narrow widths via container queries defined in
-[`docs/design/tokens.md`](../design/tokens.md) (`src/styles/tokens-shell.css`).
+The window defaults to a view shell
+([ADR 0007](../adr/0007-the-window-is-four-views-in-the-omarchy-look.md)): one frame (top bar with view tabs, player, tree, status line)
+whose working area changes between the Library, Intake, Review and Stick
+views. The shell is `src/views/shell/ViewShell.tsx`; the views and their
+keys are listed in `src/lib/shellViews.ts`. It is built beside the old
+layout. The preference `view.viewShell` defaults to true for new installs
+and existing preferences without an explicit value; a stored false keeps the
+old layout. There is no Preferences control. Legacy browser tests explicitly
+store false, while shell tests use
+`enableViewShell` from `e2e/helpers.ts`. `AppBody` in `src/app/App.tsx`
+makes the tree, the deck, the track list, the status bar and the dialogs
+once and places them in whichever layout is on, so it remains the owner of
+playback, the loaded track and the tree's selection in both. The shell has
+its own tree (`src/views/shell/ShellTree.tsx`, rows from
+`src/lib/shellTree.ts`): the Library with its Intake and Problems queues,
+every playlist, Set plans and each mounted Stick, where choosing a row
+opens it in the view it belongs to. The shell's
+layout answers to the window's own width through a container query, with
+the breakpoint from `docs/design/tokens.md` (`src/styles/tokens-shell.css`).
+The old layout goes when every view has moved (ticket #77).
 
 ## How a request flows
 
@@ -136,11 +143,19 @@ update immediately.
 
 While `wreckordbox-desktop` is open, it hosts [`wreckordbox-service`](../../crates/wreckordbox-service/README.md)
 in its own process on the same `LibraryCore` (`src-tauri/src/service_host.rs`).
-Before opening the Library, the window acquires `.wreckordbox-service.lock`
-beside `master.db`, asking any standalone background service to stop first so
+Before opening the Library, the window acquires the Library's lock (on the
+folder holding `master.db`, with `.wreckordbox-service.lock` beside it where
+writing is allowed; never a file on a locked Stick), asking any standalone background service to stop first so
 there is never more than one writer. If another window already holds the lock
 or the hosted service stops, writes are refused and `service:stopped` is sent to
 the UI.
+
+A Library on a locked Stick is read without a byte written to the Stick:
+`LibraryCore::open_read_only` and a service by itself open it read-only and
+immutable there, and refuse it (`stick_protected`) while a journal or a
+write-ahead log beside `master.db` says a write was left unfinished
+(`crates/rbl-library/src/locked_stick_read.rs`). The window's own first
+load of the Library does not go that way yet.
 
 ### Library edit sequence
 

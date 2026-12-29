@@ -16,7 +16,7 @@ use crate::decisions::{
     answered, checked_answer, insert_answer, insert_question, read_decision, Answer, Decision,
     NewAnswer, NewDecision, RunOfAnswer,
 };
-use crate::store::{now, record_in};
+use crate::store::{now, record_in_with_reason};
 use crate::{Fact, Fingerprint, Kind, NewFact, Result, RunId, Sidecar, SidecarError, Source};
 
 /// A Fact an accepted candidate gives: one of its fields, about the
@@ -28,6 +28,9 @@ pub struct LookupFact<'a> {
     /// `web:<address>`.
     pub source: &'a Source,
     pub confidence: f64,
+    /// Why it is offered, shown in Review; `None` for an accepted
+    /// candidate's Facts.
+    pub reason: Option<&'a str>,
 }
 
 /// A checked candidate to keep.
@@ -92,7 +95,7 @@ impl Sidecar {
             .facts
             .iter()
             .map(|fact| {
-                record_in(
+                record_in_with_reason(
                     &tx,
                     &NewFact {
                         track_id: check.track_id,
@@ -103,6 +106,7 @@ impl Sidecar {
                         confidence: fact.confidence,
                         run,
                     },
+                    fact.reason,
                 )
             })
             .collect::<Result<Vec<Fact>>>()?;

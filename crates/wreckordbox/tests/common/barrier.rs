@@ -5,11 +5,14 @@
 //! ordered queue, on its own thread, to the clients subscribed at the
 //! moment of delivery. So an edit's event can still reach a client that
 //! subscribed after the edit answered, and a fixed wait can end before a
-//! late event arrives. The barrier is Library Protection turned on and off
-//! again through the watcher's own connection: both turns travel the same
-//! queue behind every Library change made before them, so every such event
-//! has arrived once the barrier's last event has. It writes nothing to the
-//! Library; it leaves protection off, as it must have been.
+//! late event arrives. The barrier is Library Protection turned off, as it
+//! already is, through the watcher's own connection: even a turn that
+//! changes nothing is told, with a new revision, on the same queue behind
+//! every Library change made before it, so every such event has arrived
+//! once the barrier's has. Because it changes nothing it writes nothing to
+//! the Library and records nothing in the Ledger (a turn that changes the
+//! setting is recorded since review 1.2, so a barrier of two real turns
+//! would leave two Runs behind in every Sidecar it was used beside).
 //!
 //! The barrier orders only that queue. Events about the Sidecar (Facts,
 //! Mutants, progress) go out from another queue, and a check of those
@@ -21,36 +24,29 @@ use serde_json::{json, Value};
 use wreckordbox_service::{Client, Event};
 
 /// Every event `watcher` is sent before the barrier, in order, the
-/// barrier's own `protection_changed` events left out. Protection must be
+/// barrier's own `protection_changed` event left out. Protection must be
 /// off.
 pub fn events_before(watcher: &mut Client) -> Vec<Event> {
-    let on: Value = watcher
-        .call("protection.set", json!({ "protect_library": true }))
-        .unwrap();
-    assert_eq!(
-        on["previous"], false,
-        "the barrier needs protection off: {on}"
-    );
     let off: Value = watcher
         .call("protection.set", json!({ "protect_library": false }))
         .unwrap();
-    let barrier = |event: &Event, set: &Value| {
-        event.event == "protection_changed"
-            && event.data["protect_library"] == set["protect_library"]
-            && event.data["revision"] == set["revision"]
-    };
+    assert_eq!(
+        off["previous"], false,
+        "the barrier needs protection off: {off}"
+    );
     let mut before = Vec::new();
     loop {
         let event = watcher
             .next_event(Duration::from_secs(30))
             .unwrap()
             .expect("the barrier never arrived");
-        if barrier(&event, &off) {
+        if event.event == "protection_changed"
+            && event.data["protect_library"] == false
+            && event.data["revision"] == off["revision"]
+        {
             return before;
         }
-        if !barrier(&event, &on) {
-            before.push(event);
-        }
+        before.push(event);
     }
 }
 

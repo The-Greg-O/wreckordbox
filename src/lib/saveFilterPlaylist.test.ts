@@ -24,13 +24,21 @@ describe("toSaveRequest", () => {
     });
   });
 
-  it("says Key match and BPM ±6% are on instead of freezing the loaded track's keys and tempo", () => {
+  it("freezes Key match and BPM ±6% to the loaded track's concrete values", () => {
     const f: ShellFilter = { ...EMPTY_SHELL_FILTER, keyMatch: true, bpmMatch: true, keys: ["8A"] };
-    expect(toSaveRequest(f, null)).toEqual({ keys: ["8A"], follows: ["key", "bpm"] });
+    expect(toSaveRequest(f, null, { key: "9A", bpmX100: 12300 })).toEqual({ keys: ["8A"], bpm_ranges: ["115.62..130.38"] });
   });
 
   it("keeps the text, which the save refuses with its reason", () => {
     expect(toSaveRequest({ ...EMPTY_SHELL_FILTER, text: " track 01 " }, null)).toEqual({ search: "track 01" });
+  });
+
+  it("keeps empty relative intersections empty instead of dropping their constraint", () => {
+    const loaded = { key: "8A", bpmX100: 12300 };
+    expect(toSaveRequest({ ...EMPTY_SHELL_FILTER, keyMatch: true, keys: ["2A"] }, null, loaded))
+      .toMatchObject({ keys: [], match_none: true });
+    expect(toSaveRequest({ ...EMPTY_SHELL_FILTER, bpmMatch: true, bpm: { min: 150, max: 160 } }, null, loaded))
+      .toMatchObject({ match_none: true });
   });
 });
 

@@ -9,6 +9,9 @@
     reason = "MyTag is the glossary's word for the thing, not a code item"
 )]
 
+mod settings;
+pub use settings::Settings;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -48,6 +51,8 @@ pub mod commands {
     /// [`Colours`](super::Colours). Reads only; what the Intake view offers
     /// as Prep colours (wbx-63).
     pub const INTAKE_COLOURS: &str = "intake.colours";
+    /// Save the existing colour IDs used for done and Problem beside the Tag schema.
+    pub const INTAKE_CONFIGURE: &str = "intake.configure";
 }
 
 /// The error codes of the Intake commands, beside the service's own.
@@ -312,6 +317,10 @@ pub enum GridState {
     Confirmed,
 }
 
+/// The Ledger kind of a change of the Intake colour meanings (review 2.4):
+/// payload `{"before": {"done", "problem"}, "after": {...}}`, not reversible.
+pub const SETTINGS_KIND: &str = "intake_settings";
+
 pub(crate) fn answers(command: &str) -> bool {
     matches!(
         command,
@@ -320,6 +329,7 @@ pub(crate) fn answers(command: &str) -> bool {
             | commands::INTAKE_COUNTS
             | commands::TRACKS_SET_PREP_COLOUR
             | commands::INTAKE_COLOURS
+            | commands::INTAKE_CONFIGURE
     )
 }
 
@@ -328,15 +338,56 @@ pub(crate) fn answers(command: &str) -> bool {
 pub(crate) fn answer(
     library: &OpenLibrary,
     stems: &Stems,
+    keeper: &crate::ledger::Keeper,
     request: &Request,
 ) -> Result<(Value, Option<LibraryChanged>), ServiceError> {
     if request.command == commands::TRACKS_SET_PREP_COLOUR {
         let (set, changed) = set_prep_colour(library, &required_arguments(request)?)?;
         return Ok((to_value(&set)?, Some(changed)));
     }
+    if request.command == commands::INTAKE_CONFIGURE {
+        let settings: Settings = required_arguments(request)?;
+        settings.validate()?;
+        let labels = labels(library)?;
+        let resolved = colours(&labels, &settings);
+        if resolved.clean.is_some() && resolved.clean == resolved.problem {
+            return Err(ServiceError::new(
+                service_codes::BAD_REQUEST,
+                "Done and Problem need different colour labels.",
+            ));
+        }
+        let previous = Settings::read(stems.sidecar_dir())?;
+        settings.write(stems.sidecar_dir())?;
+        // Which colours mean done and Problem decides how Intake treats
+        // the Library: recorded with the caller's source (review 2.4).
+        let mut warning = None;
+        if (previous.done, previous.problem) != (settings.done, settings.problem) {
+            let payload = serde_json::json!({"before": previous, "after": settings});
+            if let Err(error) =
+                keeper.record_setting(SETTINGS_KIND, "Choose Intake colours", &payload)
+            {
+                warning = Some(format!(
+                    "The Intake colours were saved, but their Ledger entry could not be recorded: {}",
+                    error.message
+                ));
+            }
+        }
+        stems.publish(
+            crate::stems::events::SIDECAR_CHANGED,
+            serde_json::json!({
+                "track_id": "", "kind": "intake_settings", "fact_id": null, "stale": []
+            }),
+        );
+        let mut answer = to_value(&resolved)?;
+        if let Some(warning) = warning {
+            answer["recording_warning"] = serde_json::json!(warning);
+        }
+        return Ok((answer, None));
+    }
+    let settings = Settings::read(stems.sidecar_dir())?;
     if request.command == commands::INTAKE_COLOURS {
         let _: Empty = arguments(request)?;
-        return Ok((to_value(&colours(&labels(library)?))?, None));
+        return Ok((to_value(&colours(&labels(library)?, &settings))?, None));
     }
     let index = library.index()?;
     let list = |rows: &[Row], page: &Page, colour: Option<PrepColour>| {
@@ -364,25 +415,27 @@ pub(crate) fn answer(
             let intake = rows_coloured(&index, NO_COLOUR).len();
             // The tab for Intake still needs its number when nothing says
             // which colour means Problem.
-            let counts = match problem_colour(&labels(library)?, wanted.label.as_deref()) {
-                Ok(problem) => Counts {
-                    intake,
-                    problems: Some(rows_coloured(&index, problem.id).len()),
-                    problem_colour: Some(problem),
-                    problems_unavailable: None,
-                },
-                Err(why) => Counts {
-                    intake,
-                    problems: None,
-                    problem_colour: None,
-                    problems_unavailable: Some(why),
-                },
-            };
+            let counts =
+                match configured_problem(&labels(library)?, &settings, wanted.label.as_deref()) {
+                    Ok(problem) => Counts {
+                        intake,
+                        problems: Some(rows_coloured(&index, problem.id).len()),
+                        problem_colour: Some(problem),
+                        problems_unavailable: None,
+                    },
+                    Err(why) => Counts {
+                        intake,
+                        problems: None,
+                        problem_colour: None,
+                        problems_unavailable: Some(why),
+                    },
+                };
             to_value(&counts)?
         }
         _ => {
             let wanted: ProblemsPage = arguments(request)?;
-            let problem = problem_colour(&labels(library)?, wanted.label.as_deref())?;
+            let problem =
+                configured_problem(&labels(library)?, &settings, wanted.label.as_deref())?;
             let page = Page {
                 limit: wanted.limit,
                 offset: wanted.offset,
@@ -595,16 +648,9 @@ fn problem_colour(labels: &[PrepColour], asked: Option<&str>) -> Result<PrepColo
     match named.as_slice() {
         [one] => Ok((*one).clone()),
         [] => {
-            let there: Vec<String> = labels
-                .iter()
-                .map(|colour| format!("{} ({})", colour.label, colour.colour))
-                .collect();
             Err(ServiceError::new(
                 codes::PROBLEM_COLOUR_NOT_FOUND,
-                format!(
-                    "no colour label in the Library is named {wanted:?}, so nothing says which Prep colour means Problem. The colour labels are: {}. Name one {wanted:?} in rekordbox's preferences, or say what you call it with --label or {PROBLEM_LABEL_ENV}.",
-                    there.join(", ")
-                ),
+                "Choose the colour label that means Problem in Intake or Preferences, or with wreckordbox intake configure.",
             ))
         }
         several => Err(ServiceError::new(
@@ -628,20 +674,36 @@ fn problem_colour(labels: &[PrepColour], asked: Option<&str>) -> Result<PrepColo
 struct Empty {}
 
 /// The eight labels, and which mean Clean and Problem.
-fn colours(labels: &[PrepColour]) -> Colours {
+fn configured_problem(
+    labels: &[PrepColour],
+    settings: &Settings,
+    asked: Option<&str>,
+) -> Result<PrepColour, ServiceError> {
+    // Explicit query overrides remain available; saved intent wins over the legacy environment default.
+    if asked.is_none() && settings.problem != 0 {
+        return Ok(labels[usize::from(settings.problem - 1)].clone());
+    }
+    problem_colour(labels, asked)
+}
+
+fn colours(labels: &[PrepColour], settings: &Settings) -> Colours {
     let clean: Vec<&PrepColour> = labels
         .iter()
         .filter(|colour| colour.label.to_lowercase() == CLEAN_LABEL.to_lowercase())
         .collect();
-    let (problem, problem_unavailable) = match problem_colour(labels, None) {
+    let (problem, problem_unavailable) = match configured_problem(labels, settings, None) {
         Ok(problem) => (Some(problem), None),
         Err(why) => (None, Some(why)),
     };
     Colours {
         colours: labels.to_vec(),
-        clean: match clean.as_slice() {
-            [one] => Some((*one).clone()),
-            _ => None,
+        clean: if settings.done != 0 {
+            Some(labels[usize::from(settings.done - 1)].clone())
+        } else {
+            match clean.as_slice() {
+                [one] => Some((*one).clone()),
+                _ => None,
+            }
         },
         problem,
         problem_unavailable,
@@ -787,15 +849,11 @@ impl Known {
         }
         for row in self.tag_rows.iter().filter(|row| row.track == track.id) {
             let terms = crate::review_tags::terms_of(&row.after);
+            let value = crate::review_tags::summary_label(&row.after);
             suggestions.push(Suggestion {
                 field: crate::review_tags::dimension_of(row).unwrap_or_default(),
                 fact_id: row.fact,
-                value: row
-                    .after
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                value,
                 source: row.source.clone(),
                 confidence: row.confidence,
                 before: row
@@ -808,20 +866,8 @@ impl Known {
                 terms,
             });
         }
-        let carried = index.my_tag_keys(row as usize);
-        let empty_dimensions: Vec<Dimension> = self
-            .dimensions
-            .iter()
-            .filter(|dimension| !dimension.tags.iter().any(|tag| carried.contains(tag)))
-            .cloned()
-            .collect();
-        let grid = if !track.analysed {
-            GridState::NotAnalysed
-        } else if self.locked.contains(&track.id) {
-            GridState::Confirmed
-        } else {
-            GridState::NotConfirmed
-        };
+        let empty_dimensions = empty_dimensions_of(index, row, &self.dimensions);
+        let grid = grid_state(track.analysed, &self.locked, &track.id);
         let mut needs = Vec::new();
         for field in [needs::TITLE, needs::ARTIST] {
             if suggestions
@@ -831,13 +877,13 @@ impl Known {
                 needs.push(field);
             }
         }
-        if track.energy.is_none() {
+        if has_missing_energy(index, row) {
             needs.push(needs::ENERGY);
         }
         if !empty_dimensions.is_empty() {
             needs.push(needs::TAGS);
         }
-        if index.cues().hot_letters_of(row).is_empty() {
+        if has_missing_hot_cues(index, row) {
             needs.push(needs::HOT_CUES);
         }
         if grid != GridState::Confirmed {
@@ -851,6 +897,167 @@ impl Known {
             suggestions,
         }
     }
+}
+
+/// Valid `--missing` filter names on `tracks.list`.
+pub const VALID_MISSING: &[&str] = &["energy", "prep-colour", "tags", "hot-cues", "grid"];
+
+/// One Intake need a track can be filtered for in `tracks.list`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MissingNeed {
+    Energy,
+    PrepColour,
+    Tags,
+    HotCues,
+    Grid,
+}
+
+pub(crate) fn parse_missing(raw: &[String]) -> Result<Vec<MissingNeed>, ServiceError> {
+    let mut parsed = Vec::with_capacity(raw.len());
+    for word in raw {
+        let need = match word.trim().to_ascii_lowercase().as_str() {
+            "energy" => MissingNeed::Energy,
+            "prep-colour" | "prep_colour" | "prep-color" | "prep_color" => MissingNeed::PrepColour,
+            "tags" => MissingNeed::Tags,
+            "hot-cues" | "hot_cues" => MissingNeed::HotCues,
+            "grid" => MissingNeed::Grid,
+            _ => {
+                return Err(ServiceError::new(
+                    service_codes::BAD_REQUEST,
+                    format!(
+                        "unknown missing filter {word:?}; valid values: {}",
+                        VALID_MISSING.join(", ")
+                    ),
+                ));
+            }
+        };
+        if !parsed.contains(&need) {
+            parsed.push(need);
+        }
+    }
+    Ok(parsed)
+}
+
+/// Narrows `rows` using the exact same checks `intake.list` uses for what a
+/// track still needs. `unrated` requires no Energy; `missing` matches a track
+/// missing any of the named needs.
+pub(crate) fn filter_missing(
+    library: &OpenLibrary,
+    stems: &Stems,
+    index: &rbl_index::Library,
+    mut rows: Vec<Row>,
+    missing: &[MissingNeed],
+    unrated: bool,
+) -> Result<Vec<Row>, ServiceError> {
+    if unrated {
+        rows.retain(|&row| has_missing_energy(index, row));
+    }
+    if missing.is_empty() || rows.is_empty() {
+        return Ok(rows);
+    }
+    let need_tags = missing.contains(&MissingNeed::Tags);
+    let need_grid = missing.contains(&MissingNeed::Grid);
+    let (dimensions, locked_ids) = if need_tags || need_grid {
+        library.with_db(|db| {
+            let failed = |e: &dyn std::fmt::Display| {
+                ServiceError::new(
+                    service_codes::SERVICE_FAILED,
+                    format!("the Library could not be read: {e}"),
+                )
+            };
+            let dimensions = if need_tags {
+                let my_tags =
+                    rbl_db::export_info::my_tags(db.connection()).map_err(|e| failed(&e))?;
+                dimensions_reaching_the_deck(&my_tags, stems.sidecar_dir())
+            } else {
+                Vec::new()
+            };
+            let locked_ids = if need_grid {
+                if rows.len() > 200 {
+                    all_locked(db.connection()).map_err(|e| failed(&e))?
+                } else {
+                    let ids: Vec<String> = rows
+                        .iter()
+                        .filter_map(|&row| index.ids.get(row as usize).map(u64::to_string))
+                        .collect();
+                    locked(db.connection(), &ids).map_err(|e| failed(&e))?
+                }
+            } else {
+                HashSet::new()
+            };
+            Ok((dimensions, locked_ids))
+        })?
+    } else {
+        (Vec::new(), HashSet::new())
+    };
+    rows.retain(|&row| {
+        missing.iter().any(|need| match need {
+            MissingNeed::Energy => has_missing_energy(index, row),
+            MissingNeed::PrepColour => has_missing_prep_colour(index, row),
+            MissingNeed::Tags => has_missing_tags(index, row, &dimensions),
+            MissingNeed::HotCues => has_missing_hot_cues(index, row),
+            MissingNeed::Grid => {
+                let analysed = index.analysed.get(row as usize).copied().unwrap_or(0) != 0;
+                let id = index
+                    .ids
+                    .get(row as usize)
+                    .map(u64::to_string)
+                    .unwrap_or_default();
+                grid_state(analysed, &locked_ids, &id) != GridState::Confirmed
+            }
+        })
+    });
+    Ok(rows)
+}
+
+fn has_missing_energy(index: &rbl_index::Library, row: Row) -> bool {
+    index.rating.get(row as usize).copied().unwrap_or(0) == 0
+}
+
+fn has_missing_prep_colour(index: &rbl_index::Library, row: Row) -> bool {
+    index.color.get(row as usize).copied().unwrap_or(NO_COLOUR) == NO_COLOUR
+}
+
+fn empty_dimensions_of(
+    index: &rbl_index::Library,
+    row: Row,
+    dimensions: &[Dimension],
+) -> Vec<Dimension> {
+    let carried = index.my_tag_keys(row as usize);
+    dimensions
+        .iter()
+        .filter(|dimension| !dimension.tags.iter().any(|tag| carried.contains(tag)))
+        .cloned()
+        .collect()
+}
+
+fn has_missing_tags(index: &rbl_index::Library, row: Row, dimensions: &[Dimension]) -> bool {
+    let carried = index.my_tag_keys(row as usize);
+    dimensions
+        .iter()
+        .any(|dimension| !dimension.tags.iter().any(|tag| carried.contains(tag)))
+}
+
+fn has_missing_hot_cues(index: &rbl_index::Library, row: Row) -> bool {
+    index.cues().hot_letters_of(row).is_empty()
+}
+
+fn grid_state(analysed: bool, locked: &HashSet<String>, id: &str) -> GridState {
+    if !analysed {
+        GridState::NotAnalysed
+    } else if locked.contains(id) {
+        GridState::Confirmed
+    } else {
+        GridState::NotConfirmed
+    }
+}
+
+/// Every track ID in the Library whose analysis is locked (bit 7 of `Analysed`).
+fn all_locked(connection: &rusqlite::Connection) -> rusqlite::Result<HashSet<String>> {
+    connection
+        .prepare("SELECT ID FROM djmdContent WHERE (COALESCE(Analysed, 0) & 128) != 0")?
+        .query_map([], |row| row.get(0))?
+        .collect()
 }
 
 /// A page's `title` and `artist` Facts, by track and kind, newest first.

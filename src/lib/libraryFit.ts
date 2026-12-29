@@ -33,7 +33,7 @@ const ESSENTIALS: readonly ColumnKey[] = ["title", "bpm", "key", "rating"];
 const HALF: readonly ColumnKey[] = [...ESSENTIALS, "duration"];
 /** What gives way first when the list is still too narrow: the design's three, then the extras, then `#` and time. */
 export const GIVE_WAY: readonly ColumnKey[] = [
-  "dateAdded", "myTag", "artist", "preview", "bitrate", "label", "album", "artwork", "trackNo", "duration",
+  "dateAdded", "myTag", "offline", "artist", "preview", "bitrate", "label", "album", "artwork", "trackNo", "duration",
 ];
 
 export interface LibraryFitOptions {
@@ -83,6 +83,12 @@ export function fitLibraryColumns(drawn: readonly ColumnSpec[], available: numbe
     if (needs(columns) <= available) break;
     columns = columns.filter((column) => column.key !== key);
   }
+  // Share only unused room, preserving saved widths as the baseline.
+  const spare = Math.max(0, available - columns.reduce((sum, column) => sum + column.width, 0));
+  const hasArtist = columns.some((column) => column.key === "artist");
+  columns = columns.map((column) => column.key === "title" || column.key === "artist"
+    ? { ...column, width: column.width + spare * (hasArtist ? (column.key === "title" ? 2 / 3 : 1 / 3) : 1) }
+    : column);
   return { columns, fill: { key: "title", min: TITLE_MIN_PX, grow: options.width !== "full" } };
 }
 

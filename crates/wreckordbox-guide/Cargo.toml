@@ -1,0 +1,13 @@
+[package]
+name = "wreckordbox-guide"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The guides for an outside agent, built in: a table of contents, one section, a search, and what changed since a version."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }

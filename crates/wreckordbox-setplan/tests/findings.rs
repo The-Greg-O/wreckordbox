@@ -22,6 +22,8 @@ fn k(text: &str) -> Camelot {
 
 fn track(id: &str, bpm: Option<f64>, key: Option<&str>, intensity: Option<f64>) -> Candidate {
     Candidate {
+        artist: String::new(),
+        duration_seconds: 300,
         id: id.into(),
         title: format!("Track {id}"),
         bpm,
@@ -156,8 +158,8 @@ fn max_moves_admits_by_cost() {
 fn a_boost_with_a_rising_shape_beats_a_wind_down_and_the_reverse() {
     // +2 and -2 both cost 2 against max_moves, but a climbing Intensity
     // shape prefers the energy boost and a falling one the wind-down.
-    let climbing = "[intensity]\nshape = [{ at = 0.0, intensity = 0.4 }, { at = 1.0, intensity = 0.6 }]\nstep_weight = 0.0\nmissing = \"allow\"\n";
-    let falling = "[intensity]\nshape = [{ at = 0.0, intensity = 0.6 }, { at = 1.0, intensity = 0.4 }]\nstep_weight = 0.0\nmissing = \"allow\"\n";
+    let climbing = "[intensity]\nversion = 3\nshape = [{ at = 0.0, intensity = 0.4 }, { at = 1.0, intensity = 0.6 }]\nstep_weight = 0.0\nmissing = \"allow\"\n";
+    let falling = "[intensity]\nversion = 3\nshape = [{ at = 0.0, intensity = 0.6 }, { at = 1.0, intensity = 0.4 }]\nstep_weight = 0.0\nmissing = \"allow\"\n";
     let key_of = |shape: &str, to: &str| {
         let pool = [
             track("0", Some(124.0), Some("8A"), None),
@@ -182,7 +184,7 @@ fn a_boost_with_a_rising_shape_beats_a_wind_down_and_the_reverse() {
 #[test]
 fn a_version_one_recipe_still_parses_and_new_fields_default() {
     let r = recipe(
-        "version = 1\ntracks = 4\n[intensity]\nshape = [{ at = 0.0, intensity = 0.5 }]\n[tempo]\nmax_change = 4.0\n[key]\nmax_moves = 1\n",
+        "version = 1\ntracks = 4\n[intensity]\nversion = 3\nshape = [{ at = 0.0, intensity = 0.5 }]\n[tempo]\nmax_change = 4.0\n[key]\nmax_moves = 1\n",
     );
     let key = r.key.unwrap();
     assert!(key.key_lock);
@@ -348,7 +350,7 @@ fn a_set_wide_tempo_range_leaves_out_and_names_tracks_outside_it() {
 
 // ---- 4. Intensity: the step between neighbours; Energy as a fallback ----
 
-const FLAT: &str = "[intensity]\nshape = [{ at = 0.0, intensity = 0.6 }]\n";
+const FLAT: &str = "[intensity]\nversion = 3\nshape = [{ at = 0.0, intensity = 0.6 }]\n";
 
 fn intensities(values: &[f64]) -> Vec<Candidate> {
     values
@@ -397,7 +399,7 @@ fn energy_stands_in_for_a_missing_intensity_when_asked() {
     neither.energy = None;
     pool.push(rated);
     pool.push(neither);
-    let text = "version = 1\ntracks = 3\n[intensity]\nshape = [{ at = 0.0, intensity = 0.6 }]\nmax_step = 0.3\nmissing = \"energy\"\n";
+    let text = "version = 1\ntracks = 3\n[intensity]\nversion = 3\nshape = [{ at = 0.0, intensity = 0.6 }]\nmax_step = 0.3\nmissing = \"energy\"\n";
     let p = plan(&recipe(text), &pool).unwrap();
     assert_eq!(p.left_out.len(), 1);
     assert_eq!(p.left_out[0].id, "3");
@@ -482,4 +484,40 @@ fn a_missing_key_or_tempo_is_scored_apart_from_the_worst_case_and_named() {
     let (tempo, reason) = criterion(&p, 0, Criterion::Tempo);
     assert_eq!(tempo, 0.5);
     assert!(reason.contains("track 1 has no tempo"), "{reason}");
+}
+
+#[test]
+fn sunset_shape_reports_the_level_at_the_requested_time_and_pool_shortage() {
+    let r = recipe("version = 1\ntracks = 3\nstart_clock = '19:00'\n[intensity]\nversion = 3\nshape = [{at=0.0,intensity=0.27},{at=0.5,intensity=0.64},{at=1.0,intensity=0.27}]");
+    let p = plan(&r, &intensities(&[0.27; 5])).unwrap();
+    let sentences = p.problems.sentences.join(" ");
+    assert!(
+        sentences.contains("0.64 at 7:07 pm")
+            && sentences.contains("0.27")
+            && sentences.contains("pool"),
+        "{sentences}"
+    );
+    assert_eq!(p.problems.count, 1);
+    let mut old = p;
+    old.mean_transition_score = None;
+    old.problems = Default::default();
+    old.update_diagnostics(&r);
+    assert_eq!(old.problems.count, 1);
+    assert!(old.problems.sentences[0].contains("0.64 at 7:07 pm"));
+    assert!(old.mean_transition_score.is_some());
+}
+
+#[test]
+fn reports_an_early_peak_even_within_the_level_tolerance() {
+    let r = recipe("version = 1\ntracks = 5\n[intensity]\nversion = 3\nshape = [{at=0.0,intensity=0.52},{at=0.7,intensity=0.64},{at=1.0,intensity=0.52}]");
+    let p = wreckordbox_setplan::sequence::rescore(
+        &r,
+        &intensities(&[0.58, 0.54, 0.54, 0.54, 0.52]),
+        None,
+    );
+    assert!(
+        p.problems.sentences.iter().any(|s| s.contains("peak")),
+        "{:?}",
+        p.problems
+    );
 }

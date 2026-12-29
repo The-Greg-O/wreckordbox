@@ -29,9 +29,11 @@ const RECORDS: &[&str] = &[
     "decisions.decide",
     "facts.record",
     "intensity.measure",
+    "intake.configure",
     "lookup.check",
     "lyrics.import_embedded",
     "lyrics.set",
+    "names.propose",
     "mutants.clear",
     "mutants.create",
     "mutants.edit",
@@ -46,11 +48,21 @@ const RECORDS: &[&str] = &[
     "runs.unwind",
     "schema.convert",
     "setplans.build",
+    "setplans.to_playlist",
+    "setplans.from_playlist",
+    "setplans.delete",
+    "setplans.edit",
+    "setplans.rename",
+    "setplans.unlink",
+    "sound.record",
     "stems.separate",
 ];
 
 /// Ordinary Library edits (and the Runs they are attributed to): allowed.
 const LIBRARY_EDITS: &[&str] = &[
+    "cues.remove",
+    "tracks.artwork.fill",
+    "tracks.import",
     "intake.set_tags",
     "library.rebuild_from_stick",
     "mytags.assign",
@@ -71,6 +83,7 @@ const LIBRARY_EDITS: &[&str] = &[
     "playlists.remove",
     "playlists.rename",
     "playlists.reorder",
+    "assistants.propose_only.set",
     "protection.set",
     "runs.finish",
     "tracks.rate",
@@ -89,6 +102,9 @@ const OTHERS: &[&str] = &[
     "runs.spills.discard",
     "runs.spills.replay",
     "runs.spills.show",
+    // A read, but one that needs a track with a Sound profile: `sound.rs`
+    // tests it; on a Stick it reads the Sidecar as `sound.list` does.
+    "sound.similar",
     "stems.write",
     "sticks.dry_run",
     "sticks.load",
@@ -100,6 +116,17 @@ const OTHERS: &[&str] = &[
 /// Every read, with the arguments it is asked with here.
 fn reads(track: &str) -> Vec<(&'static str, Value)> {
     vec![
+        ("mcp.snapshot", json!({})),
+        ("whereabouts", json!({})),
+        ("cues.list", json!({ "track": track })),
+        ("facts.stale", json!({})),
+        (
+            "facts.preview",
+            json!({
+                "facts": [{ "track": track, "kind": "mood", "value": "Bright" }],
+                "source": { "kind": "agent", "name": "tagger" },
+            }),
+        ),
         ("decisions.get", json!({ "id": 1 })),
         ("decisions.list", json!({})),
         ("facts.kinds", json!({})),
@@ -112,7 +139,15 @@ fn reads(track: &str) -> Vec<(&'static str, Value)> {
         ("intake.list", json!({})),
         ("intake.problems", json!({ "label": "Red" })),
         ("intake.tag_panel", json!({ "id": track })),
+        ("intensity.list", json!({})),
+        ("intensity.calibration", json!({})),
+        ("tracks.file_tags", json!({"ids":[track]})),
+        ("names.check", json!({})),
         ("intensity.show", json!({ "id": track })),
+        ("sound.list", json!({})),
+        ("sound.prepare", json!({ "id": track, "model": "any" })),
+        ("sound.show", json!({ "id": track })),
+        ("grid.first_beat", json!({ "ids": [track] })),
         ("lookup.describe", json!({ "id": track })),
         ("lyrics.list", json!({})),
         ("lyrics.search", json!({ "text": "harbour" })),
@@ -127,6 +162,7 @@ fn reads(track: &str) -> Vec<(&'static str, Value)> {
         ("projection.barriers", json!({})),
         ("projection.mytags.plan", json!({})),
         ("projection.plan", json!({})),
+        ("assistants.propose_only.get", json!({})),
         ("protection.get", json!({})),
         ("review.rejected", json!({})),
         ("review.waiting", json!({})),
@@ -141,7 +177,13 @@ fn reads(track: &str) -> Vec<(&'static str, Value)> {
             json!({ "recipe": "version = 1\ntracks = 2\n" }),
         ),
         ("setplans.list", json!({})),
+        (
+            "setplans.playlist",
+            json!({"playlist": rbl_db::fixture::playlist_id(0)}),
+        ),
         ("setplans.show", json!({ "id": 1 })),
+        ("setplans.history", json!({ "id": 1 })),
+        ("setplans.suggest", json!({ "id": 1, "position": 1 })),
         ("stems.show", json!({ "id": track })),
         ("stems.status", json!({ "id": track })),
         ("sticks.list", json!({})),
@@ -202,7 +244,11 @@ fn declared_commands() -> BTreeSet<String> {
                 let protocol = path.ends_with("protocol.rs")
                     && matches!(value, "status" | "subscribe" | "stop");
                 if protocol
+                    || (path.ends_with("whereabouts.rs") && value == "whereabouts")
                     || (value.contains('.')
+                        && !std::path::Path::new(value)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
                         && value
                             .chars()
                             .all(|c| c.is_ascii_lowercase() || c == '_' || c == '.'))
@@ -232,6 +278,27 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     out
+}
+
+/// The audio evidence file in the state folder (`audio_check`).
+fn audio_evidence(sandbox: &Sandbox) -> PathBuf {
+    sandbox.state_dir().join("audio-evidence.jsonl")
+}
+
+/// Stops the service and removes the audio evidence it kept while the
+/// Library was still on this computer, so the next service (started
+/// here) knows nothing of the track's audio: a read that asks
+/// about it then has to find out, and would note what it found.
+fn forget_audio_evidence(sandbox: &Sandbox) {
+    let mut client = sandbox.client();
+    let pid = client.status().unwrap().pid;
+    let _ = client.stop();
+    let gone = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while common::alive(u64::from(pid)) && std::time::Instant::now() < gone {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_file(audio_evidence(sandbox));
+    ok(sandbox, &["status"]);
 }
 
 /// A short 16-bit stereo 44.1 kHz WAV file of silence.
@@ -270,6 +337,14 @@ fn with_facts() -> (Sandbox, String) {
     let audio = sandbox.path().join("audio/Long Track.wav");
     std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
     write_audio(&audio);
+    // In the DJ's music folder for a while (evidence of a file written
+    // this second is not kept anywhere; see `audio_check`).
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&audio)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
     let mut id = String::new();
     sandbox.edit(|writer| id = writer.import_file(&audio).unwrap());
     // Below this threshold an agent's Energy waits in Review.
@@ -376,6 +451,10 @@ fn assert_refused(sandbox: &Sandbox, command: &str, track: &str) {
 #[test]
 fn every_service_command_is_classified_for_a_library_on_a_stick() {
     let declared = declared_commands();
+    assert!(
+        declared.contains("mcp.snapshot"),
+        "the MCP snapshot must participate in command classification"
+    );
     let reads: BTreeSet<&str> = reads("1").into_iter().map(|(name, _)| name).collect();
     for name in &declared {
         let places = [
@@ -418,6 +497,8 @@ fn every_sidecar_record_is_refused_on_an_unlocked_stick_and_every_read_still_ans
     );
 
     let sidecar = sandbox.sidecar_dir();
+    // A fresh service (its start may bring the Ledger up to date).
+    forget_audio_evidence(&sandbox);
     let before = snapshot(&sidecar);
     for (command, args) in reads(&track) {
         match sandbox.client().call::<Value>(command, args) {
@@ -429,6 +510,13 @@ fn every_sidecar_record_is_refused_on_an_unlocked_stick_and_every_read_still_ans
         }
     }
     assert_eq!(snapshot(&sidecar), before, "reading wrote nothing");
+    // Nor is anything of the Stick's audio noted on this computer by a
+    // read (wbx-2ce): the audio evidence file is for a Library that is
+    // not hosted on a Stick.
+    assert!(
+        !audio_evidence(&sandbox).exists(),
+        "no read noted audio evidence for a Library hosted on a Stick"
+    );
 
     // What was recorded before is still read: the Facts and the waiting one.
     let shown = ok(&sandbox, &["facts", "show", &track]);
@@ -470,6 +558,28 @@ fn a_library_on_a_stick_with_its_sidecar_elsewhere_records_nothing_either() {
     for command in ["facts.record", "review.reject", "projection.apply"] {
         assert_refused(&sandbox, command, &track);
     }
+    // Reads that ask about the audio note nothing on this computer.
+    forget_audio_evidence(&sandbox);
+    for (command, args) in reads(&track) {
+        if matches!(
+            command,
+            "intensity.show" | "stems.status" | "stems.show" | "facts.standing" | "facts.of_track"
+        ) {
+            sandbox
+                .client()
+                .call::<Value>(command, args)
+                .expect(command);
+        }
+    }
+    let checked: Value = sandbox
+        .client()
+        .call(
+            "facts.of_track",
+            json!({ "id": track, "check_audio": true }),
+        )
+        .unwrap();
+    assert!(checked["facts"].is_array(), "{checked}");
+    assert!(!audio_evidence(&sandbox).exists());
     // An ordinary edit of that Library is still made.
     ok(&sandbox, &["tracks", "rate", &track, "4"]);
     let shown = ok(&sandbox, &["tracks", "show", &track]);

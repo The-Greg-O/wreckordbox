@@ -58,6 +58,27 @@ Colours that carry meaning are never themeable: Energy, Prep colours, key
 lights, cue and phrase colours and the waveforms keep their own colours under
 every theme and every theme file.
 
+## Skins
+
+A skin is a ready-made set of the window's colours. Choose one in Preferences
+(View, Color, "Skin") or from the command palette ("Skin: Midnight" and so
+on); it is applied at once and kept.
+
+- **System** (the default): follow the desktop, as this page describes: the
+  Omarchy theme with this file laid over it.
+- **Graphite**: refined neutral greys with a mint accent.
+- **Midnight**: deep navy with an ice-cyan accent.
+- **Ember**: warm charcoal with a glowing orange accent.
+- **Ultraviolet**: near-black with a violet accent and a neon tab line.
+- **Vinyl**: light: warm paper, ink text and a red accent.
+- **Booth**: true black, high contrast, for a bright or a very dim room.
+
+A named skin replaces every colour this file or the Omarchy theme would give
+the window; the file's fonts, sizes and `waveform` line still apply. Choose
+System to follow the desktop again. Under a skin the Theme waveform draws in
+the skin's own three colours. Colours that carry meaning stay as they are
+under every skin.
+
 ## Waveform colours
 
 The waveform colour theme is chosen in Preferences (View, Color, "Waveform
@@ -70,7 +91,7 @@ there before is kept.
 3Band (the default), RGB and Blue are rekordbox's own colours and never
 change. Theme takes the active Omarchy theme's `blue`, `magenta` and
 `bright_foreground` (or `color4`, `color5`, `color15`), and follows a theme
-switch live. It never takes this file's colours: a file's `blue` or
+switch live (under a skin, the skin's own three colours instead). It never takes this file's colours: a file's `blue` or
 `bright_foreground` changes the window, not the waveform. Under
 `follow = "none"`, or with no usable Omarchy theme, Theme draws in Tokyo
 Night's blue, magenta and bright foreground. Cue, playhead, beat and phrase

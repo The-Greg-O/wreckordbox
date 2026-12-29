@@ -11,7 +11,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import {
-  FOURTH_ROW_ID, engine, engineMovedFrom, jumpBack, jumpForward, load, open, overview, pauseButton, playButton, player,
+  FOURTH_ROW_ID, expectHeadAt, engine, engineMovedFrom, jumpBack, jumpForward, load, open, overview, pauseButton, playButton, player,
   secondsOf, seekTo, size, tempo, titles,
 } from "./compactPlayer";
 
@@ -114,28 +114,26 @@ test("a track with neither a grid nor a BPM does not jump", async ({ page }) => 
   expect((await engine(page)).a).toBeCloseTo(from, 3);
 });
 
-test("at the start a jump back runs into pre-roll; at the end a jump that would pass the end is not made", async ({ page }) => {
+test("jumps clamp at zero and at the end, paused or playing", async ({ page }) => {
   await load(page);
-  await size(page, 4).click();
-  const four = await secondsOf(page, 4);
-  await seekTo(page, 0);
-  await expect.poll(async () => (await engine(page)).a).toBeLessThan(0.5);
-  const start = (await engine(page)).a;
-  await jumpBack(page).click();
-  expect(await engineMovedFrom(page, start)).toBeCloseTo(start - four, 1);
-
-  // Near the end: 4 beats fit, 32 do not.
-  const total = await lengthSeconds(page);
-  await seekTo(page, (total - 3 * four) / total);
-  await expect.poll(async () => (await engine(page)).a).toBeGreaterThan(total - 4 * four);
-  const near = (await engine(page)).a;
   await size(page, 32).click();
-  await jumpForward(page).click();
-  await page.waitForTimeout(400);
-  expect((await engine(page)).a).toBeCloseTo(near, 3);
-  await size(page, 4).click();
-  await jumpForward(page).click();
-  expect(await engineMovedFrom(page, near)).toBeCloseTo(near + four, 1);
+  await seekTo(page, 0);
+  await jumpBack(page).click();
+  await expect.poll(async () => (await engine(page)).a).toBe(0);
+  const total = await lengthSeconds(page);
+  for (const playing of [false, true]) {
+    await seekTo(page, (total - 1) / total);
+    if (playing) await playButton(page).click();
+    await jumpForward(page).click();
+    await expect.poll(async () => (await engine(page)).a).toBe(total);
+    await expect(playButton(page)).toBeVisible();
+    await expectHeadAt(page, total);
+    await page.waitForTimeout(400);
+    expect((await engine(page)).a).toBe(total);
+  }
+  await playButton(page).click();
+  await expect(pauseButton(page)).toBeVisible();
+  await expect.poll(async () => (await engine(page)).a).toBeLessThan(2);
 });
 
 test("while playing, a jump moves the running head by the size", async ({ page }) => {

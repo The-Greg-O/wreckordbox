@@ -424,6 +424,56 @@ fn a_rating_set_from_the_command_shows_in_the_window_as_a_library_change() {
     assert_eq!(*window.changes.lock().unwrap(), [before + 1]);
 }
 
+/// Import from the command (`tracks import`): the new track is in the
+/// window's own index at once, and the interface is told once, as for any
+/// other change, so its list shows the track with no reload by hand.
+#[test]
+fn a_file_imported_from_the_command_is_in_the_windows_index_with_no_reload() {
+    let window = window();
+    window.host().unwrap();
+    // A second of silence, 8 kHz mono 16-bit, in a folder of its own.
+    let file = window.dir.path().join("downloads").join("low-tide.wav");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let (rate, data_len): (u32, u32) = (8_000, 16_000);
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    wav.resize(44 + data_len as usize, 0);
+    std::fs::write(&file, wav).unwrap();
+    let before = window.generation();
+    let tracks = window.state().library().unwrap().len();
+
+    let imported = window.cli(&["--json", "tracks", "import", file.to_str().unwrap()]).json();
+
+    assert_eq!(imported["files"][0]["outcome"], "imported", "{imported}");
+    let id = imported["files"][0]["id"].as_str().unwrap();
+    let index = window.state().library().unwrap();
+    assert_eq!(index.len(), tracks + 1, "the window's own index has the new track, with no reload");
+    let row = index.row_of(id).expect("the new track by the id the command answered");
+    assert_eq!(index.title.get(row as usize), "low-tide");
+    assert_eq!(imported["generation"], window.generation(), "one generation for both");
+    eventually("library:changed", || !window.changes.lock().unwrap().is_empty());
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*window.changes.lock().unwrap(), [before + 1]);
+    // And refused, with nothing added, while the window's protection is on.
+    window.protect(true);
+    let other = file.with_file_name("high-tide.wav");
+    std::fs::copy(&file, &other).unwrap();
+    let refused = window.cli(&["--json", "tracks", "import", other.to_str().unwrap()]);
+    assert!(refused.stderr.contains("library_protected"), "{}", refused.stderr);
+    assert_eq!(window.state().library().unwrap().len(), tracks + 1);
+}
+
 #[test]
 fn a_mytag_put_on_a_track_from_the_command_shows_in_the_window_as_a_library_change() {
     let window = window();
@@ -829,6 +879,30 @@ fn a_turn_after_the_record_was_damaged_reaches_a_window_that_showed_a_higher_rev
     assert!(off.revision > shown.revision, "{off:?} after {shown:?}");
     eventually("library-protection:changed", || !heard.lock().unwrap().is_empty());
     assert_eq!(*heard.lock().unwrap(), [off]);
+}
+
+/// wbx-689 re-review: "Open my real Library (protected)" in the same
+/// window turns the rekordbox Library's protection on in its file
+/// (`protect_real`), then loads it in the folder the window already
+/// followed. The window must show it on, and be told so.
+#[test]
+fn a_load_after_the_real_library_was_protected_outside_the_window_shows_it_on() {
+    let window = window();
+    window.host().unwrap();
+    assert!(!service_host::library_protection(window.state()).protect_library);
+    let heard = window.heard_protection();
+
+    let turned = rbl_library::protection::store(&window.dir.path().join("backups"), true).unwrap();
+    window.load();
+
+    let shown = service_host::library_protection(window.state());
+    assert!(shown.protect_library);
+    assert_eq!(shown.revision, turned.revision);
+    eventually("library-protection:changed", || !heard.lock().unwrap().is_empty());
+    let told = heard.lock().unwrap().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].protect_library);
+    assert_eq!(told[0].revision, turned.revision);
 }
 
 #[test]
@@ -1560,6 +1634,9 @@ mod key_evidence;
 #[path = "service_host/analysis_lock_ledger.rs"]
 mod analysis_lock_ledger;
 
+#[path = "service_host/cue_removal.rs"]
+mod cue_removal;
+
 #[test]
 fn unwind_updates_the_window_and_is_one_undo_step() {
     let window = window();
@@ -1750,4 +1827,148 @@ fn a_playlist_renamed_or_moved_from_the_command_is_one_undo_in_the_window() {
     let undone = window.undo().unwrap();
     assert_eq!(undone.redo_label.as_deref(), Some("Rename Playlist"));
     assert_eq!(window.playlist_node(&id), Some(("Set".to_owned(), None)));
+}
+
+#[test]
+fn set_plan_view_reads_a_cli_built_plan_and_hears_its_arrival_without_writes() {
+    use rbxport_lib::set_plan_view;
+    use serde_json::json;
+    let window = window();
+    window.host().unwrap();
+    window.protect(true);
+    let heard = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = Arc::clone(&heard);
+    window.app.listen("set-plan:built", move |_| {
+        told.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    assert_eq!(
+        set_plan_view::read(&window.state(), "setplans.list", json!({})).unwrap()["set_plans"],
+        json!([])
+    );
+    let recipe = window.dir.path().join("journey.recipe");
+    std::fs::write(&recipe, "version = 1\nname = \"Journey\"\ntracks = 3\n").unwrap();
+    let built = window
+        .cli(&[
+            "--json",
+            "set-plan",
+            "build",
+            recipe.to_str().unwrap(),
+            "--all",
+        ])
+        .json();
+    let id = built["set_plan"]["id"].as_i64().unwrap();
+    eventually("Set plan arrival", || {
+        heard.load(std::sync::atomic::Ordering::SeqCst)
+    });
+    let generation = window.generation();
+    let shown = set_plan_view::read(&window.state(), "setplans.show", json!({"id": id})).unwrap();
+    assert_eq!(
+        shown,
+        window
+            .cli(&["--json", "set-plan", "show", &id.to_string()])
+            .json()
+    );
+    let ids: Vec<String> = shown["plan"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect();
+    let rows = set_plan_view::rows(&window.state(), &ids).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert_eq!(rows[0]["id"], ids[0]);
+    let checked = set_plan_view::read(
+        &window.state(),
+        "setplans.check",
+        json!({"recipe": shown["recipe"]}),
+    )
+    .unwrap();
+    assert_eq!(checked["valid"], true);
+    assert!(set_plan_view::read(&window.state(), "setplans.build", json!({})).is_err());
+    assert!(set_plan_view::read(&window.state(), "setplans.show", json!({"id": -1})).is_err());
+    assert_eq!(window.generation(), generation);
+    assert!(window.changes.lock().unwrap().is_empty());
+}
+
+impl Window {
+    /// Points the fixture's track `id` at a silent WAV carrying an embedded
+    /// front cover, before anything is hosted.
+    fn give_embedded_cover(&self, id: &str) {
+        use lofty::{
+            config::WriteOptions,
+            picture::{MimeType, Picture, PictureType},
+            prelude::TagExt,
+            tag::{Tag, TagType},
+        };
+        let file = self.dir.path().join("audio").join("covered.wav");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let rate: u32 = 8_000;
+        let data_len = rate * 2;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2_u16.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.resize(44 + data_len as usize, 0);
+        std::fs::write(&file, wav).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_picture(Picture::new_unchecked(
+            PictureType::CoverFront,
+            Some(MimeType::Jpeg),
+            None,
+            include_bytes!("../../../crates/rbl-db/examples/e2e_fixture_artwork.jpg").to_vec(),
+        ));
+        tag.save_to_path(&file, WriteOptions::default()).unwrap();
+        let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadWrite).unwrap();
+        db.connection()
+            .execute(
+                "UPDATE djmdContent SET FolderPath = ?1, ImagePath = '' WHERE ID = ?2",
+                [file.to_str().unwrap().to_owned(), id.to_owned()],
+            )
+            .unwrap();
+        drop(db);
+        self.load();
+    }
+
+    fn image_path(&self, id: &str) -> String {
+        let db = rbl_db::Library::open(self.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+        db.connection()
+            .query_row(
+                "SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1",
+                [id],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    }
+}
+
+/// Review 2.1: a sleeve filled from the command is a step of the window's
+/// Undo, as the DJ's own Add Artwork is, and Redo makes it again.
+#[test]
+fn an_artwork_fill_from_the_command_is_one_undo_in_the_window() {
+    let window = window();
+    let id = track_id(1);
+    window.give_embedded_cover(&id);
+    window.host().unwrap();
+
+    let filled = window
+        .cli(&["--json", "tracks", "artwork", "fill", &id, "--apply"])
+        .json();
+    assert_eq!(filled["filled"], 1, "{filled}");
+    let path = window.image_path(&id);
+    assert!(path.starts_with("/PIONEER/Artwork/"), "{path}");
+
+    let undone = window.undo().unwrap();
+    assert_eq!(undone.redo_label.as_deref(), Some("Track Edit"));
+    assert_eq!(window.image_path(&id), "", "the sleeve taken off again");
+    window.redo().unwrap();
+    assert_eq!(window.image_path(&id), path);
 }

@@ -249,6 +249,8 @@ pub struct ListedTrack {
 /// What `playlists.tracks` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaylistTracks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_plan: Option<serde_json::Value>,
     pub playlist: PlaylistRef,
     /// In the playlist's order. An intelligent playlist's are what its rule
     /// admits now; a folder's are those of every playlist in it, each track
@@ -540,6 +542,7 @@ impl Reader {
         };
         let rows = self.index.source_rows_unlocked(&playlists, &source);
         Ok(PlaylistTracks {
+            set_plan: None,
             playlist: PlaylistRef {
                 id: id_of(&playlists, index),
                 name: playlists.name(index).to_owned(),

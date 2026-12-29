@@ -123,7 +123,7 @@ test("a track dropped on a new playlist is in it, and its menu takes it out agai
   await expect(page.getByRole("contentinfo")).toContainText("Already in New playlist.");
 
   await made.click();
-  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Tracks)");
+  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Track)");
   const only = rows(page).first();
   await expect(only.locator('[data-col="title"]')).toHaveText(title);
   // Numbered by its place in the playlist, not the collection.
@@ -176,7 +176,7 @@ test("a repeated input ID reports the one membership actually added", async ({ p
     .repeatedPlaylistDragInjected?.())).toBe(true);
   await expect(page.getByRole("contentinfo")).toContainText("Added 1 track to New playlist.");
   await made.click();
-  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Tracks)");
+  await expect(page.getByTestId("browser-title")).toHaveText("New playlist (1 Track)");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first().locator('[data-col="title"]')).toHaveText(title);
 });
@@ -407,7 +407,7 @@ test("clicking a selected playlist name edits it and clicking away saves", async
 });
 
 test("playlist names respect double-click to edit and F2 supports folders", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { doubleClickToEdit: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { doubleClickToEdit: true } })));
   await open(page);
   const name = item(page, "Melodic Vox").getByText("Melodic Vox", { exact: true });
   await name.click();
@@ -832,6 +832,7 @@ test("Renumber Track Order writes the sorted order as the playlist's track numbe
 test("Renumber Track Order answers the key the Keyboard pane gave it", async ({ page }) => {
   // rekordbox binds no key to it; this is one a person picked.
   await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({
+    view: { viewShell: false },
     advanced: { protectLibrary: false },
     keyboard: { overrides: { renumberTrackOrder: { key: "r", metaKey: true, altKey: true } } },
   })));

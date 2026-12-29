@@ -38,12 +38,13 @@ let tick: (value: Tick) => void;
 let reset: () => void;
 let loads: { track: string; id: number }[];
 let sent: string[];
+let state: Tick;
 
 const done = () => Promise.resolve();
 
 function backend(): Backend {
   return {
-    deckState: () => Promise.resolve(emptyTick),
+    deckState: () => Promise.resolve(state),
     onDeckTick: (listener: (tick: Tick) => void) => {
       tick = listener;
       return () => undefined;
@@ -61,6 +62,9 @@ function backend(): Backend {
       return done();
     },
     deckUnload: done,
+    deckScrubBegin: done,
+    deckScrubEnd: done,
+    deckScrubTo: done,
     deckPlay: () => { sent.push("play"); return done(); },
     deckPlayAfter: (_deck: "a" | "b", ms: number) => { sent.push(`play-after:${ms}`); return done(); },
     deckPause: () => { sent.push("pause"); return done(); },
@@ -97,6 +101,7 @@ beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   loads = [];
   sent = [];
+  state = emptyTick;
   track = `track-a-${Math.random()}`;
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => undefined);
@@ -267,3 +272,51 @@ it("reloads and restores the current deck after its audio engine is replaced", a
   await settle();
   expect(sent).toEqual(["seek:8500", "play"]);
 });
+
+it("keeps a failed loaded deck retryable and lets its stopped tick correct a scrub", async () => {
+  finish(loads[0]!);
+  await settle();
+  const request = loads[0]!;
+  const stopped: Tick = { ...emptyTick, b: { ...emptyDeck, loaded: true, loadId: request.id,
+    totalFrames: RATE * 30, frames: RATE * 14, generation: 3 } };
+  state = stopped;
+  act(() => {
+    tick({ ...stopped, b: { ...stopped.b, playing: true } });
+    deck.scrubBegin();
+    deck.scrubTo(29);
+  });
+  act(() => loaded({ deck: "b", loadId: request.id, totalFrames: 0, sampleRate: 0,
+    message: "Playback stopped. Press Play to retry." }));
+  await settle();
+  // No ticker is running now. The error handler's state request corrects
+  // the optimistic pointer even though the error came mid-drag.
+  expect(deck.playing).toBe(false);
+  expect(deck.isScrubbing()).toBe(false);
+  expect(deck.positionRef.current).toBe(14);
+  expect(deck.position).toBe(14);
+  expect(deck.error).toContain("Press Play");
+  sent = [];
+  act(() => deck.toggle());
+  await settle();
+  expect(sent).toEqual(["play"]);
+  expect(deck.error).toBeNull();
+  expect(loads).toHaveLength(1);
+});
+
+for (const delayed of [false, true]) {
+  it(`redraws zero immediately when ${delayed ? "delayed Play" : "Play"} restarts after an end scrub`, async () => {
+    finish(loads[0]!);
+    await settle();
+    const request = loads[0]!;
+    act(() => tick({ ...emptyTick, b: { ...emptyDeck, loaded: true, loadId: request.id,
+      totalFrames: RATE * 30, frames: RATE * 30, generation: 3 } }));
+    act(() => { deck.scrubBegin(); deck.scrubTo(30); deck.scrubEnd(); });
+    await settle();
+    act(() => { if (delayed) deck.playAfter(100); else deck.toggle(); });
+    expect(deck.positionRef.current).toBe(0);
+    expect(deck.position).toBe(0);
+    expect(deck.isScrubbing()).toBe(false);
+    await settle();
+    expect(sent).toContain(delayed ? "play-after:100" : "play");
+  });
+}

@@ -18,6 +18,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { player, seedShell } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 type HotCue = { letter: string; positionMs: number; colour: string | null };
 type Grid = { beatMs: number; bpmX100: number; locked: boolean } | null;
 type Hooks = Record<string, (...args: unknown[]) => unknown>;
@@ -45,6 +48,14 @@ const hotCuesOf = async (page: Page, id: string) => (await call(page, "__hotCues
 const gridOf = async (page: Page, id: string) => (await call(page, "__gridOf", id)) as Grid;
 const beatsOf = async (page: Page, id: string) => (await call(page, "__gridBeatsOf", id)) as number[][];
 const undoLabels = async (page: Page) => (await call(page, "__undoLabels")) as string[];
+/** macOS delivers these through its native menu, absent in plain Chromium.
+ * Linux still exercises the real keyboard path, including the current focus. */
+async function undoKey(page: Page, redo = false): Promise<void> {
+  if (await page.evaluate(() => /Mac/.test(navigator.platform))) {
+    await call(page, "__menu", redo ? "redo" : "undo");
+  } else await page.keyboard.press(redo ? "Control+Shift+z" : "Control+z");
+}
+
 const cueWrites = async (page: Page) => (await call(page, "__cueWrites")) as number;
 const gridWrites = async (page: Page, kind?: string) => (await call(page, "__gridWrites", kind)) as number;
 const deckSeconds = (page: Page) =>
@@ -190,17 +201,17 @@ test("a hot cue set or cleared is one step of the shared Undo history, with Redo
   await pad(page, "H").click();
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length + 1);
 
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => hotCuesOf(page, id)).toEqual(cues);
   await expect(pad(page, "H")).toContainText("unset");
 
-  await page.keyboard.press("Control+Shift+z");
+  await undoKey(page, true);
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length + 1);
   await expect(pad(page, "H")).toHaveAttribute("data-set", "");
 
   await clear(page, "H").click();
   await expect.poll(() => hotCuesOf(page, id)).toEqual(cues);
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(async () => (await hotCuesOf(page, id)).some((c) => c.letter === "H")).toBe(true);
 });
 
@@ -219,17 +230,17 @@ test("Ctrl+Z follows the order of the DJ's steps: Energy, then a nudge, then foc
   // Focus elsewhere: the queue, away from the player.
   await queue(page).focus();
 
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
   expect(await rating()).toBe(energy);
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(rating).toBe(energyBefore);
   expect(await beatsOf(page, id)).toEqual(before);
 
-  await page.keyboard.press("Control+Shift+z");
+  await undoKey(page, true);
   await expect.poll(rating).toBe(energy);
   expect(await beatsOf(page, id)).toEqual(before);
-  await page.keyboard.press("Control+Shift+z");
+  await undoKey(page, true);
   await expect.poll(() => beatsOf(page, id)).toEqual(nudged);
 });
 
@@ -244,10 +255,10 @@ test("a nudge then a cleared cue: Ctrl+Z brings the cue back first, then the gri
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length - 1);
 
   // The player still has the keyboard: Undo is the latest step all the same.
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => hotCuesOf(page, id)).toEqual(cues);
   expect(await beatsOf(page, id)).toEqual(nudged);
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -261,7 +272,7 @@ test("under Library Protection the empty pads and the grid refuse, say why, and 
   await expect(clear(page, cues[0]!.letter)).toHaveCount(0);
   for (const control of [later(page), earlier(page), tap(page)]) {
     await expect(control).toBeDisabled();
-    await expect(control).toHaveAttribute("title", /read-only/);
+    await expect(control).toHaveAttribute("title", /Library Protection is on/);
   }
   await pad(page, unset).click({ force: true });
   await later(page).click({ force: true });
@@ -296,7 +307,7 @@ test("the grid nudges a millisecond earlier and later, and Ctrl+Z puts back the 
   const { id } = await chooseTrack(page, () => true);
   const start = (await gridOf(page, id))!;
   const before = await beatsOf(page, id);
-  await expect(bpmReadout(page)).toHaveText((start.bpmX100 / 100).toFixed(2));
+  await expect(bpmReadout(page)).toHaveValue((start.bpmX100 / 100).toFixed(2));
 
   await later(page).click();
   await expect.poll(async () => (await gridOf(page, id))!.beatMs).toBe(start.beatMs + 1);
@@ -308,40 +319,33 @@ test("the grid nudges a millisecond earlier and later, and Ctrl+Z puts back the 
 
   const steps = (await undoLabels(page)).filter((l) => l.startsWith("Shift Beat Grid")).length;
   expect(steps).toBeGreaterThanOrEqual(1);
-  for (let n = 0; n < steps; n += 1) await page.keyboard.press("Control+z");
+  for (let n = 0; n < steps; n += 1) await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
 test("a tap run is applied to the grid as the taps go, counts each tap, and is one Undo back to the whole grid", async ({ page }) => {
+  await page.clock.install();
   await openIntake(page);
   const { id } = await chooseTrack(page, () => true);
   const before = await beatsOf(page, id);
   const steps = (await undoLabels(page)).length;
+  // Keep taps exactly 400 ms apart regardless of how long the driver takes to click.
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
   for (let n = 0; n < 5; n += 1) {
     await tap(page).click();
-    if (n < 4) await page.waitForTimeout(400);
+    if (n < 4) await page.clock.runFor(400);
   }
-  // The grid takes the tapped tempo (taps 400 ms apart: about 150 BPM),
-  // and the readout shows the grid's tempo once the run is over.
+  await expect(bpmReadout(page)).toHaveAttribute("data-tapping", "true");
+  await page.clock.runFor(1600);
   await expect(bpmReadout(page)).not.toHaveAttribute("data-tapping");
-  const applied = (await gridOf(page, id))!.bpmX100;
-  expect(applied).toBeGreaterThan(11_000);
-  expect(applied).toBeLessThan(20_000);
-  await expect(bpmReadout(page)).toHaveText((applied / 100).toFixed(2));
-  // Five taps in one run: four tempo writes, one Undo step. (On a busy
-  // machine a tap delayed past the run's end begins a second run, a second
-  // step and one write fewer, and one off by more than the outlier gate is
-  // not counted; the exact counts are in the keyboard and palette tests.)
-  const runs = (await undoLabels(page)).length - steps;
-  expect(runs).toBeGreaterThanOrEqual(1);
-  expect(runs).toBeLessThanOrEqual(2);
-  const writes = await gridWrites(page, "tap");
-  expect(writes).toBeGreaterThanOrEqual(runs);
-  expect(writes).toBeLessThanOrEqual(5 - runs);
-  expect((await undoLabels(page)).slice(steps)).toEqual(Array(runs).fill("Tap Tempo"));
+  expect((await gridOf(page, id))!.bpmX100).toBe(15_000);
+  await expect(bpmReadout(page)).toHaveValue("150.00");
+  // Five taps in one run give four tempo writes and one Undo step.
+  expect(await gridWrites(page, "tap")).toBe(4);
+  expect((await undoLabels(page)).slice(steps)).toEqual(["Tap Tempo"]);
 
-  await page.waitForTimeout(1600);
-  for (let n = 0; n < runs; n += 1) await page.keyboard.press("Control+z");
+  await page.clock.resume();
+  await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -381,7 +385,7 @@ test("a tap over tempo changes asks first, once a run: No keeps every beat, Yes 
   await page.waitForTimeout(1600);
   const runs = (await undoLabels(page)).filter((l) => l === "Tap Tempo").length;
   expect(runs).toBeGreaterThanOrEqual(1);
-  for (let n = 0; n < runs; n += 1) await page.keyboard.press("Control+z");
+  for (let n = 0; n < runs; n += 1) await undoKey(page);
   await expect.poll(() => beatsOf(page, id)).toEqual(before);
 });
 
@@ -394,7 +398,7 @@ test("pads act only on the loaded track's own cues: a slow read after Mark Clean
   // The next track's cue read is held: the previous track's cues must not
   // stand in for it.
   await call(page, "__holdCueReads", null);
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect(loadedTitle(page)).not.toHaveText(firstTitle);
   await expect(pads(page)).not.toHaveAttribute("data-ready");
   for (const letter of "ABCDEFGH") {
@@ -444,7 +448,7 @@ test("a refused grid write stops Mark Clean and stays with its track after movin
   const title = await loadedTitle(page).innerText();
   await call(page, "__failGridWrites", "The beat grid is locked.");
   await later(page).click();
-  await panel(page).getByRole("button", { name: "Mark Clean and next" }).click();
+  await panel(page).getByRole("button", { name: "Mark done and next" }).click();
   await expect(panel(page).getByText(/Not saved: grid: The beat grid is locked\./)).toBeVisible();
   await expect(loadedTitle(page)).toHaveText(title);
   expect(await call(page, "__prepColourOf", track!.id)).toBe(0);
@@ -501,7 +505,7 @@ test("a slot written but not yet read back takes no second cue", async ({ page }
   expect((await hotCuesOf(page, id)).length).toBe(cues.length + 1);
 });
 
-test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space taps once, Space never plays", async ({ page }) => {
+test("keys: a held Enter sets a pad once, a held nudge is one step, a held Enter taps once, Space controls playback", async ({ page }) => {
   await openIntake(page);
   const { id, cues } = await chooseTrack(page, (list) => !list.some((c) => c.letter === "F"));
   await moveOn(page);
@@ -517,9 +521,13 @@ test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space
   expect(await cueWrites(page)).toBe(1);
   await expect(playButton(page)).toBeVisible();
 
-  // Space on the ✕ clears; the deck stays paused.
-  await clear(page, "F").focus();
-  await page.keyboard.press(" ");
+  // Space controls playback even with ✕ focused. Enter clears the cue.
+  await clear(page, "F").press("Space");
+  await expect(pauseButton(page)).toBeVisible();
+  await expect(pad(page, "F")).toHaveAttribute("data-set", "");
+  await clear(page, "F").press("Space");
+  await expect(playButton(page)).toBeVisible();
+  await clear(page, "F").press("Enter");
   await expect.poll(async () => (await hotCuesOf(page, id)).length).toBe(cues.length);
   await expect(playButton(page)).toBeVisible();
 
@@ -536,17 +544,17 @@ test("keys: a held Enter sets a pad once, a held nudge is one step, a held Space
   expect((await undoLabels(page)).length).toBe(steps + 1);
   expect(await gridWrites(page, "nudge") - writes).toBeLessThanOrEqual(3);
   await expect(playButton(page)).toBeVisible();
-  await page.keyboard.press("Control+z");
+  await undoKey(page);
   await expect.poll(async () => (await gridOf(page, id))!.beatMs).toBe(start.beatMs);
 
-  // A held Space on Tap taps once: two held presses are two taps, one write.
+  // A held Enter on Tap taps once: two held presses are two taps, one write.
   const taps = await gridWrites(page, "tap");
   await tap(page).focus();
   for (let press = 0; press < 2; press += 1) {
-    await page.keyboard.down(" ");
-    await page.keyboard.down(" ");
-    await page.keyboard.down(" ");
-    await page.keyboard.up(" ");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     await page.waitForTimeout(450);
   }
   await expect.poll(() => gridWrites(page, "tap")).toBe(taps + 1);
@@ -566,7 +574,7 @@ test("the palette has Tap Tempo, greyed exactly when the button is", async ({ pa
   const palette = page.getByRole("dialog", { name: "Command palette" });
   const entry = palette.getByRole("listbox", { name: "Actions" }).getByRole("option", { name: /^Tap Tempo/ }).first();
   const runTap = async () => {
-    await page.keyboard.press("Control+Shift+P");
+    await page.keyboard.press("ControlOrMeta+Shift+P");
     await palette.getByRole("combobox", { name: "Search actions" }).fill("Tap Tempo");
     await expect(entry).not.toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Enter");
@@ -587,13 +595,13 @@ test("the palette's Tap Tempo is greyed under Library Protection, as the button 
   await chooseTrack(page, () => true);
   await expect(tap(page)).toBeDisabled();
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await palette.getByRole("combobox", { name: "Search actions" }).fill("Tap Tempo");
   await expect(palette.getByRole("listbox", { name: "Actions" }).getByRole("option", { name: /^Tap Tempo/ }).first())
     .toHaveAttribute("aria-disabled", "true");
 });
 
-test("640px: the pads fit without spilling, and the grid tools are behind the palette", async ({ page }) => {
+test("640px: the pads and visible grid tools fit without spilling", async ({ page }) => {
   // Chosen in the queue's list at full width; at 640 the queue is a counter.
   await openIntake(page);
   await chooseTrack(page, () => true);
@@ -606,6 +614,12 @@ test("640px: the pads fit without spilling, and the grid tools are behind the pa
     const b = (await pad(page, letter).boundingBox())!;
     expect(b.x + b.width).toBeLessThanOrEqual(640);
   }
-  // docs/design/screens/intake "Sizes" (wbx-69): see intake-half-width.spec.ts.
-  await expect(grid(page)).toBeHidden();
+  // Tempo correction now stays visible at narrow widths too.
+  await expect(grid(page)).toBeVisible();
+  for (const control of await grid(page).locator("button, input").all()) {
+    await expect(control).toBeInViewport();
+    const bounds = (await control.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(640);
+  }
 });

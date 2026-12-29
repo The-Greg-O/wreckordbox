@@ -130,7 +130,9 @@ pub fn plan() -> Result<Option<Plan>> {
 /// ([`Located::DeviceExport`]).
 pub fn plan_with(sources: &Sources) -> Result<Option<Plan>> {
     let master_db = match locate_with(sources)? {
-        Located::Found { .. } | Located::Unavailable { .. } | Located::DeviceExport { .. } => return Ok(None),
+        Located::Found { .. } | Located::Unavailable { .. } | Located::DeviceExport { .. } | Located::CopyMissing { .. } => {
+            return Ok(None)
+        }
         Located::Absent { master_db } => master_db,
     };
     if master_db.exists() {

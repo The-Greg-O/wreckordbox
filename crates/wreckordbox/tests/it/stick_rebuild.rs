@@ -290,6 +290,13 @@ impl Rig {
                 ..rbl_export::SourceTrack::default()
             });
         }
+        let cover = source.join("sleeve.jpg");
+        std::fs::write(
+            &cover,
+            include_bytes!("../../../rbl-db/examples/e2e_fixture_artwork.jpg"),
+        )
+        .unwrap();
+        tracks[0].artwork = Some(cover);
         // Analysed on the other computer: "Low Sun" with a grid, a hot cue
         // and a memory loop (`.DAT` and `.EXT`), "Echo" with a `.DAT` only.
         analysed(&mut tracks[0], &LOW_SUN_ANALYSIS, true);
@@ -1247,4 +1254,230 @@ fn an_apply_cut_off_after_any_step_is_finished_by_running_it_again() {
             "{step}: the same Library as an uncut rebuild"
         );
     }
+}
+
+#[test]
+fn rebuilt_tags_reach_intake_in_stick_order_with_unused_library_tags_last() {
+    let rig = Rig::with_library(|writer, _| {
+        let categories = rbl_db::export_info::my_tags(writer.library().connection()).unwrap();
+        let category = categories.iter().find(|row| row.attribute == 1).unwrap();
+        let tag = writer.create_my_tag(&category.id).unwrap();
+        writer.rename_my_tag(&tag.id, "Unused starter").unwrap();
+    });
+    rig.rebuilt(&[]);
+    let panel = rig.call("intake.tag_panel", json!({}));
+    let tags = panel["dimensions"][0]["tags"].as_array().unwrap();
+    let names: Vec<_> = tags.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        &names[..3],
+        &["Peak", "Warm-up", "Dark"],
+        "source sequence, not alphabetic or map iteration order"
+    );
+    assert!(
+        tags.last()
+            .is_some_and(|t| t["unused"] == true && t["name"] == "Unused starter"),
+        "Library-only unused vocabulary is identified"
+    );
+    rig.rebuilt(&[]);
+    assert_eq!(
+        rig.call("intake.tag_panel", json!({}))["dimensions"][0]["tags"],
+        panel["dimensions"][0]["tags"]
+    );
+    let collection = rig.collection();
+    let first = collection.values().next().unwrap()["id"].as_str().unwrap();
+    let other = collection.values().last().unwrap()["id"].as_str().unwrap();
+    let before = rig.call("intake.tag_panel", json!({"id": other}));
+    let dimension = panel["dimensions"][0]["id"].as_str().unwrap();
+    let unused = tags.last().unwrap()["id"].as_str().unwrap();
+    let edit = rig.sandbox.cli(&[
+        "--json", "intake", "tag", first, dimension, unused, "--source", "dj",
+    ]);
+    assert!(edit.status.success(), "{}", edit.stderr);
+    let after = rig.call("intake.tag_panel", json!({"id": other}));
+    assert_eq!(before["schema_version"], after["schema_version"]);
+    assert_eq!(before["track"]["versions"], after["track"]["versions"]);
+    assert_eq!(
+        after["dimensions"][0]["tags"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["unused"],
+        false
+    );
+}
+
+/// Review 2.3: a rebuild that also puts a category's tags in the Stick's
+/// order (the Library had a tag of its own there) records every result at
+/// the Ledger id reserved when it was written: none is stamped
+/// `order_unavailable` with an id assigned later, and there is no warning.
+#[test]
+fn a_rebuild_that_reorders_a_category_records_every_result_in_order() {
+    let rig = Rig::with_library(|writer, _| {
+        let categories = rbl_db::export_info::my_tags(writer.library().connection()).unwrap();
+        for category in categories.iter().filter(|row| row.attribute == 1) {
+            let tag = writer.create_my_tag(&category.id).unwrap();
+            writer
+                .rename_my_tag(&tag.id, &format!("Starter {}", category.id))
+                .unwrap();
+        }
+    });
+    let rebuilt = rig.rebuilt(&[]);
+    assert_eq!(rebuilt["complete"], true, "{rebuilt}");
+    assert!(
+        rebuilt["recording_warning"].is_null(),
+        "{}",
+        rebuilt["recording_warning"]
+    );
+    let runs = rig.runs();
+    assert_eq!(runs.len(), 1, "{runs:#?}");
+    let shown = rig.call("runs.show", json!({"id": runs[0]["id"], "limit": 500}));
+    let text = shown.to_string();
+    assert!(
+        text.contains("my_tag_category") && text.contains("\"order\""),
+        "the rebuild reordered a category: {text}"
+    );
+    assert!(!text.contains("order_unavailable"), "{text}");
+}
+
+#[test]
+fn review_rebuild_ceiling_counts_matches_not_unrelated_library_tracks() {
+    let rig = Rig::with_library(|writer, music| {
+        writer.import_file(&music.join("Stranger.wav")).unwrap();
+        writer.import_file(&music.join("Odd.wav")).unwrap();
+    });
+    let mut client = rig.sandbox.client();
+    let preview: Value = client
+        .call(
+            "library.rebuild_from_stick",
+            json!({"stick":rig.stick,"music":rig.music,"dry_run":true}),
+        )
+        .unwrap();
+    let count = preview["matched"].as_array().unwrap().len();
+    let snapshot: Value = client.call("mcp.snapshot", json!({})).unwrap();
+    let result: Value = client.call("library.rebuild_from_stick", json!({"stick":rig.stick,"music":rig.music,"_mcp_guard":{"generation":snapshot["generation"],"max":count}})).unwrap();
+    assert_eq!(result["matched"].as_array().unwrap().len(), count);
+}
+
+#[test]
+fn rebuild_carries_stick_artwork_into_the_library_share_tree_and_keeps_it_on_repeat() {
+    let rig = Rig::new();
+    let dry = rig.rebuilt(&["--dry-run"]);
+    assert!(dry["matched"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["value"] == "artwork" && v["outcome"] == "set")));
+    rig.rebuilt(&[]);
+    let image = || {
+        let db = rbl_db::Library::open(rig.sandbox.location().clone(), rbl_db::OpenMode::ReadOnly)
+            .unwrap();
+        db.connection()
+            .query_row(
+                "SELECT ImagePath FROM djmdContent WHERE Title = 'Low Sun'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let relative = image();
+    assert!(relative.starts_with("/PIONEER/Artwork/"));
+    let file = rbl_anlz::resolve(&rig.sandbox.location().share_root, &relative);
+    assert!(file.is_file());
+    assert!(file.with_file_name("artwork_s.jpg").is_file());
+    rig.rebuilt(&[]);
+    assert_eq!(
+        image(),
+        relative,
+        "repeat rebuild preserves existing artwork"
+    );
+}
+
+#[test]
+fn embedded_artwork_fill_is_dry_first_protected_recorded_and_never_overwrites() {
+    use lofty::{
+        config::WriteOptions,
+        picture::{MimeType, Picture, PictureType},
+        prelude::TagExt,
+        tag::{Tag, TagType},
+    };
+    let sandbox = Sandbox::empty();
+    let dir = tempfile::tempdir().unwrap();
+    let audio = dir.path().join("embedded.wav");
+    write_wav(&audio, 10);
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.push_picture(Picture::new_unchecked(
+        PictureType::CoverFront,
+        Some(MimeType::Jpeg),
+        None,
+        include_bytes!("../../../rbl-db/examples/e2e_fixture_artwork.jpg").to_vec(),
+    ));
+    tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+    let second_audio = dir.path().join("second.wav");
+    std::fs::copy(&audio, &second_audio).unwrap();
+    let mut second_id = String::new();
+    let mut id = String::new();
+    sandbox.edit(|w| {
+        id = w.import_file(&audio).unwrap();
+        second_id = w.import_file(&second_audio).unwrap();
+    });
+    let image = || {
+        let db =
+            rbl_db::Library::open(sandbox.location().clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+        db.connection()
+            .query_row(
+                "SELECT COALESCE(ImagePath, '') FROM djmdContent WHERE ID = ?1",
+                [&id],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let dry = sandbox.cli(&["--json", "tracks", "artwork", "fill", &id, &second_id]);
+    assert!(dry.status.success(), "{}", dry.stderr);
+    assert_eq!(dry.json()["tracks"][0]["outcome"], "would_fill");
+    assert!(image().is_empty());
+    sandbox.protect(true);
+    let refused = sandbox.cli(&[
+        "--json", "tracks", "artwork", "fill", &id, &second_id, "--apply",
+    ]);
+    assert!(!refused.status.success());
+    assert!(image().is_empty());
+    sandbox.protect(false);
+    let mut watcher = sandbox.client();
+    watcher.subscribe().unwrap();
+    let done = sandbox.cli(&[
+        "--json",
+        "tracks",
+        "--source",
+        "agent:cover-test",
+        "artwork",
+        "fill",
+        &id,
+        &second_id,
+        "--apply",
+    ]);
+    assert!(done.status.success(), "{}", done.stderr);
+    assert_eq!(done.json()["filled"], 2);
+    assert!(watcher
+        .next_event(Duration::from_secs(2))
+        .unwrap()
+        .is_some());
+    let path = image();
+    assert!(rbl_anlz::resolve(&sandbox.location().share_root, &path).is_file());
+    let repeated = sandbox.cli(&[
+        "--json", "tracks", "artwork", "fill", &id, &second_id, "--apply",
+    ]);
+    assert!(repeated.status.success());
+    assert_eq!(repeated.json()["tracks"][0]["outcome"], "kept");
+    assert_eq!(image(), path);
+    let runs: Value = sandbox.client().call("runs.list", json!({})).unwrap();
+    assert!(runs.to_string().contains("cover-test"), "{runs}");
+    assert_eq!(
+        runs["runs"].as_array().unwrap().len(),
+        1,
+        "one Run for the batch; dry-run and repeats record nothing"
+    );
 }

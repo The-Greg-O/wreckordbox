@@ -349,6 +349,7 @@ pub mod stored {
             LibraryEdit::AddPlaylistTracks { .. } => "add_playlist_tracks",
             LibraryEdit::ReorderPlaylist(_) => "reorder_playlist",
             LibraryEdit::ReorderEntries(_) => "reorder_playlist_entries",
+            LibraryEdit::PlanPlaylist(_) => "set_plan_playlist",
             LibraryEdit::CopyPlaylist(_) => "copy_playlist",
             LibraryEdit::Track(_) => "track",
             LibraryEdit::KeyEdit { .. } => "key_edit",
@@ -379,6 +380,7 @@ pub mod stored {
                     .collect::<Vec<_>>());
                 Some(payload)
             }
+            LibraryEdit::PlanPlaylist(edit) => Some(json!(edit)),
             LibraryEdit::Track(edits) => Some(json!({ "edits": track_edits(edits) })),
             LibraryEdit::KeyEdit { tracks, files } => Some(json!({
                 "edits":track_edits(tracks),"files":files.ledger_values(),
@@ -431,7 +433,7 @@ pub mod stored {
                         .collect::<Vec<Value>>(),
                 }))
             }
-            _ => None,
+            other => crate::unwind_library::store(other),
         }
     }
 
@@ -535,7 +537,7 @@ pub mod stored {
                     rbl_library::judgements::Judgements { changes },
                 ))
             }
-            _ => None,
+            _ => crate::unwind_library::restore(kind, payload),
         }
     }
 
@@ -639,7 +641,7 @@ pub mod stored {
                     after: field(change, "after"),
                 }
             })),
-            _ => {}
+            _ => values.extend(crate::unwind_library::values(kind, payload)),
         }
         if undone {
             for value in &mut values {
@@ -705,7 +707,7 @@ pub mod stored {
         }
     }
 
-    fn json_sql(value: &Value) -> Option<Sql> {
+    pub(crate) fn json_sql(value: &Value) -> Option<Sql> {
         match value {
             Value::Null => Some(Sql::Null),
             Value::Number(number) => number.as_i64().map(Sql::Integer),
@@ -748,7 +750,8 @@ pub mod stored {
 pub const TAG_ASSERTION_KIND: &str = wreckordbox_sidecar::mytag_projection::ASSERTION_KIND;
 
 pub(crate) fn takes_run(command: &str) -> bool {
-    command == crate::unwind::APPLY
+    command == crate::set_plans::commands::SETPLANS_TO_PLAYLIST
+        || command == crate::unwind::APPLY
         || command == crate::protocol::commands::TRACKS_RATE
         || command == crate::intake::commands::TRACKS_SET_PREP_COLOUR
         || command == crate::tag_panel::commands::INTAKE_SET_TAGS
@@ -757,6 +760,35 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || crate::projection::applies(command)
         || command == crate::review::commands::REVIEW_ACCEPT
         || crate::stick_rebuild::answers(command)
+        || command == crate::artwork::TRACKS_ARTWORK_FILL
+        || command == crate::track_import::TRACKS_IMPORT
+        || command == crate::cues::REMOVE
+        // Settings that decide how the Library is treated: recorded with
+        // their caller's source in a Run (review 1.2, 2.4).
+        || command == crate::protection::commands::SET
+        || command == crate::propose_only::commands::SET
+        || command == crate::intake::commands::INTAKE_CONFIGURE
+}
+
+/// Whether the command currently being answered on this thread is attributed
+/// to an `agent:*` source (either directly via `--source agent:*` or by
+/// joining an agent's Run). False for the hosting window, `dj`, `tool:*`,
+/// `web:*`, or when no command is running.
+pub(crate) fn current_is_agent() -> bool {
+    CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .is_some_and(|scope| match &scope.target {
+                Target::Window => false,
+                Target::Joined {
+                    source,
+                    run_is_agent,
+                    ..
+                } => source.kind == SourceKind::Agent || *run_is_agent,
+                Target::Own { source, .. } => source.kind == SourceKind::Agent,
+            })
+    })
 }
 
 pub(crate) fn answers(command: &str) -> bool {
@@ -771,6 +803,36 @@ pub(crate) fn name_tracks(tracks: &[String]) {
     CURRENT.with(|current| {
         if let Some(scope) = current.borrow_mut().as_mut() {
             scope.command["args"]["ids"] = json!(tracks);
+        }
+    });
+}
+
+/// Names the tracks the write of the command being answered on this thread
+/// added, each with its file's path, once they are made and before the
+/// write's entry is: the entry the Ledger then keeps by name carries them
+/// (`payload.added`), so `runs show` says which tracks an import added.
+/// Evidence only: nothing there can be taken back by an Unwind. Nothing
+/// when no command is answered.
+pub(crate) fn name_added(added: &[(String, String)]) {
+    CURRENT.with(|current| {
+        if let Some(scope) = current.borrow_mut().as_mut() {
+            scope.evidence = Some(json!({
+                "added": added
+                    .iter()
+                    .map(|(track, path)| json!({"track": track, "path": path}))
+                    .collect::<Vec<_>>(),
+            }));
+        }
+    });
+}
+
+/// Notes the Run an import operation made for the writes of the command
+/// answered on this thread, so the command answers with it (review 3.4).
+/// Nothing when no command is answered here (the window's own import).
+pub(crate) fn note_bulk_run(run: RunId) {
+    CURRENT.with(|current| {
+        if let Some(scope) = current.borrow_mut().as_mut() {
+            scope.bulk_run = Some(run);
         }
     });
 }
@@ -1034,7 +1096,11 @@ enum Target {
     /// A Run that was open before the command and stays open. The command
     /// is admitted to it ([`Keeper::admit`]): the Run cannot end until the
     /// command is over.
-    Joined { run: RunId, source: Source },
+    Joined {
+        run: RunId,
+        source: Source,
+        run_is_agent: bool,
+    },
     /// A Run of the command's own, made when its first change is recorded.
     Own {
         source: Source,
@@ -1053,6 +1119,16 @@ struct Scope {
     entries: usize,
     /// The Keeper's Sidecar (wbx-25: [`joined_sidecar`]).
     stems: Arc<Stems>,
+    /// The Run an import operation made for this command's writes (a
+    /// rebuild from a Stick): the Run answered with the command, which the
+    /// operation itself ends (review 3.4).
+    bulk_run: Option<RunId>,
+    /// What the command's next named entry says it did ([`name_added`]).
+    evidence: Option<Value>,
+    /// The entries of this command that could not be written when they
+    /// were made, by the identifier each had reserved
+    /// ([`Keeper::own_recording_pending`]).
+    kept_unwritten: Vec<Option<i64>>,
 }
 
 thread_local! {
@@ -1351,10 +1427,26 @@ impl Keeper {
             Ok(Some(target)) => target,
             Ok(None) => {
                 drop(ledger);
-                return (answer(), None);
+                let result = answer();
+                return if crate::protection::agent_in_arguments(&request.args) {
+                    (result.map_err(crate::protection::said_to_agent), None)
+                } else {
+                    (result, None)
+                };
             }
             Err(refused) => return (Err(refused), None),
         };
+        // An agent is never told to turn Library Protection off (the one
+        // place the refusal's words depend on who is asking).
+        let by_agent = match &target {
+            Target::Window => false,
+            Target::Joined {
+                source,
+                run_is_agent,
+                ..
+            } => *run_is_agent || source.kind == SourceKind::Agent,
+            Target::Own { source, .. } => source.kind == SourceKind::Agent,
+        } || crate::protection::agent_in_arguments(&request.args);
         let admitted = match &target {
             Target::Joined { run, .. } => Some(*run),
             _ => None,
@@ -1365,10 +1457,17 @@ impl Keeper {
             name: request.command.clone(),
             entries: 0,
             stems: Arc::clone(&self.stems),
+            bulk_run: None,
+            evidence: None,
+            kept_unwritten: Vec::new(),
         };
         CURRENT.with(|current| *current.borrow_mut() = Some(scope));
         drop(ledger);
-        let result = answer();
+        let result = if by_agent {
+            answer().map_err(crate::protection::said_to_agent)
+        } else {
+            answer()
+        };
         let _ledger = crate::sidecar_stick::ledger_scope();
         let scope = CURRENT.with(|current| current.borrow_mut().take());
         if let Some(run) = admitted {
@@ -1393,7 +1492,8 @@ impl Keeper {
                         tracing::warn!(%error, run = run.0, "could not end a command's Run");
                     }
                 }
-                made
+                // Else the Run its import operation made, and ended.
+                made.or(scope.bulk_run)
             }
         };
         let run = run.and_then(|run| self.stems.sidecar().ok()?.run(run).ok()?);
@@ -1403,7 +1503,10 @@ impl Keeper {
     /// Where `request`'s changes go. `None` for a command that changes
     /// nothing in the Library: it takes no Run.
     fn target(&self, from_client: bool, request: &Request) -> Result<Option<Target>, ServiceError> {
-        if !takes_run(&request.command) {
+        use crate::review::commands::{REVIEW_ACCEPT, REVIEW_REJECT, REVIEW_REOPEN};
+        let joining_review = matches!(request.command.as_str(), REVIEW_REJECT | REVIEW_REOPEN)
+            && request.run.as_ref().is_some_and(|run| run.id.is_some());
+        if !joining_review && !takes_run(&request.command) {
             return match &request.run {
                 Some(_) => Err(ServiceError::new(
                     service_codes::BAD_REQUEST,
@@ -1420,6 +1523,15 @@ impl Keeper {
             return Err(ServiceError::new(
                 service_codes::BAD_REQUEST,
                 "An Unwind is a Run of its own; do not join an existing Run.",
+            ));
+        }
+        // A rebuild is recorded by an import operation in a Run that
+        // operation makes: joined to another Run, its changes would be in
+        // one Run and its answer name another (review 3.4).
+        if crate::stick_rebuild::answers(&request.command) && named.id.is_some() {
+            return Err(ServiceError::new(
+                service_codes::BAD_REQUEST,
+                "A rebuild from a Stick is an import Run of its own; do not join an existing Run.",
             ));
         }
         let source = named
@@ -1445,9 +1557,20 @@ impl Keeper {
                 self.leave(run.id);
                 return Err(refused);
             }
+            if matches!(
+                request.command.as_str(),
+                REVIEW_ACCEPT | REVIEW_REJECT | REVIEW_REOPEN
+            ) && (run.source.kind != SourceKind::Dj
+                || source.as_ref().is_some_and(|s| s.kind != SourceKind::Dj))
+            {
+                self.leave(run.id);
+                return Err(crate::review::not_the_dj("deciding a Fact in Review"));
+            }
+            let run_is_agent = run.source.kind == SourceKind::Agent;
             return Ok(Some(Target::Joined {
                 run: run.id,
                 source: source.unwrap_or(run.source),
+                run_is_agent,
             }));
         }
         // A projection is never the DJ's, even asked for by the window: it
@@ -1596,6 +1719,27 @@ impl Keeper {
     pub(crate) fn recording_pending(&self) -> bool {
         let state = self.state();
         !state.unwritten.is_empty() || !state.bulk_waiting.is_empty()
+    }
+
+    /// Whether an entry made by the command being answered on this thread
+    /// still awaits recording: one of its own, found by the identifier it
+    /// reserved, whatever other commands' entries are waiting. (An entry
+    /// that could reserve none is told from other such entries only by
+    /// there being one.) `false` when no command is answered here.
+    pub(crate) fn own_recording_pending(&self) -> bool {
+        let own = CURRENT.with(|current| {
+            current
+                .borrow()
+                .as_ref()
+                .map(|scope| scope.kept_unwritten.clone())
+                .unwrap_or_default()
+        });
+        !own.is_empty()
+            && self
+                .state()
+                .unwritten
+                .iter()
+                .any(|waiting| own.contains(&waiting.id))
     }
 
     /// Bulk starts share recovery/catch-up admission. New recording failures
@@ -1918,6 +2062,75 @@ impl Keeper {
         }
     }
 
+    /// Records a change to a setting that decides how wreckordbox treats
+    /// the Library (the Intake colour meanings, Library Protection) as a
+    /// Sidecar entry of the command answered on this thread (review 1.2,
+    /// 2.4): in the Run it joined, else a Run of its own under the caller's
+    /// source (answered with the command, as an edit's is), else, for the
+    /// window's own request, the window's Run as the DJ's. `payload` says
+    /// what it was and what it is now; the entry is not reversible: the
+    /// setting is turned back by setting it again.
+    pub(crate) fn record_setting(
+        &self,
+        kind: &str,
+        label: &str,
+        payload: &Value,
+    ) -> Result<i64, ServiceError> {
+        let _ledger = crate::sidecar_stick::ledger_scope();
+        let failed = |why: String| ServiceError::new(crate::stems::codes::SIDECAR_FAILED, why);
+        let sidecar = self.stems.sidecar()?;
+        let mut state = self.state();
+        CURRENT.with(|current| {
+            let mut current = current.borrow_mut();
+            let (run, source) = match current.as_mut().map(|scope| &mut scope.target) {
+                Some(Target::Joined { run, source, .. }) => (*run, source.clone()),
+                Some(Target::Own {
+                    source,
+                    description,
+                    made,
+                }) => {
+                    let run = if let Some(run) = *made {
+                        run
+                    } else {
+                        let run = sidecar
+                            .begin_owned_run(source, description)
+                            .map_err(|e| failed(e.to_string()))?;
+                        *made = Some(run);
+                        run
+                    };
+                    (run, source.clone())
+                }
+                Some(Target::Window) | None => (
+                    self.window_run(&sidecar, &mut state).map_err(failed)?,
+                    Source::new(SourceKind::Dj, "dj"),
+                ),
+            };
+            let command = current.as_ref().map(|scope| scope.command.clone());
+            let id = sidecar
+                .append(&NewEntry {
+                    id: None,
+                    run,
+                    store: Store::Sidecar,
+                    source: &source,
+                    at: None,
+                    action: Action::Edit,
+                    kind,
+                    label,
+                    command: command.as_ref(),
+                    reverses: None,
+                    part_of: None,
+                    reversible: false,
+                    format: 1,
+                    payload: Some(payload),
+                })
+                .map_err(|e| failed(e.to_string()))?;
+            if let Some(scope) = current.as_mut() {
+                scope.entries += 1;
+            }
+            Ok(id)
+        })
+    }
+
     /// The window's Run: the one open, or a new one when there is none or
     /// the DJ has paused since its last edit.
     fn window_run(&self, sidecar: &Sidecar, state: &mut State) -> Result<RunId, String> {
@@ -1988,7 +2201,7 @@ impl Keeper {
                 };
                 (run, Source::new(SourceKind::Tool, "link"), files::PLAYER_RUN.to_owned())
             } else { match (current.as_mut().map(|scope| &mut scope.target), &sidecar) {
-                (Some(Target::Joined { run, source }), _) => {
+                (Some(Target::Joined { run, source, .. }), _) => {
                     (Ok(*run), source.clone(), String::new())
                 }
                 (Some(Target::Own { source, description, made }), sidecar) => {
@@ -2030,7 +2243,10 @@ impl Keeper {
             let at = now();
             // An assertion of MyTags changed nothing: nothing to take back.
             let reversible = draft.payload.is_some()
-                && !matches!(draft.kind, "key_edit" | "audio_key_tag_partial" | TAG_ASSERTION_KIND);
+                && !matches!(
+                    draft.kind,
+                    "key_edit" | "audio_key_tag_partial" | TAG_ASSERTION_KIND | UNRECORDED | PERMANENT
+                );
             let (follow, unworked) = match draft.follow {
                 Ok(follow) => (follow, None),
                 Err(why) => (wreckordbox_sidecar::mutant_follow::Follow::default(), Some(why)),
@@ -2112,6 +2328,9 @@ impl Keeper {
                         "a change to the Library could not be written to the Ledger; it is kept and no further change is made until it is"
                     );
                     state.unwritten.push(spilled);
+                    if let Some(scope) = current.as_mut() {
+                        scope.kept_unwritten.push(id);
+                    }
                     id
                 }
             }
@@ -2152,7 +2371,7 @@ impl Keeper {
                 );
             }
             match current.as_ref().map(|scope| &scope.target) {
-                Some(Target::Joined { run, source }) => {
+                Some(Target::Joined { run, source, .. }) => {
                     (false, Some(*run), source.clone(), String::new(), command)
                 }
                 Some(Target::Own {
@@ -2522,8 +2741,13 @@ impl rbl_library::ledger::Ledger for Keeper {
         // Named by the caller, else by the command being answered. A write
         // with neither is not an edit (analysis, an import, a player): not
         // recorded here (bead wbx-14.11), and its intent needs no entry.
-        let command =
-            CURRENT.with(|current| current.borrow().as_ref().map(|scope| scope.name.clone()));
+        let (command, evidence) = CURRENT.with(|current| {
+            let mut current = current.borrow_mut();
+            (
+                current.as_ref().map(|scope| scope.name.clone()),
+                current.as_mut().and_then(|scope| scope.evidence.take()),
+            )
+        });
         let Some(label) = name.map(str::to_owned).or(command) else {
             if let Some(op) = self.state().op.as_mut() {
                 op.unnamed = true;
@@ -2554,7 +2778,7 @@ impl rbl_library::ledger::Ledger for Keeper {
             label: &label,
             reverses: None,
             part_of: None,
-            payload: None,
+            payload: evidence,
             follow,
             plan: None,
             asserted: false,

@@ -47,8 +47,12 @@
  * row whose field is "tag"; Intake lists it with field "setting" and the
  * term ids. `__reviewProposeTag(track, dimension, terms, label, dimensionLabel)`
  * records one more. Accepting it sets the tags through the tag panel.
+ * Proposed first beat, with `?firstBeat`: the first track has a `first_beat`
+ * proposal (beat 4 of bar 1 at 1.84 s -> bar 1 beat 1, shift 3, Run 41).
+ * `__reviewProposeFirstBeat(track, timeMs, gridBar, gridBeat, shiftBeats, flags)`
+ * records one more live. Accepting it runs the mock's downbeat grid edit.
  */
-import type { RowDto } from "./types";
+import type { EditHistoryState, RowDto } from "./types";
 import type { IntakeSuggestion } from "@/lib/intakeQueue";
 import {
   fromServiceListing, fromServiceRejected, outcomeOf,
@@ -57,6 +61,7 @@ import {
 
 export interface MockReviewSource {
   all: readonly RowDto[];
+  captureUndo: () => () => Promise<EditHistoryState>;
   wait: <T>(value: T) => Promise<T>;
   ready: () => boolean;
   /** The mock's own Energy write (the edit path; Undo, `library:changed`). */
@@ -65,26 +70,45 @@ export interface MockReviewSource {
   colour: (id: string, colour: number) => Promise<unknown>;
   /** Whether Library Protection is on now. */
   protectedNow: () => boolean;
-  /** The mock's own title or artist write (wbx-66). */
-  setText?: (id: string, field: "title" | "artist", value: string) => Promise<unknown>;
+  /** The mock's own native text field write. */
+  setText?: (id: string, field: "title" | "artist" | "genre" | "label", value: string) => Promise<unknown>;
   /** The tracks proposals go on with `?proposals`: Intake's first ones. */
   proposalTracks?: () => string[];
-  /** Sets a proposed tag (wbx-45.26). Late-bound: the tag panel is built after Review. */
-  applyTag?: (track: string, dimension: string, terms: readonly string[]) => Promise<unknown>;
+  /** Sets a proposed tag (wbx-45.26 and tag deltas). Late-bound: the tag panel is built after Review. */
+  applyTag?: (track: string, dimension: string, terms: readonly string[], remove?: readonly string[]) => Promise<unknown>;
   /** What a track holds in a dimension now: a tag row's `before`. Late-bound too. */
   tagsNow?: (track: string, dimension: string) => { terms: string[]; label: string };
+  /** What accepting a tag row does now (wbx-hpd and tag deltas): added, removed, or replacing, and whether it would change nothing. */
+  tagAccept?: (
+    track: string,
+    dimension: string,
+    terms: readonly string[],
+    remove?: readonly string[],
+  ) => {
+    accept: "add" | "remove" | "replace";
+    result: string[];
+    result_label: string;
+    adds: string[];
+    adds_label: string;
+    removes: string[];
+    removes_label: string;
+    unchanged: boolean;
+  } | null;
+  /** Applies a proposed first-beat downbeat edit through the mock's grid editor. */
+  applyFirstBeat?: (track: string, timeMs: number) => Promise<{ ok: true; earlierMemoryCueMs?: number } | { ok: false; message: string }>;
 }
 
 interface Held {
   fact: number;
   track: string;
-  field: "energy" | "prep_colour" | "title" | "artist" | "tag";
+  field: "energy" | "prep_colour" | "title" | "artist" | "genre_field" | "label" | "tag" | "first_beat";
   before: unknown;
   after: unknown;
   source: { kind: string; name: string };
   confidence: number;
   reason: string;
   threshold?: number;
+  fact_reason?: string;
   run: number;
 }
 
@@ -128,6 +152,7 @@ export function createMockReview(source: MockReviewSource) {
   let nextEntry = 500;
   let version = 1;
   const calls: Call[] = [];
+  const undos = new Map<number, { held: Held; undo: () => Promise<EditHistoryState> }>();
   let refuseNext: string | null = null;
   const reads = { waiting: 0, done: 0 };
   let stallNext = false;
@@ -145,15 +170,17 @@ export function createMockReview(source: MockReviewSource) {
 
   const track = (i: number) => source.all[i % Math.max(1, source.all.length)]!;
   const energy = (row: RowDto) => (row.rating ? row.rating : null);
-  const add = (h: Omit<Held, "fact" | "before">) => {
+  const add = (h: Omit<Held, "fact" | "before">, beforeOverride?: unknown) => {
     const row = source.all.find((r) => r.id === h.track);
     const proposed = h.after as { dimension?: string; dimension_label?: string };
-    const before = h.field === "energy" ? (row ? energy(row) : null)
-      : h.field === "title" ? (row?.title ?? "")
-        : h.field === "artist" ? (row?.artist ?? "")
-          : h.field === "tag"
-            ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
-            : null;
+    const before = beforeOverride !== undefined ? beforeOverride
+      : h.field === "energy" ? (row ? energy(row) : null)
+        : h.field === "title" ? (row?.title ?? "")
+          : h.field === "artist" || h.field === "label" ? (row?.[h.field] ?? "")
+            : h.field === "genre_field" ? (row?.genre ?? "")
+            : h.field === "tag"
+              ? { dimension: proposed.dimension ?? "", terms: [] as string[], label: "", dimension_label: proposed.dimension_label ?? "" }
+              : null;
     waiting.push({ ...h, fact: nextFact++, before });
   };
   /** A row's `before` as the service lists it: a tag's is what the track holds at the read. */
@@ -162,17 +189,213 @@ export function createMockReview(source: MockReviewSource) {
     const after = h.after as { dimension?: string };
     return { ...(h.before as object), ...(source.tagsNow?.(h.track, String(after.dimension ?? "")) ?? {}) };
   };
+  /** A tag row's `after` as the service lists it: with what an accept does (wbx-hpd and tag deltas). */
+  const effectOf = (h: Held) => {
+    if (h.field !== "tag") return null;
+    const after = h.after as { dimension?: string; terms?: string[]; proposed_add?: string[]; proposed_remove?: string[] };
+    const addTerms = Array.isArray(after.proposed_remove) ? (after.proposed_add ?? []) : (after.terms ?? []);
+    const removeTerms = after.proposed_remove ?? [];
+    return source.tagAccept?.(h.track, String(after.dimension ?? ""), addTerms, removeTerms) ?? null;
+  };
+  const afterOf = (h: Held): unknown => {
+    const effect = effectOf(h);
+    if (effect === null) return h.after;
+    const after = h.after as { proposed_remove?: string[] };
+    if (Array.isArray(after.proposed_remove) && after.proposed_remove.length > 0) {
+      return {
+        ...(h.after as object),
+        terms: effect.result,
+        label: effect.result_label,
+        accept: effect.accept,
+        adds: effect.adds,
+        adds_label: effect.adds_label,
+        removes: effect.removes,
+        removes_label: effect.removes_label,
+      };
+    }
+    return { ...(h.after as object), accept: effect.accept, ...(effect.accept === "add" ? { adds: effect.adds, adds_label: effect.adds_label } : {}) };
+  };
+  /** A tag whose accept would change nothing (every tag set already) does not wait, as in the service. */
+  const listed = () => waiting.filter((h) => effectOf(h)?.unchanged !== true);
   if (url.get("review") !== "empty") {
-    const confidences = [0.91, 0.62, 0.74, 0.83, 0.58, 0.88, 0.81, 0.44, 0.97];
+    // Showcase track for `pnpm dev:mock`: first analysed track at index >= 4 that
+    // carries `t-peak` (seed % 4 === 0), so it sits #1 in Suggestions & Review with
+    // every kind of proposal while leaving Intake's first rows clean for hand-edit tests.
+    const showcase = source.all.find((r, i) => i >= 4 && i % 4 === 0 && r.analysed === 1) ?? track(4);
+    const showcaseIdx = Math.max(0, source.all.indexOf(showcase));
+    if (!url.has("proposals") && !url.has("reviewLong")) {
+      add({
+        track: showcase.id,
+        field: "title",
+        after: `${showcase.title} (Extended Mix)`,
+        source: runs[2]!.source,
+        confidence: 0.85,
+        reason: "waits_for_dj",
+        fact_reason: "Release metadata includes the Extended Mix subtitle",
+        run: 41,
+      });
+    }
+    if (!url.has("proposals")) {
+      add({
+        track: showcase.id,
+        field: "artist",
+        after: `${showcase.artist} & Solis`,
+        source: runs[2]!.source,
+        confidence: 0.73,
+        reason: "waits_for_dj",
+        fact_reason: "Featured vocalist credited on the label release",
+        run: 41,
+      });
+    }
+    add({
+      track: showcase.id,
+      field: "genre_field",
+      after: showcase.genre === "Indie Dance" ? "Deep House" : "Indie Dance",
+      source: runs[2]!.source,
+      confidence: 0.86,
+      reason: "waits_for_dj",
+      fact_reason: "Original release carries a broad genre, but this remix plays as a club cut",
+      run: 41,
+    });
+    add({
+      track: showcase.id,
+      field: "energy",
+      after: showcase.rating === 4 ? 3 : 4,
+      source: runs[2]!.source,
+      confidence: 0.91,
+      reason: "waits_for_dj",
+      fact_reason: "Intensity 0.71 sits on the median of your Energy 4 tracks",
+      run: 41,
+    });
+    add({
+      track: showcase.id,
+      field: "prep_colour",
+      after: { id: 5, ...COLOURS[5] },
+      source: runs[1]!.source,
+      confidence: 0.82,
+      reason: "waits_for_dj",
+      fact_reason: "Beat grid, cues and tags are ready to mark Clean",
+      run: 40,
+    });
+    add({
+      track: showcase.id,
+      field: "tag",
+      after: {
+        dimension: "3",
+        terms: ["t-warm"],
+        label: "Warm-up",
+        dimension_label: "Situation",
+        proposed_add: ["t-warm"],
+        proposed_remove: ["t-peak"],
+      },
+      source: runs[2]!.source,
+      confidence: 0.84,
+      reason: "waits_for_dj",
+      fact_reason: "Slower groove and softer kick fit Warm-up rather than Peak",
+      run: 41,
+    });
+    add({
+      track: showcase.id,
+      field: "tag",
+      after: {
+        dimension: "2",
+        terms: ["t-synth", "t-vocal"],
+        label: "Synth, Vocal",
+        dimension_label: "Components",
+      },
+      source: runs[2]!.source,
+      confidence: 0.78,
+      reason: "waits_for_dj",
+      fact_reason: "Lead synth hook and vocal refrain carry the main break",
+      run: 41,
+    });
+    if (!url.has("firstBeat")) {
+      add(
+        {
+          track: showcase.id,
+          field: "first_beat",
+          after: {
+            time_ms: 1840,
+            shift_beats: 3,
+            flags: [] as string[],
+            grid_hash: "bg1:mock",
+            candidate: "both",
+            agreement: "agree",
+            agreeing_landmarks: 3,
+            phrase_beats: 32,
+            adds_memory_cue: true,
+          },
+          source: runs[2]!.source,
+          confidence: 0.93,
+          reason: "waits_for_dj",
+          fact_reason: "First phrase and 3 landmarks align on beat 4 of bar 1",
+          run: 41,
+        },
+        { time_ms: 1840, grid_bar: 1, grid_beat: 4, grid_hash: "bg1:mock", has_memory_cue_at: false },
+      );
+    }
+    const confidences = [0.62, 0.74, 0.83, 0.58, 0.88, 0.81, 0.44, 0.97];
     confidences.forEach((confidence, i) => {
-      add({ track: track(i).id, field: "energy", after: 1 + (i % 5), source: runs[2]!.source, confidence, reason: "waits_for_dj", run: 41 });
+      const target = track(showcaseIdx + 1 + i);
+      add({
+        track: target.id,
+        field: "energy",
+        after: 1 + ((i + 1) % 5),
+        source: runs[2]!.source,
+        confidence,
+        reason: "waits_for_dj",
+        run: 41,
+      });
     });
     [0.65, 0.52, 0.61].forEach((confidence, i) => {
-      add({ track: track(10 + i).id, field: "energy", after: 2 + i, source: runs[0]!.source, confidence, reason: "below_confidence", threshold: 0.7, run: 38 });
+      add({ track: track(showcaseIdx + 10 + i).id, field: "energy", after: 2 + i, source: runs[0]!.source, confidence, reason: "below_confidence", threshold: 0.7, run: 38 });
     });
     [5, 2].forEach((colour, i) => {
-      add({ track: track(14 + i).id, field: "prep_colour", after: { id: colour, ...COLOURS[colour] }, source: runs[1]!.source, confidence: 0.8 + i * 0.1, reason: "waits_for_dj", run: 40 });
+      add({
+        track: track(showcaseIdx + 14 + i).id,
+        field: "prep_colour",
+        after: { id: colour, ...COLOURS[colour] },
+        source: runs[1]!.source,
+        confidence: 0.8 + i * 0.1,
+        reason: "waits_for_dj",
+        ...(i === 0 ? { fact_reason: "Beat grid confirmed, cues set, and tags complete" } : {}),
+        run: 40,
+      });
     });
+    const removeTarget = source.all.find((_, i) => i > showcaseIdx && i % 4 === 0) ?? track(8);
+    add({
+      track: removeTarget.id,
+      field: "tag",
+      after: {
+        dimension: "3",
+        terms: [],
+        label: "",
+        dimension_label: "Situation",
+        proposed_add: [],
+        proposed_remove: ["t-peak"],
+      },
+      source: runs[2]!.source,
+      confidence: 0.79,
+      reason: "waits_for_dj",
+      fact_reason: "Long ambient breakdown sits better without a Peak tag",
+      run: 41,
+    });
+  }
+
+  if (url.has("labelProposal")) {
+    add({
+      track: track(0).id, field: "label", after: "Cloud Loom",
+      source: { kind: "web", name: "https://catalogue.example/release/1" },
+      confidence: 0.4, reason: "waits_for_dj",
+      fact_reason: "held by lookup check: the candidate gives no duration",
+      run: 38,
+    });
+  }
+
+  if (url.has("reviewLong")) {
+    const long = track(0);
+    long.title = "A Long Journey Through The Stars (Northern Observatory Radio Instrumental Remix)";
+    add({ track: long.id, field: "title", after: "A Long Journey Through The Stars (Northern Observatory Extended Instrumental Remix)", source: runs[2]!.source, confidence: 0.9, reason: "waits_for_dj", run: 41 });
   }
 
   if (url.has("proposals")) {
@@ -195,6 +418,28 @@ export function createMockReview(source: MockReviewSource) {
     }
   }
 
+  if (url.has("firstBeat")) {
+    const first = track(0);
+    add(
+      {
+        track: first.id, field: "first_beat",
+        after: {
+          time_ms: 1840,
+          shift_beats: 3,
+          flags: [] as string[],
+          grid_hash: "bg1:mock",
+          candidate: "both",
+          agreement: "agree",
+          agreeing_landmarks: 3,
+          phrase_beats: 32,
+          adds_memory_cue: true,
+        },
+        source: runs[2]!.source, confidence: 0.93, reason: "waits_for_dj", run: 41,
+      },
+      { time_ms: 1840, grid_bar: 1, grid_beat: 4, grid_hash: "bg1:mock", has_memory_cue_at: false },
+    );
+  }
+
   const rowVersion = new Map<number, number>();
   const rowToken = (fact: number) => `r${fact}.${rowVersion.get(fact) ?? 0}`;
   const changed = () => {
@@ -204,18 +449,21 @@ export function createMockReview(source: MockReviewSource) {
   const token = () => `mock.${version}`;
 
   const answer = () => {
-    const titled = waiting.map((h) => ({
+    const shown = listed();
+    const titled = shown.map((h) => ({
       track: h.track, title: source.all.find((r) => r.id === h.track)?.title ?? h.track, field: h.field,
-      before: beforeOf(h), after: h.after, fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
+      before: beforeOf(h), after: afterOf(h), fact: h.fact, source: h.source, confidence: h.confidence, reason: h.reason,
       ...(h.threshold === undefined ? {} : { threshold: h.threshold }),
+      ...(h.fact_reason?.startsWith("held by lookup check") ? { held: true } : {}),
+      ...(h.fact_reason === undefined ? {} : { fact_reason: h.fact_reason }),
     }));
-    const used = runs.filter((r) => waiting.some((h) => h.run === r.id));
-    const tracks = [...new Set(waiting.map((h) => h.track))];
+    const used = runs.filter((r) => shown.some((h) => h.run === r.id));
+    const tracks = [...new Set(shown.map((h) => h.track))];
     return {
       listing: {
         waiting: titled, count: titled.length, library_protected: source.protectedNow(), token: token(),
-        row_tokens: Object.fromEntries(waiting.map((h) => [String(h.fact), rowToken(h.fact)])),
-        runs: used.map((r) => ({ ...r, outcome: null, facts: waiting.filter((h) => h.run === r.id).map((h) => h.fact) })),
+        row_tokens: Object.fromEntries(shown.map((h) => [String(h.fact), rowToken(h.fact)])),
+        runs: used.map((r) => ({ ...r, outcome: null, facts: shown.filter((h) => h.run === r.id).map((h) => h.fact) })),
       },
       rows: tracks.map((id) => source.all.find((r) => r.id === id)).filter((r): r is RowDto => r !== undefined),
     };
@@ -223,26 +471,43 @@ export function createMockReview(source: MockReviewSource) {
 
   const refuse = (code: string, message: string) => ({ ok: false, error: { code, message } });
 
-  const accept = async (rows: { fact: number; token: string }[]): Promise<DecisionOutcome> => {
+  const accept = async (rows: { fact: number; token: string }[], skipChanged = false): Promise<DecisionOutcome> => {
     const facts = rows.map((r) => r.fact);
     calls.push({ command: "review.accept", facts: [...facts], rows: rows.map((r) => ({ ...r })), source: { kind: "dj" } });
     await source.wait(null);
     const stale = rows.filter((r) => !waiting.some((h) => h.fact === r.fact) || rowToken(r.fact) !== r.token);
-    if (stale.length > 0) {
+    if (stale.length > 0 && !skipChanged) {
       return outcomeOf(refuse("review_changed", `rows the DJ was shown have changed since: ${stale.map((r) => `Fact ${r.fact}`).join("; ")}; nothing was written`));
     }
-    const chosen = facts.map((f) => waiting.find((h) => h.fact === f));
+    const chosen = facts.filter(f => !stale.some(r => r.fact === f)).map((f) => waiting.find((h) => h.fact === f));
     if (source.protectedNow()) return outcomeOf(refuse("library_protected", "Library Protection is on: nothing was written."));
     const refusal = refuseNext;
     refuseNext = null;
     if (refusal && refusal !== "review_partial") return outcomeOf(refuse(refusal, `refused: ${refusal}`));
     const apply = refusal === "review_partial" ? chosen.slice(0, 1) : chosen;
+    const notices: string[] = [];
+    const fmtMs = (ms: number) => {
+      const h = Math.round(Math.max(0, ms) / 10);
+      const mins = Math.floor(h / 6000);
+      const secs = Math.floor((h % 6000) / 100);
+      const rem = h % 100;
+      return `${mins}:${String(secs).padStart(2, "0")}.${String(rem).padStart(2, "0")}`;
+    };
     for (const h of apply as Held[]) {
       if (h.field === "energy") await source.rate(h.track, Number(h.after));
-      else if (h.field === "title" || h.field === "artist") await source.setText?.(h.track, h.field, String(h.after));
+      else if (h.field === "title" || h.field === "artist" || h.field === "label") await source.setText?.(h.track, h.field, String(h.after));
+      else if (h.field === "genre_field") await source.setText?.(h.track, "genre", String(h.after));
       else if (h.field === "tag") {
-        const after = h.after as { dimension?: string; terms?: string[] };
-        await source.applyTag?.(h.track, String(after.dimension ?? ""), after.terms ?? []);
+        const after = h.after as { dimension?: string; terms?: string[]; proposed_add?: string[]; proposed_remove?: string[] };
+        const addTerms = Array.isArray(after.proposed_remove) ? (after.proposed_add ?? []) : (after.terms ?? []);
+        await source.applyTag?.(h.track, String(after.dimension ?? ""), addTerms, after.proposed_remove ?? []);
+      } else if (h.field === "first_beat") {
+        const after = h.after as { time_ms?: number };
+        const result = await source.applyFirstBeat?.(h.track, Number(after.time_ms ?? 0));
+        if (result && !result.ok) return outcomeOf(refuse("library_write_failed", result.message));
+        if (result?.ok && typeof result.earlierMemoryCueMs === "number") {
+          notices.push(`removed the earlier memory cue at ${fmtMs(result.earlierMemoryCueMs)}`);
+        }
       } else await source.colour(h.track, Number((h.after as { id: number }).id));
     }
     const applied = new Set((apply as Held[]).map((h) => h.fact));
@@ -259,7 +524,16 @@ export function createMockReview(source: MockReviewSource) {
         },
       });
     }
-    return outcomeOf({ ok: true, count: apply.length, decided: (apply as Held[]).map((h) => ({ fact: h.fact })) });
+    const undoEntry = apply.length === 1 ? nextEntry++ : undefined;
+    if (undoEntry !== undefined) undos.set(undoEntry, { held: apply[0]!, undo: source.captureUndo() });
+    return outcomeOf({
+      ok: true,
+      undo_entry: undoEntry,
+      ...(skipChanged ? { skipped: stale.map(r => r.fact) } : {}),
+      ...(notices.length > 0 ? { notices } : {}),
+      count: apply.length,
+      decided: (apply as Held[]).map((h) => ({ fact: h.fact })),
+    });
   };
 
   const reject = async (facts: number[], by = "dj"): Promise<DecisionOutcome> => {
@@ -301,7 +575,7 @@ export function createMockReview(source: MockReviewSource) {
       }
       changed();
     };
-    hooks.__reviewPropose = (track: string, field: "title" | "artist", value: string) => {
+    hooks.__reviewPropose = (track: string, field: "title" | "artist" | "genre_field" | "label" | "energy", value: string | number) => {
       add({ track, field, after: value, source: runs[2]!.source, confidence: 0.77, reason: "waits_for_dj", run: 41 });
       changed();
       return nextFact - 1;
@@ -312,6 +586,52 @@ export function createMockReview(source: MockReviewSource) {
         after: { dimension, terms, label, dimension_label: dimensionLabel },
         source: runs[2]!.source, confidence: 0.77, reason: "waits_for_dj", run: 41,
       });
+      changed();
+      return nextFact - 1;
+    };
+    hooks.__reviewProposeFirstBeat = (
+      track: string,
+      timeMs: number,
+      gridBar = 1,
+      gridBeat = 4,
+      shiftBeats = 3,
+      flags: string[] = [],
+      confidence = 0.91,
+      extra: {
+        candidate?: string;
+        agreement?: string;
+        agreeing_landmarks?: number;
+        phrase_beats?: number;
+        adds_memory_cue?: boolean;
+        earlier_memory_cue_ms?: number;
+      } = {},
+    ) => {
+      add(
+        {
+          track, field: "first_beat",
+          after: {
+            time_ms: timeMs,
+            shift_beats: shiftBeats,
+            flags,
+            grid_hash: "bg1:mock",
+            adds_memory_cue: extra.adds_memory_cue ?? true,
+            ...(extra.candidate ? { candidate: extra.candidate } : {}),
+            ...(extra.agreement ? { agreement: extra.agreement } : {}),
+            ...(extra.agreeing_landmarks !== undefined ? { agreeing_landmarks: extra.agreeing_landmarks } : {}),
+            ...(extra.phrase_beats !== undefined ? { phrase_beats: extra.phrase_beats } : {}),
+            ...(extra.earlier_memory_cue_ms !== undefined ? { earlier_memory_cue_ms: extra.earlier_memory_cue_ms } : {}),
+          },
+          source: runs[2]!.source, confidence, reason: "waits_for_dj", run: 41,
+        },
+        {
+          time_ms: timeMs,
+          grid_bar: gridBar,
+          grid_beat: gridBeat,
+          grid_hash: "bg1:mock",
+          has_memory_cue_at: extra.adds_memory_cue === false,
+          ...(extra.earlier_memory_cue_ms !== undefined ? { earlier_memory_cue_ms: extra.earlier_memory_cue_ms } : {}),
+        },
+      );
       changed();
       return nextFact - 1;
     };
@@ -347,6 +667,7 @@ export function createMockReview(source: MockReviewSource) {
     /** The track's proposals, as the service's Intake queue lists them (wbx-66, wbx-45.26). */
     suggestionsOf: (trackId: string): IntakeSuggestion[] => waiting
       .filter((h) => h.track === trackId && (h.field === "title" || h.field === "artist" || h.field === "tag"))
+      .filter((h) => effectOf(h)?.unchanged !== true)
       .sort((a, b) => b.fact - a.fact)
       .map((h) => {
         if (h.field === "tag") {
@@ -380,8 +701,14 @@ export function createMockReview(source: MockReviewSource) {
       reads.done += 1;
       return listing;
     },
-    reviewAccept: (rows: { fact: number; token: string }[]) => (stallDecisions ? never<DecisionOutcome>(rows) : accept(rows)),
-    reviewReject: (facts: number[]) => (stallDecisions ? never<DecisionOutcome>(facts) : reject(facts)),
+    reviewAccept: (rows: { fact: number; token: string }[], skipChanged = false) => (stallDecisions ? never<DecisionOutcome>(rows) : accept(rows, skipChanged)),
+    reviewReject: async (facts: number[], rows?: { fact: number; token: string }[]) => {
+      if (stallDecisions) return never<DecisionOutcome>(facts);
+      if (!rows) return reject(facts);
+      const stale = rows.filter(r => !waiting.some(h => h.fact === r.fact) || rowToken(r.fact) !== r.token).map(r => r.fact);
+      const result = await reject(rows.filter(r => !stale.includes(r.fact)).map(r => r.fact));
+      return result.kind === "done" ? { ...result, skipped: stale } : result;
+    },
     reviewRejected: async (): Promise<RejectedFact[]> =>
       fromServiceRejected(await source.wait({
         rejected: rejected.map((r) => ({
@@ -391,6 +718,16 @@ export function createMockReview(source: MockReviewSource) {
           source: r.held.source, confidence: r.held.confidence, rejection: { entry: r.entry, run: 900 + r.entry, at: 0 },
         })),
       })),
+    reviewUndo: async (entry: number) => {
+      if (source.protectedNow()) throw new Error("Library Protection is on.");
+      const receipt = undos.get(entry);
+      if (!receipt) throw new Error("This acceptance is no longer first in Undo.");
+      const history = await receipt.undo();
+      undos.delete(entry);
+      waiting.push(receipt.held);
+      changed();
+      return history;
+    },
     reviewReopen: reopen,
     onReviewChanged: (listener: () => void) => {
       listeners.add(listener);

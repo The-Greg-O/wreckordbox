@@ -211,6 +211,44 @@ fn device_fixture(window: &Window) -> (PathBuf, PathBuf, u32) {
     (stick, destination, playlist)
 }
 
+/// On a copy of the Library (wbx-689) nothing outside the copy is written:
+/// an import that would copy the stick's tracks into the Music folder is
+/// refused with a plain reason, and nothing is copied or imported.
+#[test]
+fn device_import_that_copies_tracks_is_refused_on_a_copy_of_the_library() {
+    let window = window();
+    let folder = window.location.master_db.parent().unwrap().to_path_buf();
+    std::fs::write(
+        folder.join(rbl_db::library_copy::MARKER_FILE),
+        br#"{"copied_from":"/elsewhere/master.db","copied_at":0}"#,
+    )
+    .unwrap();
+    rbl_library::protection::store(&folder, false).unwrap();
+    window.load();
+    window.host().unwrap();
+    let (stick, destination, playlist) = device_fixture(&window);
+    let refused = run(rbxport_lib::device_library::device_playlist_import(
+        window.app.handle().clone(),
+        window.state(),
+        stick.display().to_string(),
+        "oneLibrary".into(),
+        playlist.to_string(),
+        rbxport_lib::device_library::MissingTracks::Copy,
+        Some(destination.display().to_string()),
+    ))
+    .unwrap_err();
+    assert!(
+        refused.message.starts_with("This is a copy of your Library")
+            && refused.message.contains("Music folder"),
+        "{}",
+        refused.message
+    );
+    let copied = std::fs::read_dir(&destination).map_or(0, |entries| entries.count());
+    assert_eq!(copied, 0, "nothing was copied outside the copy");
+    let runs = window.cli(&["--json", "runs", "list"]).json();
+    assert_eq!(runs["total"], 0, "{runs}");
+}
+
 #[test]
 fn device_import_records_copied_tracks_and_metadata_without_writing_the_stick() {
     let window = window();

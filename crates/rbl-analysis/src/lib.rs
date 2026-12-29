@@ -19,9 +19,11 @@
 pub mod stages;
 pub mod attack;
 pub mod downbeat;
+pub mod first_beat;
 pub mod key;
 pub mod onset;
 pub mod phrase;
+mod phrase_entry;
 pub mod tempo;
 pub mod vocal;
 pub mod wave_creator;

@@ -1,9 +1,9 @@
-//! Proposed titles and artists in Review (wbx-66).
+//! Proposed native text fields in Review.
 //!
-//! Projection never writes a title or an artist, so a `title` or `artist`
+//! Projection never writes a native text field, so a title, artist, Genre or Label
 //! Fact from an agent or a tool waits for the DJ instead: it is a row of
 //! `review.waiting` beside the Energy and Prep colour Projection held back,
-//! with the same shape ([`Held`], field `title` or `artist`, `before` the
+//! with the same shape ([`Held`], the field name, `before` the
 //! Library's text, `after` the proposal, reason `waits_for_dj`), the same
 //! tokens, and the same decisions: `review.accept` (the DJ's hand set
 //! through the edit path, recorded as the DJ's) and `review.reject`.
@@ -12,7 +12,10 @@
 //! source is not the DJ, the DJ has recorded no Fact of that kind for the
 //! track since (any DJ edit of the field records one, so an accept or a
 //! typed title ends every older proposal), its value is not empty and not
-//! the text the Library holds, and the DJ has not rejected that suggestion.
+//! the text the Library holds (as stored: a proposal is trimmed, the
+//! Library's text is not, so one that only removes a space at the end of
+//! what the Library holds waits like any other), and the DJ has not
+//! rejected that suggestion.
 //! The Intake queue shows exactly these rows ([`crate::intake`]), each with
 //! the token Review gives it, so a decision in either place is the same
 //! decision and ends the row in both.
@@ -23,7 +26,7 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use wreckordbox_sidecar::review::Suggestion;
-use wreckordbox_sidecar::{Fact, FactsSnapshot, SourceKind};
+use wreckordbox_sidecar::{Fact, FactsSnapshot, Nature, SourceKind};
 
 use crate::library::OpenLibrary;
 use crate::projection::{Field, Held};
@@ -31,10 +34,28 @@ use crate::protocol::ServiceError;
 use crate::stems::Stems;
 
 /// The fields whose proposals wait here, in the order rows are listed.
-pub(crate) const FIELDS: [Field; 2] = [Field::Title, Field::Artist];
+pub(crate) const FIELDS: [Field; 4] =
+    [Field::Title, Field::Artist, Field::GenreField, Field::Label];
+
+/// Stored label Facts have one kind name. Only interpret them as native
+/// spellings when the Tag schema leaves that name available.
+pub(crate) fn native_label_available(stems: &Stems) -> bool {
+    let path = stems
+        .sidecar_dir()
+        .join(wreckordbox_sidecar::TAG_SCHEMA_FILE);
+    match std::fs::read_to_string(path) {
+        Ok(text) => wreckordbox_sidecar::tag_schema::dimension_names(&text)
+            .is_some_and(|names| !names.iter().any(|name| name == "label")),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
 
 /// Why every such row waits: only the DJ decides.
 pub(crate) const REASON: &str = "waits_for_dj";
+
+pub(crate) fn lookup_held(reason: Option<&str>) -> bool {
+    reason.is_some_and(|why| why.starts_with("held by lookup check"))
+}
 
 /// The suggestions standing rejected.
 pub(crate) type Rejected = HashSet<Suggestion>;
@@ -63,12 +84,14 @@ pub(crate) fn canonical(text: &str) -> i64 {
 pub(crate) fn native(index: &rbl_index::Library, row: u32, field: Field) -> String {
     match field {
         Field::Artist => index.artist_name(row).to_owned(),
+        Field::GenreField => index.genre_name(row).to_owned(),
+        Field::Label => index.label_name(row).to_owned(),
         _ => index.title.get(row as usize).to_owned(),
     }
 }
 
 /// The waiting rows among one track's Facts of the text `field` (any
-/// order), newest first; `held` is the Library's text and `title` the
+/// order), surest then newest first; `held` is the Library's text and `title` the
 /// track's title as shown.
 pub(crate) fn of_track(
     facts: &[Fact],
@@ -91,7 +114,10 @@ pub(crate) fn of_track(
         .filter(|f| decided.is_none_or(|decision| f.id > decision))
         .filter_map(|f| {
             let value = f.value.as_str()?.trim();
-            if value.is_empty() || value == held.trim() {
+            // Against the Library's text as it is stored: a proposal that
+            // only takes a stray space off its end is a real difference,
+            // and the accept writes it.
+            if value.is_empty() || value == held {
                 return None;
             }
             let suggestion = Suggestion::new(track, kind, canonical(value), &f.source);
@@ -109,15 +135,21 @@ pub(crate) fn of_track(
                 confidence: f.confidence,
                 reason: REASON.to_owned(),
                 threshold: None,
+                held: crate::review_text::lookup_held(f.reason.as_deref()),
+                fact_reason: f.reason.clone(),
             })
         })
         .collect();
-    rows.sort_by_key(|h| std::cmp::Reverse(h.fact));
+    rows.sort_by(|a, b| {
+        b.confidence
+            .total_cmp(&a.confidence)
+            .then(b.fact.cmp(&a.fact))
+    });
     rows
 }
 
-/// Every waiting title and artist, of `tracks` (every track when empty),
-/// in the Library's track order, then title before artist, newest first.
+/// Waiting text proposals for `tracks` (every track when empty), in the
+/// Library's track order, then field order, surest then newest first.
 /// A read: no Sidecar made, migrated or tidied.
 pub(crate) fn waiting(
     library: &OpenLibrary,
@@ -131,9 +163,14 @@ pub(crate) fn waiting(
     let index = library.index()?;
     let mut by_row: std::collections::BTreeMap<(u32, usize), Vec<Fact>> =
         std::collections::BTreeMap::new();
-    for (at, (_, of)) in facts.into_iter().enumerate() {
+    for (at, (field, of)) in facts.into_iter().enumerate() {
+        if field == Field::Label && !of.is_empty() && !native_label_available(stems) {
+            continue;
+        }
         for fact in of {
-            if !tracks.is_empty() && !tracks.contains(&fact.track_id) {
+            if fact.nature != Nature::Judgement
+                || (!tracks.is_empty() && !tracks.contains(&fact.track_id))
+            {
                 continue;
             }
             // Facts about a track no longer in the Library wait nowhere.

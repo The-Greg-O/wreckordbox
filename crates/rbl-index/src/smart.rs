@@ -267,6 +267,9 @@ impl SmartRule {
             return None;
         }
 
+        if attribute(&attributes, "WreckordboxCompound") == "1" {
+            return Self::parse_compound(xml);
+        }
         let logic = if integer(attribute(&attributes, "LogicalOperator")) == Some(2) {
             Logic::Any
         } else {
@@ -312,6 +315,59 @@ impl SmartRule {
         None
     }
 
+    /// Wreckordbox's explicitly marked extension; native rekordbox documents
+    /// retain their original flat interpretation.
+    fn parse_compound(xml: &str) -> Option<Self> {
+        let mut stack: Vec<Group> = Vec::new();
+        for tag in tags(smart_document(xml)?) {
+            match tag {
+                Tag::Open {
+                    name,
+                    attributes,
+                    closed,
+                } if name == "NODE" => {
+                    let group = Group {
+                        logic: if integer(attribute(&attributes, "LogicalOperator")) == Some(2) {
+                            Logic::Any
+                        } else {
+                            Logic::All
+                        },
+                        items: Vec::new(),
+                    };
+                    if closed {
+                        if let Some(parent) = stack.last_mut() {
+                            parent.items.push(Item::Group(group));
+                        } else {
+                            return Some(Self { root: group });
+                        }
+                    } else {
+                        stack.push(group);
+                    }
+                }
+                Tag::Open {
+                    name,
+                    attributes,
+                    closed: true,
+                } if name == "CONDITION" => {
+                    stack
+                        .last_mut()?
+                        .items
+                        .push(Item::Condition(condition(&attributes)?));
+                }
+                Tag::Close { name } if name == "NODE" => {
+                    let group = stack.pop()?;
+                    if let Some(parent) = stack.last_mut() {
+                        parent.items.push(Item::Group(group));
+                    } else {
+                        return Some(Self { root: group });
+                    }
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// The rule as `djmdPlaylist.SmartList` holds it, for the playlist with
     /// `id`, byte for byte as rekordbox writes it (see the module notes):
     /// one line, `NODE Id` the playlist id as a signed 32-bit integer,
@@ -319,7 +375,8 @@ impl SmartRule {
     /// attributes in rekordbox's order and escaped as JUCE escapes them
     /// ([`escape_attribute`]). A group with no conditions closes itself
     /// (`<NODE …/>`), as JUCE writes an element with no children; the
-    /// editor never saves one.
+    /// editor never saves one. Nested groups use the explicitly marked
+    /// Wreckordbox compound extension instead of the native flat format.
     #[must_use]
     pub fn to_xml(&self, id: u64) -> String {
         use std::fmt::Write as _;
@@ -335,6 +392,13 @@ impl SmartRule {
                         out,
                         "<NODE Id=\"{id}\" LogicalOperator=\"{logic}\" AutomaticUpdate=\"0\""
                     );
+                    if group
+                        .items
+                        .iter()
+                        .any(|item| matches!(item, Item::Group(_)))
+                    {
+                        out.push_str(" WreckordboxCompound=\"1\"");
+                    }
                 }
                 None => {
                     let _ = write!(out, "<NODE LogicalOperator=\"{logic}\"");

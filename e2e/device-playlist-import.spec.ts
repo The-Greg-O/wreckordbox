@@ -14,7 +14,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 async function openStick(page: Page, deviceImportMissing?: string) {
   if (deviceImportMissing) {
-    await page.addInitScript((choice) => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { protectLibrary: false, deviceImportMissing: choice } })), deviceImportMissing);
+    await page.addInitScript((choice) => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { protectLibrary: false, deviceImportMissing: choice } })), deviceImportMissing);
   }
   await page.goto("/?writable=1");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");

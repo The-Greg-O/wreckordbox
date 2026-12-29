@@ -4,25 +4,39 @@
 //! when none is running. Results go to standard output, as text or with
 //! `--json` as JSON; errors go to standard error with a non-zero status.
 
+mod assistants;
 mod backup;
 mod barriers;
+mod cues;
 mod decisions;
+mod fact_warnings;
 mod facts;
+mod file_tags;
+mod grid;
+mod guide;
 mod intake;
 mod intensity;
+mod intensity_reads;
 mod ledger;
 mod lookup;
+mod lookup_fetch;
 mod lyrics;
+mod lyrics_fetch;
 mod mutants;
 mod mytag_edits;
+mod names;
 mod playlist_edits;
 mod playlist_making;
 mod project;
 mod project_mytags;
+mod retry;
 mod set_plan;
 mod set_plan_guide;
+mod sound;
+mod sources;
 mod spills;
 mod unwind;
+mod whereabouts;
 use playlist_edits as edits;
 mod protection;
 mod reading;
@@ -34,6 +48,8 @@ mod stems_write;
 mod stick;
 mod stick_load;
 mod stick_rebuild;
+mod track_fields;
+mod track_import;
 mod tracks;
 
 use std::fmt::Write as _;
@@ -119,9 +135,22 @@ enum Commands {
     /// It also counts as on while nothing has been recorded, as on a
     /// machine where the window has never run, or while what was recorded
     /// cannot be read. `wreckordbox protection off` turns it off.
+    ///
+    /// A turn is recorded in the Ledger with who made it (`--source`;
+    /// `tool:wreckordbox` without one), so the DJ can see later who turned
+    /// Library Protection off and when.
     Protection {
+        #[command(flatten)]
+        run: ledger::RunOptions,
         #[command(subcommand)]
         command: Option<protection::ProtectionCommands>,
+    },
+    /// Configure how AI assistants may interact with the Library.
+    Assistants {
+        #[command(flatten)]
+        run: ledger::RunOptions,
+        #[command(subcommand)]
+        command: assistants::AssistantsCommands,
     },
     /// Say whether a Stick is protected, or unlock or lock it.
     ///
@@ -155,8 +184,8 @@ enum Commands {
         #[command(subcommand)]
         command: decisions::DecisionCommands,
     },
-    /// Describe a track for a lookup, and check a candidate a lookup found
-    /// against it. Wreckordbox itself never uses the network.
+    /// Describe a track for a lookup, fetch candidates from named metadata
+    /// sources (CLI only, ADR 0009), and check a candidate against it.
     Lookup {
         #[command(subcommand)]
         command: lookup::LookupCommands,
@@ -166,6 +195,12 @@ enum Commands {
     Mutants {
         #[command(subcommand)]
         command: mutants::MutantCommands,
+    },
+    /// Check the Library against the Name style, and propose the certain
+    /// fixes as Facts for Review. Never changes the Library.
+    Names {
+        #[command(subcommand)]
+        command: names::NamesCommands,
     },
     /// The Intake and Problems queues: tracks with no Prep colour, tracks
     /// marked Problem, and what each still needs.
@@ -182,16 +217,27 @@ enum Commands {
         #[command(subcommand)]
         command: intensity::IntensityCommands,
     },
-    /// Recipes and Set plans: check a Recipe, build a Set plan from one
-    /// and a pool of tracks, and read the plans kept in the Sidecar. Never
-    /// changes the Library.
+    /// Measure Sound profiles (how a track sounds, as an audio model hears
+    /// it) and find the tracks that sound most alike. Kept in the Sidecar;
+    /// never changes the Library.
+    Sound {
+        #[command(subcommand)]
+        command: sound::SoundCommands,
+    },
+    /// Beat-grid measurements (read-only).
+    Grid {
+        #[command(subcommand)]
+        command: grid::GridCommands,
+    },
+    /// Build and edit Sidecar drafts from Recipes, and convert between drafts and playlists.
     SetPlan {
         #[command(subcommand)]
         command: set_plan::SetPlanCommands,
     },
-    /// Lyrics: the words of a track, read from its own tags or handed in
-    /// with their source, kept in the Sidecar for agents to read and
-    /// search. Never fetched, never written to the Library or a Stick.
+    /// Lyrics: the words of a track, read from its own tags, fetched from
+    /// LRCLIB (CLI only, ADR 0009), or handed in with their source, kept in
+    /// the Sidecar for agents to read and search. Never written to the Library
+    /// or a Stick.
     Lyrics {
         #[command(subcommand)]
         command: lyrics::LyricsCommands,
@@ -235,6 +281,24 @@ enum Commands {
         #[command(subcommand)]
         command: backup::BackupCommands,
     },
+    /// Inspect configured outside lookup sources, or print their environment
+    /// variables when enabled in Preferences › Sources. Needs no Library.
+    Sources {
+        #[command(subcommand)]
+        command: sources::SourcesCommands,
+    },
+    /// List a track's memory cues, hot cues and loops, and remove some of
+    /// them.
+    Cues {
+        #[command(flatten)]
+        run: ledger::RunOptions,
+        #[command(subcommand)]
+        command: cues::CueCommands,
+    },
+    /// Read the guides for an agent in pieces: the table of contents, one
+    /// section, the paragraphs matching a search, or what changed since a
+    /// version. Needs no service and no Library.
+    Guide(guide::GuideArgs),
     /// Stop the Library service running by itself, if one is. The window's
     /// service stops only when the window closes.
     Stop,
@@ -251,6 +315,11 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum TrackCommands {
+    /// Fill missing artwork from the audio files' embedded covers.
+    Artwork {
+        #[command(subcommand)]
+        command: tracks::ArtworkCommands,
+    },
     /// List tracks with their identifier, title, artist, BPM, key and
     /// rating, in the order the window lists the collection.
     List {
@@ -263,6 +332,16 @@ enum TrackCommands {
         /// tracks matched.
         #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_TRACK_LIMIT)]
         limit: usize,
+        /// Only tracks missing any of these Intake needs, separated by commas:
+        /// `energy`, `prep-colour`, `tags`, `hot-cues`, `grid`.
+        #[arg(long, value_delimiter = ',', value_name = "NEEDS")]
+        missing: Vec<String>,
+        /// Only tracks with no Energy (star rating 0).
+        #[arg(long)]
+        unrated: bool,
+        /// Only these fields, separated by commas (in both text and `--json`).
+        #[arg(long, value_delimiter = ',', value_name = "FIELDS")]
+        fields: Vec<String>,
     },
     /// Set a track's rating and report what it was and what it is now.
     ///
@@ -280,6 +359,10 @@ enum TrackCommands {
     },
     /// Show everything the Library holds about one track.
     Show(tracks::ShowArgs),
+    /// Read every tag frame and an interpreted summary from one or more
+    /// tracks' audio files (at most 50 per call). Never changes the Library,
+    /// the Sidecar or the files.
+    FileTags(file_tags::FileTagsArgs),
     /// Find tracks by any of their fields, by MyTag and by playlist, a page
     /// at a time. Every option given must hold.
     ///
@@ -296,11 +379,50 @@ enum TrackCommands {
     /// which Mutants go with them. Nothing is removed without `--confirm`.
     /// The audio files stay where they are.
     Remove(playlist_edits::RemoveArgs),
+    /// Add audio files to the Library where they stand (Import), and say
+    /// for each file what happened: `imported` with the new track's ID,
+    /// `already_in_library` with the track that holds that path (and a
+    /// note when its file is missing), or `skipped` with why. Nothing is
+    /// copied, moved or renamed.
+    ///
+    /// A path means the file the file system opens for it: one with `..`
+    /// in it is resolved on disk, any other is kept as given, links and
+    /// all. A path it opens nothing for (a file used as a folder, a file
+    /// named with a trailing `/`, a link to nothing or to itself) is
+    /// skipped with why. A file is already in the Library when a track
+    /// holds that same path at the moment of the write; a path that is
+    /// not Unicode is skipped (`not_representable`).
+    ///
+    /// A new track has what its file's tags say and is not analysed: no
+    /// tempo, beat grid, waveform, analysed key or artwork until the
+    /// window analyses it (`tracks artwork fill` takes the cover from the
+    /// file). It is waiting for Intake (`intake list`).
+    ///
+    /// A file whose title and artists are those of a track already in
+    /// the Library under another path is still imported; the answer names
+    /// that track as a likely other copy.
+    ///
+    /// Refused while Library Protection is on. `runs unwind` does not
+    /// reverse an import: `tracks remove ID --confirm` takes a track back
+    /// out, and its audio file stays. The Run's Ledger entry names each
+    /// added track and its path; with `--run`, each counts toward that
+    /// Run's backup. At most 200 files at a time, from folders of at most
+    /// 20000 entries, 16 folders below the nearest folder named: past any
+    /// of these the whole import is refused (`too_many_files`,
+    /// `walk_limit`) and nothing is added.
+    Import(track_import::ImportArgs),
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(&cli) {
+    // A read that loses the service (the window restarting) is asked once
+    // more; a command that may change something never is.
+    let outcome = if retry::reads_only(&cli.command) {
+        wreckordbox_service::retry::once(|| run(&cli))
+    } else {
+        run(&cli)
+    };
+    match outcome {
         Ok(code) => code,
         Err(error) => {
             let mut stderr = std::io::stderr();
@@ -331,12 +453,46 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         print(&set_plan_guide::render(cli.json));
         return Ok(ExitCode::SUCCESS);
     }
+    if let Commands::Guide(args) = &cli.command {
+        print(&guide::render(args, cli.json)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    // Lookup sources live in the per-user configuration file: no service and
+    // no Library needed.
+    if let Commands::Sources { command } = &cli.command {
+        let output = sources::run(command, cli.json)?;
+        if !output.is_empty() {
+            print(&output);
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let config = Config::from_env()?;
     // The Run a command that edits the Library was given, sent with it.
     if let Commands::Tracks { run, .. }
     | Commands::Mytags { run, .. }
     | Commands::Intake { run, .. }
     | Commands::Playlists { run, .. } = &cli.command
+    {
+        ledger::begin(run, cli.json);
+    }
+    if let Commands::Cues { run, command } = &cli.command {
+        if command.edits() {
+            ledger::begin(run, cli.json);
+        }
+    }
+    // Turning Library Protection is recorded with its source; reading it
+    // takes no Run.
+    if let Commands::Protection {
+        run,
+        command: Some(_),
+    } = &cli.command
+    {
+        ledger::begin(run, cli.json);
+    }
+    if let Commands::Assistants {
+        run,
+        command: assistants::AssistantsCommands::ProposeOnly { command: Some(_) },
+    } = &cli.command
     {
         ledger::begin(run, cli.json);
     }
@@ -353,25 +509,50 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
     }
     match &cli.command {
         Commands::Status => {
-            let status = connect(&config)?.status()?;
-            if cli.json {
-                print(&json!(status).to_string());
-            } else {
-                print(&status_text(&status));
-            }
+            print(&whereabouts::status(&mut connect(&config)?, cli.json)?);
         }
         Commands::Tracks {
-            command: TrackCommands::List { filter, limit },
+            command:
+                TrackCommands::List {
+                    filter,
+                    limit,
+                    missing,
+                    unrated,
+                    fields,
+                },
             ..
         } => {
-            let list = connect(&config)?.tracks(&TrackQuery {
+            let query = TrackQuery {
                 filter: filter.clone(),
                 limit: Some(*limit),
-            })?;
-            if cli.json {
-                print(&json!(list).to_string());
+                missing: missing.clone(),
+                unrated: *unrated,
+                full: !fields.is_empty(),
+            };
+            if fields.is_empty() {
+                let list = connect(&config)?.tracks(&query)?;
+                if cli.json {
+                    print(&json!(list).to_string());
+                } else {
+                    print(&tracks_text(&list));
+                }
             } else {
-                print(&tracks_text(&list));
+                track_fields::validate(fields)?;
+                let list = connect(&config)?.tracks_full(&query)?;
+                if cli.json {
+                    let rows: Vec<_> = list
+                        .tracks
+                        .iter()
+                        .map(|track| track_fields::project_json(track, fields))
+                        .collect();
+                    print(&json!({ "tracks": rows, "total": list.total }).to_string());
+                } else {
+                    print(&track_fields::list_table_text(
+                        &list.tracks,
+                        list.total,
+                        fields,
+                    ));
+                }
             }
         }
         Commands::Tracks {
@@ -415,9 +596,17 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             )?);
         }
         Commands::Tracks {
+            command: TrackCommands::Artwork { command },
+            ..
+        } => print(&tracks::artwork(&mut connect(&config)?, command, cli.json)?),
+        Commands::Tracks {
             command: TrackCommands::Show(args),
             ..
         } => print(&tracks::show(&mut connect(&config)?, args, cli.json)?),
+        Commands::Tracks {
+            command: TrackCommands::FileTags(args),
+            ..
+        } => print(&file_tags::run(&mut connect(&config)?, args, cli.json)?),
         Commands::Tracks {
             command: TrackCommands::Query(args),
             ..
@@ -426,6 +615,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             command: TrackCommands::Remove(args),
             ..
         } => print(&edits::remove(&mut connect(&config)?, cli.json, args)?),
+        Commands::Tracks {
+            command: TrackCommands::Import(args),
+            ..
+        } => print(&track_import::run(&mut connect(&config)?, cli.json, args)?),
         Commands::Stick { command } if stick_load::uses_service(command) => {
             let (text, ok) = stick_load::run(&mut connect(&config)?, cli.json, command)?;
             print(&text);
@@ -436,11 +629,18 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         Commands::Stick { command } => {
             print(&stick::stick(&config.recovery_dir, cli.json, command)?);
         }
-        Commands::Protection { command } => {
+        Commands::Protection { command, .. } => {
             print(&protection::protection(
                 &mut connect(&config)?,
                 cli.json,
                 command.as_ref(),
+            )?);
+        }
+        Commands::Assistants { command, .. } => {
+            print(&assistants::run(
+                &mut connect(&config)?,
+                cli.json,
+                command,
             )?);
         }
         Commands::Stems { command } => {
@@ -472,8 +672,20 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         Commands::Intake { command, .. } => {
             print(&intake::run(&mut connect(&config)?, cli.json, command)?);
         }
+        Commands::Names { command } => {
+            print(&names::run(&mut connect(&config)?, cli.json, command)?);
+        }
         Commands::Intensity { command } => {
             print(&intensity::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Sound { command } => {
+            print(&sound::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Cues { command, .. } => {
+            print(&cues::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Grid { command } => {
+            print(&grid::run(&mut connect(&config)?, cli.json, command)?);
         }
         Commands::SetPlan { command } => {
             let (text, ok) = set_plan::run(&mut connect(&config)?, cli.json, command)?;
@@ -516,6 +728,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             }
             service.wait();
         }
+        Commands::Sources { .. } | Commands::Guide(_) => {}
     }
     Ok(ExitCode::SUCCESS)
 }

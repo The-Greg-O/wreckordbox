@@ -59,7 +59,7 @@ test("Library Edit and Library Protection gates keep All Tracks from accepting e
   const root = page.locator('[role="treeitem"][data-kind="allTracks"]');
   await expect(root).toBeVisible({ timeout: 30_000 });
   await expect(root).not.toHaveAttribute("data-file-drop-playlist", "all");
-  await page.evaluate(() => localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { protectLibrary: true } })));
+  await page.evaluate(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, advanced: { protectLibrary: true } })));
   await page.goto("/?writable=1&dropFixture=1");
   await expect(root).toBeVisible({ timeout: 30_000 });
   await expect(root).not.toHaveAttribute("data-file-drop-playlist", "all");
@@ -242,7 +242,7 @@ test("a folder dropped on the Playlists root becomes a playlist named after it",
 
 test("Ask me asks about a same-named folder, and an answer for the rest of the drop is not asked again", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("rbl.preferences",
-    JSON.stringify({ advanced: { protectLibrary: false, folderDropClash: "ask" } })));
+    JSON.stringify({ view: { viewShell: false }, advanced: { protectLibrary: false, folderDropClash: "ask" } })));
   await page.goto("/?writable=1");
   const root = page.getByRole("treeitem").filter({ hasText: /^Playlists/ }).first();
   const first = await folderDrop(page, ["/Music/Set A", "/Music/Set B"]);
@@ -264,7 +264,7 @@ test("Ask me asks about a same-named folder, and an answer for the rest of the d
 
 test("Replace existing is one Undo that brings the replaced folder back, and one Redo (#426)", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("rbl.preferences",
-    JSON.stringify({ advanced: { protectLibrary: false, folderDropClash: "replace" } })));
+    JSON.stringify({ view: { viewShell: false }, advanced: { protectLibrary: false, folderDropClash: "replace" } })));
   await page.goto("/?writable=1");
   const root = page.getByRole("treeitem").filter({ hasText: /^Playlists/ }).first();
   const current = page.getByRole("treeitem").filter({ hasText: "CURRENT" });

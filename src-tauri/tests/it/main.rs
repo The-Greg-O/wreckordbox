@@ -2,6 +2,7 @@
 
 mod about;
 mod commands;
+mod first_beat_hosted;
 mod intake_edits_hosted;
 mod intake_tags_hosted;
 mod intake_view;
@@ -22,3 +23,5 @@ mod stick_mytags_column;
 mod transport_edge;
 mod upstream_pointers;
 mod window_config;
+
+mod paused_jump;

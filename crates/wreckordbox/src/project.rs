@@ -71,17 +71,58 @@ pub fn run(client: &mut Client, as_json: bool, args: &ProjectArgs) -> Result<Str
 pub(crate) fn shown(value: &Value) -> String {
     match value {
         Value::Null => "none".to_owned(),
-        Value::Object(colour) => match (colour.get("label"), colour.get("colour")) {
+        Value::Object(object) => match (object.get("label"), object.get("colour")) {
             (Some(label), Some(name)) if label == name => name.as_str().unwrap_or("").to_owned(),
             (Some(label), Some(name)) => format!(
                 "{} ({})",
                 label.as_str().unwrap_or(""),
                 name.as_str().unwrap_or("")
             ),
-            _ => value.to_string(),
+            (Some(label), None) => {
+                let text = label.as_str().unwrap_or("");
+                if text.is_empty() {
+                    "none".to_owned()
+                } else if let Some(dim) = object.get("dimension_label").and_then(Value::as_str) {
+                    format!("{dim}: {text}")
+                } else {
+                    text.to_owned()
+                }
+            }
+            _ => {
+                if let (Some(ms), Some(beat), Some(bar)) = (
+                    object.get("time_ms").and_then(Value::as_u64),
+                    object.get("grid_beat").and_then(Value::as_u64),
+                    object.get("grid_bar").and_then(Value::as_u64),
+                ) {
+                    format!("beat {beat} of bar {bar} at {}", format_ms(ms))
+                } else if let (Some(ms), Some(shift)) = (
+                    object.get("time_ms").and_then(Value::as_u64),
+                    object.get("shift_beats").and_then(Value::as_u64),
+                ) {
+                    let cue = if object.get("adds_memory_cue").and_then(Value::as_bool) == Some(false) {
+                        ""
+                    } else {
+                        " + memory cue"
+                    };
+                    format!(
+                        "bar 1{cue} at {} (shift {shift} {})",
+                        format_ms(ms),
+                        if shift == 1 { "beat" } else { "beats" }
+                    )
+                } else {
+                    value.to_string()
+                }
+            }
         },
         other => other.to_string(),
     }
+}
+
+fn format_ms(ms: u64) -> String {
+    let mins = ms / 60_000;
+    #[allow(clippy::cast_precision_loss, reason = "rem_ms is under 60_000")]
+    let secs = (ms % 60_000) as f64 / 1000.0;
+    format!("{mins}:{secs:05.2}")
 }
 
 fn text(report: &Report) -> String {

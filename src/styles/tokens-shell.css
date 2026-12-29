@@ -43,3 +43,10 @@
   --f-size-shell-mono: var(--role-font-mono-size, var(--f-size-shell));
   --f-tracking-shell-label: 0.08em; /* docs/design/tokens.md, Type: label tracking */
 }
+
+/* What needs the DJ's attention (a missing value, a blocked edit, a failed
+   write, a proposed tag's outline): one fixed amber in every theme and skin,
+   the key lights' own, so a warning never takes the colour of body text or of
+   the tab line, whatever the theme puts there. Darker on a light ground. */
+:root { --role-warn: #e0af68; }
+:root[data-theme-mode="light"] { --role-warn: #7a4f00; }

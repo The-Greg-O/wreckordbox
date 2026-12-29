@@ -5,7 +5,7 @@
   height: var(--s-shell-status-h);
   min-width: 0;
   padding: var(--s-shell-space-1) var(--s-shell-space-4);
-  border-top: var(--s-shell-border) solid var(--c-panel);
+  border-top: var(--s-shell-border) solid var(--role-border, var(--c-raised));
   background: var(--c-top);
   color: var(--c-text-dim);
   font: var(--f-size-shell-status) / 1.2 var(--f-shell);
@@ -15,6 +15,9 @@
 .service { display: flex; align-items: center; gap: var(--s-shell-space-4); min-width: 0; overflow: hidden; }
 .service:empty { display: none; }
 .version { flex: none; }
+/* Which Library is open (wbx-689): always there while a copy is, and quiet. */
+.line .copy { flex: none; color: var(--c-text); border-color: var(--c-raised); }
+.line .copy[data-copy-rules="on"] { border-color: var(--c-accent); }
 .runs { flex: 1 1 auto; color: var(--c-text); }
 .clip, .runs, .selection, .message, .problem {
   min-width: 0;
@@ -52,3 +55,11 @@
      follows it. */
   .connection { flex: 0 1 auto; min-width: 11ch; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* One face for the whole line: the underruns readout is drawn in the line's
+   own type and case. A zero is the line's dim text and no fainter: dimmed
+   again it cannot be read on a light skin. */
+.line :global([data-testid="underrun-count"]) { font: inherit; text-transform: lowercase; }
+/* A protected Stick or a read-only Library is a state, not an alarm: the
+   chip is quiet until it is unlocked, when it takes the accent. */
+.line button[data-stick-protection="unlocked"] { border-color: var(--role-accent); color: var(--role-text); }

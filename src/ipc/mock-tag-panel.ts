@@ -100,7 +100,13 @@ interface RawDimension { id: string; label: string; deck: boolean; tree: boolean
 export function createMockTagPanel(source: MockTagPanelSource) {
   const url = readUrl();
   const which = url.get("tagSchema");
+  if (url.has("unusedTags")) source.categories[0]?.tags.push({ id: "unused-starter", name: "Starter tag" });
   let schema: Schema | null = which === "five" ? { ...FIVE, deck: [...FIVE.deck] } : which === "deckTree" ? DECK_TREE(url.get("tagParents") !== "0") : null;
+  if (which === "columns" || which === "longColumns") {
+    schema = { tagParents: false, deck: [], dimensions: ["situation", "texture", "rhythm", "mood", "vocals", "era"].map((id) => ({
+      id, tree: false, terms: Array.from({ length: which === "longColumns" ? 60 : 15 }, (_, i) => ({ id: `${id}-${i}`, name: `${["Warm", "Deep", "Bright", "Late", "Open"][i % 5]} ${Math.floor(i / 5) + 1}` })),
+    })) };
+  }
   if (which === "deckTree" && !source.categories.some((c) => c.name === "Sub-genre")) {
     source.categories.push({ id: "9", name: "Sub-genre", tags: [
       { id: "t-house", name: "House" }, { id: "t-deep", name: "> Deep" }, { id: "t-acid", name: "> Acid" }, { id: "t-techno", name: "Techno" },
@@ -131,7 +137,7 @@ export function createMockTagPanel(source: MockTagPanelSource) {
         .filter((category) => category.tags.length > 0)
         .map((category) => ({
           id: category.id, label: category.name, deck: true, tree: false, tag_parents: false, single: false, edit: "my_tag" as const,
-          tags: category.tags.map((tag) => ({ id: tag.id, name: tag.name, parent: null, depth: 0, my_tag: tag.id })),
+          tags: category.tags.map((tag) => ({ id: tag.id, name: tag.name, parent: null, depth: 0, my_tag: tag.id, unused: !source.all.some((row) => source.tagsOf(row.id).includes(tag.id)) })),
           category: category.id,
         }));
     }
@@ -278,7 +284,7 @@ export function createMockTagPanel(source: MockTagPanelSource) {
       };
       await source.recordEdit("Track Edit", () => put(after), () => put(before));
     }
-    return { changed: true, panel: panel(track), facts_not_recorded: [] };
+    return { changed: true, panel: panel(track), facts_not_recorded: schema ? [] : ["Tag schema unavailable: no Tag schema is set up, so these MyTags cannot also be kept as Facts"] };
   };
 
   if (typeof window !== "undefined") {
@@ -313,10 +319,83 @@ export function createMockTagPanel(source: MockTagPanelSource) {
     return () => { sidecarListeners.delete(listener); };
   };
 
-  /** Accepts a proposed tag at the panel's current version (wbx-45.26). */
-  const applyProposed = (track: string, dimensionId: string, terms: readonly string[]) => {
+  /**
+   * What accepting `terms` (and optional `remove`) does (wbx-hpd and tag deltas),
+   * as the service's row says it: adds, removes, or replaces terms in the dimension.
+   */
+  const acceptOf = (track: string, dimensionId: string, terms: readonly string[], remove: readonly string[] = []) => {
+    const dimension = describe().find((d) => d.id === dimensionId);
+    if (!dimension) {
+      return {
+        accept: "replace" as const,
+        result: [...terms],
+        result_label: "",
+        adds: [] as string[],
+        adds_label: "",
+        removes: [] as string[],
+        removes_label: "",
+        unchanged: remove.length > 0,
+      };
+    }
+    const labelOf = (ids: readonly string[]) => ids.map((id) => dimension.tags.find((tag) => tag.id === id)?.name ?? id).join(", ");
+    const set = source.all.some((row) => row.id === track) ? stateOf(track, dimension).set : [];
+    const isRemoved = (id: string) => remove.includes(id) || ancestors(dimension, id).some((anc) => remove.includes(anc));
+    if (remove.length === 0) {
+      if (dimension.single) {
+        const result = mostSpecific(dimension, terms);
+        return {
+          accept: "replace" as const,
+          result,
+          result_label: labelOf(result),
+          adds: [] as string[],
+          adds_label: "",
+          removes: [] as string[],
+          removes_label: "",
+          unchanged: result.join() === set.join(),
+        };
+      }
+      const result = mostSpecific(dimension, [...set, ...terms.filter((id) => !set.includes(id))]);
+      // As the service: what the accept leaves set that was not (an implied tree parent adds nothing).
+      const adds = result.filter((id) => !set.includes(id));
+      return {
+        accept: "add" as const,
+        result,
+        result_label: labelOf(result),
+        adds,
+        adds_label: labelOf(adds),
+        removes: [] as string[],
+        removes_label: "",
+        unchanged: result.join() === set.join(),
+      };
+    }
+    const kept = set.filter((id) => !isRemoved(id));
+    const result = dimension.single
+      ? (terms.length > 0 ? mostSpecific(dimension, terms) : kept)
+      : mostSpecific(dimension, [...kept, ...terms.filter((id) => !kept.includes(id))]);
+    const implied = new Set(result.flatMap((id) => ancestors(dimension, id)));
+    const adds = result.filter((id) => !set.includes(id));
+    const removes = set.filter((id) => !result.includes(id) && !implied.has(id));
+    const accept: "add" | "remove" | "replace" = adds.length === 0 && removes.length > 0
+      ? "remove"
+      : removes.length > 0 || dimension.single
+        ? "replace"
+        : "add";
+    return {
+      accept,
+      result,
+      result_label: labelOf(result),
+      adds,
+      adds_label: labelOf(adds),
+      removes,
+      removes_label: labelOf(removes),
+      unchanged: result.join() === set.join(),
+    };
+  };
+
+  /** Accepts a proposed tag at the panel's current version (wbx-45.26): add, remove, or replace. */
+  const applyProposed = (track: string, dimensionId: string, terms: readonly string[], remove: readonly string[] = []) => {
     const now = panel(track) as { track: { versions: Record<string, string> } };
-    return intakeSetTags(track, dimensionId, terms, now.track.versions[dimensionId] ?? "", []);
+    return intakeSetTags(track, dimensionId, acceptOf(track, dimensionId, terms, remove).result, now.track.versions[dimensionId] ?? "", []);
   };
 
   /** What a track holds in a dimension now, as a tag row's `before` says it. */
@@ -328,5 +407,5 @@ export function createMockTagPanel(source: MockTagPanelSource) {
     return { terms, label };
   };
 
-  return { intakeTagPanel, intakeSetTags, onSidecarChanged, applyProposed, selectionOf };
+  return { intakeTagPanel, intakeSetTags, onSidecarChanged, applyProposed, selectionOf, acceptOf };
 }

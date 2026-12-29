@@ -117,7 +117,7 @@ hotkeys stay off (`src-tauri/tests/window_config.rs`).
 ### View shell
 
 Only while the view shell is on (`view.viewShell` in the stored preferences,
-off by default; ticket #50). With it off these commands are not registered
+on by default; store false to use the old layout). With it off these commands are not registered
 and their keys are the deck's, as in the tables here.
 
 | Command | Key | rekordbox id | Menu bar | Entry points | Registered by |
@@ -139,6 +139,16 @@ until that layout is removed (ticket #77). The Keyboard pane therefore does
 not list them yet. A chord stored against `viewLibrary`, `viewIntake`,
 `viewReview` or `viewStick` in the Keyboard preferences' overrides is
 honoured, and an empty one takes the key away.
+
+In Library, **Alt+W** (Option+W on macOS) toggles the detail waveform drawer;
+**Esc** closes it. The Wave button on the player strip does the same thing.
+These keys leave text fields, dialogs and menus alone. The drawer remembers
+whether it is open and its height. Its bottom separator accepts Up/Down to
+resize, Home or double-click to reset, and End for the maximum height.
+
+The tree's right separator accepts Left/Right to resize, Home or double-click
+to reset, and End for the maximum width. Its width is remembered across views
+and sessions; at half width the existing tree overlay takes over.
 
 ### Command palette
 
@@ -233,3 +243,23 @@ sound apply to an empty deck too.
   (`BrowseBasicView::isActiveCommand` @0x1003153cc passes the question on
   to the list and tree viewers). RBXport's item is always enabled, and with
   nothing selected it does nothing, which is what the key does.
+
+### Everyday Library edits in the view shell
+
+- **Shift+0–5** sets Energy (the rekordbox star rating) on selected Library
+  rows when the list has focus. 0 clears it. Plain 1–4 keep switching views;
+  Shift+digits follows Intake's Energy convention. The row menu offers
+  **Energy (star rating)**, and palette searches for **energy**, **rating** or
+  **stars** find the same edits. Clicking an Energy pip edits that row.
+- **Delete / Backspace** in a playlist or the second list removes the selected
+  tracks from that playlist after confirmation. They remain in All Tracks.
+  The target supports Shift-click, Command/Ctrl-click and Select All.
+  Removal and Energy edits use the existing edit path, honour Library
+  Protection and can be undone.
+- **Command/Ctrl+\** toggles the second list even while the search field has
+  focus. It leaves modal dialogs alone.
+- Creating a playlist or folder opens its inline name field with the default
+  name selected. Enter saves the typed name; Escape keeps the default.
+- **Show information** opens a panel beside the Library list without loading
+  the track. **Adjust BPM/BeatGrid** opens the loaded track's waveform drawer
+  and grid controls. Escape dismisses a context menu before clearing search.

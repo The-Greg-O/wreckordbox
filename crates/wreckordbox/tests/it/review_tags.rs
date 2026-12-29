@@ -5,7 +5,9 @@
 //! dimension is the DJ's Fact. Refused under Library Protection and on a
 //! Stick-hosted Library, with nothing changed. A suggestion decided in
 //! Review is gone from Intake. Bulk accept by confidence or `--all` still
-//! leaves a proposed title, and does take a proposed tag.
+//! leaves a proposed title, and does take a proposed tag. Accepting ADDS
+//! the proposed tags to those set in a dimension of several tags, and
+//! replaces the one tag of a single-tag dimension (wbx-hpd).
 #![allow(
     clippy::pedantic,
     clippy::unwrap_used,
@@ -307,10 +309,12 @@ fn a_rejected_tag_is_listed_as_rejected_and_reopened_waits_again() {
 }
 
 #[test]
-fn a_proposal_over_a_set_tag_says_what_it_replaces_and_the_accept_replaces_it() {
-    // What an accept means (wbx-45.26 review): the proposal is the
-    // dimension's whole value. The row carries what the track holds, so
-    // the window can say what an accept replaces before the DJ clicks.
+fn a_proposal_over_a_set_tag_adds_to_it_and_the_set_tag_stays() {
+    // What an accept means (wbx-hpd, the DJ's decision of 2026-11-16): in a
+    // dimension that takes several tags the proposal is ADDED to the tags
+    // set. A proposal that leaves out a set tag does not take it off. The
+    // row says so before the DJ clicks: `accept` is `add`, and `adds` names
+    // what is new.
     let s = Sandbox::new();
     let peak = proposed(&s);
     accept(&s, &[peak]);
@@ -321,9 +325,130 @@ fn a_proposal_over_a_set_tag_says_what_it_replaces_and_the_accept_replaces_it() 
     assert_eq!(row["fact_id"], warm, "{row}");
     assert_eq!(row["value"], "Warm-up", "{row}");
     assert_eq!(row["before"], "Peak", "{row}");
+    let waiting = tag_rows(&s);
+    assert_eq!(waiting[0]["after"]["accept"], "add", "{waiting:?}");
+    assert_eq!(waiting[0]["after"]["adds"], serde_json::json!(["warm-up"]));
+    assert_eq!(waiting[0]["after"]["adds_label"], "Warm-up");
 
-    accept(&s, &[warm]);
-    assert_eq!(my_tags(&s), vec!["Situation: Warm-up".to_owned()]);
+    let decided = accept(&s, &[warm]);
+    assert_eq!(
+        my_tags(&s),
+        vec![
+            "Situation: Peak".to_owned(),
+            "Situation: Warm-up".to_owned()
+        ]
+    );
+    // The DJ's decision, standing as the DJ's Fact: both tags.
+    let standing = ok(&s, &["facts", "standing", TRACK, "situation"])["standing"].clone();
+    assert_eq!(standing["source"]["kind"], "dj", "{standing}");
+    let mut held: Vec<String> = standing["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    held.sort();
+    assert_eq!(held, ["peak", "warm-up"], "{standing}");
+    assert!(tag_rows(&s).is_empty(), "{:?}", tag_rows(&s));
+
+    // One Run, the DJ's, and undoable: unwound, only Peak is left.
+    let run = &decided["run"];
+    assert_eq!(run["source"]["kind"], "dj", "{decided}");
+    let unwound = ok(&s, &["runs", "unwind", &run["id"].to_string()]);
+    assert!(unwound["reversed"].as_u64().unwrap() >= 1, "{unwound}");
+    assert_eq!(my_tags(&s), vec!["Situation: Peak".to_owned()]);
+}
+
+#[test]
+fn a_proposal_of_tags_already_set_does_not_wait_and_one_with_a_new_tag_adds_only_it() {
+    let s = Sandbox::new();
+    let peak = proposed(&s);
+    accept(&s, &[peak]);
+    // Peak again, from another agent: accepting would change nothing.
+    terms_from(&s, TRACK, "situation", &["peak"], "agent:other", "0.9");
+    assert!(tag_rows(&s).is_empty(), "{:?}", tag_rows(&s));
+
+    // Peak and Warm-up: only Warm-up is new.
+    let both = terms(&s, TRACK, "situation", &["peak", "warm-up"], "0.9");
+    let rows = tag_rows(&s);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["fact"], both);
+    assert_eq!(rows[0]["after"]["adds"], serde_json::json!(["warm-up"]));
+    accept(&s, &[both]);
+    assert_eq!(
+        my_tags(&s),
+        vec![
+            "Situation: Peak".to_owned(),
+            "Situation: Warm-up".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn a_bulk_accept_adds_a_proposed_tag_to_those_set() {
+    let s = Sandbox::new();
+    let peak = proposed(&s);
+    accept(&s, &[peak]);
+    let warm = terms(&s, TRACK, "situation", &["warm-up"], "0.9");
+    let token = ok(&s, &["review", "waiting"])["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let decided = ok(
+        &s,
+        &[
+            "review",
+            "accept",
+            "--field",
+            "tag",
+            "--at-least",
+            "0.8",
+            "--token",
+            &token,
+            "--source",
+            "dj",
+        ],
+    );
+    assert_eq!(decided["decided"][0]["fact"], warm, "{decided}");
+    assert_eq!(
+        my_tags(&s),
+        vec![
+            "Situation: Peak".to_owned(),
+            "Situation: Warm-up".to_owned()
+        ]
+    );
+}
+
+const SINGLE_SCHEMA: &str = r#"version = 1
+
+[dimensions.vocals]
+terms = [
+  { id = "instrumental", name = "Instrumental" },
+  { id = "vocal", name = "Vocal" },
+]
+"#;
+
+#[test]
+fn a_dimension_of_one_tag_is_replaced_and_its_row_says_so() {
+    let s = Sandbox::new();
+    s.describe_track(1, "Old Title", "Old Artist", "8A", 0);
+    std::fs::create_dir_all(s.sidecar_dir()).unwrap();
+    std::fs::write(s.sidecar_dir().join("tag-schema.toml"), SINGLE_SCHEMA).unwrap();
+    let first = terms(&s, TRACK, "vocals", &["instrumental"], "0.9");
+    accept(&s, &[first]);
+    let standing = ok(&s, &["facts", "standing", TRACK, "vocals"])["standing"].clone();
+    assert_eq!(standing["value"], "instrumental", "{standing}");
+
+    let other = terms(&s, TRACK, "vocals", &["vocal"], "0.9");
+    let rows = tag_rows(&s);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["fact"], other);
+    assert_eq!(rows[0]["after"]["accept"], "replace", "{rows:?}");
+    assert_eq!(rows[0]["before"]["label"], "Instrumental", "{rows:?}");
+    accept(&s, &[other]);
+    let standing = ok(&s, &["facts", "standing", TRACK, "vocals"])["standing"].clone();
+    assert_eq!(standing["value"], "vocal", "{standing}");
+    assert_eq!(standing["source"]["kind"], "dj", "{standing}");
 }
 
 #[test]

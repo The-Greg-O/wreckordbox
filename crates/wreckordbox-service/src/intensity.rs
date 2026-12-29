@@ -15,6 +15,12 @@
 //! - a track already measured from the audio it has now, by this version
 //!   of the method, is not decoded again: its stored Measurement is the
 //!   answer;
+//! - a track whose stored Measurement is of an older version of the method
+//!   is measured again, and the answer says so
+//!   ([`TrackOutcome::replaced_version`], [`Measured::remeasured`]): the
+//!   old Measurement is kept, replaced as any earlier one is. Values of
+//!   two versions are never read as one scale: `intensity.show` says when
+//!   a track is waiting ([`TrackIntensity::needs_remeasure`]);
 //! - everything measured by one command belongs to one Run, made when the
 //!   first track needs measuring (a command that reuses everything makes
 //!   no Run);
@@ -90,7 +96,8 @@ pub mod commands {
     /// answers a [`Measured`](super::Measured) when all are done.
     pub const INTENSITY_MEASURE: &str = "intensity.measure";
     /// The Intensity the Sidecar holds for one track, in full. Takes a
-    /// [`TrackId`](crate::stems::TrackId), answers a
+    /// [`TrackId`](crate::stems::TrackId) and optionally `wait_ms` (how
+    /// long to wait for the audio to be compared), answers a
     /// [`TrackIntensity`](super::TrackIntensity).
     pub const INTENSITY_SHOW: &str = "intensity.show";
     /// Stops the measuring in progress after the tracks it has finished.
@@ -132,6 +139,11 @@ pub struct Measure {
     pub selection: Option<TrackSelection>,
     /// Measure again even where a current Measurement exists.
     pub force: bool,
+    /// Who asked: the source of the Run the measuring is recorded in (the
+    /// DJ needs no name). Left out, the Run is the measuring tool's own.
+    /// The Measurements themselves are always the tool's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::facts::SourceArg>,
 }
 
 /// What became of one track.
@@ -175,6 +187,11 @@ pub struct TrackOutcome {
     /// for a beat grid it no longer has.
     #[serde(default)]
     pub reused_from: Option<i64>,
+    /// The method version of the track's Measurement this one replaced,
+    /// when that was an older version: the track was waiting to be measured
+    /// again, and now is.
+    #[serde(default)]
+    pub replaced_version: Option<u32>,
     pub error: Option<ServiceError>,
 }
 
@@ -188,6 +205,13 @@ pub struct Measured {
     pub measured: usize,
     pub reused: usize,
     pub failed: usize,
+    /// How many of the tracks settled had a Measurement of an older method
+    /// version and now have one of this version.
+    #[serde(default)]
+    pub remeasured: usize,
+    /// The version of the method this service measures with.
+    #[serde(default)]
+    pub method_version: u32,
     /// True when the measuring was stopped before every track was done.
     pub cancelled: bool,
     /// How many audio files were decoded.
@@ -253,6 +277,25 @@ pub struct TrackIntensity {
     pub intensity: Option<Measurement>,
     /// Earlier ones that went stale or were replaced, newest first.
     pub previous: Vec<Measurement>,
+    /// Whether `intensity` was compared with the audio the file holds now.
+    /// `unchecked`: the disk has not answered, or the file is being read in
+    /// the background ([`AUDIO_CHECKED`](crate::audio_check::events::AUDIO_CHECKED)
+    /// says when); `intensity` is then the Measurement as last recorded,
+    /// neither confirmed nor stale. `missing`: there is no audio file, and
+    /// `intensity` is `null`.
+    #[serde(default)]
+    pub audio: crate::audio_check::AudioState,
+    /// In words, why the audio is unchecked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_note: Option<String>,
+    /// The version of the method this service measures with.
+    #[serde(default)]
+    pub method_version: u32,
+    /// `intensity` was made by an older version of the method: its numbers
+    /// are on that version's scale, not this one's, and the track is
+    /// waiting to be measured again (`intensity.measure`).
+    #[serde(default)]
+    pub needs_remeasure: bool,
 }
 
 /// What `intensity.cancel` answers.
@@ -352,8 +395,13 @@ pub(crate) fn answer(
                     "name the tracks to measure, by identifier or by selection; an empty selection is the whole Library",
                 ));
             }
+            let asked_by = wanted
+                .source
+                .as_ref()
+                .map(crate::facts::source)
+                .transpose()?;
             let targets = lookup(&wanted)?;
-            serde_json::to_value(measure(stems, &targets, wanted.force)?)
+            serde_json::to_value(measure(stems, &targets, wanted.force, asked_by)?)
         }
         commands::INTENSITY_SHOW => {
             let track: stems::TrackId =
@@ -368,7 +416,8 @@ pub(crate) fn answer(
                     "there is no such track in the Library",
                 ));
             };
-            serde_json::to_value(show(stems, target)?)
+            let patience = crate::audio_check::Patience::of(&request.args);
+            serde_json::to_value(show(stems, target, patience)?)
         }
         _ => serde_json::to_value(Cancelled {
             cancelled: cancel(stems),
@@ -496,6 +545,8 @@ struct Measuring<'a> {
     sidecar: &'a Sidecar,
     claim: &'a Activity<'a>,
     source: Source,
+    /// Whose Run the measuring is: who asked, or the tool itself.
+    run_source: Source,
     force: bool,
     total: usize,
     description: String,
@@ -505,7 +556,12 @@ struct Measuring<'a> {
     decoded: AtomicUsize,
 }
 
-fn measure(stems: &Arc<Stems>, targets: &[Target], force: bool) -> Result<Measured, ServiceError> {
+fn measure(
+    stems: &Arc<Stems>,
+    targets: &[Target],
+    force: bool,
+    asked_by: Option<Source>,
+) -> Result<Measured, ServiceError> {
     crate::sidecar_stick::refuse_background_work(
         stems.library_dir(),
         stems.sidecar_dir(),
@@ -519,6 +575,8 @@ fn measure(stems: &Arc<Stems>, targets: &[Target], force: bool) -> Result<Measur
             measured: 0,
             reused: 0,
             failed: 0,
+            remeasured: 0,
+            method_version: METHOD_VERSION,
             cancelled: false,
             decoded: 0,
             tracks: Vec::new(),
@@ -531,6 +589,7 @@ fn measure(stems: &Arc<Stems>, targets: &[Target], force: bool) -> Result<Measur
         sidecar: &sidecar,
         claim: &claim,
         source: Source::new(SourceKind::Tool, SOURCE_NAME),
+        run_source: asked_by.unwrap_or_else(|| Source::new(SourceKind::Tool, SOURCE_NAME)),
         force,
         total,
         description: match targets {
@@ -588,6 +647,11 @@ fn measure(stems: &Arc<Stems>, targets: &[Target], force: bool) -> Result<Measur
         measured: count(Status::Measured),
         reused: count(Status::Reused),
         failed: count(Status::Failed),
+        remeasured: tracks
+            .iter()
+            .filter(|track| track.replaced_version.is_some())
+            .count(),
+        method_version: METHOD_VERSION,
         cancelled: count(Status::Cancelled) > 0,
         decoded: measuring.decoded.load(Ordering::Acquire),
         tracks,
@@ -618,7 +682,25 @@ impl Measuring<'_> {
         if self.claim.stopped() {
             return TrackOutcome::cancelled(target.found.parent());
         }
-        let outcome = self.one(target);
+        // What the track holds before this measuring, to say afterwards
+        // that a Measurement of an older version was replaced.
+        let older = ours(self.sidecar, &target.found.parent().id)
+            .ok()
+            .and_then(|facts| {
+                facts
+                    .into_iter()
+                    .find(|fact| fact.is_live() && !fact.is_stale())
+            })
+            .and_then(|fact| version_of(&fact.value).map(|version| (fact.id, version)))
+            .filter(|(_, version)| *version != METHOD_VERSION);
+        let mut outcome = self.one(target);
+        if let Some((fact, version)) = older {
+            let replaced = matches!(outcome.status, Status::Measured | Status::Reused)
+                && outcome.fact_id.is_some_and(|now| now != fact);
+            if replaced {
+                outcome.replaced_version = Some(version);
+            }
+        }
         if outcome.status != Status::Cancelled {
             let done = self.done.fetch_add(1, Ordering::AcqRel) + 1;
             self.progress(target.found.parent(), outcome.status.name(), done);
@@ -633,7 +715,7 @@ impl Measuring<'_> {
         // A file that changes while it is measured is measured again from
         // what it holds now, a few times at most.
         for _ in 0..ATTEMPTS {
-            let fingerprint = match stems::fingerprint(parent, path) {
+            let fingerprint = match self.stems.fingerprint(parent, path) {
                 Ok(fingerprint) => fingerprint,
                 Err(error) => return TrackOutcome::failed(parent, None, marked, error),
             };
@@ -689,7 +771,7 @@ impl Measuring<'_> {
             // Recorded only against the audio that was decoded: the file
             // is fingerprinted again, and if it is not what it was, the
             // track is measured afresh.
-            match stems::fingerprint(parent, path) {
+            match self.stems.fingerprint(parent, path) {
                 Ok(after) if after == fingerprint => {}
                 Ok(_) => continue,
                 Err(error) => return failed(marked, error),
@@ -802,7 +884,7 @@ impl Measuring<'_> {
             } else {
                 let begun = self
                     .sidecar
-                    .begin_run(&self.source, &self.description)
+                    .begin_run(&self.run_source, &self.description)
                     .map_err(|e| sidecar_error(&e))?;
                 *run = Some(begun);
                 begun
@@ -856,6 +938,7 @@ impl TrackOutcome {
             bars: None,
             marked_stale: Vec::new(),
             reused_from: None,
+            replaced_version: None,
             error: None,
         }
     }
@@ -895,15 +978,37 @@ impl TrackOutcome {
     }
 }
 
-fn show(stems: &Stems, target: Target) -> Result<TrackIntensity, ServiceError> {
+/// Shows without reading the audio on this thread (wbx-2ce): what the file
+/// holds is asked of `audio_check`, which answers from the evidence a
+/// measuring left, or reads in the background and says "unchecked" until
+/// that is done. An unchecked Measurement is shown as last recorded: the
+/// disk not answering makes nothing stale.
+fn show(
+    stems: &Stems,
+    target: Target,
+    patience: crate::audio_check::Patience,
+) -> Result<TrackIntensity, ServiceError> {
+    use crate::audio_check::Audio;
     let Target { found, analysis } = target;
-    let _activity = stems.intensity.begin(false)?;
     let parent = found.parent().clone();
-    let audio = if found.path().is_file() {
-        Some(stems::fingerprint(&parent, found.path())?)
-    } else {
-        None
+    // Before the activity is begun: a service that stops waits for those,
+    // and must not wait for a disk.
+    let judged = stems.audio.judge(&parent.id, found.path(), patience);
+    if let Audio::Unreadable(why) = &judged {
+        return Err(ServiceError::new(
+            stems::codes::TRACK_FILE_MISSING,
+            format!(
+                "the audio file of track {} \"{}\" cannot be read: {why}",
+                parent.id, parent.title
+            ),
+        ));
+    }
+    let _activity = stems.intensity.begin(false)?;
+    let audio = match &judged {
+        Audio::Known(fingerprint) => Some(fingerprint),
+        _ => None,
     };
+    let missing = judged == Audio::Missing;
     let facts =
         crate::mutant_reads::inspect(stems, |store| store.facts(&parent.id, INTENSITY.name))?;
     let bars = bar_starts(analysis.as_deref());
@@ -912,13 +1017,13 @@ fn show(stems: &Stems, target: Target) -> Result<TrackIntensity, ServiceError> {
     for fact in facts.into_iter().filter(is_ours) {
         let aligned = valid(&fact);
         let mut measurement = Measurement::from(fact);
-        if let Some(audio) = &audio {
+        if let Some(audio) = audio {
             measurement.stale = !measurement
                 .fingerprint
                 .as_ref()
                 .is_some_and(|stored| audio.matches_stored(stored));
         }
-        if audio.is_some() && !measurement.superseded && !measurement.stale {
+        if !missing && !measurement.superseded && !measurement.stale {
             // Alignment is an answer, not a new Fact. measure still records
             // aligned reuse under its Fact hold; reads retain provenance.
             if let Some(value) = aligned {
@@ -933,10 +1038,17 @@ fn show(stems: &Stems, target: Target) -> Result<TrackIntensity, ServiceError> {
             previous.push(measurement);
         }
     }
+    let needs_remeasure = current
+        .as_ref()
+        .is_some_and(|measurement| version_of(&measurement.value) != Some(METHOD_VERSION));
     Ok(TrackIntensity {
         track: parent,
         intensity: current,
         previous,
+        audio: judged.state(),
+        audio_note: judged.note(),
+        method_version: METHOD_VERSION,
+        needs_remeasure,
     })
 }
 
@@ -994,6 +1106,12 @@ fn ours(sidecar: &Sidecar, track_id: &str) -> Result<Vec<Fact>, ServiceError> {
 
 pub(crate) fn is_ours(fact: &Fact) -> bool {
     fact.source.kind == SourceKind::Tool && fact.source.name == SOURCE_NAME
+}
+
+/// The method version a stored value says it was measured by, whatever
+/// shape that version gave it.
+pub(crate) fn version_of(value: &Value) -> Option<u32> {
+    u32::try_from(value.get("method")?.get("version")?.as_u64()?).ok()
 }
 
 /// The value of a Fact when it can stand for a measuring now: a whole,

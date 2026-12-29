@@ -13,6 +13,8 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
+/* The hidden breadcrumb must not move a short or empty list into the auto row. */
+.source > :last-child { grid-row: 2; }
 
 /* The breadcrumb (wbx-45.21): only at half width, where it is the list's
    heading and the list's own title gives way to it (the rest of the list's

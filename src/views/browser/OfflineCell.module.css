@@ -1,0 +1,47 @@
+/* The Offline column's cell (OfflineCell.tsx). Colours are the list's own
+   tokens: the accent for a copy, dim text for streaming, and the missing-file
+   orange for a STALE copy, the list's one warning colour. */
+.offline {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--c-text-dim);
+}
+
+.mark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.offline[data-offline="offline"] { color: var(--c-accent); }
+.offline[data-offline="offline"] .mark { background: currentColor; }
+
+.offline[data-offline="streaming"] .mark { border-style: dashed; }
+
+.offline[data-offline="copying"] { color: var(--c-text); }
+.offline[data-offline="copying"] .mark { border-color: var(--c-accent); border-right-color: transparent; }
+
+.offline[data-offline="stale"] { color: var(--c-missing); font-weight: 700; }
+.offline[data-offline="stale"] .mark { background: currentColor; border-radius: 1px; transform: rotate(45deg); }
+
+.bar {
+  position: absolute;
+  left: 0;
+  bottom: 2px;
+  height: 2px;
+  background: var(--c-accent);
+}
+
+/* On a selected row the accent would sit on the selection's own blue. */
+:global([aria-selected="true"]) .offline[data-offline="offline"] { color: var(--c-text); }

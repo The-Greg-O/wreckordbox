@@ -49,6 +49,16 @@ pub struct RowDto {
     /// Attribute column. Left out when false, which is nearly every row.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// The file was not looked at in the time a page of rows may wait
+    /// (`relocate::MISSING_BUDGET`): `missing` is not an answer yet, and the
+    /// list asks again off the row path. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missing_unchecked: bool,
+    /// The track's offline copy (`wreckordbox_offline`): `offline`,
+    /// `stale`, `copying` or `streaming`. Left out for a file on a local
+    /// disk, and where offline copies are not available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offline: Option<wreckordbox_offline::State>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra: Option<serde_json::Map<String, serde_json::Value>>,
 }
@@ -120,7 +130,13 @@ pub struct LimiterDto {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum LibraryProblemDto {
     /// No library configured anywhere, and one can be made at `master_db`.
-    Missing { master_db: String },
+    /// `first_run` when the window has never chosen a Library: the welcome
+    /// says there is no rekordbox Library to copy.
+    Missing {
+        master_db: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        first_run: bool,
+    },
     /// A library is configured at `master_db`, not the default folder, and
     /// is not there — most often a drive that is not connected. rekordbox's
     /// "Cannot find Master Database" question: nothing is made in its place,
@@ -128,6 +144,16 @@ pub enum LibraryProblemDto {
     Unavailable { master_db: String, default_master_db: String },
     /// There is a library, or something in its place, and it would not open.
     Failed { message: String },
+    /// The first start (wbx-689): the window has never chosen a Library and
+    /// there is a rekordbox Library at `master_db`. The welcome offers to
+    /// copy it (`size_bytes`, when it could be measured) into `copy_dir` and
+    /// work on that, or to open it protected.
+    Welcome { master_db: String, size_bytes: Option<u64>, copy_dir: String },
+    /// The window chose the copy of the Library (wbx-689) and it is not
+    /// there whole at `copy_dir`. Nothing was opened, the rekordbox Library
+    /// least of all: the window asks whether to open it, protected, or to
+    /// make a new copy. `message` is the reason, as the command line gives it.
+    CopyMissing { copy_dir: String, message: String },
 }
 
 /// One entry of Database management's drive list.
@@ -415,6 +441,11 @@ pub struct DeviceDto {
     pub removable: bool,
     /// Names the medium across a rename; `rbl_devices::volume_id`.
     pub volume_id: String,
+    /// Mounted, but it did not answer in time: its sizes and what it holds
+    /// are not known, and nothing can be read from or written to it until
+    /// it does. Left out when it answered.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub not_answering: bool,
     /// What is already on it, absent when it holds no export.
     pub export: Option<DeviceExportDto>,
 }
@@ -746,13 +777,45 @@ pub struct ExplorerChildrenDto {
 /// An intelligent playlist's rule as the editor shows it: one group of
 /// conditions, all of them or any of them. rekordbox's own editor is flat
 /// too; a rule with groups inside it (which the reader keeps) is not
-/// offered for editing.
+/// offered for editing. Refuses a field it does not know, so a rule read
+/// with its groups ([`SmartRuleReadDto::nested`]) cannot come back here and
+/// be saved with them dropped.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SmartRuleDto {
     /// `all` or `any`.
     pub logic: String,
     pub conditions: Vec<SmartConditionDto>,
+}
+
+/// An intelligent playlist's rule as `smart_rule` reads it, for the editor
+/// and the rule line above the list. A flat rule is exactly a
+/// [`SmartRuleDto`]. A rule that nests groups (Wreckordbox's
+/// `WreckordboxCompound` extension, which an earlier build saved) also
+/// carries `nested`, the whole rule; `logic` and `conditions` are then what
+/// rekordbox reads of it: only the conditions directly in its first `NODE`
+/// (`rbl_index::smart`), none of a group. The editor does not open such a
+/// rule.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartRuleReadDto {
+    /// `all` or `any`.
+    pub logic: String,
+    pub conditions: Vec<SmartConditionDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested: Option<Vec<SmartItemDto>>,
+}
+
+/// One item of a rule that nests groups: a condition, or a group of items.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum SmartItemDto {
+    Condition(SmartConditionDto),
+    Group {
+        /// `all` or `any`.
+        logic: String,
+        items: Vec<SmartItemDto>,
+    },
 }
 
 /// One line of a rule, in rekordbox's own vocabulary: the property's

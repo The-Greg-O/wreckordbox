@@ -21,6 +21,7 @@ pub mod import;
 pub mod itunes;
 pub mod key;
 pub mod key_tag;
+pub mod library_copy;
 pub mod locate;
 pub mod my_tag_comment;
 pub mod new_library;
@@ -223,8 +224,35 @@ pub fn is_rekordbox_app_running() -> bool {
     process_running(is_rekordbox_app)
 }
 
+/// Under [`test_mode`] only: the comma-separated process names a test
+/// pretends are running (`rekordboxAgent`, `rekordbox`), in place of this
+/// machine's processes. No test ever needs Pioneer's software running.
+pub const TEST_PROCESSES_ENV: &str = "RBXPORT_TEST_PROCESSES";
+
+/// True when rekordbox's agent, `rekordboxAgent`, is running. On macOS it
+/// stays in the menu bar after rekordbox quits.
+pub fn is_rekordbox_agent_running() -> bool {
+    process_running(is_rekordbox_agent)
+}
+
+/// Whether the loaded Library at `location` must be shown read-only now
+/// because rekordbox (or its agent) runs: only rekordbox's own Library.
+/// A copy wreckordbox made, or a fixture, is never seen by rekordbox
+/// (wbx-689), so rekordbox running does not lock it.
+pub fn rekordbox_locks(location: &LibraryLocation) -> bool {
+    location.is_real_install && is_rekordbox_running()
+}
+
 fn process_running(matches: impl Fn(&str) -> bool) -> bool {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    if test_mode() {
+        if let Some(names) = std::env::var_os(TEST_PROCESSES_ENV) {
+            return names
+                .to_string_lossy()
+                .split(',')
+                .any(|name| matches(&name.trim().to_ascii_lowercase()));
+        }
+    }
     let sys = System::new_with_specifics(
         RefreshKind::new().with_processes(ProcessRefreshKind::new()),
     );
@@ -239,6 +267,12 @@ fn is_rekordbox_app(name: &str) -> bool {
 fn is_rekordbox_agent(name: &str) -> bool {
     name == "rekordboxagent" || name == "rekordboxagent.exe"
 }
+
+/// Why an edit of rekordbox's own Library waits: rekordbox, or its agent
+/// `rekordboxAgent`, which stays in the macOS menu bar after rekordbox
+/// quits, is running. Named both, so the DJ knows what to quit.
+pub const REKORDBOX_RUNNING: &str =
+    "rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them before making changes.";
 
 /// Why a read-write open must be refused, if it must.
 ///
@@ -261,9 +295,26 @@ pub fn write_refusal_reason(
         return Some("RBXPORT_TEST is set and this is the real library; tests must copy a fixture first");
     }
     if rekordbox_running && !unsafe_writes_enabled() {
-        return Some("rekordbox is running. Quit it before making changes.");
+        return Some(REKORDBOX_RUNNING);
     }
     None
+}
+
+/// `path` as an SQLite URI naming an immutable file: every byte but the
+/// unreserved ones escaped, so no `?`, `#` or `%` in a name is read as
+/// part of the URI.
+fn frozen_uri(path: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut uri = String::from("file:");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~') {
+            uri.push(char::from(byte));
+        } else {
+            let _ = write!(uri, "%{byte:02X}");
+        }
+    }
+    uri.push_str("?immutable=1");
+    uri
 }
 
 /// An open handle to the library.
@@ -327,6 +378,25 @@ impl Library {
         let schema = SchemaProbe::probe(&conn)?;
 
         Ok(Self { conn, mode, location, schema, dropbox: std::sync::OnceLock::new() })
+    }
+
+    /// Opens the library for reading without writing anything beside it or
+    /// into it: read-only and `immutable`, so SQLite takes no locks, makes
+    /// no `-wal` or `-shm` file and replays no journal. Sound only while
+    /// nothing else writes the file and no journal or write-ahead log is
+    /// beside it; the caller establishes both (a Library on a locked
+    /// Stick). Reports [`OpenMode::ReadOnly`].
+    pub fn open_frozen(location: LibraryLocation) -> Result<Self> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
+        let conn = Connection::open_with_flags(frozen_uri(&location.master_db), flags)
+            .map_err(|e| DbError::Open(format!("{}: {e}", location.master_db.display())))?;
+        // Order matters: cipher settings must precede the key.
+        cipher::ready()?;
+        conn.pragma_update(None, "cipher", "sqlcipher")?;
+        conn.pragma_update(None, "legacy", 4)?;
+        conn.pragma_update(None, "key", &location.passphrase)?;
+        let schema = SchemaProbe::probe(&conn)?;
+        Ok(Self { conn, mode: OpenMode::ReadOnly, location, schema, dropbox: std::sync::OnceLock::new() })
     }
 
     /// Convenience: detect and open the installed library read-only.

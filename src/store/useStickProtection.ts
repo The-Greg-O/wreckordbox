@@ -17,6 +17,15 @@ export function announceStickProtection(): void {
   window.dispatchEvent(new Event(CHANGED));
 }
 
+/** Eject ends the unlock even when the OS cannot unmount the volume. */
+export async function ejectDevice(path: string): Promise<void> {
+  try {
+    await (await getBackend()).ejectDevice(path);
+  } finally {
+    announceStickProtection();
+  }
+}
+
 /** Unlocks the Stick at `path` (a Gig stick needs its `name` typed) and tells the window. */
 export async function unlockStick(path: string, name?: string): Promise<StickProtection> {
   const backend = await getBackend();

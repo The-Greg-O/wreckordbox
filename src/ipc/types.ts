@@ -54,6 +54,18 @@ export interface RowDto {
    * Attribute column. Sent only when true.
    */
   missing?: boolean;
+  /**
+   * The backend sent the row before the disk had said whether the file is
+   * there (a cloud mount that is slow to answer): `missing` is not an answer
+   * yet. The list asks again once the page is drawn. Sent only when true.
+   */
+  missingUnchecked?: boolean;
+  /**
+   * The track's offline copy (`wreckordbox_offline`): it has one, it has
+   * one whose original changed since, one is being made, or it is read by
+   * streaming from a cloud mount. Left out for a file on a local disk.
+   */
+  offline?: OfflineState;
   /** Extra database fields requested for visible browser columns. */
   extra?: Record<string, string | number | boolean | null>;
   /**
@@ -193,8 +205,26 @@ export interface TreeNode {
 
 /** Why the library did not load at startup. */
 export type LibraryProblem =
-  /** No library configured anywhere; one can be made at `masterDb`. */
-  | { kind: "missing"; masterDb: string }
+  /**
+   * No library configured anywhere; one can be made at `masterDb`.
+   * `firstRun` when the window has never chosen a Library: the welcome
+   * says there is no rekordbox Library to copy.
+   */
+  | { kind: "missing"; masterDb: string; firstRun?: boolean }
+  /**
+   * The first start (wbx-689): the window has never chosen a Library and
+   * there is a rekordbox Library at `masterDb`. The welcome offers to copy
+   * it (`sizeBytes`, null when it could not be measured) into `copyDir` and
+   * work on that, or to open it protected.
+   */
+  | { kind: "welcome"; masterDb: string; sizeBytes: number | null; copyDir: string }
+  /**
+   * The window chose the copy of the Library (wbx-689) and it is not there
+   * whole at `copyDir`: nothing was opened, the real Library least of all.
+   * The window asks whether to open the real Library (protected) or make a
+   * new copy. `message` is the reason as the command line gives it.
+   */
+  | { kind: "copyMissing"; copyDir: string; message: string }
   /**
    * A library is configured at `masterDb`, not the default folder, and is
    * not there, most often because its drive is not connected: rekordbox's
@@ -204,6 +234,28 @@ export type LibraryProblem =
   | { kind: "unavailable"; masterDb: string; defaultMasterDb: string }
   /** A library, or something in its place, that would not open. */
   | { kind: "failed"; message: string };
+
+/** Which Library the window has open: the rekordbox Library or a copy of it (wbx-689). */
+export interface LibraryCopyState {
+  /** The open Library is a copy wreckordbox made. */
+  copyOpen: boolean;
+  /** The copy's rules hold: nothing outside the copy is written. */
+  copyRules: boolean;
+  /** The DJ made the copy their Library. */
+  madeMine: boolean;
+  /** A complete copy is on disk, so the window can switch to it. */
+  copyExists: boolean;
+  /** Where the copy is, or would be. */
+  copyDir: string | null;
+  /** Whether the window can switch at all (not under a test harness). */
+  canSwitch: boolean;
+}
+
+/** How far a copy of the Library has got. */
+export interface LibraryCopyProgress {
+  copiedBytes: number;
+  totalBytes: number;
+}
 
 /** One entry of Database management's drive list. */
 export interface DatabaseDrive {
@@ -302,19 +354,118 @@ export type WaveformKind = "bands" | "bandsDetail" | "mono" | "monoDetail" | "co
 
 
 /** Library Protection as the backend holds it. */
+/** Preferences › Command-line tool: the CLI inside the macOS app, linked into ~/.local/bin. */
+export interface CliTool {
+  /** Offered: macOS, with the CLI inside the app. */
+  available: boolean;
+  /** Both programs are linked, to this app. */
+  installed: boolean;
+  /** The folder the links go in, spelled out. */
+  folder: string;
+  /** `~/.local/bin/wreckordbox`, spelled out. */
+  link: string;
+  /** The program inside the app the link names. */
+  target: string;
+  /** The line to add to ~/.zprofile when the folder is not on the path. */
+  pathLine: string | null;
+  /** Why it cannot be installed now. */
+  problem: string | null;
+}
+
 export interface LibraryProtection {
   protectLibrary: boolean;
   /** Higher for every later change; a lower one than already seen is stale. */
   revision: number;
 }
 
+export interface AssistantsProposeOnly {
+  proposeOnly: boolean;
+  /** Higher for every later change; a lower one than already seen is stale. */
+  revision: number;
+}
+
+/** A track's offline copy, as its row shows it (`offline.rs`). */
+export type OfflineState = "offline" | "stale" | "copying" | "streaming";
+
+/** One track's offline state, as `offline:changed` reports it. */
+export interface OfflineTrack {
+  id: string;
+  state: OfflineState | "local";
+  /** 0 to 1 while its copy is being made. */
+  progress?: number;
+}
+
+/** The offline folder and what it holds. */
+export interface OfflineStatus {
+  /** Offline copies can be made here (there is a data folder). */
+  available: boolean;
+  folder: string;
+  defaultFolder: string;
+  customFolder: boolean;
+  keepAll: boolean;
+  count: number;
+  bytes: number;
+  /** Copies being made or waiting to be. */
+  copying: number;
+  lastError?: string;
+}
+
+export interface OfflineQueued {
+  queued: number;
+  /** On a disk of this machine: nothing to copy. */
+  local: number;
+  /** Had a copy already, or were already queued. */
+  already: number;
+}
+
+/** Offline copies (`offline.rs`): local copies of tracks on a cloud mount, read in their place. */
+export interface OfflineApi {
+  make(tracks: string[]): Promise<OfflineQueued>;
+  refresh(tracks: string[]): Promise<OfflineQueued>;
+  remove(tracks: string[]): Promise<number>;
+  status(): Promise<OfflineStatus>;
+  /** `folder` null for the default. */
+  setSettings(folder: string | null, keepAll: boolean): Promise<OfflineStatus>;
+  /** A folder picked in the system's chooser, or null when cancelled. */
+  chooseFolder(): Promise<string | null>;
+  onChanged(listener: (change: { tracks: OfflineTrack[]; status: OfflineStatus }) => void): () => void;
+}
+
+export type SetPlanChangeCommand =
+  | "setplans.edit"
+  | "setplans.delete"
+  | "setplans.rename"
+  | "setplans.to_playlist"
+  | "setplans.from_playlist"
+  | "intensity.measure";
+
+export interface SetPlanBuiltEvent {
+  created_by_agent?: boolean;
+  id?: number | undefined;
+  run?: number | undefined;
+  name?: string | undefined;
+  tracks?: number | undefined;
+}
+
+/** A build: its date (`YYYY-MM-DD`) and short commit, each null when not known. */
+export interface AppBuild {
+  built: string | null;
+  commit: string | null;
+}
+
 export interface Backend {
+  /** Offline copies of tracks whose originals are on a cloud mount. */
+  offline: OfflineApi;
   /** The installed rekordbox browseSetting.xml, when present. Read-only. */
   rekordboxBrowseSettings(): Promise<string | null>;
   librarySummary(): Promise<LibrarySummary>;
   /** Session-only escape hatch, available only when the native process opted in. */
   disableReadOnly(): Promise<void>;
   rememberScreenAssets(ids: string[], waveformKind: WaveformKind): Promise<void>;
+  setPlanRead(command: "setplans.playlist" | "setplans.list" | "setplans.show" | "setplans.check" | "intensity.show" | "facts.standing" | "runs.list", args: Record<string, unknown>): Promise<unknown>;
+  setPlanChange?(command: SetPlanChangeCommand, args: Record<string, unknown>): Promise<unknown>;
+  onSetPlanBuilt(listener: (event?: SetPlanBuiltEvent) => void): () => void;
+  setPlanRows(ids: string[]): Promise<RowDto[]>;
   playlistTree(): Promise<TreeNode[]>;
   /** A plain playlist's entries in its order, each with its own identity (wbx-59); none for anything else. */
   playlistEntries(playlist: string): Promise<PlaylistEntry[]>;
@@ -421,6 +572,12 @@ export interface Backend {
    * window's preference only shows it.
    */
   libraryProtection(): Promise<LibraryProtection>;
+  /** Whether the command-line tool is on the DJ's path (macOS). */
+  cliTool(): Promise<CliTool>;
+  /** Links `wreckordbox` and `wreckordbox-mcp` into ~/.local/bin. */
+  installCliTool(): Promise<CliTool>;
+  /** Removes those links, and nothing else. */
+  removeCliTool(): Promise<CliTool>;
   /**
    * The window's stored preference, taken up only on the first start,
    * while the backend has never recorded the switch; answers what stands.
@@ -434,6 +591,12 @@ export interface Backend {
    * made before that is not heard, so ask for the state only after it.
    */
   onLibraryProtectionChanged(listener: (now: LibraryProtection) => void): Promise<() => void>;
+  /** "Assistants may only propose" as the backend holds it (off by default). */
+  assistantsProposeOnly(): Promise<AssistantsProposeOnly>;
+  /** Turns "Assistants may only propose" on or off; resolves once recorded. */
+  setAssistantsProposeOnly(proposeOnly: boolean): Promise<AssistantsProposeOnly>;
+  /** "Assistants may only propose" was turned, by whoever; in order of `revision`. */
+  onAssistantsProposeOnlyChanged(listener: (now: AssistantsProposeOnly) => void): Promise<() => void>;
 
   /**
    * Makes a new, empty library where rekordbox keeps one and loads it;
@@ -461,6 +624,32 @@ export interface Backend {
    * it. Rejects with the reason when it cannot.
    */
   switchLibrary(masterDb: string): Promise<void>;
+
+  /** Which Library is open: the rekordbox Library or the copy (wbx-689). */
+  libraryCopyState(): Promise<LibraryCopyState>;
+  /** Fires when which Library is open, or what it is, changed. */
+  onLibraryCopyChanged(listener: () => void): () => void;
+  /**
+   * The welcome's "Make a copy of my Library and start": copies the
+   * rekordbox Library into the app's own folder and opens the copy
+   * (`library:ready` follows). Rejects with the reason, or when cancelled;
+   * nothing of a failed or cancelled copy is kept.
+   */
+  makeLibraryCopy(): Promise<void>;
+  /** The copy's progress while `makeLibraryCopy` runs. */
+  onLibraryCopyProgress(listener: (progress: LibraryCopyProgress) => void): () => void;
+  /** Stops the copy being made. */
+  cancelLibraryCopy(): Promise<void>;
+  /** The welcome's "Open my real Library instead": opened with Library Protection on. */
+  openRealLibrary(): Promise<void>;
+  /**
+   * "Switch to the copy" (`toCopy`) or "Switch to my real Library": the app
+   * starts again on it. The copy is kept on disk; the rekordbox Library
+   * opens with Library Protection on.
+   */
+  switchLibraryCopy(toCopy: boolean): Promise<void>;
+  /** "Make this copy my Library", once confirmed: answers the new state. */
+  makeLibraryCopyMine(): Promise<LibraryCopyState>;
 
   /**
    * Fires after a cue edit with the id of the track whose cues changed.
@@ -915,6 +1104,8 @@ export interface Backend {
   appDiagnostics(): Promise<Diagnostics>;
   /** The version this build carries, for About; no network is asked. */
   appVersion(): Promise<string>;
+  /** When this build was made and from which commit. */
+  appBuild(): Promise<AppBuild>;
   /** Opens the current application log with the OS default handler. */
   openLog(): Promise<void>;
   /**
@@ -984,6 +1175,15 @@ export interface Backend {
    * are looked at per call.
    */
   relocationTargets(tracks: string[]): Promise<MissingTrack[]>;
+  /**
+   * Which of the named tracks have lost their file, for rows that came
+   * `missingUnchecked`: `gone` are those whose file is not there, and
+   * `unanswered` those whose disk did not say within a few seconds (a mount
+   * that has stopped answering). Every other track named has its file. Put
+   * one question at a time, through `settleMissingSoon`
+   * (`@/lib/missingSettle`), not directly.
+   */
+  tracksMissing(tracks: string[]): Promise<{ gone: string[]; unanswered: string[] }>;
   /**
    * Relocate's "find other missing file using the location of this track":
    * each named missing track found where it would be had it moved from
@@ -1105,10 +1305,12 @@ export interface Backend {
   importUsb(path: string, cues: boolean, history: boolean, settings: boolean, ratings: boolean): Promise<{ tracks: number; histories: number; settings: number; ratings: number; skipped: number; unchanged?: number; warnings?: string[] }>;
 
   /**
-   * An intelligent playlist's rule, for the editor; an empty "all" for a
-   * rule that does not parse. Rejects a rule that nests groups.
+   * An intelligent playlist's rule, for the editor and the rule line; an
+   * empty "all" for a rule that does not parse. A rule that nests groups
+   * comes whole in `nested`, with what rekordbox reads of it as
+   * `conditions` (see `SmartRuleRead`).
    */
-  smartRule(playlist: string): Promise<SmartRule>;
+  smartRule(playlist: string): Promise<SmartRuleRead>;
 
   /**
    * Each stick as a sync reaches it and leaves it, so a run over several
@@ -1196,6 +1398,7 @@ export interface Backend {
   /** How many tracks wait in Intake and in Problems (the Intake tab). */
   intakeCounts(): Promise<import("@/lib/intakeQueue").IntakeCounts>;
   /** The DJ's eight Prep colours, and which mean Clean and Problem (wbx-63; the service's `intake.colours`). */
+  intakeConfigure(done: number, problem: number): Promise<import("@/lib/intakeEdits").IntakeColours>;
   intakeColours(): Promise<import("@/lib/intakeEdits").IntakeColours>;
   /**
    * Sets a track's Prep colour by colour label number (1 to 8), or clears
@@ -1229,12 +1432,14 @@ export interface Backend {
    * Refusals and a part-way accept are outcomes, never thrown and never
    * retried.
    */
-  reviewAccept(rows: { fact: number; token: string }[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
+  reviewAccept(rows: { fact: number; token: string }[], skipChanged?: boolean): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The DJ's rejection of `facts` (`review.reject`). */
-  reviewReject(facts: number[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
+  reviewReject(facts: number[], rows?: { fact: number; token: string }[]): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The suggestions standing rejected (`review.rejected`). A read. */
   reviewRejected(): Promise<import("@/lib/reviewQueue").RejectedFact[]>;
   /** The DJ's reopening of rejected `facts`, or of one rejection (its Ledger entry) as a whole (`review.reopen`). */
+  /** Undo the exact single-row acceptance receipt; refuse a newer history entry. */
+  reviewUndo(entry: number): Promise<EditHistoryState>;
   reviewReopen(facts: number[], rejection: number | null): Promise<import("@/lib/reviewQueue").DecisionOutcome>;
   /** The queue may have changed (any client; coalesced): read it again. */
   onReviewChanged(listener: () => void): () => void;
@@ -1311,6 +1516,11 @@ export interface Backend {
    */
   trackDetails(trackId: string): Promise<TrackDetails>;
   trackPlaylists(trackId: string): Promise<RelatedPlaylist[]>;
+  /**
+   * The lyrics the Sidecar holds for one track (the service's `lyrics.show`):
+   * the record that stands, for reading. Lyrics are never in the Library.
+   */
+  trackLyrics(trackId: string): Promise<import("@/lib/lyrics").TrackLyrics>;
 
   /**
    * Several tracks for the information panel's multiple selection: the
@@ -1523,6 +1733,12 @@ export interface Device {
   volumeId: string;
   /** What is already on it, null when it holds no export. */
   export: DeviceExport | null;
+  /**
+   * Mounted, but it did not answer in time: its sizes and contents are not
+   * known and nothing can be read from or written to it until it does. It
+   * is still plugged in.
+   */
+  notAnswering?: boolean;
 }
 
 /** One of the two libraries a stick can hold: `export.pdb` or `exportLibrary.db`. */
@@ -2157,6 +2373,22 @@ export interface SmartRule {
   conditions: SmartCondition[];
 }
 
+/**
+ * A rule as `smartRule` reads it. A flat rule is exactly a `SmartRule`. A
+ * rule that nests groups (Wreckordbox's `WreckordboxCompound` extension,
+ * which an earlier build saved from a compound Track Filter) also carries
+ * `nested`, the whole rule; `logic` and `conditions` are then what
+ * rekordbox reads of it: only the conditions directly in the rule, none of
+ * a group. The editor does not open such a rule, and the backend refuses
+ * one sent back with `nested`.
+ */
+export interface SmartRuleRead extends SmartRule {
+  nested?: SmartRuleItem[];
+}
+
+/** One item of a rule that nests groups: a condition, or a group of items. */
+export type SmartRuleItem = ({ kind: "condition" } & SmartCondition) | { kind: "group"; logic: "all" | "any"; items: SmartRuleItem[] };
+
 /** One line of a rule: rekordbox's internal property name (`artist`, `name` for the title, `stockDate` for the date added…) and operator number (1 is … 11 ends with). */
 export interface SmartCondition {
   property: string;
@@ -2179,10 +2411,11 @@ export interface EditHistoryState {
 /**
  * The Track Filter bar's filter as `save_filter_playlist` takes it
  * (wbx-58): `tracks.query`'s Track Filter fields (`toServiceSelection`),
- * plus the open list's name when it is not All Tracks and which of Key
- * match (`key`) and BPM ±6% (`bpm`) are on.
+ * plus the open list's name when it is not All Tracks. Relative Key/BPM
+ * matches are resolved to concrete values before saving.
  */
 export interface SaveFilterRequest {
+  match_none?: boolean;
   search?: string;
   within?: string;
   follows?: ("key" | "bpm")[];
@@ -2208,7 +2441,9 @@ export interface Edits {
   /**
    * Saves the Track Filter bar's filter as an intelligent playlist at the
    * top level of the tree (wbx-58). Refused, with the reason, when an
-   * intelligent playlist cannot hold the filter.
+   * intelligent playlist cannot hold the filter, or when it needs OR
+   * alternatives together with another field: rekordbox reads only one flat
+   * list of conditions, so it would read such a rule differently.
    */
   saveFilterPlaylist(name: string, filter: SaveFilterRequest): Promise<SavedFilterPlaylist>;
   createFolder(name: string, parent: string): Promise<number>;

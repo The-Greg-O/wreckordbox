@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 serde = { workspace = true }
+wreckordbox-bounded = { path = "../wreckordbox-bounded" }
 serde_json = { workspace = true }
 rustix = { version = "1", features = ["fs"] }
 

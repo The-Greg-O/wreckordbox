@@ -100,7 +100,7 @@ test("Track › Analyze Track does what its key does", async ({ page }) => {
 // launch it shows Analysis Setting with "Auto Analysis is starting." and
 // OK/Cancel, BPM / Grid ticked and greyed, and no selection count (#207).
 test("Auto Analysis asks at launch before analysing never-analysed tracks", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ analysis: { auto: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, analysis: { auto: true } })));
   await page.goto("/?writable=1");
   const dialog = page.getByRole("dialog", { name: "Analysis Setting" });
   await expect(dialog).toContainText("Auto Analysis is starting.");
@@ -130,7 +130,7 @@ test("Auto Analysis does not ask when it is off or the library is read-only", as
   await page.waitForTimeout(500);
   await expect(dialog).toHaveCount(0);
 
-  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ analysis: { auto: true } })));
+  await page.addInitScript(() => localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, analysis: { auto: true } })));
   await page.goto("/");
   await expect(rows.first()).toBeVisible();
   await page.waitForTimeout(500);

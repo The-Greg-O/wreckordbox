@@ -4,7 +4,7 @@
 //! question from what the database should record, and keeping them apart means
 //! the tag reading is testable without a database at all.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lofty::config::{ParseOptions, ParsingMode};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
@@ -315,13 +315,7 @@ pub fn read_tags(path: &Path) -> Result<TrackTags, ImportError> {
         return Err(ImportError::NotAFile(path.display().to_string()));
     }
     if !is_audio(path) {
-        return Err(ImportError::UnsupportedFormat {
-            extension: path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default()
-                .to_owned(),
-        });
+        return Err(unsupported(path));
     }
 
     // Without the cover art. Nothing here stores a picture, and a picture is
@@ -330,19 +324,139 @@ pub fn read_tags(path: &Path) -> Result<TrackTags, ImportError> {
     // without [OBS], which is the difference between an Explorer page that
     // lands and one that stalls.
     let tagged = read_tagged(path, ParseOptions::new().read_cover_art(false))?;
+    Ok(tags_of(&tagged, path, std::fs::metadata(path).map_or(0, |m| m.len())))
+}
 
+fn unsupported(path: &Path) -> ImportError {
+    ImportError::UnsupportedFormat {
+        extension: path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_owned(),
+    }
+}
+
+/// A file read once for an import, through one open handle: its tags, its
+/// size and the file system's number for it ([`crate::file_id`]) are all of
+/// the file that `path` opened at that moment, whatever is at the path
+/// later. The only way to make one is [`ReadFile::open`], so what was read
+/// cannot be paired with another path: it is what
+/// [`crate::write::Writer::import_read_files`] takes.
+#[derive(Debug, Clone)]
+pub struct ReadFile {
+    path: PathBuf,
+    tags: TrackTags,
+    file_id: u64,
+}
+
+impl ReadFile {
+    /// Opens `path` once and reads the file it opens.
+    ///
+    /// `path` must be the path the library is to hold, as text: absolute,
+    /// with no `.` or `..` in it and no trailing separator. Anything else is
+    /// refused rather than tidied, because tidying the text of a path can
+    /// name another file than the one it opens (`link/../x`): the caller
+    /// resolves first, on disk.
+    pub fn open(path: &Path) -> Result<Self, ImportError> {
+        let unreadable = |reason: String| ImportError::Unreadable { path: path.display().to_string(), reason };
+        let plain = path.is_absolute()
+            && !path.components().any(|part| matches!(part, std::path::Component::ParentDir))
+            && path.components().collect::<PathBuf>().as_os_str() == path.as_os_str();
+        if !plain {
+            return Err(unreadable(
+                "not the plain absolute path of one file (it is relative, or has `.`, `..` or a trailing \
+                 separator in it); resolve it on disk before it is read"
+                    .to_owned(),
+            ));
+        }
+        // Asked first by name, so that a pipe is refused, not opened and
+        // waited on; what counts is asked again of the open file.
+        if !path.is_file() {
+            return Err(ImportError::NotAFile(path.display().to_string()));
+        }
+        if !is_audio(path) {
+            return Err(unsupported(path));
+        }
+        let file = std::fs::File::open(path).map_err(|e| unreadable(e.to_string()))?;
+        let meta = file.metadata().map_err(|e| unreadable(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(ImportError::NotAFile(path.display().to_string()));
+        }
+        let read = |options: ParseOptions| {
+            use std::io::Seek as _;
+            let mut reader = std::io::BufReader::new(&file);
+            reader.rewind()?;
+            // The format by the name, as `Probe::open` takes it.
+            match FileType::from_path(path) {
+                Some(kind) => Probe::with_file_type(reader, kind),
+                None => Probe::new(reader),
+            }
+            .options(options)
+            .read()
+        };
+        // As [`read_tagged`]: read again past a frame lofty cannot parse.
+        let options = ParseOptions::new().read_cover_art(false);
+        let mut relaxed = options;
+        relaxed.parsing_mode(ParsingMode::Relaxed);
+        let tagged = read(options)
+            .or_else(|first| read(relaxed).map_err(|_| first))
+            .map_err(|e| unreadable(e.to_string()))?;
+        Ok(Self { path: path.to_path_buf(), tags: tags_of(&tagged, path, meta.len()), file_id: handle_id(&meta, path) })
+    }
+
+    /// The path it was opened by.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// What the file said about itself.
+    #[must_use]
+    pub fn tags(&self) -> &TrackTags {
+        &self.tags
+    }
+
+    /// The file system's number for the file that was read
+    /// ([`crate::file_id::of`], asked of the open file).
+    #[must_use]
+    pub fn file_id(&self) -> u64 {
+        self.file_id
+    }
+
+    pub(crate) fn into_parts(self) -> (PathBuf, TrackTags, u64) {
+        (self.path, self.tags, self.file_id)
+    }
+}
+
+#[cfg(unix)]
+fn handle_id(meta: &std::fs::Metadata, _path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    meta.ino()
+}
+
+/// Where the open file's own number is not to be had from its metadata:
+/// asked by path, as an import that reads by path asks.
+#[cfg(not(unix))]
+fn handle_id(_meta: &std::fs::Metadata, path: &Path) -> u64 {
+    crate::file_id::of(path)
+}
+
+/// The tags of a file already parsed; `file_size` is the caller's, taken
+/// from the same file.
+fn tags_of(tagged: &TaggedFile, path: &Path, file_size: u64) -> TrackTags {
     let properties = tagged.properties();
     let mut tags = TrackTags {
         duration_sec: u32::try_from(properties.duration().as_secs()).unwrap_or(0),
         bitrate: properties.audio_bitrate().unwrap_or(0),
         sample_rate: properties.sample_rate().unwrap_or(0),
-        file_size: std::fs::metadata(path).map_or(0, |m| m.len()),
+        file_size,
         bit_depth: properties.bit_depth().unwrap_or(16),
         ..TrackTags::default()
     };
 
     // Each field from the tag rekordbox takes it from; see [`field_sources`].
-    let (text_from, numbers_from) = field_sources(&tagged);
+    let (text_from, numbers_from) = field_sources(tagged);
     let text = |key: &ItemKey| {
         text_from
             .iter()
@@ -355,7 +469,7 @@ pub fn read_tags(path: &Path) -> Result<TrackTags, ImportError> {
     tags.album = text(&ItemKey::AlbumTitle);
     tags.genre = text(&ItemKey::Genre);
     tags.comment = text(&ItemKey::Comment);
-    tags.label = tag_label(&tagged);
+    tags.label = tag_label(tagged);
     tags.year = numbers_from
         .iter()
         .find_map(|tag| {
@@ -374,7 +488,7 @@ pub fn read_tags(path: &Path) -> Result<TrackTags, ImportError> {
                 .filter(|&n: &u16| n != 0)
         })
         .unwrap_or(0);
-    tags.key = tag_key(&tagged);
+    tags.key = tag_key(tagged);
 
     if tags.title.is_empty() {
         tags.title = path
@@ -382,7 +496,7 @@ pub fn read_tags(path: &Path) -> Result<TrackTags, ImportError> {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
     }
-    Ok(tags)
+    tags
 }
 
 #[cfg(test)]

@@ -25,14 +25,16 @@ import { usePreferencesContext } from "@/store/usePreferences";
 import type { PreferencePane } from "@/lib/preferences";
 import { startWindowDrag, toggleWindowMaximise } from "@/lib/windowDrag";
 import { AboutPane } from "./AboutPane";
-import { AdvancedPane, ADVANCED_TABS, type AdvancedTab } from "./AdvancedPane";
+import { AdvancedPane, ADVANCED_TABS, LIBRARY_COPY_SECTION, type AdvancedTab } from "./AdvancedPane";
 import { AnalysisPane, ANALYSIS_TABS, type AnalysisTab } from "./AnalysisPane";
 import { AudioPane, AUDIO_TABS, type AudioTab } from "./AudioPane";
 import { DjSystemPane, DJ_SYSTEM_TABS, type DjSystemTab } from "./DjSystemPane";
 import { KeyboardPane } from "./KeyboardPane";
 import { USB_EXPORT_SECTIONS, UsbExportPane } from "./UsbExportPane";
 import { BackupsPane } from "./BackupsPane";
-import { ArchiveRestore, RefreshCw } from "lucide-react";
+import { ArchiveRestore, KeyRound, RefreshCw, SquareTerminal } from "lucide-react";
+import { AssistantPane } from "./AssistantPane";
+import { SourcesPane } from "./SourcesPane";
 import { LinkPane } from "./LinkPane";
 import { RekordboxPane } from "./RekordboxPane";
 import styles from "./Preferences.module.css";
@@ -43,10 +45,10 @@ import { ViewPane, VIEW_TABS, type ViewTab } from "./ViewPane";
  * The sidebar, in the capture's order and wording, less PLAN and CLOUD, and
  * with About at the end — ours, for the version, the credit and the licence.
  */
-export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "about";
+export type Pane = "view" | "audio" | "analysis" | "djSystem" | "link" | "keyboard" | "advanced" | "backups" | "usbExport" | "rekordbox" | "assistant" | "sources" | "about";
 
 /** A place in Preferences that opens a pane at one of its sections. */
-type SectionTarget = "usbExportSync" | "usbExportImport";
+type SectionTarget = "usbExportSync" | "usbExportImport" | "libraryCopy";
 
 export type PreferencesTarget = Pane | "libraryProtection" | SectionTarget;
 
@@ -54,6 +56,8 @@ export type PreferencesTarget = Pane | "libraryProtection" | SectionTarget;
 const SECTION_TARGETS: Record<SectionTarget, { pane: Pane; section: string }> = {
   usbExportSync: { pane: "usbExport", section: USB_EXPORT_SECTIONS.sync },
   usbExportImport: { pane: "usbExport", section: USB_EXPORT_SECTIONS.import },
+  // Advanced › Database's Copy of your Library (wbx-689).
+  libraryCopy: { pane: "advanced", section: LIBRARY_COPY_SECTION },
 };
 
 const isSectionTarget = (value: string | undefined): value is SectionTarget =>
@@ -84,6 +88,8 @@ const PANES: readonly { id: Pane; label: string; Icon: ComponentType<SVGProps<SV
   { id: "link", label: "PRO DJ LINK", Icon: LinkIcon },
   { id: "usbExport", label: "USB Export", Icon: UsbStickIcon },
   { id: "backups", label: "Backups", Icon: ArchiveRestore },
+  { id: "assistant", label: "Assistant", Icon: SquareTerminal },
+  { id: "sources", label: "Sources", Icon: KeyRound },
   { id: "about", label: "About", Icon: PrefAboutIcon },
 ];
 
@@ -96,6 +102,7 @@ const RESETS: Partial<Record<Pane, PreferencePane>> = {
   advanced: "advanced",
   usbExport: "usbExport",
   rekordbox: "rekordbox",
+  assistant: "assistant",
 };
 
 export interface PreferencesProps {
@@ -153,17 +160,24 @@ export function Preferences({
   const window_ = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [pane, setPane] = useState<Pane>(paneOf(initialPane));
+  const [protectionRequest, showProtection] = useState(0);
   // The window is turned to another pane from outside — the File menu's
   // Missing File Manager while it is already open.
   useEffect(() => {
     setPane(paneOf(initialPane));
     if (initialPane === "libraryProtection") {
+      showProtection(request => request + 1);
       setTabs((current) => ({ ...current, advanced: "browse" }));
+      setQuery("");
+    }
+    if (initialPane === "libraryCopy") {
+      setTabs((current) => ({ ...current, advanced: "database" }));
       setQuery("");
     }
   }, [initialPane]);
   const [tabs, setTabs] = useState<Tabs>(FIRST_TABS);
   const [query, setQuery] = useState("");
+  const nothingFound = useRef<HTMLParagraphElement>(null);
   const { reset } = usePreferencesContext();
 
   useEffect(() => {
@@ -177,6 +191,18 @@ export function Preferences({
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
+
+  useEffect(() => {
+    if (!protectionRequest || pane !== "advanced" || tabs.advanced !== "browse") return undefined;
+    const section = scroller.current?.querySelector<HTMLElement>("#library-protection");
+    if (!section) return undefined;
+    section.scrollIntoView?.({ block: "center" });
+    section.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    section.dataset.highlight = "true";
+    const clear = () => { delete section.dataset.highlight; };
+    const timer = setTimeout(() => { clear(); showProtection(0); }, 3500);
+    return () => { clear(); clearTimeout(timer); };
+  }, [protectionRequest, pane, tabs.advanced]);
 
   // A section target lands on its section, once its pane is the one shown.
   useLayoutEffect(() => {
@@ -193,9 +219,14 @@ export function Preferences({
     const host = scroller.current;
     if (!host) return;
     const needle = query.trim().toLowerCase();
+    let shown = 0;
     for (const section of host.querySelectorAll<HTMLElement>("section")) {
       section.hidden = needle !== "" && !(section.textContent ?? "").toLowerCase().includes(needle);
+      if (!section.hidden) shown += 1;
     }
+    // A search that hides everything says so, instead of a blank page. Set
+    // on the element, as the sections are: this runs after every render.
+    if (nothingFound.current) nothingFound.current.hidden = !(needle !== "" && shown === 0);
   });
 
   const tabStrip = <T extends string>(
@@ -293,6 +324,9 @@ export function Preferences({
                       ? tabStrip(ADVANCED_TABS, tabs.advanced, (advanced) => setTabs((t) => ({ ...t, advanced })))
                       : null}
             <div ref={scroller} className={styles.scroller} role="tabpanel">
+              <p ref={nothingFound} hidden className={styles.nothingFound} role="status" data-testid="preferences-nothing-found">
+                Nothing on this page matches “{query.trim()}”. The search looks at the page shown: try another page on the left, or its other tabs.
+              </p>
               <div className={styles.sections}>
                 {pane === "view" ? (
                   <ViewPane tab={tabs.view} onResetColumns={onResetColumns} onResetLayout={onResetLayout} />
@@ -320,6 +354,15 @@ export function Preferences({
                   <BackupsPane />
                 ) : pane === "rekordbox" ? (
                   <RekordboxPane />
+                ) : pane === "assistant" ? (
+                  <AssistantPane onOpenProtection={() => {
+                    setPane("advanced");
+                    setTabs(current => ({ ...current, advanced: "browse" }));
+                    setQuery("");
+                    showProtection(request => request + 1);
+                  }} />
+                ) : pane === "sources" ? (
+                  <SourcesPane />
                 ) : pane === "about" ? (
                   <AboutPane />
                 ) : (

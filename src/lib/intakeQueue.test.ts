@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RowDto } from "@/ipc/types";
-import { fromServicePage, needsLine, queuePosition, type QueuedTrack } from "./intakeQueue";
+import { fromServicePage, INTAKE_RULE, needsLine, needsWords, queuePosition, type QueuedTrack } from "./intakeQueue";
 
 const track = (over: Partial<QueuedTrack> = {}): QueuedTrack => ({
   id: "1", title: "T", artist: "A", bpm: 124, key: "8A",
@@ -10,27 +10,44 @@ const track = (over: Partial<QueuedTrack> = {}): QueuedTrack => ({
 });
 
 describe("needsLine", () => {
-  it("names what is missing, in the service's order, in the DJ's words", () => {
+  it("names every missing thing, each empty tag dimension by name, in the service's order", () => {
     expect(needsLine(track({ needs: ["title", "energy", "tags", "hot_cues"], emptyDimensions: [{ id: "1", name: "Mood" }, { id: "2", name: "Situation" }] })))
-      .toBe("needs title · Energy · tags · cues");
+      .toBe("needs proposed title · Energy · Mood · Situation · cues");
   });
 
-  it("names the one empty dimension rather than saying tags", () => {
-    expect(needsLine(track({ needs: ["tags", "grid"], emptyDimensions: [{ id: "3", name: "Situation" }] })))
-      .toBe("needs Situation · grid");
+  it("names the one empty dimension rather than saying tags, and says what the grid needs", () => {
+    expect(needsLine(track({ needs: ["tags", "grid"], grid: "not_confirmed", emptyDimensions: [{ id: "3", name: "Situation" }] })))
+      .toBe("needs Situation · grid check");
+    expect(needsLine(track({ needs: ["grid"], grid: "not_analysed" }))).toBe("needs analysis");
   });
 
-  it("says everything when Energy, tags, cues and grid are all missing", () => {
+  it("says tags only when the service did not say which dimensions are empty", () => {
+    expect(needsLine(track({ needs: ["tags"] }))).toBe("needs tags");
+  });
+
+  it("says everything on a queue row when Energy, tags, cues and grid are all missing", () => {
     expect(needsLine(track({ needs: ["energy", "tags", "hot_cues", "grid"] }))).toBe("needs everything");
     expect(needsLine(track({ needs: ["title", "energy", "tags", "hot_cues", "grid"] }))).toBe("needs everything");
   });
 
+  it("names each one beside Mark done, even when everything is missing", () => {
+    const all = track({ needs: ["energy", "tags", "hot_cues", "grid"], grid: "not_confirmed", emptyDimensions: [{ id: "1", name: "Mood" }, { id: "2", name: "Sound" }] });
+    expect(needsLine(all, true)).toBe("needs Energy · Mood · Sound · cues · grid check");
+    expect(needsWords(all)).toEqual(["Energy", "Mood", "Sound", "cues", "grid check"]);
+  });
+
   it("says nothing is missing when nothing is", () => {
     expect(needsLine(track())).toBe("nothing missing");
+    expect(needsLine(track(), true)).toBe("nothing missing");
   });
 
   it("passes over a need it does not know, so a new one cannot break the list", () => {
     expect(needsLine(track({ needs: ["energy", "stems"] }))).toBe("needs Energy");
+  });
+
+  it("states the rule in one line", () => {
+    expect(INTAKE_RULE).toMatch(/Energy.*tag in each.*hot cue.*checked grid/);
+    expect(INTAKE_RULE).not.toMatch(/schema/i);
   });
 });
 

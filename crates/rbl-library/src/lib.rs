@@ -12,20 +12,28 @@
 
 mod committed_write;
 pub mod entry_copy;
+pub mod plan_playlist;
 pub mod entry_order;
 pub mod history;
 pub mod key_evidence;
 pub mod judgements;
+pub mod grid_edit;
 pub mod grid_step;
 pub mod ledger;
 pub mod bulk;
 pub mod my_tags;
+pub mod propose_only;
 pub mod protection;
 pub mod file_edit;
+pub mod file_journal;
 pub mod file_record;
 pub mod read;
+pub mod locked_stick_read;
 pub mod stick;
 pub mod unwind;
+
+/// What a key written into audio files is called in the copy's refusal.
+pub const KEY_TAG_WRITE: &str = "writing the key into your audio files";
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -233,6 +241,9 @@ pub struct LibraryCore {
     /// Library Protection, kept in the recovery folder; checked under the
     /// edit gate before every write. See [`protection`].
     protection: protection::Switch,
+    /// "Assistants may only propose", kept beside Library Protection. See
+    /// [`propose_only`].
+    propose_only: propose_only::Switch,
 }
 
 type Watcher = Box<dyn FnMut(Change) -> bool + Send>;
@@ -247,6 +258,7 @@ impl LibraryCore {
             edit_gate: parking_lot::ReentrantMutex::new(()),
             analysis_write: parking_lot::Mutex::new(()),
             protection: protection::Switch::new(recovery_dir.clone()),
+            propose_only: propose_only::Switch::new(recovery_dir.clone()),
             recovery_dir,
             inner: RwLock::new(Inner { next_view_id: 1, generation: 1, ..Inner::default() }),
             watchers: parking_lot::Mutex::new(Vec::new()),
@@ -282,6 +294,18 @@ impl LibraryCore {
     /// Why writes are refused, when the holder has refused them.
     pub fn write_refusal(&self) -> Option<String> {
         self.refusal.lock().clone()
+    }
+
+    /// Refuses `what`, an edit that would change a file outside the Library's
+    /// own folder (tags written into audio files), while the loaded Library
+    /// is a copy whose rules hold ([`rbl_db::library_copy`], wbx-689).
+    /// Writes to the copy's database, analysis and Sidecar are never refused
+    /// here. Nothing loaded is not refused here: every write refuses that.
+    pub fn refuse_outside(&self, what: &str) -> Result<(), rbl_db::DbError> {
+        match self.location() {
+            Ok(location) => rbl_db::library_copy::refuse_outside(&location, what),
+            Err(_) => Ok(()),
+        }
     }
 
     /// The gate every edit holds.
@@ -339,7 +363,7 @@ impl LibraryCore {
             return Err(rbl_db::DbError::WriteRefused("A library restore is unfinished. Restart the app to recover it before reading.".into()));
         }
         let location = self.location().map_err(|e| rbl_db::DbError::NotInstalled(e.to_string()))?;
-        rbl_db::Library::open(location, rbl_db::OpenMode::ReadOnly)
+        locked_stick_read::open(&self.recovery_dir, &location)
     }
 
     /// Opens the Library for writing, runs one edit against it, then
@@ -535,7 +559,7 @@ impl LibraryCore {
                 let started = std::time::Instant::now();
                 let (library, _) = rbl_index::load(db)?;
                 let load_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                self.set_library(host, library, rbl_db::is_rekordbox_running(), db.schema().db_version, load_ms, db.location().clone());
+                self.set_library(host, library, rbl_db::rekordbox_locks(db.location()), db.schema().db_version, load_ms, db.location().clone());
                 Ok(self.generation())
             }
             Touched::TagList => {
@@ -568,6 +592,10 @@ impl LibraryCore {
         location: rbl_db::LibraryLocation,
     ) {
         host.library_replacing(&library);
+        // Library Protection is per Library: a copy keeps its own.
+        let dir = protection::dir_for(&self.recovery_dir, &location);
+        self.protection.follow(dir.clone());
+        self.propose_only.follow(dir);
         let mut inner = self.inner.write();
         let another = inner.location.as_ref().is_some_and(|old| old.master_db != location.master_db);
         inner.library = Some(Arc::new(library));

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { enableTooltips } from "./helpers";
 
 /**
- * The information panel's three tabs against the mock backend.
+ * The information panel's four tabs against the mock backend.
  *
  * The panel opens the way the native View menu opens it; a browser has no
  * menu bar, so the mock exposes the listener as `window.__menu`.
@@ -19,15 +19,18 @@ async function openPanel(page: Page, path = "/") {
   return panel;
 }
 
-test("the panel has Summary, Info and Artwork tabs, and Summary is first", async ({ page }) => {
+test("the panel has Summary, Info, Lyrics and Artwork tabs, and Summary is first", async ({ page }) => {
   const panel = await openPanel(page);
   const tabs = panel.getByRole("tablist", { name: "Information" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Summary", "Info", "Artwork"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Summary", "Info", "Lyrics", "Artwork"]);
   await expect(tabs.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
 
   await tabs.getByRole("tab", { name: "Info" }).click();
   await expect(tabs.getByRole("tab", { name: "Info" })).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("tabpanel")).toHaveAttribute("id", "info-panel-info");
+
+  await tabs.getByRole("tab", { name: "Lyrics" }).click();
+  await expect(panel.getByRole("tabpanel")).toHaveAttribute("id", "info-panel-lyrics");
 
   await tabs.getByRole("tab", { name: "Artwork" }).click();
   await expect(panel.getByRole("tabpanel")).toHaveAttribute("id", "info-panel-artwork");
@@ -149,9 +152,11 @@ test("the key is chosen from what the library holds", async ({ page }) => {
   const panel = await openPanel(page, "/?writable");
   await panel.getByRole("tab", { name: "Info" }).click();
   const key = panel.getByRole("combobox", { name: "Key" });
+  // The picker stores D minor and the list displays its Camelot code.
   await key.selectOption("Dm");
+  await expect(key).toHaveValue("Dm");
   await expect(page.getByRole("contentinfo")).toContainText("Key saved");
-  await expect(page.locator('[role="gridcell"][data-col="key"]').nth(3)).toHaveText("Dm");
+  await expect(page.locator('[role="gridcell"][data-col="key"]').nth(3)).toHaveText("7A");
 });
 
 // ------------------------------------------------- several tracks (#112)
@@ -223,14 +228,14 @@ test("an edit with several tracks selected goes to every one of them", async ({ 
   await panel.getByRole("combobox", { name: "Key" }).selectOption("Dm");
   await expect(page.getByRole("contentinfo")).toContainText("Key saved");
   const keys = page.locator('[role="gridcell"][data-col="key"]');
-  for (const n of [3, 4, 5]) await expect(keys.nth(n)).toHaveText("Dm");
+  for (const n of [3, 4, 5]) await expect(keys.nth(n)).toHaveText("7A");
 
   // One undo takes the whole edit back from all three.
   await page.evaluate(() => {
     (document.activeElement as HTMLElement | null)?.blur();
     (window as unknown as { __menu: (id: string) => void }).__menu("undo");
   });
-  for (const n of [3, 4, 5]) await expect(keys.nth(n)).not.toHaveText("Dm");
+  for (const n of [3, 4, 5]) await expect(keys.nth(n)).not.toHaveText("7A");
   for (const n of [3, 4, 5]) await expect(artists.nth(n)).toHaveText("Same Artist For All");
 });
 

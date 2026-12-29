@@ -1,8 +1,7 @@
 //! The service: the Library's lock, the open Library, and the socket.
 
 use std::collections::HashMap;
-use std::fs::{File, TryLockError};
-use std::io::{BufRead, BufReader, Read, Seek, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -83,7 +82,7 @@ struct Owned {
     library: OpenLibrary,
     /// The kernel drops it with the process, so a crashed service never
     /// blocks the next one.
-    _lock: File,
+    _lock: crate::library_lock::LibraryLock,
 }
 
 struct Connection {
@@ -175,9 +174,14 @@ impl Service {
         // One that starts by itself waits for a service still exiting to let
         // go (wbx-1.2); a hosting front end has its own handover loop.
         let library_lock = if hosted {
-            take_lock(&library.master_db, &socket)?
+            crate::library_lock::take(
+                &library.master_db,
+                &config.recovery_dir,
+                &socket,
+                crate::release_wait::deadline(),
+            )?
         } else {
-            crate::release_wait::take_lock(&library.master_db, &socket)?
+            crate::release_wait::take_lock(&library.master_db, &config.recovery_dir, &socket)?
         };
         // A restore that stopped midway is finished or rolled back now,
         // while this process owns the Library and before the Library or the
@@ -256,6 +260,22 @@ impl Service {
                             .send(Event {
                                 event: crate::protection::PROTECTION_CHANGED.to_owned(),
                                 data: json!(crate::protection::Protection::from(state)),
+                            })
+                            .is_ok()
+                    })
+                });
+                // Every turn of "Assistants may only propose", on the same ordered queue.
+                let watching = Arc::downgrade(&shared);
+                owned.library.watch_propose_only(move |state| {
+                    let Some(shared) = watching.upgrade() else {
+                        return false;
+                    };
+                    let queue = lock(&shared.changes);
+                    queue.as_ref().is_some_and(|queue| {
+                        queue
+                            .send(Event {
+                                event: crate::propose_only::PROPOSE_ONLY_CHANGED.to_owned(),
+                                data: json!(crate::propose_only::ProposeOnly::from(state)),
                             })
                             .is_ok()
                     })
@@ -456,7 +476,10 @@ impl Shared {
     /// Runs `use_it` on the open Library, one command at a time.
     fn with_library<T>(&self, use_it: impl FnOnce(&OpenLibrary) -> T) -> Result<T, ServiceError> {
         match lock(&self.library).as_ref() {
-            Some(owned) => Ok(use_it(&owned.library)),
+            Some(owned) => {
+                crate::mcp_guard::check(owned.library.generation())?;
+                Ok(use_it(&owned.library))
+            }
             None => Err(ServiceError::new(
                 codes::SERVICE_FAILED,
                 "the Library service is stopping",
@@ -471,6 +494,26 @@ impl Shared {
         connection: Option<&Connection>,
         request: &Request,
     ) -> (Result<Value, ServiceError>, Option<Value>) {
+        let mut guarded = request.clone();
+        let _guard = match crate::mcp_guard::enter(&mut guarded) {
+            Ok(guard) => guard,
+            Err(error) => return (Err(error), None),
+        };
+        // A playlist named by its name is the playlist with that
+        // identifier, for every command that takes one.
+        if crate::playlist_ref::applies(&guarded) {
+            let named = self.with_library(|library| {
+                let index = library.index()?;
+                let lists = index.playlists();
+                crate::playlist_ref::canonical(&lists, &mut guarded)
+            });
+            if let Err(refused) = named.and_then(|done| done) {
+                return (Err(refused), None);
+            }
+        }
+        let request = &guarded;
+        // The host's commands never wait long on the audio disk (wbx-2ce).
+        let _whose = crate::audio_check::host_scope(connection.is_none());
         // A projection names the policy it is made under, so its Run and
         // Ledger entry record which one was in force.
         // A Library hosted on a Stick records nothing in its Sidecar
@@ -478,7 +521,7 @@ impl Shared {
         if let Err(refused) = crate::sidecar_stick::refuse_records(
             self.stems.library_dir(),
             self.stems.sidecar_dir(),
-            &request.command,
+            request,
         ) {
             return (Err(refused), None);
         }
@@ -502,7 +545,27 @@ impl Shared {
         request: &Request,
     ) -> Result<Value, ServiceError> {
         match request.command.as_str() {
+            crate::mcp_guard::SNAPSHOT => self.with_library(|library| {
+                Ok(json!({"generation":library.generation(), "total":library.track_count()?}))
+            })?,
             commands::STATUS => to_value(&self.status()?),
+            crate::whereabouts::COMMAND => {
+                let tracks = self.with_library(OpenLibrary::track_count)??;
+                let protection = self.with_library(OpenLibrary::protection)?;
+                let mut at = crate::whereabouts::Whereabouts::of(
+                    &self.master_db,
+                    tracks,
+                    self.hosted,
+                    protection.protect_library,
+                );
+                at.backup_found = crate::backup::found(&self.master_db, &self.state_dir);
+                at.window_showing_welcome =
+                    !self.hosted && crate::whereabouts::welcome_open(&self.socket);
+                if at.window_showing_welcome {
+                    at.library_protection = None;
+                }
+                to_value(&at)
+            }
             commands::SUBSCRIBE => {
                 let Some(connection) = connection else {
                     return Err(ServiceError::new(
@@ -515,7 +578,17 @@ impl Shared {
             }
             commands::TRACKS_LIST => {
                 let query: TrackQuery = arguments(request)?;
-                to_value(&self.with_library(|library| library.tracks(&query))??)
+                if query.full {
+                    to_value(
+                        &self.with_library(|library| library.tracks_full(&self.stems, &query))??,
+                    )
+                } else {
+                    to_value(
+                        &self.with_library(|library| {
+                            library.tracks_filtered(&self.stems, &query)
+                        })??,
+                    )
+                }
             }
             commands::TRACKS_RATE => {
                 let edit: RateTrack = required_arguments(request)?;
@@ -533,6 +606,11 @@ impl Shared {
                         "the wreckordbox window is hosting the Library service; it stops when the window is closed",
                     ));
                 }
+                if request.args.get("if_idle").and_then(Value::as_bool) == Some(true) {
+                    if let Some(why) = self.busy() {
+                        return Err(ServiceError::new(codes::SERVICE_BUSY, why));
+                    }
+                }
                 // Stopped by the connection's own thread, once this answer
                 // has been sent.
                 self.stop_requested.store(true, Ordering::Release);
@@ -546,10 +624,77 @@ impl Shared {
                 // watcher below) and a hosting window (its own watcher) in
                 // order, with the change's revision.
                 let set: crate::protection::SetProtection = required_arguments(request)?;
-                to_value(&self.with_library(|library| library.protect(set.protect_library))??)
+                let turned =
+                    self.with_library(|library| library.protect(set.protect_library))??;
+                let mut answer = to_value(&turned)?;
+                // A turn is recorded with its caller's source (review 1.2);
+                // one that changed nothing records nothing.
+                if turned.previous != turned.protect_library {
+                    let label = if turned.protect_library {
+                        "Turn Library Protection on"
+                    } else {
+                        "Turn Library Protection off"
+                    };
+                    let payload = json!({"before": turned.previous, "after": turned.protect_library, "dj_asked": set.dj_asked});
+                    if let Err(error) =
+                        self.ledger
+                            .record_setting(crate::protection::LEDGER_KIND, label, &payload)
+                    {
+                        answer["recording_warning"] = json!(format!(
+                            "Library Protection was turned, but its Ledger entry could not be recorded: {}",
+                            error.message
+                        ));
+                    }
+                }
+                Ok(answer)
             }
-            reading if crate::reading::answers(reading) => self
-                .with_library(|library| crate::reading::answer(library, reading, &request.args))?,
+            crate::propose_only::commands::GET => {
+                to_value(&self.with_library(OpenLibrary::propose_only)?)
+            }
+            crate::propose_only::commands::SET => {
+                let set: crate::propose_only::SetProposeOnly = required_arguments(request)?;
+                let turned =
+                    self.with_library(|library| library.set_propose_only(set.propose_only))??;
+                let mut answer = to_value(&turned)?;
+                if turned.previous != turned.propose_only {
+                    let label = if turned.propose_only {
+                        "Turn assistants propose-only on"
+                    } else {
+                        "Turn assistants propose-only off"
+                    };
+                    let payload = json!({
+                        "before": turned.previous,
+                        "after": turned.propose_only,
+                        "dj_asked": set.dj_asked
+                    });
+                    if let Err(error) = self.ledger.record_setting(
+                        crate::propose_only::LEDGER_KIND,
+                        label,
+                        &payload,
+                    ) {
+                        answer["recording_warning"] = json!(format!(
+                            "Assistants propose-only was changed, but its Ledger entry could not be recorded: {}",
+                            error.message
+                        ));
+                    }
+                }
+                Ok(answer)
+            }
+            reading if crate::reading::answers(reading) => {
+                let mut result = self.with_library(|library| {
+                    crate::reading::answer(library, reading, &request.args)
+                })??;
+                if reading == crate::reading::commands::PLAYLISTS_TRACKS {
+                    if let Some(id) = result["playlist"]["id"].as_str() {
+                        match crate::set_plans::playlists::origin(&self.stems, id) {
+                            Ok(Some(origin)) => result["set_plan"] = origin,
+                            Ok(None) => {}
+                            Err(why) => result["set_plan_unavailable"] = json!(why.message),
+                        }
+                    }
+                }
+                Ok(result)
+            }
             edit if crate::mytag_edits::answers(edit) => {
                 let (result, changed) = self.with_library(|library| {
                     crate::mytag_edits::answer(library, edit, &request.args)
@@ -579,8 +724,50 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::artwork::TRACKS_ARTWORK_FILL => {
+                // Only finding the tracks and the write take the Library;
+                // the audio files are read with it free (review 4.1).
+                let (result, changed) = crate::artwork::answer(&self.stems, &request.args, &|f| {
+                    self.with_library(|library| f(library))
+                })?;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
+            crate::track_import::TRACKS_IMPORT => {
+                // The files are read with the Library free; only finding
+                // the tracks it holds and the write take it.
+                let (result, changed) = crate::track_import::answer(
+                    &request.args,
+                    &|f| self.with_library(|library| f(library)),
+                    &|| self.ledger.own_recording_pending(),
+                )?;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
+            crate::file_tags::TRACKS_FILE_TAGS => {
+                crate::file_tags::answer(&request.args, &|f| {
+                    self.with_library(|library| f(library))
+                })
+            }
+            names if crate::names::answers(names) => {
+                // Before the Library, as every Fact command takes them. The
+                // check reads; proposing records Facts and never changes
+                // the Library.
+                let _facts = (names == crate::names::commands::NAMES_PROPOSE)
+                    .then(|| crate::review::exclude(&self.stems));
+                crate::names::answer(
+                    &self.stems,
+                    request,
+                    &|f| self.with_library(|library| f(library)),
+                    &|id| self.with_library(|library| crate::stems::parent(library, id))?,
+                )
+            }
             crate::tracks::TRACKS_GET | crate::tracks::TRACKS_QUERY => {
-                self.with_library(|library| crate::tracks::answer(library, request))?
+                self.with_library(|library| crate::tracks::answer(library, &self.stems, request))?
             }
             crate::native_stems::commands::STEMS_WRITE => {
                 // To a Stick, not the Library: only the lookup takes it.
@@ -640,9 +827,29 @@ impl Shared {
                 let _facts = crate::review::exclude(&self.stems);
                 // The Sidecar's, not the Library's: the Library is only
                 // read, to find the track.
-                crate::facts::answer(&self.stems, request, &|id| {
+                let mut answer = crate::facts::answer(&self.stems, request, &|id| {
                     self.with_library(|library| crate::stems::parent(library, id))?
-                })
+                })?;
+                // A value the DJ already rejected from this source is
+                // recorded but never shown: say so.
+                if request.command == crate::facts::commands::FACTS_RECORD {
+                    self.with_library(|library| {
+                        crate::fact_warnings::annotate(library, &self.stems, &mut answer);
+                    })?;
+                }
+                Ok(answer)
+            }
+            cues if crate::cues::answers(cues) => {
+                self.with_library(|library| crate::cues::answer(library, &self.stems, request))?
+            }
+            warnings if crate::fact_warnings::answers(warnings) => {
+                // Before the Library, as Review takes them.
+                let _facts = crate::review::exclude(&self.stems);
+                self.with_library(|library| {
+                    crate::fact_warnings::answer(library, &self.stems, request, &|id| {
+                        crate::stems::parent(library, id)
+                    })
+                })?
             }
             lyrics if crate::lyrics::answers(lyrics) => {
                 let _facts = crate::review::exclude(&self.stems);
@@ -658,21 +865,80 @@ impl Shared {
                     },
                 )
             }
+            intensity if crate::intensity_reads::answers(intensity) => self
+                .with_library(|library| {
+                    crate::intensity_reads::answer(library, &self.stems, request)
+                })?,
             intensity if crate::intensity::answers(intensity) => {
                 // As for Stems: only finding the tracks takes the Library.
                 crate::intensity::answer(&self.stems, request, &|wanted| {
                     self.with_library(|library| crate::intensity::targets(library, wanted))?
                 })
             }
+            sound if crate::sound::answers(sound) => {
+                // The Sidecar's: the Library is only read, to find tracks.
+                crate::sound::answer(
+                    &self.stems,
+                    request,
+                    &crate::sound::Library {
+                        track: &|id| {
+                            self.with_library(|library| crate::stems::parent(library, id))?
+                        },
+                        index: &|| self.with_library(crate::library::OpenLibrary::index)?,
+                    },
+                )
+            }
+            crate::first_beat::commands::FIRST_BEAT => crate::first_beat::answer(request, &|ids| {
+                self.with_library(|library| crate::first_beat::targets(library, ids))?
+            }),
+            crate::set_plans::commands::SETPLANS_TO_PLAYLIST => {
+                let (value, changed) = self.with_library(|library| {
+                    crate::set_plans::playlists::save(library, &self.stems, request)
+                })??;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(value)
+            }
+            crate::set_plans::commands::SETPLANS_PLAYLIST
+            | crate::set_plans::commands::SETPLANS_FROM_PLAYLIST => {
+                crate::set_plans::playlists::view(
+                    &self.stems,
+                    request,
+                    |id| {
+                        self.with_library(|library| {
+                            crate::set_plans::playlists::read_order(library, &self.stems, id)
+                        })?
+                    },
+                    &|query| self.with_library(|library| crate::set_plans::pool(library, query))?,
+                )
+            }
+            crate::set_plans::commands::SETPLANS_UNLINK => {
+                crate::set_plans::playlists::unlink(&self.stems, request, |id| {
+                    self.with_library(|library| {
+                        crate::set_plans::playlists::read_order(library, &self.stems, id)
+                    })?
+                })
+            }
             plans if crate::set_plans::answers(plans) => {
                 // Only finding the pool takes the Library; a plan is kept
                 // in the Sidecar alone (wbx-39).
-                crate::set_plans::answer(&self.stems, request, &|wanted| {
-                    self.with_library(|library| crate::set_plans::pool(library, wanted))?
-                })
+                crate::set_plans::answer(
+                    &self.stems,
+                    request,
+                    &|wanted| self.with_library(|library| crate::set_plans::pool(library, wanted))?,
+                    &|id| {
+                        self.with_library(|library| crate::set_plans::playlists::name_of(library, id))
+                            .ok()
+                            .flatten()
+                    },
+                )
             }
             lookups if crate::lookups::answers(lookups) => {
-                let _facts = crate::review::exclude(&self.stems);
+                // Describing reads the file's tags and no Fact: it must not
+                // keep Fact commands waiting on the audio disk (wbx-2ce).
+                let _facts = (lookups != crate::lookups::commands::LOOKUP_DESCRIBE)
+                    .then(|| crate::review::exclude(&self.stems));
                 // Reads the Library, writes only the Sidecar (ADR 0005:
                 // nothing here reaches the network).
                 crate::lookups::answer(
@@ -727,7 +993,7 @@ impl Shared {
             review if crate::review::answers(review) => self.review(request),
             intake if crate::intake::answers(intake) => {
                 let (result, changed) = self.with_library(|library| {
-                    crate::intake::answer(library, &self.stems, request)
+                    crate::intake::answer(library, &self.stems, &self.ledger, request)
                 })??;
                 // Only its Prep colour edit changes the Library; the
                 // hosting process is told of it here, as of a rating.
@@ -780,6 +1046,24 @@ impl Shared {
             self.tell_host(&changed.event());
         }
         result
+    }
+
+    /// What this service is doing that a stop would cut short, said
+    /// plainly; `None` when it is idle: no Run active (or none known), no
+    /// separation, no Stick load, and no client but the one asking.
+    fn busy(&self) -> Option<String> {
+        const WORKING: &str =
+            "An assistant or the command-line tool is working on your Library right now.";
+        let runs = crate::run_status::active(&self.stems).ok();
+        let runs_active = runs
+            .as_ref()
+            // Null: not known now, so not known to be idle.
+            .is_none_or(|runs| runs.as_array().is_none_or(|runs| !runs.is_empty()));
+        let working = runs_active
+            || self.stems.separating().is_some()
+            || self.loads.running() > 0
+            || lock(&self.connections).len() > 1;
+        working.then(|| WORKING.to_owned())
     }
 
     fn publish(&self, event: &Event) {
@@ -954,56 +1238,6 @@ fn stop_when_idle(shared: &Shared, idle_exit: Duration) {
             shared.stop();
         }
     }
-}
-
-/// Takes the Library's lock, or says which service has it. `socket` is
-/// written into the lock file for a person to read: where the holder
-/// listens, or what it is doing.
-pub(crate) fn take_lock(master_db: &Path, socket: &Path) -> Result<File, ServiceError> {
-    let path = crate::lock_path(master_db);
-    let failed = |e: &dyn std::fmt::Display| {
-        ServiceError::new(
-            codes::SERVICE_FAILED,
-            format!(
-                "could not take the Library's lock at {}: {e}",
-                path.display()
-            ),
-        )
-    };
-    let mut file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|e| failed(&e))?;
-    match file.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => {
-            let mut holder = String::new();
-            let _ = file.read_to_string(&mut holder);
-            let holder = holder
-                .lines()
-                .next()
-                .map(|pid| format!(" (pid {pid})"))
-                .unwrap_or_default();
-            return Err(ServiceError::new(
-                codes::SERVICE_ALREADY_RUNNING,
-                format!(
-                    "a Library service is already running for {}{holder}; only one may own a Library",
-                    master_db.display()
-                ),
-            ));
-        }
-        Err(TryLockError::Error(e)) => return Err(failed(&e)),
-    }
-    // For the message above, and for a person looking: who holds it, where.
-    let note = format!("{}\n{}\n", std::process::id(), socket.display());
-    file.set_len(0)
-        .and_then(|()| file.rewind())
-        .and_then(|()| file.write_all(note.as_bytes()))
-        .map_err(|e| failed(&e))?;
-    Ok(file)
 }
 
 /// Binds the socket in a directory only this user can enter.

@@ -29,6 +29,13 @@ fn stick(parent: &Path, name: &str, spare: bool) -> PathBuf {
     root
 }
 
+/// Takes the stand-in at `root` away. It is moved aside, not deleted: ext4
+/// gives a deleted folder's inode to the next one made, and the stand-in put
+/// back would pass for the same Stick. A real Stick has a new mount id.
+fn take_away(root: &Path) {
+    std::fs::rename(root, root.with_extension("taken-away")).unwrap();
+}
+
 #[test]
 fn every_stick_is_protected_until_unlocked() {
     let (state, sticks) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -95,7 +102,7 @@ fn an_unlock_ends_when_the_dj_locks_it_or_the_stick_is_removed_or_put_back() {
     assert!(lock(state.path(), &gig).unwrap().protected);
 
     unlock(state.path(), &gig, Some("GIG")).unwrap();
-    std::fs::remove_dir_all(&gig).unwrap();
+    take_away(&gig);
     assert!(status(state.path(), &gig).protected, "removed");
     let back = stick(sticks.path(), "GIG", false);
     assert!(status(state.path(), &back).protected, "re-inserted");
@@ -207,7 +214,7 @@ fn a_writer_that_finds_its_stick_replaced_stops() {
     let spare = stick(sticks.path(), "SPARE", true);
     unlock(state.path(), &spare, None).unwrap();
     let writing = authorize(state.path(), &spare).unwrap();
-    std::fs::remove_dir_all(&spare).unwrap();
+    take_away(&spare);
     let again = stick(sticks.path(), "SPARE", true);
     assert!(matches!(writing.recheck(), Err(Refused::Replaced { .. })));
     drop(writing);

@@ -311,3 +311,43 @@ fn a_smart_playlist_opens_as_a_view_and_sorts_and_searches_like_any_other() {
         .source_rows(&TrackSource::SmartPlaylist(broken))
         .is_empty());
 }
+
+#[test]
+fn compound_groups_round_trip_and_keep_the_same_matches() {
+    use rbl_index::smart::{Condition, Group, Item, Logic, Operator, Property};
+    let library = library_from(&tracks());
+    let condition = |property, value| {
+        Item::Condition(Condition::from_editor(
+            property,
+            Operator::Equal,
+            value,
+            "",
+            "",
+        ))
+    };
+    let rule = SmartRule {
+        root: Group {
+            logic: Logic::All,
+            items: vec![
+                Item::Group(Group {
+                    logic: Logic::Any,
+                    items: vec![
+                        condition(Property::Key, "Am"),
+                        condition(Property::Key, "F#m"),
+                    ],
+                }),
+                Item::Group(Group {
+                    logic: Logic::Any,
+                    items: vec![
+                        condition(Property::Rating, "4"),
+                        condition(Property::Rating, "5"),
+                    ],
+                }),
+            ],
+        },
+    };
+    let xml = rule.to_xml(42);
+    let reread = SmartRule::parse(&xml).unwrap();
+    assert_eq!(rule, reread);
+    assert_eq!(rows_of(&library, &xml), vec![1, 3]);
+}

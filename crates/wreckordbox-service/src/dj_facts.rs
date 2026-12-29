@@ -55,26 +55,33 @@ pub(crate) fn derive(
                 ),
                 "ColorID" => ("prep_colour", colour(value)),
                 "Title" => ("title", text(value)),
-                "ArtistID" => (
-                    "artist",
-                    if value.is_null() || value == "" {
+                "LabelID" if !crate::review_text::native_label_available(stems) => (
+                    "label",
+                    Err("the Tag schema does not establish that label is available for native Label Facts".into()),
+                ),
+                "ArtistID" | "GenreID" | "LabelID" => {
+                    let (kind, query) = match column {
+                        "ArtistID" => ("artist", "SELECT Name FROM djmdArtist WHERE ID=?1"),
+                        "GenreID" => ("genre_field", "SELECT Name FROM djmdGenre WHERE ID=?1"),
+                        _ => ("label", "SELECT Name FROM djmdLabel WHERE ID=?1"),
+                    };
+                    let name = if value.is_null() || value == "" {
                         Ok(Value::Null)
                     } else {
                         database(&mut db, location).and_then(|db| {
                             db.connection()
-                                .query_row(
-                                    "SELECT Name FROM djmdArtist WHERE ID=?1",
-                                    [value.as_str().unwrap_or_default()],
-                                    |r| r.get::<_, Option<String>>(0),
-                                )
+                                .query_row(query, [value.as_str().unwrap_or_default()], |r| {
+                                    r.get::<_, Option<String>>(0)
+                                })
                                 .map(|v| {
                                     v.filter(|s| !s.is_empty())
                                         .map_or(Value::Null, Value::String)
                                 })
                                 .map_err(|e| e.to_string())
                         })
-                    },
-                ),
+                    };
+                    (kind, name)
+                }
                 _ => continue,
             };
             match value {
@@ -119,7 +126,11 @@ impl TagMapping {
     fn load(location: &LibraryLocation, stems: &Stems) -> Result<Self, String> {
         let path = stems.sidecar_dir().join(TAG_SCHEMA_FILE);
         let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("Tag schema unavailable: {e}"))?;
+            std::fs::read_to_string(&path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "Tag schema unavailable: no Tag schema is set up, so these MyTags cannot also be kept as Facts".to_owned()
+                } else { format!("Tag schema unavailable: {e}") }
+            })?;
         let schema = TagSchema::parse(&text).map_err(|e| format!("invalid Tag schema: {e:?}"))?;
         let kinds = Kinds::load_declared(stems.sidecar_dir())
             .map_err(|e| e.to_string())?
@@ -305,7 +316,9 @@ fn colour(value: &Value) -> Result<Value, String> {
 /// No configuration or audio reads, and errors become recovery metadata.
 pub(crate) fn snapshot(db: &Library, preparation: &Preparation, command: Option<&Value>) -> Value {
     let mut tracks = preparation.tracks.clone();
-    let mut columns = vec!["Rating", "ColorID", "Title", "ArtistID"];
+    let mut columns = vec![
+        "Rating", "ColorID", "Title", "ArtistID", "GenreID", "LabelID",
+    ];
     if let Some(command) = command {
         match command["name"].as_str() {
             Some("tracks.rate") => {
@@ -378,6 +391,8 @@ fn native(db: &Library, track: &str, column: &str) -> Result<Value, String> {
         "ColorID" => "SELECT ColorID FROM djmdContent WHERE ID=?1",
         "Title" => "SELECT Title FROM djmdContent WHERE ID=?1",
         "ArtistID" => "SELECT ArtistID FROM djmdContent WHERE ID=?1",
+        "GenreID" => "SELECT GenreID FROM djmdContent WHERE ID=?1",
+        "LabelID" => "SELECT LabelID FROM djmdContent WHERE ID=?1",
         _ => return Err("unknown recovery column".into()),
     };
     db.connection()

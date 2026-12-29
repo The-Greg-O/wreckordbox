@@ -18,16 +18,25 @@ use wreckordbox_service::{Client, ServiceError};
 
 #[derive(Args)]
 pub struct ShowArgs {
-    /// The track's identifier: the ID column of `tracks list` and
+    /// One or more track identifiers: the ID column of `tracks list` and
     /// `tracks query`.
-    #[arg(value_name = "ID")]
-    id: String,
+    #[arg(value_name = "ID", required = true, num_args = 1..)]
+    ids: Vec<String>,
+    /// Only these fields, separated by commas (in both text and `--json`).
+    #[arg(long, value_delimiter = ',', value_name = "FIELDS")]
+    fields: Vec<String>,
 }
 
 /// A number or a date is one value (`2021`) or an inclusive range
 /// (`2019..2021`, `2019..`, `..2021`).
 #[derive(Args)]
 pub struct QueryArgs {
+    /// Compact JSON rows (id, title, artist, BPM, key, Energy and length).
+    #[arg(long)]
+    compact: bool,
+    /// Additional fields in compact JSON, separated by commas.
+    #[arg(long, value_delimiter = ',', requires = "compact")]
+    fields: Vec<String>,
     /// Only tracks matching this text, as the window's search box would:
     /// every word must appear somewhere in the track's details.
     #[arg(long, value_name = "TEXT")]
@@ -116,6 +125,19 @@ pub struct QueryArgs {
     /// order. A folder is every track beneath it.
     #[arg(long, value_name = "PLAYLIST")]
     playlist: Option<String>,
+    /// Only tracks with this many memory cues (memory loops included), or
+    /// a range: `2..` is two or more, `0` none.
+    #[arg(long, value_name = "COUNT")]
+    memory_cues: Option<String>,
+    /// Only tracks with this many hot cues, or a range.
+    #[arg(long, value_name = "COUNT")]
+    hot_cues: Option<String>,
+    /// Only tracks whose Intensity (0 to 1, the track at its hardest, by
+    /// the method version in use, as last recorded) is in this range:
+    /// `0.6..`, `..0.4`, `0.5..0.7`. `none` is every track with no current
+    /// Intensity (never measured, or waiting to be measured again).
+    #[arg(long, value_name = "LOW..HIGH")]
+    intensity: Option<String>,
     /// The most rows in a page.
     #[arg(long, value_name = "ROWS", default_value_t = DEFAULT_PAGE_LIMIT)]
     limit: usize,
@@ -171,21 +193,56 @@ fn my_tag_picks(picked: &[String], any: &[String]) -> Result<Vec<MyTagPick>, Ser
 
 /// What `tracks show` prints.
 pub fn show(client: &mut Client, args: &ShowArgs, as_json: bool) -> Result<String, ServiceError> {
-    let track: TrackRecord = client.call(
-        TRACKS_GET,
-        json!(TrackId {
-            id: args.id.clone()
-        }),
-    )?;
+    if !args.fields.is_empty() {
+        crate::track_fields::validate(&args.fields)?;
+    }
+    let mut tracks = Vec::with_capacity(args.ids.len());
+    for id in &args.ids {
+        let track: TrackRecord = client.call(TRACKS_GET, json!(TrackId { id: id.clone() }))?;
+        tracks.push(track);
+    }
+    if let [track] = tracks.as_slice() {
+        return Ok(if as_json {
+            if args.fields.is_empty() {
+                json!(track).to_string()
+            } else {
+                crate::track_fields::project_json(track, &args.fields).to_string()
+            }
+        } else if args.fields.is_empty() {
+            record_text(track)
+        } else {
+            crate::track_fields::single_text(track, &args.fields)
+        });
+    }
     Ok(if as_json {
-        json!(track).to_string()
+        if args.fields.is_empty() {
+            json!({ "tracks": tracks }).to_string()
+        } else {
+            let rows: Vec<_> = tracks
+                .iter()
+                .map(|track| crate::track_fields::project_json(track, &args.fields))
+                .collect();
+            json!({ "tracks": rows }).to_string()
+        }
+    } else if args.fields.is_empty() {
+        tracks
+            .iter()
+            .map(record_text)
+            .collect::<Vec<_>>()
+            .join("\n\n")
     } else {
-        record_text(&track)
+        crate::track_fields::table_text(&tracks, &args.fields)
     })
 }
 
 /// What `tracks query` prints.
 pub fn query(client: &mut Client, args: &QueryArgs, as_json: bool) -> Result<String, ServiceError> {
+    if args.compact && !as_json {
+        return Err(ServiceError::new(
+            codes::BAD_REQUEST,
+            "--compact requires --json",
+        ));
+    }
     let selection = TrackSelection {
         search: args.search.clone().unwrap_or_default(),
         title: args.title.clone(),
@@ -211,14 +268,28 @@ pub fn query(client: &mut Client, args: &QueryArgs, as_json: bool) -> Result<Str
         analysed: args.analysed.map(|answer| matches!(answer, YesNo::Yes)),
         my_tags: args.mytag.clone(),
         playlist: args.playlist.clone(),
+        memory_cues: args.memory_cues.clone(),
+        hot_cues: args.hot_cues.clone(),
+        intensity: args.intensity.clone(),
+        with_intensity: args.fields.iter().any(|field| field == "intensity"),
         limit: Some(args.limit),
         offset: args.offset,
     };
     let page: TrackPage = client.call(TRACKS_QUERY, json!(selection))?;
     Ok(if as_json {
-        json!(page).to_string()
+        {
+            let mut value = json!(page);
+            wreckordbox_service::compact::rows(&mut value, &args.fields, !args.compact)?;
+            value.to_string()
+        }
     } else {
-        let mut text = page_text(&page);
+        let extras =
+            args.memory_cues.is_some() || args.hot_cues.is_some() || args.intensity.is_some();
+        let mut text = if extras {
+            extras_text(&page)
+        } else {
+            page_text(&page)
+        };
         if !page.dropped.is_empty() {
             let _ = write!(
                 text,
@@ -297,6 +368,50 @@ fn record_text(track: &TrackRecord) -> String {
         .map(|(name, value)| format!("{name:<width$}  {value}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// [`page_text`] with the cue counts and Intensity beside each track: what
+/// a query that filters on them is asking about.
+fn extras_text(page: &TrackPage) -> String {
+    let plain = page_text(page);
+    if page.tracks.is_empty() {
+        return plain;
+    }
+    let mut rows = vec![[
+        "ID",
+        "TITLE",
+        "ARTIST",
+        "BPM",
+        "KEY",
+        "ENERGY",
+        "MEMORY CUES",
+        "HOT CUES",
+        "INTENSITY",
+    ]
+    .map(str::to_owned)];
+    rows.extend(page.tracks.iter().map(|track| {
+        [
+            track.id.clone(),
+            or_dash(&track.title),
+            or_dash(&track.artist),
+            bpm_text(track.bpm),
+            or_dash(&track.key),
+            dash_or(track.energy),
+            dash_or(track.memory_cues),
+            dash_or(track.hot_cues),
+            track
+                .intensity
+                .flatten()
+                .map_or_else(|| "-".to_owned(), |value| format!("{value:.2}")),
+        ]
+    }));
+    let mut text = table(&rows);
+    // The plain table's footer: which tracks of how many, and the next page.
+    for line in plain.lines().skip(page.tracks.len() + 1) {
+        text.push('\n');
+        text.push_str(line);
+    }
+    text
 }
 
 /// A page of tracks as a table, and which tracks of how many it holds.
@@ -396,4 +511,49 @@ fn or_dash(text: &str) -> String {
     } else {
         text.to_owned()
     }
+}
+
+/// Local artwork repair. Without --apply this only reports a plan.
+#[derive(clap::Subcommand)]
+pub enum ArtworkCommands {
+    /// Read embedded covers for tracks with no Library artwork.
+    Fill {
+        /// Track IDs; omit to consider the whole Library.
+        ids: Vec<String>,
+        /// Report the plan without writing (the default).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Apply the fill as one Run, respecting Library Protection.
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+pub fn artwork(
+    client: &mut Client,
+    command: &ArtworkCommands,
+    as_json: bool,
+) -> Result<String, ServiceError> {
+    let ArtworkCommands::Fill { ids, apply, .. } = command;
+    let result: serde_json::Value = client.call(
+        wreckordbox_service::artwork::TRACKS_ARTWORK_FILL,
+        json!({"ids": ids, "dry_run": !apply}),
+    )?;
+    if as_json {
+        return Ok(result.to_string());
+    }
+    let mut rows = vec![["ID".to_owned(), "ARTWORK".to_owned(), "REASON".to_owned()]];
+    for row in result["tracks"].as_array().into_iter().flatten() {
+        rows.push([
+            row["id"].as_str().unwrap_or_default().to_owned(),
+            row["outcome"].as_str().unwrap_or_default().to_owned(),
+            row["reason"].as_str().unwrap_or_default().to_owned(),
+        ]);
+    }
+    let heading = if *apply {
+        format!("{} artwork filled", result["filled"])
+    } else {
+        "Dry run: no artwork changed. Use --apply after reviewing this plan.".to_owned()
+    };
+    Ok(format!("{heading}\n{}", table(&rows)))
 }

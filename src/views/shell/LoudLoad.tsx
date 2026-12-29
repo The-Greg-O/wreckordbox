@@ -213,7 +213,7 @@ export function LoudLoad({ load, progress }: { load: StickLoad; progress: LoadPr
             </button>
           </div>
         </header>
-        <p className={styles.percent} aria-hidden>{percent === null ? "…" : `${percent}%`}</p>
+        <p className={styles.percent} data-testid="stick-loud-percent" data-indeterminate={percent === null || undefined} aria-hidden>{percent === null ? "In progress" : `${percent}%`}</p>
         <div className={styles.now}>
           <p className={styles.track} data-testid="stick-loud-track">{track?.title ?? (progress?.stage === "done" ? "Done" : "Getting ready")}</p>
           <p className={styles.detail} data-testid="stick-loud-detail">

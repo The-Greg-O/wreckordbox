@@ -9,6 +9,14 @@
  */
 import { expect, test } from "@playwright/test";
 
+// Discovery only shows the strip when the DJ has opted in under DJ System.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const prefs = JSON.parse(localStorage.getItem("rbl.preferences") ?? "{}");
+    localStorage.setItem("rbl.preferences", JSON.stringify({ ...prefs, djSystem: { showLinkBar: true } }));
+  });
+});
+
 test("draws no strip until a device is heard", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("grid")).toBeVisible();

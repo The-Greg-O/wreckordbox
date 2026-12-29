@@ -45,7 +45,12 @@ export function DuplicateTracksDialog({ playlist, duplicates, total, onAnswer }:
     : t("{count} of the {total} selected tracks are already in {name}.", { count: duplicates, total, name: playlist });
   return (
     <div className={styles.backdrop} role="presentation">
-      <div className={styles.window} role="alertdialog" aria-modal="true" aria-label={title}
+      <div className={`${styles.window} ${styles.duplicates}`} role="alertdialog" aria-modal="true" aria-label={title}
+        data-own-activation=""
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") { event.preventDefault(); onAnswer(null); }
+        }}
         aria-describedby="duplicate-tracks-message">
         <div className={styles.title}>{title}</div>
         <p id="duplicate-tracks-message" className={styles.message}>{message}</p>

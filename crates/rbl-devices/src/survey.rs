@@ -133,10 +133,34 @@ pub fn disk_holding(path: &Path) -> Option<DiskDecision> {
 /// The disks as the OS lists them now.
 #[must_use]
 pub fn system_disks() -> Vec<DiskEntry> {
-    entries_from(&sysinfo::Disks::new_with_refreshed_list())
+    entries_from(&crate::disks::Disks::new_with_refreshed_list())
 }
 
-pub(crate) fn entries_from(disks: &sysinfo::Disks) -> Vec<DiskEntry> {
+/// Why a mount that did not say how big it is in time is not offered.
+pub const NOT_ANSWERING: &str = "not answering";
+
+/// The decision about each mount that did not answer when asked how big it
+/// is (`Disks::not_answering`): never offered, sizes unknown (zero), and
+/// said plainly, so the log shows the mount was seen and why it is not there.
+#[must_use]
+pub fn not_answering(disks: &crate::disks::Disks, home: Option<&Path>) -> Vec<DiskDecision> {
+    disks
+        .not_answering()
+        .iter()
+        .map(|disk| DiskDecision {
+            mount_point: redact(&disk.mount_point().to_string_lossy(), home),
+            name: redact(&disk.name().to_string_lossy(), home),
+            file_system: disk.file_system().to_string_lossy().into_owned(),
+            total_bytes: 0,
+            free_bytes: 0,
+            removable: disk.is_removable(),
+            offered: false,
+            reason: NOT_ANSWERING,
+        })
+        .collect()
+}
+
+pub(crate) fn entries_from(disks: &crate::disks::Disks) -> Vec<DiskEntry> {
     disks
         .list()
         .iter()

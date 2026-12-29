@@ -895,7 +895,9 @@ pub(crate) fn load(
             }
         }
     };
-    let preferred = rbl_devices::list()
+    // The file system is the mount table's word: a Stick slow to say how
+    // big it is still has one.
+    let preferred = rbl_devices::list_with_silent()
         .into_iter()
         .find(|device| device.mount_point == root)
         .and_then(|device| rbl_export::ExportRoot::for_file_system(&device.file_system));

@@ -38,8 +38,27 @@ pub enum FactCommands {
         #[arg(value_name = "KIND")]
         kind: String,
         /// The value. More than one only for a kind that takes a list.
-        #[arg(value_name = "VALUE", required = true)]
+        /// Leave out when proposing tag changes with `--add` or `--remove`.
+        #[arg(value_name = "VALUE", conflicts_with_all = ["add", "remove"])]
         value: Vec<String>,
+        /// Terms to add to a Tag schema dimension (can be combined with `--remove`).
+        #[arg(
+            long,
+            value_name = "TERM",
+            num_args = 1..,
+            action = clap::ArgAction::Append,
+            conflicts_with = "value"
+        )]
+        add: Vec<String>,
+        /// Terms to remove from a Tag schema dimension (can be combined with `--add`).
+        #[arg(
+            long,
+            value_name = "TERM",
+            num_args = 1..,
+            action = clap::ArgAction::Append,
+            conflicts_with = "value"
+        )]
+        remove: Vec<String>,
         #[command(flatten)]
         how: RecordOptions,
     },
@@ -79,6 +98,19 @@ pub enum FactCommands {
         #[arg(long)]
         check_audio: bool,
     },
+    /// List the Facts that can no longer be accepted or projected as they
+    /// stand, with why: a first-beat proposal measured against a beat grid
+    /// that has since been edited (`grid changed since measured`), or a
+    /// Measurement of audio the track no longer has. Writes nothing.
+    Stale {
+        /// Only Facts from this source (`agent:NAME`, `tool:NAME`, ...):
+        /// an agent's own, to measure again.
+        #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
+        source: Option<SourceArg>,
+        /// Only this track; repeat for more.
+        #[arg(long = "track", value_name = "TRACK_ID")]
+        tracks: Vec<String>,
+    },
     /// List the declared kinds of Fact: whether each is a Judgement or a
     /// Measurement, and the type of its value.
     ///
@@ -88,12 +120,20 @@ pub enum FactCommands {
     /// file this command names.
     Kinds,
     /// Show which Fact stands for a question, why, and the superseded answers.
-    /// Reads current audio for Measurements; never changes either store.
+    /// Compares Measurements with the current audio; never changes either
+    /// store. When the audio could not be compared in time the answer says
+    /// `audio: unchecked` and the Measurement is as last recorded.
     Standing {
         #[arg(value_name = "TRACK_ID")]
         track: String,
         #[arg(value_name = "KIND")]
         kind: String,
+        /// How long to wait, in milliseconds, for a Measurement to be
+        /// compared with the audio file when that takes a read of it. Past
+        /// it the answer says `audio: unchecked` and the read goes on in
+        /// the background. Default: 30 seconds.
+        #[arg(long, value_name = "MILLISECONDS")]
+        wait_ms: Option<u64>,
     },
 }
 
@@ -113,6 +153,14 @@ pub struct RecordOptions {
     /// What to call the Run made for this command.
     #[arg(long, value_name = "TEXT")]
     description: Option<String>,
+    /// Why this Fact is proposed (plain text, up to 500 characters), shown in Review.
+    #[arg(long, value_name = "TEXT")]
+    reason: Option<String>,
+    /// Record nothing: make every check, and say whether the DJ already
+    /// rejected this value from this source (it would be recorded but
+    /// never shown).
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Subcommand)]
@@ -209,14 +257,26 @@ pub fn facts(
             track,
             kind,
             value,
+            add,
+            remove,
             how,
         } => {
             let kinds: DeclaredKinds = client.call(commands::FACTS_KINDS, json!({}))?;
             let declared = kinds.kinds.iter().find(|declared| declared.name == *kind);
+            let value = if !add.is_empty() || !remove.is_empty() {
+                json!({ "add": add, "remove": remove })
+            } else if value.is_empty() {
+                return Err(bad(
+                    "give a value, or `--add` / `--remove` terms for a Tag schema dimension"
+                        .to_owned(),
+                ));
+            } else {
+                value_of(declared, kind, value)?
+            };
             let fact = json!({
                 "track": track,
                 "kind": kind,
-                "value": value_of(declared, kind, value)?,
+                "value": value,
             });
             record(client, as_json, how, &[fact])
         }
@@ -251,11 +311,16 @@ pub fn facts(
             Ok(if as_json {
                 json!(shown).to_string()
             } else {
-                shown_text(&shown)
+                with_kinds_warning(shown_text(&shown), shown.kinds_warning.as_deref())
             })
         }
-        FactCommands::Standing { track, kind } => {
-            crate::standing::show(client, as_json, track, kind)
+        FactCommands::Standing {
+            track,
+            kind,
+            wait_ms,
+        } => crate::standing::show(client, as_json, track, kind, *wait_ms),
+        FactCommands::Stale { source, tracks } => {
+            crate::fact_warnings::stale(client, as_json, source.as_ref(), tracks)
         }
         FactCommands::Kinds => {
             let kinds: DeclaredKinds = client.call(commands::FACTS_KINDS, json!({}))?;
@@ -342,12 +407,25 @@ fn record(
     if let Some(confidence) = how.confidence {
         args["confidence"] = json!(confidence);
     }
-    let recorded: Recorded = client.call(commands::FACTS_RECORD, args)?;
-    Ok(if as_json {
-        json!(recorded).to_string()
-    } else {
-        recorded_text(&recorded)
-    })
+    if let Some(reason) = &how.reason {
+        args["reason"] = json!(reason);
+    }
+    if how.dry_run {
+        return crate::fact_warnings::preview(client, as_json, args);
+    }
+    // As the service answered it, so its `warnings` are kept.
+    let answer: Value = client.call(commands::FACTS_RECORD, args)?;
+    if as_json {
+        return Ok(answer.to_string());
+    }
+    let warnings = crate::fact_warnings::warnings_text(&answer["warnings"]);
+    let recorded: Recorded = serde_json::from_value(answer).map_err(|e| {
+        ServiceError::new(
+            wreckordbox_service::codes::SERVICE_FAILED,
+            format!("the service's answer could not be read: {e}"),
+        )
+    })?;
+    Ok(format!("{}{warnings}", recorded_text(&recorded)))
 }
 
 /// The value the words on the command line mean for a kind declared as
@@ -495,11 +573,19 @@ fn shown_text(shown: &TrackFacts) -> String {
 }
 
 fn fact_row(fact: &Fact) -> [String; 8] {
-    let note = match (fact.stale, fact.superseded) {
+    let status = match (fact.stale, fact.superseded) {
         (true, true) => "stale, replaced",
         (true, false) => "stale",
         (false, true) => "replaced",
         (false, false) => "",
+    };
+    let note = match (&fact.reason, status) {
+        (Some(reason), "") => reason.split_whitespace().collect::<Vec<_>>().join(" "),
+        (Some(reason), s) => format!(
+            "{s}; {}",
+            reason.split_whitespace().collect::<Vec<_>>().join(" ")
+        ),
+        (None, s) => s.to_owned(),
     };
     [
         fact.id.to_string(),
@@ -509,7 +595,7 @@ fn fact_row(fact: &Fact) -> [String; 8] {
         fact.confidence.to_string(),
         fact.run.to_string(),
         time_text(fact.recorded_at),
-        note.to_owned(),
+        note,
     ]
 }
 
@@ -536,6 +622,13 @@ fn value_text(value: &Value) -> String {
     }
 }
 
+pub(crate) fn with_kinds_warning(mut text: String, warning: Option<&str>) -> String {
+    if let Some(warning) = warning {
+        let _ = write!(text, "\nWarning: {warning}");
+    }
+    text
+}
+
 fn kinds_text(kinds: &DeclaredKinds) -> String {
     let mut rows = vec![["KIND", "NATURE", "VALUE", "DECLARED"].map(str::to_owned)];
     rows.extend(kinds.kinds.iter().map(|kind| {
@@ -545,13 +638,22 @@ fn kinds_text(kinds: &DeclaredKinds) -> String {
             kind.takes(),
             if kind.built_in {
                 "built in"
+            } else if kind.closed {
+                "Tag schema"
             } else {
                 "kinds file"
             }
             .to_owned(),
         ]
     }));
-    format!("{}\nKinds file: {}", table(&rows), kinds.file.display())
+    let mut text = format!("{}\nKinds file: {}", table(&rows), kinds.file.display());
+    for name in &kinds.ignored_declarations {
+        let _ = write!(
+            text,
+            "\n{name}: compatible file declaration ignored (now built in)."
+        );
+    }
+    text
 }
 
 /// Rows as a table: columns two spaces apart, as wide as their longest

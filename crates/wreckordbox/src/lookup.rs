@@ -1,7 +1,6 @@
-//! `lookup`: describing a track for an agent's search and checking a
-//! candidate the agent found against it (ADR 0005). Wreckordbox fetches
-//! nothing: the agent searches with its own tools and hands the candidate
-//! over.
+//! `lookup`: describing a track, fetching candidates from named metadata
+//! sources in the CLI process (ADR 0009), and checking a candidate against it
+//! (ADR 0005). The Library service never uses the network.
 
 use std::fmt::Write as _;
 
@@ -57,6 +56,41 @@ pub enum LookupCommands {
         /// Check and say what would be recorded, recording nothing.
         #[arg(long)]
         dry_run: bool,
+        /// When the candidate is held, record its fields all the same as
+        /// Facts for the DJ's Review, at confidence 0.4 and with the
+        /// reason it was held. The verdict stays "held".
+        #[arg(long)]
+        propose_held: bool,
+        /// Record only these fields of the candidate as Facts
+        /// (`--fields label,release_date`); every field is still compared.
+        /// Left out, every field that has a declared kind is recorded.
+        #[arg(long, value_name = "FIELD,...", value_delimiter = ',')]
+        fields: Vec<String>,
+    },
+    /// Fetch metadata candidates for a track from configured outside sources
+    /// (MusicBrainz, Discogs, AcoustID). Runs in the CLI process only and
+    /// records nothing. Pass `--check` to run dry-run `lookup check` verdicts
+    /// beside each candidate.
+    #[allow(
+        clippy::doc_markdown,
+        reason = "this is the command's help, where MusicBrainz and AcoustID are proper names"
+    )]
+    Fetch {
+        /// The ID column of `tracks list`.
+        #[arg(value_name = "TRACK_ID")]
+        id: String,
+        /// Which metadata sources to query (`musicbrainz`, `discogs`,
+        /// `acoustid`); repeatable. Left out, all three are queried.
+        #[arg(long = "source", value_name = "NAME")]
+        sources: Vec<String>,
+        /// Run dry-run `lookup check` on each candidate and show verdicts
+        /// beside them. Records nothing.
+        #[arg(long)]
+        check: bool,
+        /// How far apart durations may be when `--check` is set, in seconds
+        /// (default 3).
+        #[arg(long, value_name = "SECONDS")]
+        tolerance: Option<f64>,
     },
 }
 
@@ -85,6 +119,8 @@ pub fn run(
             tolerance,
             run,
             dry_run,
+            propose_held,
+            fields,
         } => {
             let candidate: Map<String, Value> = serde_json::from_str(candidate)
                 .map_err(|e| bad(format!("--candidate is a JSON object of fields: {e}")))?;
@@ -98,6 +134,8 @@ pub fn run(
                     tolerance_seconds: *tolerance,
                     run: *run,
                     dry_run: *dry_run,
+                    propose_held: *propose_held,
+                    fields: (!fields.is_empty()).then(|| fields.clone()),
                 }),
             )?;
             Ok(if as_json {
@@ -106,6 +144,12 @@ pub fn run(
                 checked_text(&checked)
             })
         }
+        LookupCommands::Fetch {
+            id,
+            sources,
+            check,
+            tolerance,
+        } => crate::lookup_fetch::run(client, as_json, id, sources, *check, *tolerance),
     }
 }
 
@@ -189,6 +233,13 @@ fn checked_text(checked: &CandidateChecked) -> String {
         for fact in &checked.proposed {
             let _ = writeln!(out, "Would record {} = {}", fact.kind, fact.value);
         }
+        if checked.proposed_held {
+            let _ = writeln!(
+                out,
+                "They would wait for the DJ's Review at confidence {} (--propose-held).",
+                wreckordbox_service::lookup_match::HELD_PROBABILITY
+            );
+        }
     }
     if let Some(decision) = &checked.decision {
         let _ = writeln!(
@@ -196,6 +247,13 @@ fn checked_text(checked: &CandidateChecked) -> String {
             "Recorded as Decision {} ({}).",
             decision.id,
             decision.topic.as_deref().unwrap_or("")
+        );
+    }
+    if checked.proposed_held && !checked.dry_run && !checked.facts.is_empty() {
+        let _ = writeln!(
+            out,
+            "Recorded for Review, at confidence {}, because you asked (--propose-held):",
+            wreckordbox_service::lookup_match::HELD_PROBABILITY
         );
     }
     for fact in &checked.facts {

@@ -61,10 +61,14 @@ export function ContextMenu<A extends string>({
       if (!box.current?.contains(event.target as Node)) onClose();
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        onClose();
+      }
     };
     window.addEventListener("mousedown", outside, true);
-    window.addEventListener("keydown", key);
+    window.addEventListener("keydown", key, true);
     window.addEventListener("resize", onClose);
     const scroll = (event: Event) => {
       if (!box.current?.contains(event.target as Node)) onClose();
@@ -72,7 +76,7 @@ export function ContextMenu<A extends string>({
     window.addEventListener("scroll", scroll, true);
     return () => {
       window.removeEventListener("mousedown", outside, true);
-      window.removeEventListener("keydown", key);
+      window.removeEventListener("keydown", key, true);
       window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", scroll, true);
     };
@@ -104,7 +108,11 @@ export function ContextMenu<A extends string>({
   }, [open, x, y, rows]);
 
   useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
     if (keyboard) liveItems(box.current)[0]?.focus();
+    else box.current?.focus();
+    const element = box.current;
+    return () => { if (element?.contains(document.activeElement) || document.activeElement === document.body) before?.focus(); };
   }, [keyboard]);
   // A submenu opened from the keyboard takes the focus too.
   const openedByKey = useRef(false);
@@ -157,6 +165,8 @@ export function ContextMenu<A extends string>({
       className={styles.menu}
       style={{ left: x, top: y }}
       role="menu"
+      tabIndex={-1}
+      data-own-activation=""
       aria-label={label}
       onKeyDown={onKey}
     >

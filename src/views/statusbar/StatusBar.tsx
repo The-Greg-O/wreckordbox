@@ -6,8 +6,10 @@ import type { ExportProgress } from "@/ipc/types";
 import type { JobView } from "@/lib/jobQueue";
 import { useTranslation } from "@/i18n";
 import { stageLabel, stagePercent } from "@/lib/exportProgress";
+import { useLibraryCopy } from "@/store/libraryCopy";
 
 export interface StatusBarProps {
+  draftNotice?: { name: string; open: () => void } | undefined;
   /** Long library operations: the running one first, then those waiting. */
   jobs?: readonly JobView[];
   onStopJob?: ((id: number) => void) | undefined;
@@ -35,6 +37,12 @@ export interface StatusBarProps {
   onExplainReadOnly?: (() => void) | undefined;
   onDisableReadOnly?: (() => void) | undefined;
   onOpenProtection?: (() => void) | undefined;
+  /** Opens Preferences where the copy of the Library is switched (wbx-689). */
+  onOpenLibraryCopy?: (() => void) | undefined;
+  /** The view shell's status line: takes the error away (a Library Protection refusal stays until then). */
+  onDismissError?: (() => void) | undefined;
+  /** The view shell's status line: Undo, beside a message that says an edit can be undone. */
+  onUndo?: (() => void) | undefined;
   /** Opens the current application log with the OS default handler. */
   onOpenLog?: (() => void) | undefined;
   /** Opens the Log window; the status and error messages are its way in. */
@@ -67,6 +75,7 @@ export function StatusBar({
   onExplainReadOnly,
   onDisableReadOnly,
   onOpenProtection,
+  onOpenLibraryCopy,
   onOpenLog,
   onShowLog,
   onCancelAnalysis,
@@ -75,6 +84,7 @@ export function StatusBar({
 }: StatusBarProps) {
   const tip = useTooltip();
   const t = useTranslation();
+  const copy = useLibraryCopy();
   const analysisPercent = analysisProgress && analysisProgress.total > 0
     ? Math.min(100, Math.max(0, Math.floor(analysisProgress.completed / analysisProgress.total * 100))) : 0;
   const backupPercent = backupProgress && backupProgress.totalBytes > 0
@@ -108,6 +118,17 @@ export function StatusBar({
       </span>
       {/* The theme file's mistakes (wbx-45.6). */}
       <ThemeFileStatus />
+      {/* Always shown while a copy of the Library is open (wbx-689), in both layouts. */}
+      {copy?.copyOpen ? (
+        <button type="button" className={styles.copy} data-testid="library-copy-marker"
+          data-copy-rules={copy.copyRules ? "on" : "off"}
+          title={copy.copyRules
+            ? t("You are working on a copy of your Library. Nothing outside the copy is written. Switch Libraries in Preferences.")
+            : t("This Library was made from a copy and is yours now. It is in wreckordbox's folder, and rekordbox does not see it.")}
+          onClick={onOpenLibraryCopy}>
+          {copy.copyRules ? t("Copy of your Library") : t("wreckordbox Library")}
+        </button>
+      ) : null}
       {readOnly ? (
         <button type="button" className={styles.readOnly} title={refusal(protectedLibrary)}
           onClick={onExplainReadOnly} onDoubleClick={onDisableReadOnly}>

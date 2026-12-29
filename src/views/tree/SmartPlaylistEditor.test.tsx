@@ -17,7 +17,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SmartRule } from "@/ipc/types";
-import { SmartPlaylistEditor, emptyCondition, type SmartPlaylistEditorProps } from "./SmartPlaylistEditor";
+import { SmartPlaylistEditor, describeRekordboxReading, describeRule, emptyCondition, type SmartPlaylistEditorProps } from "./SmartPlaylistEditor";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -575,5 +575,53 @@ describe("a Color condition", () => {
     act(() => button("Cancel").click());
     expect(onSave).not.toHaveBeenCalled();
     expect(rule.conditions[0]?.left).toBe("Pink");
+  });
+});
+
+describe("describeRule", () => {
+  it("says a rule in the editor's own words", () => {
+    expect(describeRule({ logic: "all", conditions: [
+      { property: "genre", operator: "8", left: "House", right: "", unit: "" },
+      { property: "bpm", operator: "5", left: "120", right: "128", unit: "" },
+      { property: "stockDate", operator: "6", left: "3", right: "", unit: "month" },
+    ] })).toBe("All of: Genre contains “House” · BPM is in the range 120 to 128 · Date Added is in the last 3 month(s)");
+  });
+  it("names a My Tag and a colour, and says any", () => {
+    expect(describeRule({ logic: "any", conditions: [
+      { property: "myTag", operator: "8", left: "7", right: "", unit: "" },
+      { property: "grouping", operator: "1", left: "0", right: "", unit: "" },
+    ] }, [{ id: "1", name: "Situation", tags: [{ id: "7", name: "Peak" }] }])).toBe("Any of: My Tag contains Peak · Color = No Color");
+  });
+  it("says a rule with no conditions lists no tracks", () => {
+    expect(describeRule({ logic: "all", conditions: [] })).toBe("no conditions, so it lists no tracks");
+  });
+  // A rule an earlier build saved from a compound Track Filter: an "any of"
+  // group nested in an "all of" rule (`smart_rule` sends it whole as
+  // `nested`, and what rekordbox reads of it as `conditions`).
+  const compound = {
+    logic: "all" as const,
+    conditions: [{ property: "grouping", operator: "1", left: "5", right: "", unit: "" }],
+    nested: [
+      { kind: "group" as const, logic: "any" as const, items: [
+        { kind: "condition" as const, property: "key", operator: "1", left: "8A", right: "", unit: "" },
+        { kind: "condition" as const, property: "key", operator: "1", left: "Am", right: "", unit: "" },
+      ] },
+      { kind: "condition" as const, property: "grouping", operator: "1", left: "5", right: "", unit: "" },
+    ],
+  };
+  it("says a rule that nests a group with the group in brackets", () => {
+    expect(describeRule(compound)).toBe("(Key = “8A” or Key = “Am”) and Color = Green");
+    expect(describeRule({ logic: "any", conditions: [], nested: [
+      { kind: "group", logic: "all", items: [
+        { kind: "condition", property: "myTag", operator: "8", left: "7", right: "", unit: "" },
+        { kind: "condition", property: "rating", operator: "1", left: "5", right: "", unit: "" },
+      ] },
+      { kind: "condition", property: "grouping", operator: "1", left: "0", right: "", unit: "" },
+    ] }, [{ id: "1", name: "Situation", tags: [{ id: "7", name: "Peak" }] }])).toBe("(My Tag contains Peak and Rating = 5) or Color = No Color");
+  });
+  it("says what rekordbox reads of a rule that nests a group, and nothing for a flat one", () => {
+    expect(describeRekordboxReading(compound)).toBe("All of: Color = Green");
+    expect(describeRekordboxReading({ ...compound, conditions: [] })).toBeNull();
+    expect(describeRekordboxReading({ logic: "all", conditions: compound.conditions })).toBeUndefined();
   });
 });

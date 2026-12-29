@@ -154,6 +154,12 @@ export function LinkPane() {
             onChange={(autoJoinLink) => update("djSystem", { autoJoinLink })}
           />
           <p className={styles.linkHelp}>{t("Turn on PRO DJ LINK automatically when a player or mixer is detected.")}</p>
+          <Toggle
+            label={t("Show the LINK bar when players are on the network")}
+            checked={preferences.djSystem.showLinkBar}
+            onChange={(showLinkBar) => update("djSystem", { showLinkBar })}
+          />
+          <p className={styles.linkHelp}>{t("A bar above the status line that lists the players and mixer heard on the network, to load tracks onto them over PRO DJ LINK. It is always shown while LINK is on.")}</p>
         </div>
       </div>
       <fieldset className={styles.linkKeySort} disabled={!canChoose}>

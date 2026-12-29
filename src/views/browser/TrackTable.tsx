@@ -1,3 +1,4 @@
+import { withLibraryEnergy } from "@/lib/libraryEnergy";
 /**
  * The track browser.
  *
@@ -30,7 +31,7 @@ import {
   deleteKeyAction, deviceTrackMenu, MISSING_TRACK_MENU, MISSING_TRACK_TITLE, trackMenuFor, type MenuTarget,
 } from "@/lib/contextMenus";
 import { hasLooseId } from "@/lib/explorer";
-import { previewFromClick, WaveformPreview } from "./WaveformPreview";
+import { holdPreviewPrewarm, prewarmPreviews, previewFromClick, WaveformPreview } from "./WaveformPreview";
 import styles from "./TrackTable.module.css";
 import { ArtworkAllIcon, ArtworkPartIcon, FilterIcon, SortDownIcon, SortUpIcon } from "@/components/icons";
 import { Artwork } from "@/components/Artwork";
@@ -49,6 +50,8 @@ import { usePreferences, useTooltip } from "@/store/usePreferences";
 import { usePlayedTracks } from "@/store/usePlayedTracks";
 import type { KeyDisplay } from "@/ipc/types";
 import { ColumnMenu } from "./ColumnMenu";
+import { OfflineCell } from "./OfflineCell";
+import { offlineActions, offlineCell, offlineLabel, withOfflineCopies } from "@/lib/offline";
 import type { ColumnFill, ListLook } from "./listLook";
 import { layoutIndexFor } from "@/lib/libraryFit";
 import { createDragAutoscroll } from "@/lib/dragAutoscroll";
@@ -82,6 +85,8 @@ const MAC = detectPlatform().mac;
  * pages behind that are still cached — the fetches skew to the way of travel.
  */
 const PREFETCH_MARGIN = PAGE_SIZE * 2;
+/** How many rows either side of the view have their waveforms made ready in the background. */
+const PREWARM_ROWS = 600;
 /** A few bar widths, picked per cell so loading rows do not read as a rigid grid. */
 const SKELETON_WIDTHS = ["42%", "66%", "54%"];
 /// --s-col-header-h. The column header sits inside the scroller so it moves
@@ -168,6 +173,7 @@ export function cellText(row: RowDto, key: Column["key"]): string {
     case "color": return typeof value === "number" && value > 0 ? COLOR_NAMES[value - 1] ?? "" : "";
     case "publishTrackInfo": return value === true ? "On" : value === false ? "Off" : "";
     case "cloud": return value === true ? "Cloud" : "";
+    case "offline": return offlineLabel(offlineCell(row));
     case "sampleRate": return typeof value === "number" && value > 0 ? `${value / 1000} kHz` : "";
     case "bitrate": return typeof value === "number" ? formatBitrate(value) : "";
     case "bitDepth": return typeof value === "number" && value > 0 ? `${value} bit` : "";
@@ -255,6 +261,12 @@ const Stars = memo(function Stars({
  * Escape abandons it, which is the escape hatch that makes committing on blur
  * safe.
  */
+/** The view shell's Energy heading: what the column is, and its keys, where a DJ looks for them. */
+const ENERGY_HEADING_TIP = "Energy is the rekordbox star rating. With the track list focused, Shift+1 to Shift+5 set it on the selected tracks and Shift+0 clears it; Ctrl+Z undoes.";
+
+/** How far a press may travel and still be a click: past it, it is a drag. */
+const DRAG_SLOP_PX = 5;
+
 const EditableCell = memo(function EditableCell({
   value, label, col, onCommit, onClick, tip, doubleClickLoads = false, onEditBlocked, choices, choiceLabel, display, lit, onOpen, className,
 }: {
@@ -279,9 +291,10 @@ const EditableCell = memo(function EditableCell({
   onCommit: (next: string) => void;
   onEditBlocked?: (() => void) | undefined;
   /**
-   * Edit Library › Double-click to edit is off: a click on this cell of a
-   * row that is already selected opens it, as in rekordbox. On, and only a
-   * double click does.
+   * Edit Library › Double-click to edit is off: a click on this cell of
+   * the one selected row opens it, as in rekordbox. On, and only a double
+   * click does. Never while several rows are selected (that click is
+   * choosing one of them), and never a press that turned into a drag.
    */
   onClick: boolean;
   /** Titles retain the row's double-click gesture for loading a track. */
@@ -295,6 +308,9 @@ const EditableCell = memo(function EditableCell({
   // then `onClick` says "selected" for a row the same gesture selected —
   // and a click that selects must not also open the editor.
   const pressedOnSelected = useRef(false);
+  // Where the button went down: a press that travels is a drag (a reorder,
+  // a drop on a playlist), never the click that opens the editor.
+  const pressedAt = useRef<{ x: number; y: number } | null>(null);
   const editTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelPendingEdit = useCallback(() => {
     if (editTimer.current !== null) clearTimeout(editTimer.current);
@@ -344,9 +360,12 @@ const EditableCell = memo(function EditableCell({
         role="gridcell"
         onMouseDown={(e) => {
           pressedOnSelected.current = onClick && e.button === 0 && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+          pressedAt.current = { x: e.clientX, y: e.clientY };
         }}
         onClick={onClick ? (e) => {
           if (doubleClickLoads && e.detail > 1) return;
+          const from = pressedAt.current;
+          if (from !== null && Math.hypot(e.clientX - from.x, e.clientY - from.y) >= DRAG_SLOP_PX) return;
           if (pressedOnSelected.current) begin();
         } : undefined}
         onDoubleClick={(e) => {
@@ -449,9 +468,9 @@ const EditableCell = memo(function EditableCell({
 });
 
 const TrackRow = memo(function TrackRow({
-  row, top, selected, played, onSelect, onOpen, onDragStart, onDragEnd, index, columns, onRate,
+  row, top, selected, soleSelected, played, onSelect, onOpen, onDragStart, onDragEnd, index, columns, onRate,
   onComment, onEditField, onEditColor, onEditBlocked, onMenu, keyDisplay, keyChoices, onOpenKeys, previewCues, clickToEdit, tooltips, trafficKey, trafficReach,
-  reorderable, isLocalDrag, dropEdge, onReorderOver, onReorderDrop, startupCache, previewHeight, look,
+  reorderable, isLocalDrag, dropEdge, onReorderOver, onReorderDrop, startupCache, previewHeight, look, deferMedia,
 }: {
   row: RowDto | undefined;
   /** A view's own look for the row (`listLook.ts`); undefined is upstream's. */
@@ -463,7 +482,14 @@ const TrackRow = memo(function TrackRow({
    * cell's CSS places it.
    */
   previewHeight: number;
+  deferMedia: boolean;
   selected: boolean;
+  /**
+   * The row is the only one selected. A click on one of its cells may open
+   * the cell's editor; a click on one of several selected rows is choosing
+   * that row, and never edits (round 3 of the user tests).
+   */
+  soleSelected: boolean;
   /** Played (#540): the row's text is drawn in rekordbox's played green. */
   played: boolean;
   index: number;
@@ -680,6 +706,13 @@ const TrackRow = memo(function TrackRow({
             </div>
           );
         }
+        if (col.key === "offline") {
+          return (
+            <div key={col.key} className={styles.cell} data-col={col.key} role="gridcell">
+              <OfflineCell row={row} tooltips={tooltips} />
+            </div>
+          );
+        }
         if (col.key === "artwork") {
           return (
             <div key={col.key} className={styles.artwork} data-col={col.key} role="gridcell">
@@ -726,7 +759,7 @@ const TrackRow = memo(function TrackRow({
               onCommit={(next) => onComment(row.id, next)}
               // A click edits only a selected row's comment; on any other
               // row the click is a selection, as it has to be.
-              onClick={clickToEdit && selected}
+              onClick={clickToEdit && soleSelected}
               tip={
                 tooltips
                   ? clickToEdit
@@ -756,7 +789,7 @@ const TrackRow = memo(function TrackRow({
                 label={col.label}
                 col={col.key}
                 onCommit={(next) => onEditField(row.id, field, next)}
-                onClick={(clickToEdit || col.key === "title") && selected}
+                onClick={(clickToEdit || col.key === "title") && soleSelected}
                 doubleClickLoads={col.key === "title"}
                 tip={
                   tooltips
@@ -773,6 +806,7 @@ const TrackRow = memo(function TrackRow({
               {row.analysed ? (
                 <WaveformPreview
                   trackId={row.id}
+                  defer={deferMedia}
                   width={col.width - 6}
                   height={previewHeight}
                   hotCues={previewCues ? row.hotCues : NO_CUES}
@@ -811,6 +845,8 @@ const TrackRow = memo(function TrackRow({
                 choices={["0", ...COLORS.map((color) => color.id)]}
                 choiceLabel={(color) => t(color === "0" ? "No Color" : COLORS.find((entry) => entry.id === color)?.name ?? "")}
                 onCommit={(color) => onEditColor(row.id, color)}
+                // A colour is picked from a list and changes this row alone, so
+                // it opens on any selected row, several selected or not.
                 onClick={clickToEdit && selected}
                 onEditBlocked={onEditBlocked}
                 tip={undefined}
@@ -1049,6 +1085,9 @@ export interface TrackTableProps {
   onToggleFilter?: () => void;
   /** The bar itself, drawn between the header and the column header. */
   filterBar?: React.ReactNode;
+  hideSearch?: boolean;
+  headEnd?: React.ReactNode;
+  listNotice?: React.ReactNode;
   /**
    * The view shell's Track Filter (wbx-57), opt-in: whenever the list's rows
    * change (a filter, a search, an edit), selected tracks it no longer shows
@@ -1185,7 +1224,7 @@ export const TrackTable = memo(function TrackTable({
   onRemoveFromCollection, onAutoRelocate, onRelocate, onConvertMemoryCues, readOnly = false,
   onImportToCollection, onAnalysisLock, onAddToPlaylist, onAddToTagList, onRemoveFromTagList, onExportTrack, onReloadTag,
   playlists = [], devices = [], deviceMenu,
-  players = 0, onLoadTrack, onSelectedRow, filterOpen = false, onToggleFilter, filterBar, onHiddenSelectionDropped,
+  players = 0, onLoadTrack, onSelectedRow, filterOpen = false, onToggleFilter, filterBar, onHiddenSelectionDropped, hideSearch = false, headEnd, listNotice,
   trafficLight, onTrafficLight, trafficKey = null, artworkMode = "partial", onArtworkMode, look, inert = false,
 }: TrackTableProps) {
   // Browse › FontSize and Line Space scale the measured tokens; the
@@ -1209,9 +1248,10 @@ export const TrackTable = memo(function TrackTable({
   const theme = useSyncExternalStore(subscribeShownTheme, shownTheme);
   const columnFloor = look?.columnFloor;
   const chosenColumns = useMemo(
-    () => scaledColumns(columnsForArtworkMode(layoutColumns, artworkMode, rowH), columnScale, columnFloor),
+    () => scaledColumns(columnsForArtworkMode(layoutColumns, artworkMode, rowH), columnScale, columnFloor)
+      .map((column) => look?.fullHeightArtwork && column.key === "artwork" ? { ...column, width: rowH } : column),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `theme` changes what the floor measures
-    [layoutColumns, artworkMode, rowH, columnScale, columnFloor, theme],
+    [layoutColumns, artworkMode, rowH, columnScale, columnFloor, theme, look?.fullHeightArtwork],
   );
   // The list's own width, for a look that fits its columns to it (wbx-60).
   const [available, setAvailable] = useState(0);
@@ -1220,7 +1260,7 @@ export const TrackTable = memo(function TrackTable({
     () => (fit && available > 0 ? fit(chosenColumns, available) : { columns: chosenColumns, fill: undefined }),
     [fit, available, chosenColumns],
   );
-  const band = previewBand(rowH);
+  const band = look?.fullHeightArtwork ? { top: 0, height: rowH } : previewBand(rowH);
   const extraColumns = useMemo(() => {
     const shown = columns.map((column) => column.key);
     return look ? look.fetch(shown) : EXTRA_COLUMNS.filter((key) => shown.includes(key));
@@ -1452,10 +1492,11 @@ export const TrackTable = memo(function TrackTable({
     count: view.count + pendingRows,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowH,
-    // Mount a half-screen of rows past the viewport each way. Beyond drawing
-    // them ready, it starts their waveforms loading before they scroll into
-    // view, so a steady scroll meets rows that already have one.
-    overscan: 16,
+    // Mount more than a screen of rows past the viewport each way, so a fast
+    // scroll meets rows that are already drawn (DJ, hands-on 2026-11-28: a
+    // quick scroll flashed black where rows had not been mounted yet). Their
+    // waveforms are made ready further out still: see `prewarmPreviews`.
+    overscan: 48,
     // The sticky column header is in the scroller's flow, so the list starts
     // this far down it. Without this the virtualizer's idea of which rows are
     // visible is a header's worth out.
@@ -1505,6 +1546,27 @@ export const TrackTable = memo(function TrackTable({
     // margin runs past both ends; `ensureRange` clamps it to [0, count].
     view.ensureRange(firstIndex - PREFETCH_MARGIN, lastIndex + 1 + PREFETCH_MARGIN);
   }, [firstIndex, lastIndex, view, view.count, view.token]);
+
+  // Row waveforms are made ready well past what is mounted, nearest first,
+  // whenever the list comes to rest; while it moves, the rows in view come first.
+  const scrolling = virtualizer.isScrolling;
+  useEffect(() => { holdPreviewPrewarm(scrolling); }, [scrolling]);
+  useEffect(() => () => holdPreviewPrewarm(false), []);
+  useEffect(() => {
+    if (scrolling || firstIndex < 0 || view.count === 0) return undefined;
+    let gone = false;
+    const from = Math.max(0, firstIndex - PREWARM_ROWS);
+    const to = Math.min(view.count - 1, lastIndex + PREWARM_ROWS);
+    const middle = (firstIndex + lastIndex) / 2;
+    const timer = window.setTimeout(() => {
+      void view.idsInRange(from, to).then((ids) => {
+        if (gone) return;
+        const nearest = ids.map((id, at) => ({ id, far: Math.abs(from + at - middle) })).sort((a, b) => a.far - b.far);
+        prewarmPreviews(nearest.map((entry) => entry.id).filter((id) => !id.startsWith("file:")));
+      }).catch(() => {});
+    }, 250);
+    return () => { gone = true; window.clearTimeout(timer); };
+  }, [scrolling, firstIndex, lastIndex, view, view.count, view.token]);
 
   // Up/Down move a single highlight through the list, and PageUp/PageDown and
   // Home/End jump it, wherever the focus is — the keyboard counterpart of
@@ -2050,7 +2112,17 @@ export const TrackTable = memo(function TrackTable({
     run([...selection.ids]);
     return true;
   };
+  // Offline copies (`lib/offline.ts`): the backend's, on the selection;
+  // the rows follow its `offline:changed` reports.
+  const offlineRun = (run: "make" | "refresh" | "remove") => (ids: string[]) => {
+    void getBackend().then((backend): Promise<unknown> => backend.offline[run](ids)).catch((error: unknown) => {
+      console.warn(`offline ${run} failed`, error);
+    });
+  };
   useCommands({
+    offlineMake: onSelection(offlineRun("make")),
+    offlineRefresh: onSelection(offlineRun("refresh")),
+    offlineRemove: onSelection(offlineRun("remove")),
     importToCollection: onSelection(onImportToCollection),
     analysisLockOn: onSelection(onAnalysisLock && ((ids) => onAnalysisLock(ids, true))),
     analysisLockOff: onSelection(onAnalysisLock && ((ids) => onAnalysisLock(ids, false))),
@@ -2356,8 +2428,10 @@ export const TrackTable = memo(function TrackTable({
             setMenu({ x: e.clientX, y: e.clientY, target: col.key });
           }}
           role="columnheader"
+          aria-label={look?.heading ? col.label : undefined}
+          title={look && col.key === "rating" ? ENERGY_HEADING_TIP : look?.heading ? col.label : undefined}
         >
-          {col.label}
+          {look?.heading?.(col.key) ?? col.label}
           {sortIndicator(col)}
           {/*
             The resize grip. Its own mousedown stops the header's click, so
@@ -2382,7 +2456,7 @@ export const TrackTable = memo(function TrackTable({
           />}
         </div>
       )),
-    [columns, spec.sort, onSortChange, sortIndicator, dragKey, columnScale],
+    [columns, spec.sort, onSortChange, sortIndicator, dragKey, columnScale, look],
   );
 
   return (
@@ -2468,7 +2542,7 @@ export const TrackTable = memo(function TrackTable({
             previous view's, and pairing it with the new title showed a
             playlist's name beside the whole collection's count.
           */}
-          {view.loading ? title : `${title} (${view.count} Tracks)`}
+          {view.loading ? title : `${title} (${view.count} ${view.count === 1 ? "Track" : "Tracks"})`}
         </span>
         {!look?.keyCell && trafficLight && onTrafficLight ? (
           <div ref={trafficBox} className={styles.trafficBox}>
@@ -2552,12 +2626,13 @@ export const TrackTable = memo(function TrackTable({
             <FilterIcon className={styles.filterGlyph} />
           </button>
         ) : null}
-        <SearchField className={styles.search} value={query} onChange={onQueryChange}
+        {headEnd}
+        {!hideSearch ? <SearchField className={styles.search} value={query} onChange={onQueryChange}
           scope={searchField} onScopeChange={onSearchFieldChange ?? (() => undefined)} options={TRACK_SEARCH_OPTIONS}
-          label="Search within this track list" scopeLabel="Track search scope" inputRef={searchRef} />
+          label="Search within this track list" scopeLabel="Track search scope" inputRef={searchRef} /> : null}
       </div>
 
-      {filterOpen ? filterBar : null}
+      {filterOpen ? <div className={styles.filterArea}>{filterBar}{listNotice}</div> : listNotice}
       {/* A list that could not be read says so, rather than standing on rows
           and a count from before (wbx-w41). */}
       {view.error ? <div role="alert" className={styles.listError} data-testid="list-error">This list could not be read: {view.error}</div> : null}
@@ -2579,7 +2654,7 @@ export const TrackTable = memo(function TrackTable({
               data-testid="column-drag-ghost"
               aria-hidden
             >
-              {dragged.label}
+              {look?.heading?.(dragged.key) ?? dragged.label}
             </div>
           ) : null}
         </div>
@@ -2596,7 +2671,13 @@ export const TrackTable = memo(function TrackTable({
           key={view.sourceKey}
           className={styles.inner}
           ref={rowsRef}
-          style={{ height: `${virtualizer.getTotalSize()}px` }}
+          style={{
+            height: `${virtualizer.getTotalSize()}px`,
+            // The rows' own stripes, drawn under them: a place the scroll
+            // reaches before its rows are mounted reads as empty rows, not as
+            // a black hole.
+            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0 ${rowH}px, var(--c-panel) ${rowH}px ${rowH * 2}px)`,
+          }}
         >
           {items.map((item) => {
             // Past the last real row are the ones still arriving: skeletons.
@@ -2606,6 +2687,7 @@ export const TrackTable = memo(function TrackTable({
                 key={item.index === dragSource && dragSourceKey !== null ? dragSourceKey : rowKey(row, item.key, keyed)}
                 row={row}
                 look={look}
+                deferMedia={look !== undefined && virtualizer.isScrolling}
                 index={item.index}
                 columns={columns}
                 onDragStart={startDraggingTracks}
@@ -2625,6 +2707,7 @@ export const TrackTable = memo(function TrackTable({
                 trafficReach={preferences.view.trafficLight}
                 top={item.start - headH}
                 selected={row ? selection.ids.has(row.id) : false}
+                soleSelected={row ? selection.ids.size === 1 && selection.ids.has(row.id) : false}
                 played={row ? played.has(row.id) : false}
                 onSelect={handleSelect}
                 onOpen={handleOpen}
@@ -2662,10 +2745,14 @@ export const TrackTable = memo(function TrackTable({
         <ContextMenu
           x={trackMenu.x}
           y={trackMenu.y}
-          rows={trackMenu.row.missing === true ? MISSING_TRACK_MENU : trackMenuFor(players, playlists, devices, {
-            tagList: spec.source.kind === "tagList",
-            explorer: spec.source.kind === "folder",
-          })}
+          rows={trackMenu.row.missing === true
+            ? withLibraryEnergy(MISSING_TRACK_MENU, !!look && !!onRate)
+            : withOfflineCopies(withLibraryEnergy(trackMenuFor(players, playlists, devices, {
+              tagList: spec.source.kind === "tagList",
+              explorer: spec.source.kind === "folder",
+            }), !!look && !!onRate), offlineActions(
+              (selection.ids.has(trackMenu.row.id) ? selectedRows() : [trackMenu.row]).map((row) => offlineCell(row).state),
+            ))}
           title={trackMenu.row.missing === true ? MISSING_TRACK_TITLE : undefined}
           label="Track"
           context={{
@@ -2677,6 +2764,11 @@ export const TrackTable = memo(function TrackTable({
           }}
           onChoose={(action) => {
             const ids = [...selection.ids];
+            if (action.startsWith("libraryEnergy")) {
+              if (readOnly) onEditBlocked?.();
+              else runCommand(action as `libraryEnergy${0 | 1 | 2 | 3 | 4 | 5}`);
+              return;
+            }
             if (action.startsWith("addToPlaylist:")) {
               onAddToPlaylist?.(action.slice("addToPlaylist:".length), ids);
               return;
@@ -2734,6 +2826,15 @@ export const TrackTable = memo(function TrackTable({
               case "relocate":
                 runCommand("relocate", { scope: listScope });
                 break;
+              case "offlineMake":
+                runCommand("offlineMake", { scope: listScope });
+                break;
+              case "offlineRefresh":
+                runCommand("offlineRefresh", { scope: listScope });
+                break;
+              case "offlineRemove":
+                runCommand("offlineRemove", { scope: listScope });
+                break;
               case "loadPlayer1":
                 onLoadTrack?.("a", trackMenu.row);
                 break;
@@ -2757,7 +2858,7 @@ export const TrackTable = memo(function TrackTable({
           onToggle={onColumnToggle}
           onAutoSize={onColumnAutoSize}
           onAutoSizeAll={onColumnAutoSizeAll}
-          renumber={onRenumber && spec.sort !== "trackNo" ? { disabled: query !== "", onRenumber: renumber } : undefined}
+          renumber={onRenumber && spec.sort !== "trackNo" ? { disabled: query !== "" || spec.query !== "", onRenumber: renumber } : undefined}
           artworkMode={artworkMode}
           {...(look ? { offered: look.menu.columns, required: look.menu.required } : {})}
           onClose={() => setMenu(null)}

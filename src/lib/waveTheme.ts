@@ -15,6 +15,8 @@
  * file's colours nor anything else that recolours the chrome moves a
  * waveform. With no Omarchy theme (a browser tab, `follow = "none"`, another
  * system) the Theme palette is Tokyo Night's.
+ * Under a skin (`skins.ts`, `view.skin`) the three colours are the skin's
+ * own, which arrive in the same `wave` field of the theme the window shows.
  *
  * The canvases are handed the result (`WaveColours`) and are otherwise the
  * same under every waveform theme. Cue, playhead, beat and phrase colours

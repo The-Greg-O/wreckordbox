@@ -1,0 +1,19 @@
+.handle {
+  position: relative;
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+  background: var(--role-hairline);
+}
+.handle[data-axis="x"] { width: 6px; cursor: col-resize; }
+.handle[data-axis="y"] { height: 6px; cursor: row-resize; }
+.handle:hover, .handle:focus-visible { background: var(--role-accent); outline: none; }
+.handle[data-axis="y"]::after {
+  content: "";
+  position: absolute;
+  width: 40px;
+  height: 2px;
+  top: 2px;
+  left: calc(50% - 20px);
+  background: var(--role-border);
+}

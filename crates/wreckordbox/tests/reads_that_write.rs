@@ -178,7 +178,11 @@ fn sweep(s: &Sandbox, id: &str, playlist: &str, tag: &str, populated: bool) {
         ("protection.get", json!({})),
         ("tracks.list", json!({})),
         ("tracks.get", json!({"id":id})),
+        ("tracks.file_tags", json!({"ids":[id],"raw":true})),
         ("tracks.query", json!({})),
+        ("names.check", json!({})),
+        ("names.check", json!({"ids":[id]})),
+        ("names.propose", json!({"dry_run":true})),
         ("mytags.list", json!({})),
         ("mytags.of_track", json!({"id":id})),
         ("mytags.tracks", json!({"id":tag})),
@@ -194,6 +198,7 @@ fn sweep(s: &Sandbox, id: &str, playlist: &str, tag: &str, populated: bool) {
         ("stems.show", json!({"id":id})),
         ("stems.status", json!({"id":id})),
         ("intensity.show", json!({"id":id})),
+        ("grid.first_beat", json!({"ids":[id]})),
         ("lyrics.show", json!({"id":id})),
         ("lyrics.list", json!({})),
         ("lyrics.search", json!({"text":"harbour"})),
@@ -473,7 +478,7 @@ fn intensity_failed_alignment_retains_the_stored_value() {
     let mut value = original["value"].clone();
     // A finite, valid stored measurement whose cell sum overflows when
     // aggregated into long bars: retain its already computed time curve.
-    for v in value["cells"]["low_end"].as_array_mut().unwrap() {
+    for v in value["cells"]["kick"].as_array_mut().unwrap() {
         *v = json!(1e308);
     }
     stop(&s);

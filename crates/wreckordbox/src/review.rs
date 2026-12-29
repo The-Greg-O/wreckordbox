@@ -17,7 +17,8 @@ pub struct Filter {
     /// Only this track; repeat for more.
     #[arg(long = "track", value_name = "TRACK_ID")]
     tracks: Vec<String>,
-    /// Only this field: `energy`, `prep_colour`, `title` or `artist`.
+    /// Only this field: `energy`, `prep_colour`, `title`, `artist`, `genre_field`, `label`, `tag` or
+    /// `first_beat`.
     #[arg(long, value_name = "FIELD", value_parser = parse_field)]
     field: Option<Field>,
     /// Only Facts from this source (`agent:NAME`, `tool:NAME`, ...).
@@ -36,6 +37,10 @@ pub enum ReviewCommands {
     Waiting {
         #[command(flatten)]
         filter: Filter,
+        /// Compact JSON output: drops window-only `runs`, `row_tokens`, and
+        /// policy metadata. Requires `--json`.
+        #[arg(long)]
+        compact: bool,
     },
     /// Accept waiting Facts, as the DJ's own hand set: their values are
     /// written to the Library through the edit path, as one Undo step, in
@@ -72,6 +77,9 @@ pub enum ReviewCommands {
         /// Every waiting Fact.
         #[arg(long)]
         all: bool,
+        /// An open Run of the DJ’s to record the decision in.
+        #[arg(long, value_name = "RUN_ID")]
+        run: Option<i64>,
         /// Who rejects: must be `dj`.
         #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
         source: Option<SourceArg>,
@@ -98,6 +106,9 @@ pub enum ReviewCommands {
         /// Ledger entry.
         #[arg(long, value_name = "ENTRY")]
         rejection: Option<i64>,
+        /// An open Run of the DJ’s to record the decision in.
+        #[arg(long, value_name = "RUN_ID")]
+        run: Option<i64>,
         /// Who reopens: must be `dj`.
         #[arg(long, value_name = "SOURCE", value_parser = parse_source)]
         source: Option<SourceArg>,
@@ -105,8 +116,11 @@ pub enum ReviewCommands {
 }
 
 fn parse_field(text: &str) -> Result<Field, String> {
-    serde_json::from_value(json!(text))
-        .map_err(|_| format!("{text:?} is not a field: energy, prep_colour, title, artist or tag"))
+    serde_json::from_value(json!(text)).map_err(|_| {
+        format!(
+            "{text:?} is not a field: energy, prep_colour, title, artist, genre_field, label, tag or first_beat"
+        )
+    })
 }
 
 fn selection(facts: &[i64], filter: &Filter, all: bool, source: Option<&SourceArg>) -> Selection {
@@ -127,22 +141,41 @@ pub fn run(
     as_json: bool,
     command: &ReviewCommands,
 ) -> Result<String, ServiceError> {
-    // Only an accept edits the Library, so only it takes a Run; a
-    // rejection names its own source.
+    // An accept uses the Library edit path and its Run options.
     if let ReviewCommands::Accept { run, .. } = command {
         crate::ledger::begin(run, as_json);
     }
     let client = &mut crate::connect(config)?;
+    if let ReviewCommands::Reject { run: Some(id), .. }
+    | ReviewCommands::Reopen { run: Some(id), .. } = command
+    {
+        client.in_run(Some(wreckordbox_service::ledger::RunArg {
+            id: Some(*id),
+            ..Default::default()
+        }));
+    }
     match command {
-        ReviewCommands::Waiting { filter } => {
+        ReviewCommands::Waiting { filter, compact } => {
+            if *compact && !as_json {
+                return Err(ServiceError::new(
+                    wreckordbox_service::protocol::codes::BAD_REQUEST,
+                    "--compact requires --json",
+                ));
+            }
             let listed: Waiting = client.call(
                 commands::REVIEW_WAITING,
                 json!(selection(&[], filter, false, None)),
             )?;
             if as_json {
+                if *compact {
+                    return Ok(compact_waiting_json(&listed).to_string());
+                }
                 return Ok(json!(listed).to_string());
             }
-            Ok(waiting_text(&listed))
+            Ok(crate::facts::with_kinds_warning(
+                waiting_text(&listed),
+                listed.kinds_warning.as_deref(),
+            ))
         }
         ReviewCommands::Accept {
             facts,
@@ -165,6 +198,7 @@ pub fn run(
             filter,
             all,
             source,
+            ..
         } => {
             let done: Decided = client.call(
                 commands::REVIEW_REJECT,
@@ -192,7 +226,10 @@ pub fn run(
                 return Ok(json!(listed).to_string());
             }
             if listed.rejected.is_empty() {
-                return Ok("No suggestion stands rejected.".to_owned());
+                return Ok(crate::facts::with_kinds_warning(
+                    "No suggestion stands rejected.".to_owned(),
+                    listed.kinds_warning.as_deref(),
+                ));
             }
             let mut out = format!("{} suggestion(s) rejected by the DJ:\n", listed.count);
             for r in &listed.rejected {
@@ -208,7 +245,10 @@ pub fn run(
                     r.rejection.entry
                 );
             }
-            Ok(out)
+            Ok(crate::facts::with_kinds_warning(
+                out,
+                listed.kinds_warning.as_deref(),
+            ))
         }
         ReviewCommands::Reopen {
             facts,
@@ -216,6 +256,7 @@ pub fn run(
             all,
             rejection,
             source,
+            ..
         } => {
             let mut asked = selection(facts, filter, *all, source.as_ref());
             asked.rejection = *rejection;
@@ -240,14 +281,53 @@ fn field_name(field: Field) -> &'static str {
         Field::PrepColour => "prep_colour",
         Field::Title => "title",
         Field::Artist => "artist",
+        Field::GenreField => "genre_field",
+        Field::Label => "label",
         Field::Tag => "tag",
+        Field::FirstBeat => "first_beat",
     }
+}
+
+fn compact_waiting_json(listed: &Waiting) -> serde_json::Value {
+    let rows: Vec<serde_json::Value> = listed
+        .waiting
+        .iter()
+        .map(|h| {
+            let mut row = json!({
+                "fact": h.fact,
+                "track": h.track,
+                "title": h.title,
+                "field": field_name(h.field),
+                "before": h.before,
+                "after": h.after,
+                "source": source_text(&h.source),
+                "confidence": h.confidence,
+                "stale": listed.stale.get(&h.fact),
+            });
+            if h.held {
+                row["held"] = json!(true);
+            }
+            if let Some(why) = &h.fact_reason {
+                row["fact_reason"] = json!(why);
+            }
+            row
+        })
+        .collect();
+    let mut answer = json!({
+        "count": listed.count,
+        "token": listed.token,
+        "waiting": rows,
+    });
+    if let Some(warning) = &listed.kinds_warning {
+        answer["kinds_warning"] = json!(warning);
+    }
+    answer
 }
 
 fn line(out: &mut String, h: &Held) {
     let _ = writeln!(
         out,
-        "  Fact {}: track {} {:?}, {} {} -> {}, from {} at {}, {}",
+        "  Fact {}: {} {:?}  {}  {} → {}  {}  {}{}",
         h.fact,
         h.track,
         h.title,
@@ -256,15 +336,11 @@ fn line(out: &mut String, h: &Held) {
         crate::project::shown(&h.after),
         source_text(&h.source),
         h.confidence,
-        match (h.reason.as_str(), h.threshold) {
-            ("below_confidence", Some(at)) => format!("below the policy's {at}"),
-            ("waits_for_dj", _) if matches!(h.field, Field::Title | Field::Artist | Field::Tag) => {
-                "proposed; only the DJ decides".to_owned()
-            }
-            ("waits_for_dj", _) => "the policy waits for the DJ".to_owned(),
-            (other, _) => other.to_owned(),
-        }
+        if h.held { "  held" } else { "" },
     );
+    if let Some(why) = &h.fact_reason {
+        let _ = writeln!(out, "    reason: {why}");
+    }
 }
 
 fn waiting_text(listed: &Waiting) -> String {
@@ -274,6 +350,12 @@ fn waiting_text(listed: &Waiting) -> String {
     let mut out = format!("{} Fact(s) waiting for the DJ:\n", listed.count);
     for h in &listed.waiting {
         line(&mut out, h);
+        if let Some(why) = listed.stale.get(&h.fact) {
+            let _ = writeln!(
+                out,
+                "    stale: {why}; accepting it would be refused (`wreckordbox facts stale` lists these)"
+            );
+        }
     }
     if listed.library_protected {
         out.push_str("Library Protection is on: accepting would be refused.\n");
@@ -293,6 +375,9 @@ fn decided_text(what: &str, done: &Decided) -> String {
     let mut out = format!("{what} {} Fact(s):\n", done.count);
     for h in &done.decided {
         line(&mut out, h);
+    }
+    for notice in &done.notices {
+        let _ = writeln!(out, "  note: {notice}");
     }
     out
 }

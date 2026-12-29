@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { FilterValues, KeyDisplay, TagCategory } from "@/ipc/types";
 import { formatKey } from "@/lib/preferences";
 import { OWN_ACTIVATION } from "@/lib/shortcuts";
 import {
-  BPM_MATCH_PCT, EMPTY_SHELL_FILTER, ENERGY_LEVELS, PREP_CHOICES, bpmBand, clearCategory, dropStale, hasPicks,
-  keyChoicePicked, keyChoices, matchedKeys, pickSummaries, setBpmRange, setEnergyRange, setTagsAny, tagsAny,
+  BPM_MATCH_PCT, EMPTY_SHELL_FILTER, ENERGY_LEVELS, PREP_CHOICES, bpmBand, clearCategory, clickEnergy, dropStale, energyReadout, hasPicks,
+  keyChoicePicked, keyChoices, matchedKeys, pickSummaries, setBpmRange, setTagsAny, tagsAny,
   toggleKeyChoice, togglePrepColour, toggleTag, type KeyChoice, type LoadedTrack, type ShellFilter,
 } from "@/lib/shellTrackFilter";
 import type { FilterCount } from "./useShellTrackFilter";
 import styles from "./TrackFilterBar.module.css";
 
 /** Which control's panel is open: a MyTag category by name, or a field. */
-type Panel = { kind: "tags"; category: string } | { kind: "energy" | "prep" | "bpm" | "key" };
+type Panel = { kind: "tags"; category: string } | { kind: "prep" | "bpm" | "key" };
 
 function panelId(panel: Panel): string {
   return panel.kind === "tags" ? `tags:${panel.category}` : panel.kind;
@@ -41,6 +41,13 @@ export interface TrackFilterBarProps {
   keySort: "auto" | "alphabetical" | "musical";
   /** "Save as intelligent playlist" (wbx-58): its button for the row, and what goes under it. */
   save?: { control: ReactNode; panel: ReactNode };
+  searchRef?: RefObject<HTMLInputElement | null>;
+  /**
+   * Down or Enter in the Text field: the keyboard goes to the list's first
+   * row (round 3 of the user tests: the field swallowed both, so a search
+   * could not be finished without the mouse).
+   */
+  onLeaveToList?: () => void;
 }
 
 /**
@@ -48,12 +55,36 @@ export interface TrackFilterBarProps {
  * MyTag category, then Energy, Prep colour, BPM and key, Key match and
  * BPM ±6% against the loaded track, the text, the "n of m" count and Clear.
  * A control with something picked is outlined in the accent and says what is
- * picked; opening one shows its choices in a row under the bar. Every control
- * is a real button, select or field, so the bar works from the keyboard, and
+ * picked in a reserved summary line; opening one shows its choices below. Every control
+ * is a real button or field, so the bar works from the keyboard, and
  * the bar owns Space and Enter so they never reach the deck.
  */
 export function TrackFilterBar(props: TrackFilterBarProps) {
-  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save } = props;
+  const { model, onChange, values, valuesError, categories, dropped, deselected, onStick, count, filtering, loaded, keyDisplay, keySort, save, searchRef, onLeaveToList } = props;
+  // The keyboard left the Text field for the list: the next Escape there
+  // comes back to the field (and a second, in the field, clears it).
+  const leftToList = useRef(false);
+  useEffect(() => {
+    const back = (event: globalThis.KeyboardEvent) => {
+      if (!leftToList.current || event.key !== "Escape" || event.defaultPrevented) return;
+      const focus = document.activeElement;
+      if (focus && focus !== document.body && !focus.closest('[data-browser-pane="list"]')) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+      const field = searchRef?.current;
+      if (!field) return;
+      event.preventDefault();
+      event.stopPropagation();
+      field.focus();
+      field.select();
+    };
+    const forget = () => { leftToList.current = false; };
+    window.addEventListener("keydown", back, true);
+    window.addEventListener("pointerdown", forget, true);
+    return () => {
+      window.removeEventListener("keydown", back, true);
+      window.removeEventListener("pointerdown", forget, true);
+    };
+  }, [searchRef]);
   const [open, setOpen] = useState<Panel | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -67,6 +98,8 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
   useEffect(() => {
     if (open === null) return;
     const away = (event: PointerEvent) => {
+      // Keep the track rows stationary through a double-click to load.
+      if ((event.target as Element).closest?.('[role="grid"]')) return;
       if (!root.current?.contains(event.target as Node)) setOpen(null);
     };
     document.addEventListener("pointerdown", away);
@@ -100,11 +133,12 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         aria-expanded={expanded}
         aria-controls={expanded ? "track-filter-panel" : undefined}
         aria-disabled={unavailable !== undefined || undefined}
-        title={unavailable}
+        aria-label={picked === null ? name : `${name} ${picked}`}
+        title={unavailable ?? (picked === null ? name : `${name}: ${picked}`)}
         onClick={() => { if (unavailable === undefined) setOpen(expanded ? null : panel); }}
       >
         <span className={styles.controlName}>{name}</span>
-        {picked !== null ? <> <span className={styles.picked}>{picked}</span></> : <span className={styles.caret} aria-hidden> ▾</span>}
+        <span className={styles.caret} aria-hidden> ▾</span>
       </button>
     );
   };
@@ -116,11 +150,11 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
       className={styles.control}
       aria-pressed={on}
       data-active={on && live !== null ? "" : undefined}
-      title={live === null ? reason : undefined}
+      aria-label={on ? `${name} ${live ?? "no track loaded"}` : name}
+      title={live === null ? reason : `${name}: ${live}`}
       onClick={flip}
     >
       <span className={styles.controlName}>{name}</span>
-      {on ? <> <span className={styles.picked}>{live ?? "no track loaded"}</span></> : null}
     </button>
   );
 
@@ -133,7 +167,7 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         <span className={styles.label} aria-hidden>Track Filter</span>
         <div className={styles.controls}>
           {categories.map((c) => control({ kind: "tags", category: c.name }, c.name, said.myTags[c.name] ?? null))}
-          {control({ kind: "energy" }, "Energy", said.energy)}
+          <EnergyFilter model={model} onChange={onChange} />
           {control({ kind: "prep" }, "Prep colour", said.prepColours)}
           {control({ kind: "bpm" }, "BPM", said.bpm)}
           {control({ kind: "key" }, "Key", said.keys)}
@@ -144,28 +178,62 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
             () => onChange({ ...model, bpmMatch: !model.bpmMatch }),
             "Follows the loaded track's tempo: no track is loaded")}
           <input
+            ref={searchRef}
             className={styles.text}
             type="text"
             aria-label="Filter text"
-            placeholder="Text"
+            placeholder="Search text"
             value={model.text}
+            title="Filter text. Down or Enter moves to the first track; Escape closes an open panel, then clears the text."
             onChange={(event) => onChange({ ...model, text: event.target.value })}
+            onFocus={() => { leftToList.current = false; }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+              if ((event.key === "ArrowDown" || event.key === "Enter") && onLeaveToList) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.blur();
+                onLeaveToList();
+                leftToList.current = true;
+              }
+              // Escape is left alone here: the bar closes its open panel
+              // first, and the window's Clear Search then clears the text.
+            }}
           />
         </div>
-        <span className={styles.count} role="status" data-state={count.state}>{countText(count, filtering)}</span>
-        <button
-          type="button"
-          className={styles.clear}
-          disabled={!hasPicks(model) && model.text.trim() === ""}
-          onClick={() => {
-            onChange(EMPTY_SHELL_FILTER);
-            setOpen(null);
-          }}
-        >
-          Clear filter
-        </button>
-        {save?.control}
+        <div className={styles.actions}>
+          <span className={styles.count} role="status" data-state={count.state}>{countText(count, filtering)}</span>
+          <button
+            type="button"
+            className={styles.clear}
+            disabled={!hasPicks(model) && model.text.trim() === ""}
+            onClick={() => {
+              onChange(EMPTY_SHELL_FILTER);
+              setOpen(null);
+            }}
+          >
+            Clear filter
+          </button>
+          {save?.control}
+        </div>
       </div>
+      {/* The open control's choices come straight under the row, above
+          everything a pick changes (the summary line and the notes), so the
+          next choice never moves under the pointer (round 3 of the user tests). */}
+      {open !== null ? (
+        <div id="track-filter-panel" className={styles.panel}>
+          <PanelBody panel={open} model={model} onChange={onChange} categories={categories} keys={keys} values={values} />
+        </div>
+      ) : null}
+      <div className={styles.summary} aria-label="Chosen filters">{[
+        ...Object.entries(said.myTags).map(([name, value]) => `${name} (${tagsAny(model, name) ? "Any" : "All"}): ${value}`),
+        said.energy ? `Energy: ${said.energy}` : null,
+        said.prepColours ? `Prep colour: ${said.prepColours}` : null,
+        said.bpm ? `BPM: ${said.bpm}` : null,
+        said.keys ? `Key: ${said.keys}` : null,
+        model.keyMatch ? `Key match: ${matched === null ? "no key loaded" : formatKey(loaded.key ?? "", keyDisplay)}` : null,
+        model.bpmMatch ? `BPM ±6%: ${band === null ? "no tempo loaded" : ((loaded.bpmX100 ?? 0) / 100).toFixed(2)}` : null,
+      ].filter(Boolean).join(" · ")}</div>
       {save?.panel}
       {notOnStick.length > 0 ? <p className={styles.note} role="note">Not on this Stick, left out here: {notOnStick.join(", ")}</p> : null}
       {dropped.length > 0 ? <p className={styles.note} role="note">Left out of the filter, no longer in the Library: {dropped.join(", ")}</p> : null}
@@ -175,11 +243,6 @@ export function TrackFilterBar(props: TrackFilterBarProps) {
         </p>
       ) : null}
       {valuesError !== null ? <p className={styles.problem} role="alert">The filter's choices could not be read: {valuesError}</p> : null}
-      {open !== null ? (
-        <div id="track-filter-panel" className={styles.panel}>
-          <PanelBody panel={open} model={model} onChange={onChange} categories={categories} keys={keys} values={values} />
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -190,8 +253,10 @@ function countText(count: FilterCount, filtering: boolean): string {
       return "Counting…";
     case "failed":
       return `Count unavailable: ${count.message}`;
+    case "noLibrary":
+      return "No Library open";
     case "known":
-      return filtering ? `${count.matching} of ${count.total} tracks` : `${count.total} tracks`;
+      return filtering ? `${count.matching} of ${count.total} tracks` : `${count.total} ${count.total === 1 ? "track" : "tracks"}`;
   }
 }
 
@@ -236,27 +301,6 @@ function PanelBody({ panel, model, onChange, categories, keys, values }: {
         </>
       );
     }
-    case "energy": {
-      const levels = ENERGY_LEVELS.map((level) => <option key={level} value={level}>{level}</option>);
-      const from = model.energy?.min;
-      const to = model.energy?.max;
-      const pick = (a: string, b: string) => onChange(setEnergyRange(model, a === "" ? null : Number(a), b === "" ? null : Number(b)));
-      return (
-        <div className={styles.choices}>
-          <label className={styles.field}>From
-            <select aria-label="Energy from" value={from ?? ""} onChange={(e) => pick(e.target.value, e.target.value === "" ? "" : String(to ?? 5))}>
-              <option value="">Any</option>{levels}
-            </select>
-          </label>
-          <label className={styles.field}>To
-            <select aria-label="Energy to" value={to ?? ""} onChange={(e) => pick(e.target.value === "" ? "" : String(from ?? 1), e.target.value)}>
-              <option value="">Any</option>{levels}
-            </select>
-          </label>
-          <Toggle name="Unrated" pressed={model.unrated} onPress={() => onChange({ ...model, unrated: !model.unrated })} />
-        </div>
-      );
-    }
     case "prep":
       return (
         <div role="group" aria-label="Prep colours" className={styles.choices}>
@@ -279,6 +323,28 @@ function PanelBody({ panel, model, onChange, categories, keys, values }: {
         </div>
       );
   }
+}
+
+/**
+ * Energy: a level alone, or a range. A click on one level picks it; a click
+ * on a second makes the range between them, and a later click outside the
+ * range stretches it (`clickEnergy`). What is picked is said in words beside
+ * the levels ("2 to 4"), in a slot of fixed width so nothing after it moves,
+ * and Any resets it.
+ */
+function EnergyFilter({ model, onChange }: { model: ShellFilter; onChange: (next: ShellFilter) => void }) {
+  const hint = "Energy: click a level for that level only, then a second level for the range between them. Any resets.";
+  return <div className={styles.energy} role="group" aria-label="Energy filter" title={hint}>
+    <span>Energy</span>
+    {ENERGY_LEVELS.map((level) => <button key={level} type="button" className={styles.choice}
+      aria-label={`Energy ${level}`} aria-pressed={model.energy !== null && level >= model.energy.min && level <= model.energy.max}
+      onClick={() => onChange(clickEnergy(model, level))}>{level}</button>)}
+    {/* A span, not an output: an output is a status, and the bar's one status is its count. */}
+    <span className={styles.energySaid} data-testid="energy-range">{energyReadout(model)}</span>
+    <button type="button" className={styles.choice} aria-label="Any Energy" title="Reset Energy: any level"
+      aria-pressed={model.energy === null && !model.unrated} onClick={() => onChange({ ...model, energy: null, unrated: false })}>Any</button>
+    <Toggle name="Unrated" pressed={model.unrated} onPress={() => onChange({ ...model, unrated: !model.unrated })} />
+  </div>;
 }
 
 /** Two whole-BPM fields, applied on Enter or when focus leaves the panel's fields. */

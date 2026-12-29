@@ -14,6 +14,8 @@
  * - `__stickLoadReads()`: how many times each command was asked
  *   (`{ sticks, dryRuns }`), and `__stickLoadLastDryRun()`: its arguments.
  * - `__setStickFree(path, bytes)`: the Stick's free space from now on.
+ * - `__silenceStick(path, on)`: the Stick is mounted but does not answer:
+ *   it is listed with `not_answering` and nothing else is known of it.
  * - `__setStickNotLoadable(path, reason | null)`: the service cannot plan
  *   for it (a WAL-mode database): a dry run answers `plan: null` and why.
  * - `__failStickDryRuns(message | null)`: every dry run fails with it.
@@ -48,6 +50,7 @@
  * let go late is the answer for the Stick as it was then.
  */
 import { mockProposeStickWrite, mockStickReplaced } from "./mock-stick-safety";
+import { loadSelection } from "@/lib/stickSelection";
 import type { TreeNode } from "./types";
 
 interface HeldPlaylist { id: string; name: string; tracks: string[] }
@@ -99,6 +102,8 @@ function keepReports(reports: readonly unknown[]): void {
 
 export function createMockStickLoad(source: MockStickLoadSource) {
   const sticks = new Map<string, StickState>();
+  const folders = new Set<string>();
+  const ejectFailures = new Map<string, string>();
   const plans = new Map<string, { path: string; playlists: string; revision: number }>();
   const changed = new Map<string, string[]>();
   const reads = { sticks: 0, dryRuns: 0 };
@@ -134,6 +139,8 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     return found;
   };
 
+  /** Sticks that are mounted but do not answer. */
+  const silent = new Set<string>();
   const stickJson = (path: string) => {
     const device = source.devices().find((d) => d.path === path);
     const state = stateOf(path);
@@ -149,6 +156,9 @@ export function createMockStickLoad(source: MockStickLoadSource) {
       total_bytes: device?.totalBytes ?? null,
       tracks: state.playlists.length > 0 ? tracks.size : null,
       playlists: state.playlists.length > 0 ? state.playlists.length : null,
+      folders: state.playlists.length > 0 ? loadSelection(source.tree().filter((n) => n.kind === "folder" || n.kind === "playlist" || n.kind === "smartPlaylist").map((n) => ({ ...n, folder: n.kind === "folder" })), state.playlists.map((p) => p.id)).folders.length : null,
+      stand_in: folders.has(path),
+      ...(silent.has(path) ? { not_answering: true } : {}),
     };
   };
 
@@ -165,14 +175,14 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     for (const id of ids) {
       const at = tree.findIndex((node) => node.id === id);
       const node = tree[at];
-      if (!node || (node.kind !== "playlist" && node.kind !== "folder")) {
+      if (!node || (node.kind !== "playlist" && node.kind !== "smartPlaylist" && node.kind !== "folder")) {
         throw Object.assign(new Error(`There is no playlist ${id} in the Library.`), { kind: "notFound", detail: "playlist_not_found" });
       }
-      if (node.kind === "playlist") add(node);
+      if (node.kind === "playlist" || node.kind === "smartPlaylist") add(node);
       else {
         for (let i = at + 1; i < tree.length && (tree[i]?.depth ?? 0) > node.depth; i += 1) {
           const child = tree[i];
-          if (child?.kind === "playlist") add(child);
+          if (child?.kind === "playlist" || child?.kind === "smartPlaylist") add(child);
         }
       }
     }
@@ -257,7 +267,10 @@ export function createMockStickLoad(source: MockStickLoadSource) {
     const hooks = window as unknown as Record<string, unknown>;
     hooks.__stickLoadReads = () => ({ ...reads });
     hooks.__stickLoadLastDryRun = () => lastDryRun;
+    hooks.__setStickFolder = (path: string) => { folders.add(path); };
+    hooks.__failStickEject = (path: string, reason: string | null) => { if (reason === null) ejectFailures.delete(path); else ejectFailures.set(path, reason); };
     hooks.__setStickFree = (path: string, bytes: number) => { stateOf(path).free = bytes; };
+    hooks.__silenceStick = (path: string, on: boolean) => { if (on) silent.add(path); else silent.delete(path); };
     hooks.__setStickNotLoadable = (path: string, reason: string | null) => { stateOf(path).notLoadable = reason; };
     hooks.__failStickDryRuns = (message: string | null) => { failDryRuns = message; };
     hooks.__holdStickDryRuns = () => { holding ??= []; };
@@ -306,6 +319,14 @@ export function createMockStickLoad(source: MockStickLoadSource) {
   }
 
   return {
+    ejectFailure: (path: string) => ejectFailures.get(path),
+    syncState: (path: string) => {
+      const held = sticks.get(path);
+      return held && (held.playlists.length > 0 || held.lastLoaded !== null) ? {
+        selected: held.playlists.map((p) => ({ libraryId: p.id, name: p.name })),
+        onDevice: held.playlists.map((p) => p.name), automatic: false,
+      } : null;
+    },
     onStickLoadProgress: (listener: (progress: unknown) => void): (() => void) => {
       progressListeners.add(listener);
       return () => { progressListeners.delete(listener); };

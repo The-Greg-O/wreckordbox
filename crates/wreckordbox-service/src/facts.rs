@@ -102,6 +102,9 @@ pub struct RecordFacts {
     /// The confidence of the Facts that do not give their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f64>,
+    /// Optional plain-text reason for Facts that do not give their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     pub facts: Vec<FactToRecord>,
 }
 
@@ -120,6 +123,9 @@ pub struct FactToRecord {
     /// Left out: the command's, or the Run's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceArg>,
+    /// Optional plain-text reason shown in Review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A Fact as the commands answer it.
@@ -149,6 +155,9 @@ pub struct Fact {
     pub ledger_entry: Option<i64>,
     #[serde(default)]
     pub reconciled: bool,
+    /// Optional plain-text reason from whoever recorded this Fact, shown in Review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl From<wreckordbox_sidecar::Fact> for Fact {
@@ -169,6 +178,7 @@ impl From<wreckordbox_sidecar::Fact> for Fact {
             superseded_by: fact.superseded_by,
             ledger_entry: fact.ledger_entry,
             reconciled: fact.reconciled,
+            reason: fact.reason,
         }
     }
 }
@@ -207,6 +217,8 @@ pub struct FactsOfTrack {
 /// What `facts.of_track` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrackFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds_warning: Option<String>,
     pub track: Parent,
     /// Newest first.
     pub facts: Vec<Fact>,
@@ -221,6 +233,8 @@ pub struct TrackFacts {
 /// What `facts.kinds` answers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeclaredKinds {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_declarations: Vec<String>,
     /// The built-in kinds, then the kinds file's by name.
     pub kinds: Vec<Declaration>,
     /// Where the kinds file is, or would be.
@@ -314,6 +328,7 @@ pub(crate) fn checked(
         &facts.kinds()?,
         Some(source),
         Some(confidence),
+        None,
         &mut tracks,
         lookup,
     )?;
@@ -348,6 +363,28 @@ pub(crate) fn recorded(
     Ok(())
 }
 
+/// Reads of stored Facts only require the file if they name a non-built-in kind.
+pub(crate) fn readable_kinds(
+    stems: &Stems,
+    required: Option<&str>,
+) -> Result<(Kinds, Option<String>), ServiceError> {
+    let dir = stems.sidecar_dir();
+    match Kinds::load(dir) {
+        Ok(kinds) => Ok((kinds, None)),
+        Err(error) => {
+            let kinds = Kinds::without_declarations(dir);
+            if required.is_some_and(|name| kinds.get(name).is_none()) {
+                return Err(sidecar_error(&error));
+            }
+            Ok((kinds, Some(error.to_string())))
+        }
+    }
+}
+
+pub(crate) fn declared_kinds(stems: &Stems) -> Result<Kinds, ServiceError> {
+    Kinds::load_declared(stems.sidecar_dir()).map_err(|e| sidecar_error(&e))
+}
+
 /// The Run with that identifier, if it can still be recorded in.
 pub(crate) fn open_run(stems: &Arc<Stems>, id: i64) -> Result<Run, ServiceError> {
     Facts {
@@ -380,6 +417,7 @@ struct Checked {
     value: Value,
     source: Source,
     confidence: f64,
+    reason: Option<String>,
 }
 
 impl Facts<'_> {
@@ -470,6 +508,7 @@ impl Facts<'_> {
                 &kinds,
                 default_source.as_ref(),
                 record.confidence,
+                record.reason.as_deref(),
                 &mut tracks,
                 lookup,
             )
@@ -513,21 +552,26 @@ impl Facts<'_> {
             marked_stale.extend(stale);
         }
 
-        let new: Vec<NewFact> = checked
+        let new: Vec<(NewFact, Option<&str>)> = checked
             .iter()
-            .map(|fact| NewFact {
-                track_id: &fact.track_id,
-                fingerprint: tracks
-                    .get(&fact.track_id)
-                    .and_then(|(_, fingerprint)| fingerprint.as_ref()),
-                kind: fact.kind.kind(),
-                value: fact.value.clone(),
-                source: &fact.source,
-                confidence: fact.confidence,
-                run: run.id,
+            .map(|fact| {
+                (
+                    NewFact {
+                        track_id: &fact.track_id,
+                        fingerprint: tracks
+                            .get(&fact.track_id)
+                            .and_then(|(_, fingerprint)| fingerprint.as_ref()),
+                        kind: fact.kind.kind(),
+                        value: fact.value.clone(),
+                        source: &fact.source,
+                        confidence: fact.confidence,
+                        run: run.id,
+                    },
+                    fact.reason.as_deref(),
+                )
             })
             .collect();
-        let written = self.sidecar.record_many(&new);
+        let written = self.sidecar.record_many_with_reasons(&new);
         let run = if created_run {
             let outcome = match &written {
                 Ok(facts) if facts.len() == 1 => "recorded 1 Fact".to_owned(),
@@ -575,6 +619,7 @@ fn check(
     kinds: &Kinds,
     default_source: Option<&Source>,
     default_confidence: Option<f64>,
+    default_reason: Option<&str>,
     tracks: &mut HashMap<String, (ParentAudio, Option<Fingerprint>)>,
     lookup: &dyn Fn(&str) -> Result<ParentAudio, ServiceError>,
 ) -> Result<Checked, ServiceError> {
@@ -605,6 +650,17 @@ fn check(
             .cloned()
             .ok_or_else(|| ServiceError::new(codes::INVALID_SOURCE, "the Fact has no source"))?,
     };
+    if source.kind == SourceKind::Dj && kind.closed && fact.value.is_object() {
+        return Err(ServiceError::new(
+            codes::WRONG_VALUE_TYPE,
+            format!(
+                "{} tag removals are proposals for Review, not DJ Facts; set the track's tags with `intake tag`",
+                kind.name
+            ),
+        ));
+    }
+    let reason = wreckordbox_sidecar::check_reason(fact.reason.as_deref().or(default_reason))
+        .map_err(|e| ServiceError::new(service_codes::BAD_REQUEST, e.to_string()))?;
     let confidence = fact
         .confidence
         .or(default_confidence)
@@ -649,6 +705,7 @@ fn check(
         value: fact.value,
         source,
         confidence,
+        reason,
     })
 }
 

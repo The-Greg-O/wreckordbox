@@ -1,7 +1,10 @@
 import { StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/base.css";
+import { loadOldLayout } from "./app/oldLayout";
 import { Localization } from "./i18n";
+import { loadPreferences } from "./lib/preferences";
+import { installPressAfterDrag } from "./lib/pressAfterDrag";
 import { syncRekordboxBrowseAtStartup } from "./lib/rekordboxBrowse";
 import { followTheme } from "./lib/themeRoles";
 import { followUiScale } from "./lib/uiScale";
@@ -9,6 +12,10 @@ import { followUiScale } from "./lib/uiScale";
 // Suppress the webview's Reload/Inspect menu in every app window. Leave
 // propagation intact so the app's context-menu handlers still receive it.
 window.addEventListener("contextmenu", (event) => event.preventDefault());
+
+// The press after a drag and drop gets its `pointerdown` back (WebKitGTK),
+// before anything listens for one.
+installPressAfterDrag();
 
 // The whole-interface scale, in every window this bundle draws, before any of
 // them paints: each opens at the stored scale and follows a change to it.
@@ -55,5 +62,9 @@ function secondaryWindow(): Promise<ReactNode> | null {
 // on that dynamic import would leave both sides waiting and the window blank.
 const view = secondaryWindow();
 const browse = preferences || sync || log ? Promise.resolve() : syncRekordboxBrowseAtStartup().catch(() => {});
-const mainWindow = view ?? import("./app/App").then(({ App }) => <App />);
+// The old layout's own parts are a chunk the view shell never loads. A window
+// that starts in the old layout has them before its first render, so it
+// still mounts whole; a failed load is shown by the window itself.
+const oldLayout = view !== null || loadPreferences().view.viewShell ? null : loadOldLayout().catch(() => null);
+const mainWindow = view ?? Promise.all([import("./app/App"), oldLayout]).then(([{ App }]) => <App />);
 void Promise.all([mainWindow, browse]).then(([element]) => mount(element));

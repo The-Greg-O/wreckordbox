@@ -14,6 +14,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { open, pauseButton, player, titles } from "./compactPlayer";
 import { LATTE, TOKYO_NIGHT, WHITE, announce } from "./lightPalettes";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 test.describe.configure({ timeout: 120_000 });
 
 type Look = {
@@ -50,8 +53,9 @@ const look = (field: Locator): Promise<Look> => field.evaluate((el) => {
   }
   const style = getComputedStyle(input);
   const ground = over(parse(style.backgroundColor), around);
-  // The edge as laid out: under the scale's CSS zoom the computed width reads below 1px while 1px is painted.
-  const edgeWidth = (input.offsetHeight - input.clientHeight) / 2;
+  // offsetHeight and clientHeight round independently. At 1.25 zoom the
+  // 0.8 CSS px border still paints a full pixel on each side.
+  const edgeWidth = Number.parseFloat(style.borderBottomWidth) * input.currentCSSZoom;
   const edgeColour = over(parse(style.borderBottomColor), around);
   // The field is told from its surroundings by its edge or by its own ground.
   const edge = Math.max(edgeWidth >= 1 ? contrast(edgeColour, around) : 1, contrast(ground, around));
@@ -129,7 +133,11 @@ const writeDialog = (page: Page) => page.getByRole("alertdialog", { name: /^Writ
 for (const [stop, scale] of [[2, 0.8], [4, 1], [6, 1.25]] as const) {
   test(`at scale ${scale} the staged write's Gig stick name field takes the focus and can be seen under dark and light themes`, async ({ page }) => {
     await open(page, "?writable=1", { uiScale: stop });
-    await stickTest(page).getByRole("treeitem", { name: "TEST", exact: true }).click({ button: "right" });
+    const row = stickTest(page).getByRole("treeitem", { name: "TEST", exact: true });
+    // At 1.25 the row starts below the fold. Scrolling dismisses an open menu.
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport({ ratio: 1 });
+    await row.click({ button: "right" });
     await page.getByRole("menu", { name: "Playlists" }).getByRole("menuitem", { name: "Create New Playlist" }).click();
     const field = () => writeDialog(page).getByRole("textbox", { name: "Type TEST to unlock it" });
     // The dialog asks for the name: the field has the focus, and what is typed lands in it.

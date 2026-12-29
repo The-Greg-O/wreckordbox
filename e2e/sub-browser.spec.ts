@@ -133,7 +133,7 @@ test("tracks drag between the two playlist lists", async ({ page }) => {
   await mainTree.getByRole("treeitem").filter({ hasText: "All Tracks" }).first().click();
   const firstTitle = await mainRows.first().locator('[data-col="title"]').innerText();
   await mainRows.first().dragTo(right);
-  await expect(panel.getByTestId("browser-title")).toContainText("New playlist (1 Tracks)");
+  await expect(panel.getByTestId("browser-title")).toContainText("New playlist (1 Track)");
   await expect(rightRows.first().locator('[data-col="title"]')).toHaveText(firstTitle.trim());
 
   await mainTree.getByRole("treeitem").filter({ hasText: "Melodic Vox" }).first().click();
@@ -161,7 +161,7 @@ test("the right playlist owns its track actions and drives Information", async (
   await mainTree.getByRole("treeitem").filter({ hasText: "All Tracks" }).first().click();
   const title = (await mainRows.first().locator('[data-col="title"]').innerText()).trim();
   await mainRows.first().dragTo(right);
-  await expect(panel.getByTestId("browser-title")).toHaveText("New playlist (1 Tracks)");
+  await expect(panel.getByTestId("browser-title")).toHaveText("New playlist (1 Track)");
 
   // A right-side selection is the active selection for Information.
   await page.getByRole("toolbar", { name: "Browser panels" })

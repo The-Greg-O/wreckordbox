@@ -25,11 +25,15 @@ use crate::{Deck, DeckError, DeckEvent, EventSink};
 
 /// What the control side asks a deck to do.
 pub enum Command {
-    Load { request: u64, path: PathBuf },
-    /// Both play and pause are already in the clock when this arrives; the
-    /// command exists to wake the thread from its blocking wait.
+    Load {
+        request: u64,
+        path: PathBuf,
+    },
+    /// Wake the decode thread after an immediate control-side clock change.
     Wake,
-    Seek(u64),
+    Play(u64),
+    Pause,
+    Seek(u64, u64),
     /// A drag has started. The deck decodes a window around the playhead and
     /// starts producing from it at whatever rate the drag asks for.
     ScrubBegin,
@@ -119,7 +123,10 @@ pub fn spawn(
             let mut worker = Worker::new(deck, worker_clock, producer, device_rate, events);
             worker.run(&rx);
         })?;
-    Ok(DeckHandle { commands: tx, clock })
+    Ok(DeckHandle {
+        commands: tx,
+        clock,
+    })
 }
 
 struct Worker {
@@ -130,6 +137,7 @@ struct Worker {
     events: EventSink,
     streamer: Option<Streamer>,
     generation: u32,
+    failed: bool,
     /// The read head, present only while a drag is running.
     scrubber: Option<Scrubber>,
     /// When the pointer last reported, so the next one can be timed.
@@ -204,6 +212,7 @@ impl Worker {
             events,
             streamer: None,
             generation: 0,
+            failed: false,
             scrubber: None,
             last_report: None,
             window: PcmWindow::empty(),
@@ -268,7 +277,7 @@ impl Worker {
     fn handle(&mut self, command: Command) -> bool {
         match command {
             Command::Load { request, path } => self.load(request, &path),
-            Command::Seek(frame) => self.seek(frame),
+            Command::Seek(frame, previous) => self.seek(frame, previous),
             Command::ScrubBegin => self.scrub_begin(),
             Command::ScrubTo(frame, pre_roll, at) => self.scrub_to(frame, pre_roll, at),
             Command::ScrubEnd => self.scrub_end(),
@@ -294,6 +303,37 @@ impl Worker {
                 }
             }
             Command::Unload => self.unload(),
+            Command::Play(delay) => {
+                // Play at the end starts the track over. `Engine::play` sends
+                // the seek to zero itself when its clock already says so, but
+                // a drag released at the end is only parked there when this
+                // thread handles `ScrubEnd`, so a PLAY pressed straight after
+                // arrives here with the file spent and no seek ahead of it.
+                // Back to zero before playing, never after: the callback
+                // would take a playing deck with nothing left for the end of
+                // the track and stop it as played out.
+                let total = self.clock.total();
+                if !self.failed
+                    && self.input_finished()
+                    && total > 0
+                    && self.clock.position() >= total
+                {
+                    self.clock.bump_generation();
+                    self.seek(0, self.clock.position());
+                }
+                // Reassert in command order: a seek to the end queued just
+                // before Play must not cancel the later transport request.
+                self.clock.set_playing(true);
+                self.clock.set_start_in(delay);
+                if self.failed {
+                    let at = self.clock.position();
+                    self.seek(at, at);
+                }
+            }
+            Command::Pause => {
+                self.clock.set_playing(false);
+                self.clock.set_start_in(0);
+            }
             Command::Wake => {}
             Command::Quit => return false,
         }
@@ -306,6 +346,11 @@ impl Worker {
         if self.clock.requested_load() != request {
             return;
         }
+        self.failed = false;
+        self.scrubber = None;
+        self.last_report = None;
+        self.window = PcmWindow::empty();
+        self.clock.set_scrubbing(false);
         self.clock.set_start_in(0);
         self.clock.set_loop(None);
         self.clock.set_playing(false);
@@ -360,7 +405,11 @@ impl Worker {
 
     /// The loop the deck is inside, if it is inside one.
     fn active_loop(&self) -> Option<(u64, u64)> {
-        if self.clock.looping() { self.clock.loop_range() } else { None }
+        if self.clock.looping() {
+            self.clock.loop_range()
+        } else {
+            None
+        }
     }
 
     /// Back to the loop's in point with the stretcher emptied, quietly: no
@@ -373,7 +422,9 @@ impl Worker {
     /// nothing is reset; see `wrap_input`.
     fn loop_jump(&mut self, frame: u64) {
         self.forget_input();
-        let Some(streamer) = self.streamer.as_mut() else { return };
+        let Some(streamer) = self.streamer.as_mut() else {
+            return;
+        };
         match streamer.seek(frame) {
             Ok(landed) => {
                 self.clock.set_end_of_stream(false);
@@ -384,12 +435,31 @@ impl Worker {
         }
     }
 
-    /// Tells the interface that the file could not be read.
-    fn report(&self, e: &DeckError) {
+    /// Stop once, discard queued audio, and leave Play able to retry from
+    /// the last good position. Never spin on a failing decoder every block.
+    fn report(&mut self, e: &DeckError) {
+        let already_failed = self.failed;
+        self.failed = true;
+        self.clock.set_playing(false);
+        self.clock.set_start_in(0);
+        self.clock.set_scrubbing(false);
+        self.clock.set_pre_roll(0);
+        self.clock.set_looping(false);
+        self.clock.set_end_of_stream(false);
+        self.scrubber = None;
+        self.last_report = None;
+        self.window = PcmWindow::empty();
+        self.forget_loop_audio();
+        self.restart_stretch();
+        self.generation = self.clock.bump_generation();
+        if already_failed {
+            return;
+        }
+        tracing::warn!(error = %e, "deck playback stopped");
         (self.events)(DeckEvent::Error {
             deck: self.deck,
             load_id: self.clock.load_id(),
-            message: e.to_string(),
+            message: "Playback stopped because this part of the audio could not be read. Press Play to retry, or load another track.".to_owned(),
         });
     }
 
@@ -420,7 +490,9 @@ impl Worker {
     /// Input already past the out point is not held to it: it was read before
     /// the loop was set, and the head deals with that when it gets there.
     fn input_room(&self, wanted: usize) -> usize {
-        let Some((_, to)) = self.active_loop() else { return wanted };
+        let Some((_, to)) = self.active_loop() else {
+            return wanted;
+        };
         let at = self.input_at();
         if at >= to {
             return wanted;
@@ -436,7 +508,9 @@ impl Worker {
     /// and the head going round has to empty the stretcher (`wrap_head`).
     /// False when the file could not be read.
     fn wrap_input(&mut self, stretching: bool) -> bool {
-        let Some((from, to)) = self.active_loop() else { return true };
+        let Some((from, to)) = self.active_loop() else {
+            return true;
+        };
         let at = self.input_at();
         if at < to || (stretching && at > to) {
             return true;
@@ -448,7 +522,9 @@ impl Worker {
             self.from_loop_audio = (!self.loop_audio.is_empty()).then_some(0);
         } else {
             self.from_loop_audio = None;
-            let Some(streamer) = self.streamer.as_mut() else { return false };
+            let Some(streamer) = self.streamer.as_mut() else {
+                return false;
+            };
             if let Err(e) = streamer.seek(from) {
                 self.clock.set_end_of_stream(true);
                 self.report(&e);
@@ -467,14 +543,18 @@ impl Worker {
     fn decode_loop_audio(&mut self, from: u64, to: u64) -> bool {
         self.from_loop_audio = None;
         self.loop_audio_range = None;
-        let Some(streamer) = self.streamer.as_mut() else { return false };
+        let Some(streamer) = self.streamer.as_mut() else {
+            return false;
+        };
         let length = usize::try_from(to - from).unwrap_or(0);
         self.loop_audio.clear();
         self.loop_audio.resize(length * 2, 0.0);
         let mut filled = 0;
         let mut failed = streamer.seek(from).err();
         while failed.is_none() && filled < length {
-            let Some(rest) = self.loop_audio.get_mut(filled * 2..) else { break };
+            let Some(rest) = self.loop_audio.get_mut(filled * 2..) else {
+                break;
+            };
             match streamer.fill(rest) {
                 Ok(0) => break,
                 Ok(frames) => filled += frames,
@@ -500,9 +580,10 @@ impl Worker {
         if let (Some(at), Some((from, _))) = (self.from_loop_audio, self.loop_audio_range) {
             let held = self.loop_audio.len() / 2;
             let frames = room.min(held.saturating_sub(at));
-            if let (Some(src), Some(dst)) =
-                (self.loop_audio.get(at * 2..(at + frames) * 2), out.get_mut(..frames * 2))
-            {
+            if let (Some(src), Some(dst)) = (
+                self.loop_audio.get(at * 2..(at + frames) * 2),
+                out.get_mut(..frames * 2),
+            ) {
                 dst.copy_from_slice(src);
             }
             // Past the end of what is held, the streamer is already there.
@@ -535,12 +616,24 @@ impl Worker {
         self.from_loop_audio.is_none() && self.streamer.as_ref().is_some_and(Streamer::finished)
     }
 
-    fn seek(&mut self, frame: u64) {
+    fn seek(&mut self, frame: u64, previous: u64) {
         self.forget_input();
-        let Some(streamer) = self.streamer.as_mut() else { return };
+        let Some(streamer) = self.streamer.as_mut() else {
+            return;
+        };
         match streamer.seek(frame) {
             Ok(landed) => {
-                self.clock.set_end_of_stream(false);
+                let ended = streamer.finished();
+                self.failed = false;
+                if ended {
+                    // A deliberate seek is not natural play-out: it must
+                    // not trigger continuous-play or repeat in the window.
+                    // Stopped before the end is announced, or the callback
+                    // could take it for one in between.
+                    self.clock.set_playing(false);
+                    self.clock.set_start_in(0);
+                }
+                self.clock.set_end_of_stream(ended);
                 // The position first, then the generation: the callback reads
                 // them in that order, and must never take a new generation's
                 // blocks while still believing the old position.
@@ -553,7 +646,10 @@ impl Worker {
                 // would start a second changeover for one seek.
                 self.generation = self.clock.generation();
             }
-            Err(e) => self.report(&e),
+            Err(e) => {
+                self.clock.set_position(previous);
+                self.report(&e);
+            }
         }
     }
 
@@ -587,7 +683,11 @@ impl Worker {
 
     /// Whichever of the two is in the path.
     fn stretcher(&mut self) -> &mut dyn Stretcher {
-        if self.keylock_in_path() { &mut *self.keylock } else { &mut self.varispeed }
+        if self.keylock_in_path() {
+            &mut *self.keylock
+        } else {
+            &mut self.varispeed
+        }
     }
 
     /// Empties both, so nothing of the last position or the last mode is
@@ -619,7 +719,8 @@ impl Worker {
 
     /// Starts a drag: the head begins where the playhead is.
     fn scrub_begin(&mut self) {
-        if self.streamer.is_none() {
+        if self.failed || self.streamer.is_none() {
+            self.clock.set_scrubbing(false);
             return;
         }
         let at = self.clock.position();
@@ -634,10 +735,12 @@ impl Worker {
         // of the drag seeks from there.
         self.forget_input();
         self.fill_window(at);
-        self.clock.set_scrubbing(true);
+        self.clock.set_scrubbing(!self.failed);
     }
 
     fn scrub_to(&mut self, frame: u64, pre_roll: u64, at: Instant) {
+        let total = self.clock.total();
+        let frame = if total > 0 { frame.min(total) } else { frame };
         self.clock.set_pre_roll(pre_roll);
         // Output frames since the report before this one, which is what the
         // head's speed is measured over. Nothing for the first report of a
@@ -665,12 +768,23 @@ impl Worker {
         // so it has to be put where the drag finished before playback resumes.
         let total = self.clock.total();
         let at = if total > 0 {
-            scrubber.target().min(total)
+            let at = scrubber.target().min(total);
+            // A release within a millisecond of the end is at the end. The
+            // window sends its duration in milliseconds, rounded on release,
+            // and back in frames that lands up to half a millisecond short
+            // (one frame short even unrounded, for some lengths): PLAY would
+            // then play those few frames and stop as played out, instead of
+            // starting the track over as PLAY at the end does.
+            if total - at <= u64::from(self.device_rate / 1000) {
+                total
+            } else {
+                at
+            }
         } else {
             scrubber.target()
         };
         self.clock.bump_generation();
-        self.seek(at);
+        self.seek(at, self.clock.position());
         self.clock.set_scrubbing(false);
     }
 
@@ -679,23 +793,31 @@ impl Worker {
     /// One demuxer seek and a few seconds of decoding, which is what buys the
     /// thousands of reads a drag makes without touching the file again.
     fn fill_window(&mut self, at: u64) {
-        let Some(streamer) = self.streamer.as_mut() else { return };
+        let Some(streamer) = self.streamer.as_mut() else {
+            return;
+        };
         let start = at.saturating_sub(WINDOW_REACH);
-        if streamer.seek(start).is_err() {
-            self.window = PcmWindow::empty();
+        if let Err(e) = streamer.seek(start) {
+            self.report(&e);
             return;
         }
         let wanted = (WINDOW_REACH * 2) as usize;
         let mut samples = vec![0.0_f32; wanted * 2];
         let mut filled = 0_usize;
         while filled < wanted {
-            let Some(chunk) = samples.get_mut(filled * 2..) else { break };
+            let Some(chunk) = samples.get_mut(filled * 2..) else {
+                break;
+            };
             // A short read or a decode error both mean the window is as long
             // as it is going to get; a drag past its end hears silence, which
             // is what the end of a record sounds like.
             match streamer.fill(chunk) {
                 Ok(frames) if frames > 0 => filled += frames,
-                _ => break,
+                Ok(_) => break,
+                Err(e) => {
+                    self.report(&e);
+                    return;
+                }
             }
         }
         samples.truncate(filled * 2);
@@ -703,7 +825,12 @@ impl Worker {
         // either the window can go no further, and the head is not asked to
         // keep a margin from an edge that is the track's own.
         let at_end = filled < wanted;
-        self.window = PcmWindow { start, samples, at_start: start == 0, at_end };
+        self.window = PcmWindow {
+            start,
+            samples,
+            at_start: start == 0,
+            at_end,
+        };
     }
 
     /// One block of a drag. False when there is nothing to add.
@@ -716,7 +843,9 @@ impl Worker {
             return false;
         }
         let generation = self.generation;
-        let Some(scrubber) = self.scrubber.as_mut() else { return false };
+        let Some(scrubber) = self.scrubber.as_mut() else {
+            return false;
+        };
         // Nothing until the pointer has said where it is going. Producing
         // at-rest blocks in the meantime fills the ring with silence, and that
         // silence has to play out before the first sound of the drag.
@@ -730,7 +859,9 @@ impl Worker {
         if !comfortable {
             self.fill_window(at);
         }
-        let Some(scrubber) = self.scrubber.as_mut() else { return false };
+        let Some(scrubber) = self.scrubber.as_mut() else {
+            return false;
+        };
         let mut block = Block::empty(generation, scrubber.cursor());
         let frames = scrubber.render(&self.window, &mut block.samples);
         block.frames = u16::try_from(frames.min(BLOCK_FRAMES)).unwrap_or(0);
@@ -739,6 +870,9 @@ impl Worker {
 
     /// Decodes one block into the ring. False when there is nothing to add.
     fn produce(&mut self) -> bool {
+        if self.failed {
+            return false;
+        }
         if self.scrubber.is_some() {
             return self.produce_scrub();
         }
@@ -782,7 +916,9 @@ impl Worker {
         // Only up to the out point, so the next block is the in point: a
         // block that ran past it would play the audio beyond the loop first,
         // and a loop shorter than a block would play a block long.
-        let Some((start, frames)) = self.read_input(&mut block.samples) else { return false };
+        let Some((start, frames)) = self.read_input(&mut block.samples) else {
+            return false;
+        };
         if frames == 0 {
             if self.input_finished() {
                 self.clock.set_end_of_stream(true);
@@ -824,7 +960,9 @@ impl Worker {
             if !self.top_up_stretcher() {
                 break;
             }
-            let Some(rest) = block.samples.get_mut(frames * 2..limit * 2) else { break };
+            let Some(rest) = block.samples.get_mut(frames * 2..limit * 2) else {
+                break;
+            };
             let got = self.stretcher().pull(rest);
             if got == 0 {
                 break;
@@ -849,13 +987,21 @@ impl Worker {
     /// over by less than one frame's worth of tempo, which `wrap_head` carries
     /// into the next pass rather than dropping.
     fn block_limit(&self, tempo: f64) -> usize {
-        let out = self.wraps.front().map(|&(_, to)| to).or_else(|| self.active_loop().map(|(_, to)| to));
+        let out = self
+            .wraps
+            .front()
+            .map(|&(_, to)| to)
+            .or_else(|| self.active_loop().map(|(_, to)| to));
         let Some(to) = out else { return BLOCK_FRAMES };
         let left = to as f64 - self.head;
         if left <= 0.0 || tempo <= 0.0 {
             return BLOCK_FRAMES;
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "positive, and clamped to a block")]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positive, and clamped to a block"
+        )]
         let frames = (left / tempo).ceil().min(BLOCK_FRAMES as f64) as usize;
         frames.clamp(1, BLOCK_FRAMES)
     }
@@ -901,7 +1047,9 @@ impl Worker {
                 let mut feed = std::mem::take(&mut self.feed);
                 let read = self.read_input(&mut feed);
                 self.feed = feed;
-                let Some((_, frames)) = read else { return false };
+                let Some((_, frames)) = read else {
+                    return false;
+                };
                 if frames == 0 {
                     if self.input_finished() {
                         self.clock.set_end_of_stream(true);
@@ -915,9 +1063,14 @@ impl Worker {
             // so the buffer can be lent to the stretcher without copying it:
             // one method borrowing all of `self` would have meant a fresh
             // allocation for every block a stretched deck plays.
-            let stretcher: &mut dyn Stretcher =
-                if self.master_tempo || self.key_shift != 0 { &mut *self.keylock } else { &mut self.varispeed };
-            let Some(from) = self.feed.get(..take * 2) else { break };
+            let stretcher: &mut dyn Stretcher = if self.master_tempo || self.key_shift != 0 {
+                &mut *self.keylock
+            } else {
+                &mut self.varispeed
+            };
+            let Some(from) = self.feed.get(..take * 2) else {
+                break;
+            };
             let taken = stretcher.feed(from);
             // What was not taken stays at the front for the next pass.
             self.feed.copy_within(taken * 2..self.fed * 2, 0);
@@ -1016,7 +1169,7 @@ mod tests {
         worker: Worker,
         clock: Arc<DeckClock>,
         ring: rtrb::Consumer<Block>,
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
     }
 
     impl Rig {
@@ -1031,7 +1184,10 @@ mod tests {
             let clock = Arc::new(DeckClock::default());
             let (producer, ring) = rtrb::RingBuffer::<Block>::new(RING_BLOCKS);
             let events: EventSink = Arc::new(|event| {
-                assert!(!matches!(event, DeckEvent::Error { .. }), "the deck reported {event:?}");
+                assert!(
+                    !matches!(event, DeckEvent::Error { .. }),
+                    "the deck reported {event:?}"
+                );
             });
             let mut worker = Worker::new(Deck::A, Arc::clone(&clock), producer, RATE, events);
             clock.request_load(1);
@@ -1039,7 +1195,12 @@ mod tests {
             assert!(clock.loaded(), "the fixture did not load");
             worker.handle(Command::SetTempo(tempo));
             worker.handle(Command::SetMasterTempo(master_tempo));
-            Self { worker, clock, ring, _dir: dir }
+            Self {
+                worker,
+                clock,
+                ring,
+                dir,
+            }
         }
 
         /// Sets a loop and sends the head to its in point, as the engine does.
@@ -1047,12 +1208,16 @@ mod tests {
             self.clock.set_loop(Some((from, to)));
             self.clock.set_looping(true);
             self.clock.bump_generation();
-            self.worker.handle(Command::Seek(from));
+            self.worker
+                .handle(Command::Seek(from, self.clock.position()));
         }
 
         /// Everything the decode thread queues, until at least `frames`.
         fn render(&mut self, frames: usize) -> Render {
-            let mut out = Render { frames: Vec::new(), blocks: Vec::new() };
+            let mut out = Render {
+                frames: Vec::new(),
+                blocks: Vec::new(),
+            };
             let mut idle = 0;
             while out.frames.len() < frames {
                 let produced = self.worker.produce();
@@ -1060,12 +1225,113 @@ mod tests {
                 while let Ok(block) = self.ring.pop() {
                     popped = true;
                     out.blocks.push((block.position, usize::from(block.frames)));
-                    out.frames.extend(block.filled().chunks_exact(2).map(|frame| source(frame[0])));
+                    out.frames
+                        .extend(block.filled().chunks_exact(2).map(|frame| source(frame[0])));
                 }
                 idle = if produced || popped { 0 } else { idle + 1 };
-                assert!(idle < 4, "the deck stopped producing after {} frames", out.frames.len());
+                assert!(
+                    idle < 4,
+                    "the deck stopped producing after {} frames",
+                    out.frames.len()
+                );
             }
             out
+        }
+    }
+
+    #[test]
+    fn decoder_failure_stops_once_at_the_last_good_position_and_play_can_retry() {
+        let mut rig = Rig::new(1.0, false);
+        let path = rig.dir.path().join("staircase.wav");
+        // The demuxer still knows its bounds, but the worker has no declared
+        // length to clamp against. This provokes the real out-of-range error.
+        rig.worker.streamer = Some(Streamer::open(&path, RATE).unwrap().without_length());
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        rig.worker.events = Arc::new(move |event| seen.lock().unwrap().push(event));
+        let last_good = 4096;
+        rig.clock.set_position(last_good);
+        rig.clock.set_playing(true);
+        rig.clock.set_loop(Some((100, 200)));
+        rig.clock.set_looping(true);
+        rig.clock.set_position(u64::MAX);
+        rig.clock.bump_generation();
+        rig.worker.handle(Command::Seek(u64::MAX, last_good));
+        assert!(!rig.clock.playing());
+        assert!(!rig.clock.scrubbing());
+        assert!(!rig.clock.looping());
+        assert!(rig.clock.loaded());
+        assert_eq!(rig.clock.position(), last_good);
+        for _ in 0..100 {
+            assert!(!rig.worker.produce());
+        }
+        let errors = events.lock().unwrap();
+        assert_eq!(
+            errors.len(),
+            1,
+            "a stopped decoder must not emit repeated errors"
+        );
+        assert!(matches!(&errors[0], DeckEvent::Error { message, .. }
+            if message.contains("Press Play to retry") && !message.contains("timestamp")));
+        drop(errors);
+        rig.worker.handle(Command::Play(0));
+        assert!(rig.clock.playing());
+        assert_eq!(rig.clock.position(), last_good);
+        let render = rig.render(BLOCK_FRAMES);
+        assert_eq!(render.frames[0], last_good as f64);
+        // Loading another file also resets the failed state and its buffers.
+        rig.worker
+            .report(&DeckError::Decode("unreadable packet".to_owned()));
+        rig.clock.request_load(2);
+        rig.worker.load(2, &path);
+        assert!(rig.clock.loaded());
+        assert!(!rig.worker.failed);
+        assert_eq!(rig.clock.position(), 0);
+        rig.worker.handle(Command::Play(0));
+        assert!(rig.worker.produce());
+    }
+
+    /// A drag released at the very end and PLAY pressed straight after.
+    ///
+    /// `Engine::play` only queues the seek back to zero when the clock already
+    /// says the deck is at its end, and after a drag it is the decode thread
+    /// that says so, when it handles `ScrubEnd`. Pressed before then, the
+    /// commands arrive as here: the drag's end, then Play, with no seek
+    /// between them. The deck must start over from zero, as it does after a
+    /// track plays out, rather than "play" an exhausted file and stop dead.
+    ///
+    /// Released past the end, one frame short of it and half a millisecond
+    /// short of it: the last two are what the window's duration in
+    /// milliseconds comes back as, unrounded and rounded.
+    #[test]
+    fn play_queued_behind_a_drag_released_at_the_end_starts_over_from_zero() {
+        for aim in [TOTAL + 10_000, TOTAL - 1, TOTAL - u64::from(RATE / 2000)] {
+            let mut rig = Rig::new(1.0, false);
+            rig.clock.set_scrubbing(true);
+            rig.worker.handle(Command::ScrubBegin);
+            rig.worker.handle(Command::ScrubTo(aim, 0, Instant::now()));
+            rig.clock.set_scrubbing(false);
+            rig.worker.handle(Command::ScrubEnd);
+            rig.worker.handle(Command::Wake);
+            assert_eq!(rig.clock.position(), TOTAL, "aimed at {aim}");
+            assert!(rig.clock.end_of_stream(), "aimed at {aim}");
+            // What `Engine::play` does when it has not yet seen the end.
+            rig.clock.set_start_in(0);
+            rig.clock.set_playing(true);
+            rig.worker.handle(Command::Play(0));
+
+            assert!(rig.clock.playing(), "aimed at {aim}: the deck stopped");
+            assert!(
+                !rig.clock.end_of_stream(),
+                "aimed at {aim}: the deck is still at its end"
+            );
+            assert_eq!(rig.clock.position(), 0, "aimed at {aim}");
+            let render = rig.render(BLOCK_FRAMES * 4);
+            assert_eq!(
+                render.frames[0], 0.0,
+                "aimed at {aim}: playback did not start from zero"
+            );
+            assert_eq!(render.blocks[0].0, 0, "aimed at {aim}");
         }
     }
 
@@ -1092,11 +1358,18 @@ mod tests {
             let mut rig = Rig::new(1.0, false);
             rig.set_loop(FROM, FROM + length);
             let render = rig.render(40 * BLOCK_FRAMES);
-            let expected: Vec<f64> =
-                (0..render.frames.len() as u64).map(|i| (FROM + i % length) as f64).collect();
-            assert_eq!(render.frames, expected, "a {length}-frame loop did not play its own frames");
+            let expected: Vec<f64> = (0..render.frames.len() as u64)
+                .map(|i| (FROM + i % length) as f64)
+                .collect();
+            assert_eq!(
+                render.frames, expected,
+                "a {length}-frame loop did not play its own frames"
+            );
             assert!(
-                render.blocks.iter().all(|&(at, frames)| at >= FROM && at + frames as u64 <= FROM + length),
+                render
+                    .blocks
+                    .iter()
+                    .all(|&(at, frames)| at >= FROM && at + frames as u64 <= FROM + length),
                 "a block ran past the out point: {:?}",
                 render.blocks
             );
@@ -1125,9 +1398,14 @@ mod tests {
                     "a {length}-frame loop at {tempo} went round at {periods:?}, not every {ideal:.2}"
                 );
                 let mean = periods.iter().sum::<usize>() as f64 / periods.len() as f64;
-                assert!((mean - ideal).abs() < 0.05, "a {length}-frame loop at {tempo} averaged {mean:.3}, not {ideal:.3}");
+                assert!(
+                    (mean - ideal).abs() < 0.05,
+                    "a {length}-frame loop at {tempo} averaged {mean:.3}, not {ideal:.3}"
+                );
                 // And nothing from outside the loop reaches the stretcher.
-                let (lo, hi) = settled.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &f| (lo.min(f), hi.max(f)));
+                let (lo, hi) = settled
+                    .iter()
+                    .fold((f64::MAX, f64::MIN), |(lo, hi), &f| (lo.min(f), hi.max(f)));
                 assert!(
                     lo >= FROM as f64 - 0.5 && hi <= (FROM + length) as f64,
                     "a {length}-frame loop at {tempo} played frames {lo}..{hi}"
@@ -1150,9 +1428,15 @@ mod tests {
             let mut passes = 0;
             let mut last = FROM as f64;
             for &(at, frames) in &render.blocks {
-                assert!(at >= FROM && at < FROM + length, "a block started at {at}, outside the loop");
+                assert!(
+                    at >= FROM && at < FROM + length,
+                    "a block started at {at}, outside the loop"
+                );
                 let reach = at as f64 + frames as f64 * f64::from(tempo);
-                assert!(reach < (FROM + length) as f64 + f64::from(tempo), "a block ran to {reach}, past the out point");
+                assert!(
+                    reach < (FROM + length) as f64 + f64::from(tempo),
+                    "a block ran to {reach}, past the out point"
+                );
                 // Started behind where the last one reached: gone round.
                 if (at as f64) < last - 1.0 {
                     passes += 1;
@@ -1177,9 +1461,13 @@ mod tests {
         let mut rig = Rig::with_length(1.0, false, length + 2 * FROM);
         rig.set_loop(FROM, FROM + length);
         let render = rig.render(length as usize + 20 * BLOCK_FRAMES);
-        let expected: Vec<f64> =
-            (0..render.frames.len() as u64).map(|i| ((FROM + i % length) % STEPS) as f64).collect();
-        assert!(render.frames == expected, "a {length}-frame loop did not go round on its in point");
+        let expected: Vec<f64> = (0..render.frames.len() as u64)
+            .map(|i| ((FROM + i % length) % STEPS) as f64)
+            .collect();
+        assert!(
+            render.frames == expected,
+            "a {length}-frame loop did not go round on its in point"
+        );
     }
 
     /// EXIT with passes of the loop already in the stretcher: those still
@@ -1195,7 +1483,10 @@ mod tests {
             rig.clock.set_looping(false);
             let render = rig.render(40 * BLOCK_FRAMES);
             let &(at, frames) = render.blocks.last().unwrap();
-            assert!(at > FROM + length, "at {tempo} the head stayed in the loop after EXIT: {at}");
+            assert!(
+                at > FROM + length,
+                "at {tempo} the head stayed in the loop after EXIT: {at}"
+            );
             // The last block's audio is where its position says it is, to
             // within the tempo smoothing's head start and one interpolation.
             let heard = render.frames[render.frames.len() - frames];
@@ -1204,8 +1495,18 @@ mod tests {
                 "at {tempo} the head said {at} while the audio was at {heard}"
             );
             // And the audio ran on from the out point without a gap or a jump.
-            let after: Vec<f64> = render.frames.iter().copied().skip_while(|&f| f < (FROM + length) as f64 - 1.0).collect();
-            assert!(after.windows(2).all(|pair| pair[1] > pair[0] && pair[1] - pair[0] < 2.0), "at {tempo} the audio jumped after EXIT");
+            let after: Vec<f64> = render
+                .frames
+                .iter()
+                .copied()
+                .skip_while(|&f| f < (FROM + length) as f64 - 1.0)
+                .collect();
+            assert!(
+                after
+                    .windows(2)
+                    .all(|pair| pair[1] > pair[0] && pair[1] - pair[0] < 2.0),
+                "at {tempo} the audio jumped after EXIT"
+            );
         }
     }
 }

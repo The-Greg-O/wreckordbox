@@ -432,7 +432,7 @@ fn tracks_with_no_intensity_or_key_are_named_and_the_plan_follows_the_shape() {
     let file = recipe(
         &sandbox,
         "rise.toml",
-        "version = 1\nname = \"Rise\"\ntracks = 2\n[intensity]\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+        "version = 1\nname = \"Rise\"\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
     );
     let built = build(&sandbox, &file, &[&loud_id, &unmeasured, &quiet_id]);
     assert!(built.status.success(), "{}", built.stderr);
@@ -511,4 +511,602 @@ fn a_pool_from_a_playlist_and_an_unknown_track_is_refused() {
     assert_eq!(refused.error_json()["error"]["code"], "track_not_found");
     let none = sandbox.cli(&["--json", "set-plan", "build", file.to_str().unwrap()]);
     assert!(!none.status.success(), "a pool must be named");
+}
+
+/// A Recipe as one was written before Recipes said which Intensity method
+/// version their numbers are for: version 2's compressed scale.
+const UNMARKED: &str = "version = 1\nname = \"Old numbers\"\ntracks = 2\n[intensity]\nshape = [{ at = 0, intensity = 0.70 }, { at = 1, intensity = 0.87 }]\nmax_step = 0.2\n";
+
+/// Imports a quiet and a loud track and measures both; their identifiers.
+fn quiet_and_loud(sandbox: &Sandbox) -> (String, String) {
+    let quiet = sandbox.path().join("audio/quiet.wav");
+    let loud = sandbox.path().join("audio/loud.wav");
+    write_wav(&quiet, 6, false);
+    write_wav(&loud, 6, true);
+    let (mut quiet_id, mut loud_id) = (String::new(), String::new());
+    sandbox.edit(|writer| {
+        quiet_id = writer.import_file(&quiet).unwrap();
+        loud_id = writer.import_file(&loud).unwrap();
+    });
+    ok(
+        sandbox,
+        &["--json", "intensity", "measure", &loud_id, &quiet_id],
+    );
+    (quiet_id, loud_id)
+}
+
+#[test]
+fn a_recipe_whose_intensity_numbers_are_not_marked_for_this_version_is_refused_with_how_to_convert_them(
+) {
+    let sandbox = Sandbox::new();
+    let (quiet, loud) = quiet_and_loud(&sandbox);
+    let old = recipe(&sandbox, "old.toml", UNMARKED);
+    let old_path = old.to_str().unwrap();
+
+    // `check` fails and says, in words, what to do.
+    let checked = sandbox.cli(&["set-plan", "check", old_path]);
+    assert!(!checked.status.success(), "{}", checked.stdout);
+    let said = format!("{}{}", checked.stdout, checked.stderr);
+    for needle in [
+        "line 4",
+        "version 2 or earlier",
+        "this build measures version 3",
+        "0.70, 0.75, 0.79, 0.83 and 0.87 are version 3's 0.41, 0.50, 0.61, 0.74 and 0.85",
+        "max_step of 0.2 becomes about 0.5",
+        "`version = 3` under [intensity]",
+    ] {
+        assert!(said.contains(needle), "{needle:?} in {said}");
+    }
+    let checked = sandbox.cli(&["--json", "set-plan", "check", old_path]);
+    assert_eq!(checked.json()["valid"], false);
+
+    // `build` refuses: no plan is built from numbers read on the wrong scale.
+    let refused = build(&sandbox, &old, &[&quiet, &loud]);
+    assert!(!refused.status.success());
+    let error = &refused.error_json()["error"];
+    assert_eq!(error["code"], "recipe_invalid");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("0.41, 0.50, 0.61, 0.74 and 0.85"),
+        "{error}"
+    );
+    // Marked for the older version: refused the same way, on the marker.
+    let marked_old = recipe(
+        &sandbox,
+        "marked-old.toml",
+        &UNMARKED.replace("[intensity]\n", "[intensity]\nversion = 2\n"),
+    );
+    let refused = build(&sandbox, &marked_old, &[&quiet, &loud]);
+    assert!(!refused.status.success());
+    assert!(
+        refused.error_json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("written for method version 2"),
+        "{}",
+        refused.stderr
+    );
+    let listed = ok(&sandbox, &["--json", "set-plan", "list"]);
+    assert_eq!(listed["set_plans"], serde_json::json!([]), "nothing kept");
+
+    // Converted and marked, it builds, and the plan says which version its
+    // Intensity values are of.
+    let converted = recipe(
+        &sandbox,
+        "converted.toml",
+        "version = 1\nname = \"New numbers\"\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.41 }, { at = 1, intensity = 0.85 }]\n",
+    );
+    let built = build(&sandbox, &converted, &[&quiet, &loud]);
+    assert!(built.status.success(), "{}", built.stderr);
+    let kept = built.json();
+    assert_eq!(kept["set_plan"]["plan"]["intensity_version"], 3, "{kept}");
+    let id = kept["set_plan"]["id"].to_string();
+    let shown = sandbox.cli(&["set-plan", "show", &id]);
+    assert!(
+        shown
+            .stdout
+            .contains("Intensity values are of method version 3."),
+        "{}",
+        shown.stdout
+    );
+    // A Recipe with no Intensity shape needs no marker and plans on none.
+    let plain = recipe(&sandbox, "plain.toml", "version = 1\ntracks = 2\n[tempo]\n");
+    let built = build(&sandbox, &plain, &[&quiet, &loud]);
+    assert!(built.status.success(), "{}", built.stderr);
+    assert_eq!(
+        built.json()["set_plan"]["plan"]["intensity_version"],
+        Value::Null
+    );
+}
+
+#[test]
+fn a_pool_track_measured_by_an_older_version_is_named_as_waiting_and_never_used() {
+    use wreckordbox_sidecar::{Fingerprint, Kind, NewFact, Sidecar, Source, SourceKind};
+
+    let sandbox = Sandbox::new();
+    let (quiet, loud) = quiet_and_loud(&sandbox);
+    let waiting_file = sandbox.path().join("audio/waiting.wav");
+    write_wav(&waiting_file, 7, true);
+    let mut waiting = String::new();
+    stop_service(&sandbox);
+    sandbox.edit(|writer| waiting = writer.import_file(&waiting_file).unwrap());
+    let measured = ok(&sandbox, &["--json", "intensity", "measure", &waiting]);
+    let fingerprint = measured["tracks"][0]["fingerprint"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    stop_service(&sandbox);
+    // As a Library measured by method version 2 holds it: the track's
+    // Measurement of this audio is version 2's, high on that scale.
+    {
+        let sidecar = Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+        let source = Source::new(SourceKind::Tool, "wreckordbox-intensity");
+        let run = sidecar
+            .begin_run(&source, "Measured by an earlier build")
+            .unwrap();
+        sidecar
+            .record(&NewFact {
+                track_id: &waiting,
+                fingerprint: Some(&Fingerprint::from_stored(fingerprint)),
+                kind: Kind::measurement("intensity"),
+                value: serde_json::json!({
+                    "method": { "name": "wreckordbox-intensity", "version": 2 },
+                    "summary": { "intensity": 0.86, "low": 0.7, "high": 0.9 }
+                }),
+                source: &source,
+                confidence: 1.0,
+                run,
+            })
+            .unwrap();
+        sidecar.finish_run(run, "done").unwrap();
+    }
+
+    let rise = recipe(
+        &sandbox,
+        "rise.toml",
+        "version = 1\nname = \"Rise\"\ntracks = 2\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+    );
+    let built = build(&sandbox, &rise, &[&loud, &waiting, &quiet]);
+    assert!(built.status.success(), "{}", built.stderr);
+    let answer = built.json();
+    assert_eq!(
+        answer["waiting_remeasure"],
+        serde_json::json!([waiting]),
+        "{answer}"
+    );
+    let plan = &answer["set_plan"]["plan"];
+    // Its 0.86 was never read beside version 3's numbers.
+    let used: Vec<&str> = plan["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(used, [quiet.as_str(), loud.as_str()]);
+    let left = &plan["left_out"][0];
+    assert_eq!(left["id"], waiting.as_str());
+    let why = left["message"].as_str().unwrap();
+    assert!(
+        why.contains("waiting to be measured again")
+            && why.contains("method version 2")
+            && why.contains(&format!("wreckordbox intensity measure {waiting}")),
+        "{why}"
+    );
+    // In words, with the count.
+    let text = sandbox.cli(&[
+        "set-plan",
+        "build",
+        rise.to_str().unwrap(),
+        &loud,
+        &waiting,
+        &quiet,
+    ]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("1 track of the pool is waiting to be measured again")
+            && text
+                .stdout
+                .contains(&format!("wreckordbox intensity measure {waiting}")),
+        "{}",
+        text.stdout
+    );
+
+    // Measured again, it is used and nothing is waiting.
+    let again = ok(&sandbox, &["--json", "intensity", "measure", &waiting]);
+    assert_eq!(again["remeasured"], 1, "{again}");
+    assert_eq!(again["tracks"][0]["replaced_version"], 2);
+    let three = recipe(
+        &sandbox,
+        "three.toml",
+        "version = 1\ntracks = 3\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.9 }]\n",
+    );
+    let built = build(&sandbox, &three, &[&loud, &waiting, &quiet]);
+    assert!(built.status.success(), "{}", built.stderr);
+    let answer = built.json();
+    assert_eq!(answer["waiting_remeasure"], Value::Null, "{answer}");
+    assert_eq!(answer["set_plan"]["plan"]["usable"], 3);
+}
+
+#[test]
+fn a_set_plan_built_under_version_2_keeps_its_values_and_says_which_version_it_was_built_with() {
+    use wreckordbox_sidecar::set_plans::NewSetPlan;
+    use wreckordbox_sidecar::{Sidecar, Source, SourceKind};
+
+    let sandbox = Sandbox::new();
+    let ids = keyed(&sandbox);
+    // A plan as a build before this one kept it: an unmarked Recipe, and a
+    // plan with version 2's numbers and no word of the version.
+    let plan = serde_json::json!({
+        "recipe": "Old numbers",
+        "tracks": [
+            {"position": 1, "id": ids[0], "title": "Keyed 0", "at": 0.0, "bpm": 124.0, "key": "8A",
+             "intensity": 0.71, "target_intensity": 0.7, "situations": [], "genres": []},
+            {"position": 2, "id": ids[1], "title": "Keyed 1", "at": 1.0, "bpm": 125.0, "key": "9A",
+             "intensity": 0.86, "target_intensity": 0.87, "situations": [], "genres": []},
+        ],
+        "opening": [{"criterion": "intensity", "score": 0.99,
+                     "reason": "Intensity 0.71 where the shape wants 0.70"}],
+        "transitions": [{"from": 1, "to": 2, "from_track": ids[0], "to_track": ids[1], "score": 0.97, "mix_out_seconds": 15, "mix_in_seconds": 4,
+                         "criteria": [{"criterion": "intensity", "score": 0.97,
+                                       "reason": "Intensity 0.86 where the shape wants 0.87, a step of +0.15"}]}],
+        "score": 1.96,
+        "pool": 2,
+        "usable": 2,
+        "left_out": [],
+        "recency_as_of": null,
+    });
+    {
+        let sidecar = Sidecar::open(&sandbox.sidecar_dir()).unwrap();
+        sidecar
+            .record_set_plan(&NewSetPlan {
+                source: &Source::new(SourceKind::Dj, "dj"),
+                description: "Build a Set plan from the Recipe \"Old numbers\"",
+                name: "Old numbers",
+                recipe: UNMARKED,
+                recipe_file: None,
+                pool: &[ids[0].clone(), ids[1].clone()],
+                plan: &plan.to_string(),
+                outcome: "built a Set plan of 2 tracks, score 1.96",
+            })
+            .unwrap();
+    }
+
+    let listed = ok(&sandbox, &["--json", "set-plan", "list"]);
+    let id = listed["set_plans"][0]["id"].to_string();
+    // The stored values are shown as they were, not converted or dropped.
+    let shown = ok(&sandbox, &["--json", "set-plan", "show", &id]);
+    assert_eq!(shown["plan"]["tracks"][1]["start_seconds"], 11.0);
+    assert_eq!(shown["plan"]["tracks"][0]["intensity"], 0.71);
+    assert_eq!(shown["plan"]["tracks"][1]["target_intensity"], 0.87);
+    assert!(shown["plan"]["intensity_version"].is_null(), "{shown}");
+    let text = sandbox.cli(&["set-plan", "show", &id, "--full"]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("Built with Intensity method version 2 or earlier")
+            && text.stdout.contains("not comparable")
+            && text
+                .stdout
+                .contains("Intensity 0.71 where the shape wants 0.70"),
+        "{}",
+        text.stdout
+    );
+
+    let retained = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--move",
+            "1",
+            "1",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(retained["plan"]["tracks"][1]["start_seconds"], 11.0);
+    let reversed = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "edit",
+            &id,
+            "--reverse",
+            "1..2",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(reversed["plan"]["tracks"][0]["intensity"], 0.86);
+    assert!(reversed["plan"]["intensity_version"].is_null());
+
+    // Its Recipe is read as written when asked as a stored one (the window
+    // does, to show the plan), and refused as one to build from.
+    let mut client =
+        wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location()))
+            .unwrap();
+    let stored: Value = client
+        .call(
+            "setplans.check",
+            serde_json::json!({"recipe": UNMARKED, "stored": true}),
+        )
+        .unwrap();
+    assert_eq!(stored["valid"], true, "{stored}");
+    assert!(stored["recipe"]["intensity"]["version"].is_null());
+    assert_eq!(stored["recipe"]["intensity"]["max_step"], 0.2);
+    let fresh: Value = client
+        .call("setplans.check", serde_json::json!({"recipe": UNMARKED}))
+        .unwrap();
+    assert_eq!(fresh["valid"], false, "{fresh}");
+}
+
+#[test]
+fn rename_and_preview_delete_then_remove_a_kept_plan() {
+    let sandbox = Sandbox::new();
+    let ids = keyed(&sandbox);
+    let file = recipe(&sandbox, "draft.toml", "version = 1\ntracks = 2\n[key]\n");
+    let kept = build(&sandbox, &file, &[&ids[0], &ids[1]]).json();
+    let id = kept["set_plan"]["id"].to_string();
+    let rename = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "rename",
+            &id,
+            "Late lights",
+            "--source",
+            "agent:fixture",
+        ],
+    );
+    assert_eq!(rename["name"], "Late lights");
+    let preview = ok(
+        &sandbox,
+        &["--json", "set-plan", "delete", &id, "--dry-run"],
+    );
+    assert_eq!(preview["tracks"], 2);
+    assert!(preview["run"].is_null());
+    assert_eq!(
+        ok(&sandbox, &["--json", "set-plan", "show", &id])["name"],
+        "Late lights"
+    );
+    let removed = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "delete",
+            &id,
+            "--source",
+            "agent:fixture",
+        ],
+    );
+    assert_eq!(removed["name"], "Late lights");
+    assert!(removed["run"].as_i64().unwrap() > rename["run"].as_i64().unwrap());
+    assert!(ok(&sandbox, &["--json", "set-plan", "list"])["set_plans"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn edit_operations_are_ordered_rescored_and_undoable() {
+    let sandbox = Sandbox::new();
+    let ids = keyed(&sandbox);
+    let file = recipe(
+        &sandbox,
+        "edit.toml",
+        "version = 1\ntracks = 3\n[key]\nmax_moves = 1\n",
+    );
+    let kept = build(&sandbox, &file, &[&ids[0], &ids[1], &ids[2]]).json();
+    let id = kept["set_plan"]["id"].to_string();
+    let before = &kept["set_plan"]["plan"];
+    let original: Vec<&str> = before["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    let mut args = vec![
+        "--json",
+        "set-plan",
+        "edit",
+        &id,
+        "--reverse",
+        "1..3",
+        "--move",
+        "3",
+        "2",
+        "--swap",
+        "2",
+        "3",
+        "--remove",
+        "1",
+        "--insert",
+        &ids[5],
+        "2",
+        "--replace",
+        "3",
+        &ids[4],
+        "--resequence",
+        "1..3",
+        "--source",
+        "agent:fixture",
+    ];
+    args.push("--dry-run");
+    let preview = ok(&sandbox, &args);
+    assert_eq!(
+        ok(&sandbox, &["--json", "set-plan", "show", &id])["plan"],
+        *before
+    );
+    args.pop();
+    let edit = ok(&sandbox, &args);
+    assert_eq!(edit["plan"], preview["plan"]);
+    let new: Vec<&str> = edit["plan"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(new, [original[1], ids[5].as_str(), ids[4].as_str()]);
+    assert!(edit["plan"]["violations"]
+        .to_string()
+        .contains("key.max_moves"));
+    assert_eq!(edit["plan"]["transitions"][0]["to_track"], ids[5]);
+    let undo = ok(&sandbox, &["--json", "set-plan", "edit", &id, "--undo"]);
+    assert_eq!(undo["plan"], *before);
+}
+
+#[test]
+fn a_clock_pin_outside_the_pool_meets_two_playlist_sections() {
+    let sandbox = Sandbox::new();
+    let first = sandbox.create_playlist("Brass", &[0, 1]);
+    let last = sandbox.create_playlist("Indigo", &[2, 3]);
+    let ids = (0..4).map(rbl_db::fixture::track_id).collect::<Vec<_>>();
+    let text=format!("version=1\nlength='0:18:30'\nstart_clock='19:00'\n[[pin]]\ntrack='{}'\nclock='0:09:00'\n[[section]]\nname='Opening'\nfrom=0.0\nto=0.5\nplaylist='{first}'\n[[section]]\nname='After sunset'\nfrom=0.5\nto=1.0\nplaylist='{last}'",ids[2]);
+    let file = recipe(&sandbox, "sunset.toml", &text);
+    let answer = build(&sandbox, &file, &[&ids[0], &ids[1], &ids[3]]).json();
+    let plan = &answer["set_plan"]["plan"];
+    assert_eq!(plan["tracks"][2]["id"], ids[2], "{answer}");
+    assert_eq!(plan["tracks"][2]["section"], "After sunset");
+    assert_eq!(plan["tracks"][2]["wall_clock"], "7:09 pm");
+    assert_eq!(plan["running_seconds"], 1110.0);
+    let id = answer["set_plan"]["id"].to_string();
+    let saved = ok(&sandbox, &["--json", "set-plan", "to-playlist", &id]);
+    let mut client = sandbox.client();
+    let view: Value = client
+        .call(
+            "setplans.playlist",
+            serde_json::json!({"playlist":saved["playlist"]}),
+        )
+        .unwrap();
+    assert_eq!(view["recipe"], text);
+    assert_eq!(view["criteria"]["section"][1]["name"], "After sunset");
+    assert_eq!(view["plan"]["tracks"], plan["tracks"]);
+}
+
+#[test]
+fn compact_answers_list_tracks_and_clocks_and_full_keeps_reasons() {
+    let sandbox = Sandbox::new();
+    let file = recipe(
+        &sandbox,
+        "clock.toml",
+        "version = 1\ntracks = 30\n[tempo]\n",
+    );
+    let compact = sandbox.cli(&["set-plan", "build", file.to_str().unwrap(), "--all"]);
+    assert!(compact.status.success(), "{}", compact.stderr);
+    assert!(
+        compact.stdout.contains("Running time")
+            && compact.stdout.contains("Artist")
+            && compact.stdout.len() < 4000,
+        "{}",
+        compact.stdout
+    );
+    assert!(!compact.stdout.contains("transition score"));
+    let full = sandbox.cli(&["set-plan", "show", "1", "--full"]);
+    assert!(full.status.success() && full.stdout.contains("transition score"));
+}
+
+#[test]
+fn playlist_round_trip_preserves_order_provenance_and_protection() {
+    let sandbox = Sandbox::new();
+    let playlist = sandbox.create_playlist("Amber", [2, 0, 3].as_slice());
+    let draft = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "from-playlist",
+            &playlist,
+            "--name",
+            "Afterlight",
+            "--source",
+            "agent:fixture",
+        ],
+    );
+    let id = draft["id"].to_string();
+    let order: Vec<_> = draft["plan"]["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(order, [2, 0, 3].map(rbl_db::fixture::track_id));
+    ok(&sandbox, &["--json", "protection", "on"]);
+    let refused = sandbox.cli(&["--json", "set-plan", "to-playlist", &id]);
+    assert_eq!(refused.error_json()["error"]["code"], "library_protected");
+    ok(&sandbox, &["--json", "protection", "off"]);
+    let made = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "to-playlist",
+            &id,
+            "--name",
+            "Satellites",
+            "--source",
+            "agent:fixture",
+        ],
+    );
+    let other = made["playlist"].as_str().unwrap();
+    let shown = ok(&sandbox, &["--json", "playlists", "tracks", other]);
+    assert_eq!(shown["set_plan"]["id"], draft["id"]);
+    let mut client =
+        wreckordbox_service::Client::connect(&sandbox.config().socket_path(sandbox.location()))
+            .unwrap();
+    let listed: Value = client.call("setplans.list", serde_json::json!({})).unwrap();
+    assert_eq!(listed["linked_playlists"][0]["playlist_id"], other);
+    assert_eq!(listed["linked_playlists"][0]["plan_id"], draft["id"]);
+    let window_order = serde_json::json!({
+        "id": draft["id"], "expected_run": draft["run"],
+        "order": [order[2], order[0], order[1]], "source": {"kind":"dj","name":"dj"}
+    });
+    ok(&sandbox, &["--json", "protection", "on"]);
+    let edited: Value = client.call("setplans.edit", window_order.clone()).unwrap();
+    assert_eq!(edited["plan"]["tracks"][0]["id"], order[2]);
+    assert!(client.call::<Value>("setplans.edit", window_order).is_err());
+    ok(&sandbox, &["--json", "set-plan", "edit", &id, "--undo"]);
+    ok(&sandbox, &["--json", "protection", "off"]);
+    let view: Value = client
+        .call("setplans.playlist", serde_json::json!({"playlist":other}))
+        .unwrap();
+    assert_eq!(view["plan"]["tracks"], draft["plan"]["tracks"]);
+    ok(
+        &sandbox,
+        &[
+            "--json", "set-plan", "edit", &id, "--remove", "1", "--insert", &order[2], "2",
+        ],
+    );
+    let preview = ok(
+        &sandbox,
+        &[
+            "--json",
+            "set-plan",
+            "to-playlist",
+            &id,
+            "--replace",
+            other,
+            "--dry-run",
+        ],
+    );
+    assert_eq!(preview["leaves"], serde_json::json!([order[0]]));
+    assert_eq!(preview["joins"], serde_json::json!([order[2]]));
+    let changed = ok(
+        &sandbox,
+        &["--json", "set-plan", "to-playlist", &id, "--replace", other],
+    );
+    assert!(changed["run"].is_object());
+    let runs = ok(&sandbox, &["--json", "runs", "list", "--limit", "1"]);
+    assert_eq!(
+        runs["runs"][0]["description"],
+        format!("Replace playlist {other} with Set plan {id}")
+    );
+    let changed = ok(&sandbox, &["--json", "playlists", "tracks", other]);
+    assert_eq!(changed["tracks"][1]["id"], order[2]);
+    assert_eq!(changed["tracks"][2]["id"], order[2]);
 }

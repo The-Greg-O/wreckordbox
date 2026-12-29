@@ -2,8 +2,8 @@
  * Intake at half width (wbx-69, docs/design/screens/intake "Sizes"): tiled
  * beside a terminal the DJ can still finish a track. At 800px and below the
  * queue becomes a counter ("2 of 23", what the track needs, previous and
- * next), the large player stays, the tag panel goes from three columns to
- * two with every tag reachable, and the grid tools move behind the command
+ * next), the large player stays, the tag panel pages its dimensions
+ * with every tag reachable, and the grid tools move behind the command
  * palette. Nothing overlaps or is cut off.
  *
  * Mock backend (`src/ipc/mock-intake.ts`, `mock-tag-panel.ts`,
@@ -11,6 +11,9 @@
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { player, seedShell } from "./compactPlayer";
+
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
 
 type Hooks = Record<string, (...args: unknown[]) => unknown>;
 type Grid = { beatMs: number; bpmX100: number; locked: boolean } | null;
@@ -40,7 +43,7 @@ async function openIntake(page: Page, width: number, query = "?tagSchema=five&wr
   await page.setViewportSize({ width, height: 800 });
   await seedShell(page, view);
   await page.goto(`/${query}`);
-  await expect(page.getByTestId("shell")).toBeVisible();
+  await expect(page.getByTestId("shell")).toBeVisible({ timeout: 20_000 });
   await tab(page, "Intake").click();
   await expect(page.getByTestId("intake-view")).toBeVisible();
 }
@@ -142,12 +145,16 @@ test("next from a page's last track goes on to the next page, and previous comes
   await expect(position(page)).toHaveText(/^200 of \d+$/);
 });
 
-test("the counter's buttons own Space and Enter: the deck never plays", async ({ page }) => {
+test("Space controls playback and Enter advances the counter without playing", async ({ page }) => {
   await openIntake(page, 640);
   await nextLoads(page);
   const title = await loadedTitle(page).innerText();
-  await nextTrack(page).focus();
-  await page.keyboard.press("Space");
+  await nextTrack(page).press("Space");
+  await expect(player(page).getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(loadedTitle(page)).toHaveText(title);
+  await nextTrack(page).press("Space");
+  await expect(playButton(page)).toBeVisible();
+  await nextTrack(page).press("Enter");
   await expect(loadedTitle(page)).not.toHaveText(title);
   const second = await loadedTitle(page).innerText();
   await page.keyboard.press("Enter");
@@ -162,17 +169,18 @@ test("at full width the queue is the list, and the counter's buttons are not dra
   await expect(nextTrack(page)).toBeHidden();
   await options(page).nth(1).click();
   await expect(tags(page).getByRole("group").first()).toBeVisible();
-  expect(await tagColumns(page)).toBe(3);
+  expect(await tagColumns(page)).toBe(2);
 });
 
 for (const width of [640, 436]) {
-  test(`at ${width}px the tags go to two columns and every tag is reachable and can be set`, async ({ page }) => {
+  test(`at ${width}px dimension pages keep every tag reachable and editable`, async ({ page }) => {
     await openIntake(page, width);
     await nextLoads(page);
     await expect(tags(page).getByRole("group").first()).toBeVisible();
-    expect(await tagColumns(page)).toBe(2);
+    expect(await tagColumns(page)).toBe(width === 640 ? 2 : 1);
     await expectLaidOut(tags(page), "button[data-tag]", width);
-    // The last tag of the last dimension: scrolled to and set by the pointer.
+    await tags(page).getByRole("navigation", { name: "Tag dimensions" }).getByRole("button", { name: "Feel", exact: true }).click();
+    // The last dimension is reached without scrolling the vocabulary.
     const last = tags(page).getByRole("group").last().locator("button[data-tag]").last();
     await last.scrollIntoViewIfNeeded();
     const box = (await last.boundingBox())!;
@@ -206,11 +214,11 @@ for (const width of [640, 436]) {
       const clipped = await page.getByTestId(id).evaluate((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== "ellipsis");
       expect(clipped, id).toBe(false);
     }
-    await expect(page.getByRole("button", { name: /Mark Clean and next/ })).toBeInViewport();
+    await expect(page.getByRole("button", { name: /Mark done and next/ })).toBeInViewport();
   });
 }
 
-test("at half width the grid tools are behind the palette, and its Shift Beatgrid still moves the grid", async ({ page }) => {
+test("at half width the grid tools stay visible, and palette Shift Beatgrid still moves the grid", async ({ page }) => {
   await openIntake(page, 1280);
   // A queued track whose grid can be edited, chosen at full width where the
   // grid tools say so; then the window narrows.
@@ -226,10 +234,11 @@ test("at half width the grid tools are behind the palette, and its Shift Beatgri
   expect(id).not.toBeNull();
   await page.setViewportSize({ width: 640, height: 800 });
   await expect(pads(page)).toBeVisible();
-  await expect(grid(page)).toBeHidden();
+  await expect(grid(page)).toBeVisible();
+  await expectLaidOut(grid(page), "button, input", 640);
   const before = (await gridOf(page, id!))!.beatMs;
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await page.keyboard.press("Control+Shift+P");
+  await page.keyboard.press("ControlOrMeta+Shift+P");
   await palette.getByRole("combobox", { name: "Search actions" }).fill("Shift Beatgrid right");
   const entry = palette.getByRole("listbox", { name: "Actions" }).getByRole("option", { name: /^Shift Beatgrid right\s*Player A/ });
   await expect(entry).not.toHaveAttribute("aria-disabled", "true");

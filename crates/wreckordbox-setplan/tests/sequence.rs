@@ -15,6 +15,8 @@ fn recipe(text: &str) -> Recipe {
 
 fn track(id: u32, bpm: f64, key: &str, intensity: f64) -> Candidate {
     Candidate {
+        artist: String::new(),
+        duration_seconds: 300,
         id: id.to_string(),
         title: format!("Track {id}"),
         bpm: Some(bpm),
@@ -50,6 +52,7 @@ version = 1
 name = "Build and land"
 tracks = 8
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 0.2 }, { at = 0.7, intensity = 0.9 }, { at = 1, intensity = 0.5 }]
 [tempo]
 max_change = 3
@@ -227,7 +230,7 @@ fn tracks_with_no_intensity_or_key_are_named_never_dropped_silently() {
 
     // With `missing = "allow"` and no key limit, both are usable and their
     // reasons say what was not known.
-    let open = "version = 1\ntracks = 30\n[intensity]\nshape = [{ at = 0, intensity = 0.5 }]\nmissing = \"allow\"\n[key]\n";
+    let open = "version = 1\ntracks = 30\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.5 }]\nmissing = \"allow\"\n[key]\n";
     let p = built(open, &tracks);
     assert!(p.left_out.is_empty());
     let unknown: Vec<&str> = p
@@ -286,7 +289,7 @@ place = [
 
 #[test]
 fn a_step_limit_on_intensity_holds() {
-    let text = "version = 1\ntracks = 6\n[intensity]\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.95 }]\nmax_step = 0.15\n";
+    let text = "version = 1\ntracks = 6\n[intensity]\nversion = 3\nshape = [{ at = 0, intensity = 0.1 }, { at = 1, intensity = 0.95 }]\nmax_step = 0.15\n";
     let p = built(text, &pool(40));
     for pair in p.tracks.windows(2) {
         let step = (pair[1].intensity.unwrap() - pair[0].intensity.unwrap()).abs();
@@ -329,6 +332,7 @@ fn a_required_situation_late_in_the_set_keeps_its_track_for_it() {
     let text = r#"version = 1
 tracks = 7
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 1 }, { at = 0.1, intensity = 0 }]
 weight = 10
 [situations]
@@ -354,6 +358,7 @@ fn a_plan_only_one_order_allows_is_found_and_never_called_unsatisfiable() {
     let text = r#"version = 1
 tracks = 12
 [intensity]
+version = 3
 shape = [{ at = 0, intensity = 1 }, { at = 1, intensity = 1 }]
 weight = 10
 [tempo]
@@ -367,4 +372,117 @@ max_change = 2.01
         ids.reverse();
     }
     assert_eq!(ids, sorted, "the chain in tempo order, either way round");
+}
+
+#[test]
+fn a_plan_says_which_intensity_version_its_numbers_are_of() {
+    let with = built(JOURNEY, &pool(40));
+    assert_eq!(
+        with.intensity_version,
+        Some(wreckordbox_setplan::recipe::INTENSITY_VERSION)
+    );
+    assert_eq!(with.intensity_version, Some(3));
+    // A Recipe with no Intensity shape plans on no Intensity.
+    let without = built(
+        "version = 1\ntracks = 4\n[tempo]\nmax_change = 6\n",
+        &pool(40),
+    );
+    assert_eq!(without.intensity_version, None);
+    // A plan kept before plans said (method version 2 or earlier) reads
+    // back as saying nothing, never as this version's.
+    let mut kept = serde_json::to_value(&with).unwrap();
+    kept.as_object_mut().unwrap().remove("intensity_version");
+    let old: Plan = serde_json::from_value(kept).unwrap();
+    assert_eq!(old.intensity_version, None);
+}
+
+#[test]
+fn pins_hold_positions_and_the_nearest_running_clock() {
+    let pool: Vec<_> = (1..=7).map(|i| track(i, 120.0, "8A", 0.5)).collect();
+    let recipe=Recipe::parse("version=1\ntracks=5\n[[pin]]\ntrack='7'\nposition=1\n[[pin]]\ntrack='6'\nat=1.0\n[[pin]]\ntrack='5'\nclock='0:09:10'").unwrap();
+    let built = plan(&recipe, &pool).unwrap();
+    assert_eq!(
+        (
+            &built.tracks[0].id,
+            &built.tracks[2].id,
+            &built.tracks[4].id
+        ),
+        (&"7".into(), &"5".into(), &"6".into())
+    );
+    let clash = Recipe::parse(
+        "version=1\ntracks=4\n[[pin]]\ntrack='7'\nat=1.0\n[[pin]]\ntrack='6'\nposition=4",
+    )
+    .unwrap_err();
+    assert!(clash
+        .iter()
+        .any(|p| p.message.contains('6') && p.message.contains('7')));
+    let impossible=Recipe::parse("version=1\ntracks=3\n[key]\nmax_moves=0\n[[pin]]\ntrack='1'\nposition=1\n[[pin]]\ntrack='2'\nposition=2").unwrap();
+    let mut blocked = pool;
+    blocked[1].key = Camelot::parse("6B");
+    let why = plan(&impossible, &blocked).unwrap_err().message;
+    assert!(
+        why.contains("pin") && why.contains("key.max_moves"),
+        "{why}"
+    );
+}
+
+#[test]
+fn resequencing_holds_the_endpoints_and_improves_the_interior() {
+    let tracks: Vec<_> = [118., 120., 126., 122., 124., 128., 130.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, bpm)| track(i as u32, bpm, "8A", 0.5))
+        .collect();
+    let r = recipe("version=1\ntracks=7\n[tempo]\nmax_change=2");
+    let order = wreckordbox_setplan::sequence::resequence(&r, &tracks, 1, 5, None).unwrap();
+    assert_eq!(order, ["0", "1", "3", "4", "2", "5", "6"]);
+}
+
+#[test]
+fn length_uses_real_durations_and_overlap() {
+    let pool: Vec<_> = (1..=10).map(|i| track(i, 120.0, "8A", 0.5)).collect();
+    let r = recipe("version=1\nlength='0:22:00'\noverlap_seconds=45\nstart_clock='19:00'");
+    let built = plan(&r, &pool).unwrap();
+    assert_eq!(built.tracks.len(), 5);
+    assert_eq!(built.running_seconds, 1320.0);
+    assert_eq!(built.tracks[1].start_seconds, 255.0);
+    assert_eq!(built.tracks[1].wall_clock.as_deref(), Some("7:04 pm"));
+    let impossible = recipe("version=1\nlength='2:30:00'");
+    assert!(plan(&impossible, &pool)
+        .unwrap_err()
+        .message
+        .contains("length"));
+    let why = Recipe::parse("version=1\ntracks=3\nlength='0:15:00'").unwrap_err();
+    assert!(why
+        .iter()
+        .any(|p| p.message.contains("tracks") && p.message.contains("length")));
+}
+
+#[test]
+fn sections_hold_members_at_each_position_and_report_shortages() {
+    let text="version=1\ntracks=4\n[[section]]\nfrom=0.0\nto=0.5\nname='Opening'\nplaylist='Opener pool'\n[[section]]\nfrom=0.5\nto=1.0\nname='Closing'\nenergy='3..5'";
+    let mut r = recipe(text);
+    r.section[0].members = ["3".into(), "4".into()].into_iter().collect();
+    r.section[1].members = ["1".into(), "2".into()].into_iter().collect();
+    let pool: Vec<_> = (1..=5).map(|i| track(i, 120.0, "8A", 0.5)).collect();
+    let built = plan(&r, &pool).unwrap();
+    assert_eq!(built.tracks[0].id, "3");
+    assert_eq!(built.tracks[2].section.as_deref(), Some("Closing"));
+    let mut shared = r.clone();
+    shared.section[1].members = shared.section[0].members.clone();
+    let why = plan(&shared, &pool).unwrap_err().message;
+    assert!(
+        why.contains("Closing") && why.contains("needs 2") && why.contains("has 0"),
+        "{why}"
+    );
+    r.section[1].members.remove("2");
+    let why = plan(&r, &pool).unwrap_err().message;
+    assert!(
+        why.contains("Closing") && why.contains("needs 2") && why.contains("has 1"),
+        "{why}"
+    );
+    assert!(Recipe::parse(&text.replace("from=0.5", "from=0.4"))
+        .unwrap_err()
+        .iter()
+        .any(|p| p.message.contains("overlap")));
 }

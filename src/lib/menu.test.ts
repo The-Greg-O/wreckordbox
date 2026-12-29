@@ -40,7 +40,7 @@ describe("menu", () => {
       refused: "Editing is locked by Library Protection. Turn it off in Preferences to edit.",
     });
     expect(resolveMenu("remove-from-collection", true)).toEqual({
-      refused: "Editing is locked while rekordbox is running. Quit rekordbox to enable editing.",
+      refused: "Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing.",
     });
   });
 
@@ -50,7 +50,7 @@ describe("menu", () => {
 
   it("refuses a write while rekordbox holds the library", () => {
     expect(resolveMenu("import", true)).toEqual({
-      refused: "Editing is locked while rekordbox is running. Quit rekordbox to enable editing.",
+      refused: "Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing.",
     });
     expect(resolveMenu("import", false)).toEqual({ action: "import" });
   });
@@ -58,7 +58,7 @@ describe("menu", () => {
   it("treats importing a folder as the write it is", () => {
     expect(menuCommand("import-folder")?.writes).toBe(true);
     expect(resolveMenu("import-folder", true)).toEqual({
-      refused: "Editing is locked while rekordbox is running. Quit rekordbox to enable editing.",
+      refused: "Editing is locked while rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them to enable editing.",
     });
     expect(resolveMenu("import-folder", false)).toEqual({ action: "import-folder" });
   });

@@ -285,7 +285,7 @@ fn a_stale_row_is_refused_by_name_and_no_selected_row_is_applied() {
 }
 
 #[test]
-fn rows_are_for_an_accept_only_and_never_with_another_selection() {
+fn rows_are_for_decisions_only_and_never_with_another_selection() {
     let s = Sandbox::new();
     s.dj_prep_colours();
     ok(&s, &["status"]);
@@ -294,10 +294,6 @@ fn rows_are_for_an_accept_only_and_never_with_another_selection() {
     let row = json!([{ "fact": a, "token": row_token(&shown, a) }]);
     let mut client = s.client();
     for (command, args) in [
-        (
-            "review.reject",
-            json!({ "rows": row, "source": {"kind": "dj"} }),
-        ),
         (
             "review.reopen",
             json!({ "rows": row, "source": {"kind": "dj"} }),
@@ -542,4 +538,73 @@ fn rows_with_a_filter_or_all_are_refused_and_nothing_is_written() {
     }
     assert_eq!(super::review::facts_waiting(&s), vec![a, b]);
     assert_eq!(super::review::rating(&s, "10001"), 0);
+}
+
+#[test]
+fn a_bulk_decision_skips_changed_rows_and_keeps_exactly_the_listed_set() {
+    for command in ["review.accept", "review.reject"] {
+        let s = Sandbox::new();
+        s.dj_prep_colours();
+        ok(&s, &["status"]);
+        let a = fact(&s, "10001", "energy", "4", "agent:tagger", "0.9");
+        let b = fact(&s, "10002", "energy", "2", "agent:tagger", "0.9");
+        let shown = ok(&s, &["review", "waiting"]);
+        let rows = json!([
+            {"fact": a, "token": row_token(&shown, a)},
+            {"fact": b, "token": row_token(&shown, b)},
+        ]);
+        let newer = fact(&s, "10002", "energy", "5", "agent:tagger", "0.9");
+        let unrelated = fact(&s, "10003", "energy", "3", "agent:other", "0.95");
+        let before_runs = ok(&s, &["runs", "list"])["runs"].as_array().unwrap().len();
+        let answer = s
+            .client()
+            .call::<Value>(
+                command,
+                json!({"rows": rows, "skip_changed": true, "source": {"kind": "dj"}}),
+            )
+            .unwrap();
+        let after_runs = ok(&s, &["runs", "list"]);
+        assert_eq!(
+            after_runs["runs"].as_array().unwrap().len(),
+            before_runs + 1
+        );
+        assert_eq!(answer["count"], 1, "{answer}");
+        assert_eq!(answer["decided"][0]["fact"], a);
+        assert_eq!(answer["skipped"], json!([b]));
+        let waiting = ok(&s, &["review", "waiting"]);
+        let ids: Vec<_> = waiting["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["fact"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&newer) && ids.contains(&unrelated));
+        if command == "review.accept" {
+            assert_eq!(super::review::rating(&s, "10001"), 4);
+        }
+    }
+}
+
+#[test]
+fn a_bulk_accept_still_honours_library_protection() {
+    let s = Sandbox::new();
+    s.dj_prep_colours();
+    ok(&s, &["status"]);
+    let a = fact(&s, "10001", "energy", "4", "agent:tagger", "0.9");
+    let shown = ok(&s, &["review", "waiting"]);
+    s.protect(true);
+    let error = s
+        .client()
+        .call::<Value>(
+            "review.accept",
+            json!({
+                "rows": [{"fact": a, "token": row_token(&shown, a)}],
+                "skip_changed": true, "source": {"kind": "dj"}
+            }),
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "library_protected");
+    assert_eq!(super::review::rating(&s, "10001"), 0);
+    assert_eq!(super::review::facts_waiting(&s), vec![a]);
 }

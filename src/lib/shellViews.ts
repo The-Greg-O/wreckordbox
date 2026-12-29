@@ -20,10 +20,10 @@
  * without anyone's keys changing.
  */
 import {
-  chordMatches, isTyping, type Action, type FocusTarget, type KeyChord, type KeyOverrides, type Platform,
+  chordMatches, isTyping, sameChord, type Action, type FocusTarget, type KeyChord, type KeyOverrides, type Platform,
 } from "./shortcuts";
 
-export type ShellView = "library" | "intake" | "review" | "stick";
+export type ShellView = "library" | "intake" | "review" | "tags" | "stick";
 
 export interface ShellViewInfo {
   id: ShellView;
@@ -40,7 +40,9 @@ export const SHELL_VIEWS: readonly ShellViewInfo[] = [
   { id: "library", label: "Library", action: "viewLibrary", chord: { key: "1" } },
   { id: "intake", label: "Intake", action: "viewIntake", chord: { key: "2" } },
   { id: "review", label: "Review", action: "viewReview", chord: { key: "3" } },
-  { id: "stick", label: "Stick", action: "viewStick", chord: { key: "4" } },
+  // Between Review and Stick (DJ, 2026-11-28): the tag vocabulary and which four dimensions the deck gets.
+  { id: "tags", label: "Tags", action: "viewTags", chord: { key: "4" } },
+  { id: "stick", label: "Stick", action: "viewStick", chord: { key: "5" } },
 ];
 
 /**
@@ -58,6 +60,16 @@ export const DEFAULT_SHELL_VIEW: ShellView = "library";
 export function shellViewChord(view: ShellView, overrides: KeyOverrides = {}): KeyChord {
   const entry = SHELL_VIEWS.find((candidate) => candidate.id === view);
   return (entry && overrides[entry.action]) ?? entry?.chord ?? { key: "" };
+}
+
+/**
+ * Whether a view holds this key. With the shell on, a deck command bound to
+ * the same key never hears it, so nothing should print the key against that
+ * command: its pad or button is the way to it until the DJ gives it another.
+ */
+export function shellViewHolds(chord: KeyChord, overrides: KeyOverrides = {}): boolean {
+  if (chord.key === "") return false;
+  return SHELL_VIEWS.some((view) => sameChord(shellViewChord(view.id, overrides), chord));
 }
 
 /**

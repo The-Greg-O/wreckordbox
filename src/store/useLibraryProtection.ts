@@ -30,6 +30,7 @@ export function useLibraryProtection(
   protectLibrary: boolean,
   setProtectLibrary: (on: boolean) => void,
   connect: () => Promise<ProtectionBackend> = getBackend,
+  onTurnedOff?: () => void,
 ): void {
   // The newest state applied, so an older one arriving late is ignored.
   const shown = useRef<LibraryProtection | null>(null);
@@ -39,8 +40,11 @@ export function useLibraryProtection(
   const set = useRef(setProtectLibrary);
   set.current = setProtectLibrary;
 
+  const offNotice = useRef(onTurnedOff);
+  offNotice.current = onTurnedOff;
   const apply = useRef((now: LibraryProtection) => {
     if (shown.current && now.revision < shown.current.revision) return;
+    if (shown.current?.protectLibrary && !now.protectLibrary) offNotice.current?.();
     shown.current = now;
     if (now.protectLibrary !== current.current) set.current(now.protectLibrary);
   });

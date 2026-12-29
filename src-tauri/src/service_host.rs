@@ -27,6 +27,7 @@ use std::time::Duration;
 
 use rbl_db::LibraryLocation;
 use rbl_library::Host;
+use rbl_library::propose_only::ProposeOnlyState;
 use rbl_library::protection::ProtectionState;
 use tauri::Manager as _;
 use wreckordbox_service::{codes, events, ChangeKind, Config, LibraryChanged, Service, ServiceError};
@@ -53,6 +54,10 @@ pub const STICK_LOAD_PROGRESS: &str = "stick-load:progress";
 /// than one already applied is stale.
 pub const PROTECTION_CHANGED: &str = "library-protection:changed";
 
+/// The interface's event for every turn of "Assistants may only propose",
+/// by whoever: a [`ProposeOnlyDto`]. Sent in order by `revision`.
+pub const PROPOSE_ONLY_CHANGED: &str = "assistants-propose-only:changed";
+
 /// What the DJ is told when the window's service stops under it.
 pub const STOPPED_MESSAGE: &str =
     "The Library service has stopped, so changes cannot be saved. Restart wreckordbox to carry on editing.";
@@ -69,8 +74,14 @@ pub trait FrontEnd: Send + Sync + 'static {
     /// `facts.record`, a tag set from Intake): what follows the Sidecar
     /// reads again (wbx-65).
     fn sidecar_changed(&self, _track: &str, _kind: &str) {}
+    /// A Set plan was built or changed by a client; carries the service event payload.
+    fn set_plan_built(&self, _data: serde_json::Value) {}
     /// A Stick load moved on (`stick_load_progress`, wbx-72).
     fn stick_load_progress(&self, _progress: serde_json::Value) {}
+    /// A track's beat grid changed through the hosted service (e.g. Review first-beat accept).
+    fn grid_changed(&self, _track: &str) {}
+    /// A track's cues changed through the hosted service (e.g. entry-point memory cue on accept).
+    fn cues_changed(&self, _track: &str) {}
 }
 
 /// The service the window is hosting, and for which Library.
@@ -146,6 +157,10 @@ impl AppState {
             drop(previous);
         }
         let core = self.shared_core();
+        // Library Protection follows the Library hosted, before a client can
+        // turn it (wbx-689): a copy's is kept in the copy, never in the
+        // rekordbox Library's shared folder.
+        core.follow_protection(location);
         let host: Arc<dyn Host + Send + Sync> = Arc::new(WindowHost(Arc::downgrade(self)));
         let service = match Service::host(location, config, &core, &host) {
             Ok(service) => service,
@@ -173,10 +188,24 @@ impl AppState {
                     } else if event.event == wreckordbox_service::stems::events::SIDECAR_CHANGED {
                         let field = |name: &str| event.data.get(name).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
                         front.sidecar_changed(&field("track_id"), &field("kind"));
+                    } else if event.event == wreckordbox_service::set_plans::events::SET_PLAN_BUILT {
+                        front.set_plan_built(event.data);
                     } else if event.event
                         == wreckordbox_service::stick_load::events::STICK_LOAD_PROGRESS
                     {
                         front.stick_load_progress(event.data);
+                    } else if event.event
+                        == wreckordbox_service::review_first_beat::GRID_CHANGED_EVENT
+                    {
+                        if let Some(track) = event.data.get("track_id").and_then(serde_json::Value::as_str) {
+                            front.grid_changed(track);
+                        }
+                    } else if event.event
+                        == wreckordbox_service::review_first_beat::CUES_CHANGED_EVENT
+                    {
+                        if let Some(track) = event.data.get("track_id").and_then(serde_json::Value::as_str) {
+                            front.cues_changed(track);
+                        }
                     }
                 }
             });
@@ -303,8 +332,20 @@ impl<R: tauri::Runtime> FrontEnd for Interface<R> {
         let _ = tauri::Emitter::emit(&self.0, SIDECAR_CHANGED, serde_json::json!({ "trackId": track, "kind": kind }));
     }
 
+    fn set_plan_built(&self, data: serde_json::Value) {
+        let _ = tauri::Emitter::emit(&self.0, "set-plan:built", data);
+    }
+
     fn stick_load_progress(&self, progress: serde_json::Value) {
         let _ = tauri::Emitter::emit(&self.0, STICK_LOAD_PROGRESS, progress);
+    }
+
+    fn grid_changed(&self, track: &str) {
+        let _ = tauri::Emitter::emit(&self.0, "grid:changed", track);
+    }
+
+    fn cues_changed(&self, track: &str) {
+        let _ = tauri::Emitter::emit(&self.0, "cues:changed", track);
     }
 }
 
@@ -461,13 +502,46 @@ pub async fn adopt_library_protection(
 ) -> AppResult<ProtectionDto> {
     let state = Arc::clone(&state);
     crate::commands::blocking("adopt_library_protection", move || {
-        state.as_protection_writer(|core| core.adopt_protection(window_preference)).map_or_else(
-            // Not the writer: what stands, taken up from nobody.
+        adopt_with(&state, rbl_db::locate::Sources::installed().ok().as_ref(), window_preference)
+    })
+    .await
+}
+
+/// [`adopt_library_protection`] on this machine's `sources`.
+pub(crate) fn adopt_with(
+    state: &AppState,
+    sources: Option<&rbl_db::locate::Sources>,
+    window_preference: bool,
+) -> AppResult<ProtectionDto> {
+    // The first start's welcome is up (wbx-689): nothing is recorded for
+    // any Library before the DJ chose one.
+    if sources.is_some_and(crate::library_copy::never_chosen_in) {
+        return Ok(state.core().protection().into());
+    }
+    state
+        .as_protection_writer_with(sources, |core| core.adopt_protection(window_preference))
+        .map_or_else(
+            // Not the writer, or not yet on the chosen Library: what
+            // stands, taken up from nobody.
             |_| Ok(state.core().protection().into()),
             |adopted| adopted.map(ProtectionDto::from).map_err(|error| not_recorded(&error)),
         )
+}
+
+/// Why this window's core may not record Library Protection now: the copy
+/// is the chosen Library (wbx-689), but the core still keeps the switch in
+/// the shared state folder, which is the rekordbox Library's (the copy is
+/// not hosted or loaded yet, or it went missing). A turn then would be
+/// recorded for the rekordbox Library, which the DJ did not turn.
+fn real_library_not_chosen(
+    core: &rbl_library::LibraryCore,
+    sources: Option<&rbl_db::locate::Sources>,
+) -> Option<String> {
+    let copy_chosen = sources.is_some_and(crate::library_copy::copy_chosen_in);
+    (copy_chosen && core.protection_dir() == core.recovery_dir()).then(|| {
+        "The copy of your Library is chosen but not open yet, so Library Protection is not turned here."
+            .to_owned()
     })
-    .await
 }
 
 /// Turns Library Protection on or off, as the DJ does in Preferences.
@@ -488,6 +562,84 @@ pub async fn set_library_protection(
     .await
 }
 
+/// "Assistants may only propose" as the window is told it. The Library core
+/// owns the switch (`rbl_library::propose_only`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposeOnlyDto {
+    pub propose_only: bool,
+    pub revision: u64,
+}
+
+impl From<ProposeOnlyState> for ProposeOnlyDto {
+    fn from(state: ProposeOnlyState) -> Self {
+        Self { propose_only: state.propose_only, revision: state.revision }
+    }
+}
+
+/// Tells the interface of every turn of "Assistants may only propose", in
+/// order, as [`PROPOSE_ONLY_CHANGED`]. Call once when the app starts.
+pub fn announce_propose_only<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let (send, turns) = std::sync::mpsc::channel::<ProposeOnlyState>();
+    app.state::<Arc<AppState>>().core().watch_propose_only(move |state| send.send(state).is_ok());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for state in turns {
+            let _ = tauri::Emitter::emit(&app, PROPOSE_ONLY_CHANGED, ProposeOnlyDto::from(state));
+        }
+    });
+}
+
+/// "Assistants may only propose" as it stands.
+#[tauri::command]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "a command is handed its state by value"
+)]
+pub fn assistants_propose_only(state: tauri::State<'_, Arc<AppState>>) -> ProposeOnlyDto {
+    state.core().propose_only().into()
+}
+
+/// Turns "Assistants may only propose" on or off, as the DJ does in
+/// Preferences › Assistant.
+#[tauri::command]
+pub async fn set_assistants_propose_only(
+    state: tauri::State<'_, Arc<AppState>>,
+    propose_only: bool,
+) -> AppResult<ProposeOnlyDto> {
+    let state = Arc::clone(&state);
+    crate::commands::blocking("set_assistants_propose_only", move || {
+        state
+            .as_protection_writer(|core| core.set_propose_only(propose_only))
+            .map_err(|reason| {
+                crate::error::AppError::new(
+                    crate::error::ErrorKind::ReadOnly,
+                    "This window cannot change the assistant switch: it is not the window changing this Library. \
+                     Change it in that window, or with `wreckordbox assistants propose-only on` or `off`.",
+                )
+                .with_detail(reason)
+            })?
+            .map(|turned| turned.now.into())
+            .map_err(|error| {
+                tracing::error!(%error, "assistants propose-only could not be saved");
+                crate::error::AppError::new(
+                    crate::error::ErrorKind::ReadOnly,
+                    format!("Assistants propose-only could not be saved: {error}"),
+                )
+            })
+    })
+    .await
+}
+
+/// Turns Library Protection as the window's own act (after "Make this copy
+/// my Library", wbx-689), through the writer's core as Preferences does.
+pub(crate) fn set_protection_as_dj(state: &AppState, protect_library: bool) -> Result<(), String> {
+    state
+        .as_protection_writer(|core| core.set_protection(protect_library))?
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
 impl AppState {
     /// Runs `turn` on this window's core only while this window may be the
     /// Library's writer: holding the hosting slot, so hosting is not part-way
@@ -496,8 +648,22 @@ impl AppState {
     /// why, and `turn` is not run: a turn through its own core would not take
     /// the writer's edit gate, and the writer's interface would not hear it.
     fn as_protection_writer<T>(&self, turn: impl FnOnce(&rbl_library::LibraryCore) -> T) -> Result<T, String> {
+        self.as_protection_writer_with(rbl_db::locate::Sources::installed().ok().as_ref(), turn)
+    }
+
+    /// [`Self::as_protection_writer`] on `sources`: also refused while the
+    /// copy is chosen and the core is not on it yet
+    /// ([`real_library_not_chosen`]).
+    pub(crate) fn as_protection_writer_with<T>(
+        &self,
+        sources: Option<&rbl_db::locate::Sources>,
+        turn: impl FnOnce(&rbl_library::LibraryCore) -> T,
+    ) -> Result<T, String> {
         let _hosting = self.service.lock();
         if let Some(reason) = self.core().write_refusal() {
+            return Err(reason);
+        }
+        if let Some(reason) = real_library_not_chosen(self.core(), sources) {
             return Err(reason);
         }
         Ok(turn(self.core()))
@@ -523,4 +689,85 @@ fn not_recorded(error: &std::io::Error) -> crate::error::AppError {
         crate::error::ErrorKind::ReadOnly,
         format!("Library Protection could not be saved: {error}"),
     )
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use rbl_db::library_copy::{self, Which};
+    use std::sync::atomic::AtomicBool;
+
+    /// A machine under `root` on which the first start made a copy and
+    /// chose it, as "Make a copy of my Library and start" does; nothing was
+    /// ever recorded for the rekordbox Library's protection.
+    fn copy_chosen(root: &std::path::Path) -> (rbl_db::locate::Sources, LibraryLocation) {
+        let sources = rbl_db::locate::Sources::under(root);
+        std::fs::create_dir_all(&sources.default_dir).unwrap();
+        let real = rbl_db::fixture::build(&sources.default_dir, rbl_db::fixture::Shape::default()).unwrap();
+        let data = sources.app_data.clone().unwrap();
+        let copy = library_copy::make_copy(&real, &data, &AtomicBool::new(false), |_| {}, |folder| {
+            rbl_library::protection::store(folder, false).map(drop).map_err(rbl_db::DbError::from)
+        })
+        .unwrap();
+        library_copy::record_choice(&data, Which::Copy).unwrap();
+        (sources, copy)
+    }
+
+    /// The window's preference after the copy's first start: off.
+    const PREFERENCE: bool = false;
+
+    /// wbx-689 re-review: the second start of a copy, before the copy is
+    /// loaded (and throughout a missing copy), never records anything for
+    /// the rekordbox Library's protection, by adoption or by a turn.
+    #[test]
+    fn the_second_start_of_a_copy_never_records_the_real_librarys_protection() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, copy) = copy_chosen(root.path());
+        let state_dir = root.path().join("state");
+        let real_file = rbl_library::protection::file(&state_dir);
+
+        // Second start: the window mounts before the copy is hosted or read.
+        let state = AppState::with_backups(&state_dir);
+        let shown = adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(shown.protect_library, "the standing state, taken up from nobody");
+        assert!(state
+            .as_protection_writer_with(Some(&sources), |core| core.set_protection(false))
+            .is_err());
+        assert!(!real_file.exists(), "nothing recorded for the rekordbox Library");
+
+        // The copy is found: protection follows it before it is hosted.
+        state.core().follow_protection(&copy);
+        let shown = adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(!shown.protect_library, "the copy's own, off");
+        state
+            .as_protection_writer_with(Some(&sources), |core| core.set_protection(true))
+            .unwrap()
+            .unwrap();
+        assert!(rbl_library::protection::read(copy.master_db.parent().unwrap()).protect_library);
+        assert!(!real_file.exists(), "kept in the copy");
+
+        // The copy went missing: still chosen, never found.
+        std::fs::remove_dir_all(library_copy::copy_dir(sources.app_data.as_deref().unwrap())).unwrap();
+        let state = AppState::with_backups(&state_dir);
+        adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(state
+            .as_protection_writer_with(Some(&sources), |core| core.set_protection(false))
+            .is_err());
+        assert!(!real_file.exists(), "nothing recorded while the copy is missing");
+    }
+
+    /// The rekordbox Library chosen: the window's preference is taken up
+    /// once there, as before the copy existed.
+    #[test]
+    fn with_the_real_library_chosen_the_preference_is_still_taken_up() {
+        let root = tempfile::tempdir().unwrap();
+        let (sources, _copy) = copy_chosen(root.path());
+        library_copy::record_choice(sources.app_data.as_deref().unwrap(), Which::Real).unwrap();
+        let state_dir = root.path().join("state");
+        let state = AppState::with_backups(&state_dir);
+        let adopted = adopt_with(&state, Some(&sources), PREFERENCE).unwrap();
+        assert!(!adopted.protect_library);
+        assert!(!rbl_library::protection::read(&state_dir).protect_library);
+    }
 }

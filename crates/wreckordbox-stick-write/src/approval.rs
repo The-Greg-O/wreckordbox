@@ -213,8 +213,12 @@ pub type StickLock = wreckordbox_stick_protection::ExecLock;
 /// Takes the execution lock of the Stick at `stick`, waiting for a write
 /// already holding it.
 pub fn lock(state_dir: &Path, stick: &Path) -> AppResult<StickLock> {
-    let root = wreckordbox_stick_protection::device_root(stick)
-        .unwrap_or_else(|| stick.canonicalize().unwrap_or_else(|_| stick.to_path_buf()));
+    // A Stick that does not answer is not reserved by a guess at its root.
+    let root =
+        wreckordbox_stick_protection::root_of(stick).map_err(|e| StickWriteError::Internal {
+            message: "The Stick is not answering, so it could not be reserved.".to_owned(),
+            detail: Some(e.to_string()),
+        })?;
     wreckordbox_stick_protection::exec_lock(state_dir, &root).map_err(|e| {
         StickWriteError::Internal {
             message: "The Stick could not be reserved.".to_owned(),
@@ -636,7 +640,9 @@ mod tests {
         std::fs::create_dir_all(mount.join("PIONEER/rekordbox")).unwrap();
         let op = StickOperation::Settle;
         let t = token(&mount, &op, 0);
-        std::fs::remove_dir_all(&mount).unwrap();
+        // Moved aside, not deleted: ext4 can give a deleted folder's inode
+        // straight to the next one, which would then look like the same volume.
+        std::fs::rename(&mount, parent.path().join("REMOVED")).unwrap();
         std::fs::create_dir_all(mount.join("PIONEER/rekordbox")).unwrap();
         let refused = consume(Some(&t), &op, &mount, 0).err().unwrap();
         assert!(refused.to_string().contains("not the one"), "{refused}");

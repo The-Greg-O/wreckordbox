@@ -45,6 +45,10 @@ export function useStemSplit(id: string | null): Split | null {
   return id === null ? null : all.find((split) => split.trackId === id) ?? null;
 }
 
+/** How soon an unchecked answer is asked about again, and the slowest it gets. */
+const UNCHECKED_FIRST_MS = 2000;
+const UNCHECKED_SLOWEST_MS = 15000;
+
 export type StemsRead =
   | { status: "reading" }
   | { status: "read"; value: StemsStatus }
@@ -53,7 +57,11 @@ export type StemsRead =
 /**
  * A track's Stems as the service reports them: read when the track
  * changes, when the Sidecar changes for it (any client), when the window's
- * own split for it ends, and when the Library becomes ready. Reads are
+ * own split for it ends, and when the Library becomes ready. While the
+ * service says the Stems were not compared with the audio file yet
+ * (`audio: "unchecked"`, wbx-2ce) it is asked again, after 2 s and then
+ * less often (15 s at most): the service's background read tells the
+ * window nothing, and its result may be that the Stems are stale. Reads are
  * coalesced (one in flight, one pending). An answer for a track no longer
  * shown is dropped; a failed read is shown as a failure, not as the last
  * state read.
@@ -64,12 +72,22 @@ export function useStemsStatus(id: string | null, splitPhase: Split["phase"] | n
   useEffect(() => {
     if (id === null) return;
     let live = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    let wait = UNCHECKED_FIRST_MS;
     setRead({ status: "reading" });
     const reader = coalescedRefresh(async () => {
       const backend = await getBackend();
+      clearTimeout(again);
       try {
         const value = await backend.stemsStatus(id);
-        if (live) setRead({ status: "read", value });
+        if (!live) return;
+        setRead({ status: "read", value });
+        if (value.audio === "unchecked") {
+          again = setTimeout(() => { reader.request(); }, wait);
+          wait = Math.min(wait * 1.5, UNCHECKED_SLOWEST_MS);
+        } else {
+          wait = UNCHECKED_FIRST_MS;
+        }
       } catch (error) {
         if (live) setRead({ status: "failed", message: error instanceof Error ? error.message : String(error) });
       }
@@ -84,6 +102,7 @@ export function useStemsStatus(id: string | null, splitPhase: Split["phase"] | n
     reader.request();
     return () => {
       live = false;
+      clearTimeout(again);
       refresh.current = null;
       reader.stop();
       for (const unsubscribe of unsubscribers) unsubscribe();

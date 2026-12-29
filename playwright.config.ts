@@ -29,18 +29,24 @@ export default defineConfig({
   reporter: process.env.CI ? "list" : [["list"]],
   use: {
     baseURL: `http://localhost:${port}`,
+    // Legacy-layout scenarios explicitly keep the old layout. Shell specs
+    // override this preference through their shared helpers.
     // Editing-focused scenarios represent an existing user. Fresh installs
     // still exercise the product default through unit tests and explicitly
     // enable protection in the dedicated E2E scenario.
     storageState: {
       cookies: [],
-      origins: [{
-        origin: `http://localhost:${port}`,
+      origins: [
+        `http://localhost:${port}`,
+        `http://localhost:${previewPort}`,
+        `http://127.0.0.1:${previewPort}`,
+      ].map((origin) => ({
+        origin,
         localStorage: [{
           name: "rbl.preferences",
-          value: JSON.stringify({ advanced: { protectLibrary: false } }),
+          value: JSON.stringify({ view: { viewShell: false }, advanced: { protectLibrary: false } }),
         }],
-      }],
+      })),
     },
     trace: "on-first-retry",
     deviceScaleFactor: 2,

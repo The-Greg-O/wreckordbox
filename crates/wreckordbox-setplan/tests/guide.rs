@@ -324,7 +324,6 @@ fn numbers_in_the_text() {
     let shift = semitones((127.1 / 120.0 - 1.0) * 100.0);
     let quarter = semitones((129.0 / 125.0 - 1.0) * 100.0);
     let beat = |f: f64| f * (2f64.powf(quarter / 12.0) - 1.0);
-    let onsets = |bpm: f64| 4.0 * bpm / 60.0;
     let said = [
         format!("2^(1/12) (about {:.6})", 2f64.powf(1.0 / 12.0)),
         format!("1200 x log2(1.5) = {:.2} cents", cents(1.5)),
@@ -370,11 +369,12 @@ fn numbers_in_the_text() {
             (1.04f64.powi(15) - 1.0) * 100.0
         ),
         format!("+{:.1}% for 1%", (1.01f64.powi(15) - 1.0) * 100.0),
+        // Intensity method version 3: a decibel of master level through
+        // the loudness term (0.30 / 2.5) and the squash's slope (0.55) at
+        // an Intensity of 0.75.
         format!(
-            "({:.2} at 120, {:.2} at 128, {:.2} at 140)",
-            onsets(120.0),
-            onsets(128.0),
-            onsets(140.0)
+            "moves a mid-scale Intensity about {:.2}",
+            0.30 / 2.5 / 0.55 * 0.75 * 0.25
         ),
         format!(
             "120 to 125 and 125 to 120 are both {:.2}%",
@@ -419,7 +419,7 @@ fn pinned_scores(values: &[f64]) -> Vec<f64> {
         })
         .collect();
     let recipe = Recipe::parse(&format!(
-        "version = 1\ntracks = {n}\n[intensity]\nshape = [{{ at = 0.0, intensity = 0.6 }}]\n[situations]\nweight = 0.0\nplace = [{}]\n",
+        "version = 1\ntracks = {n}\n[intensity]\nversion = 3\nshape = [{{ at = 0.0, intensity = 0.6 }}]\n[situations]\nweight = 0.0\nplace = [{}]\n",
         places.join(", ")
     ))
     .unwrap();
@@ -427,6 +427,8 @@ fn pinned_scores(values: &[f64]) -> Vec<f64> {
         .iter()
         .enumerate()
         .map(|(i, v)| Candidate {
+            artist: String::new(),
+            duration_seconds: 300,
             id: format!("{i}"),
             title: format!("{i}"),
             bpm: None,
@@ -484,6 +486,7 @@ fn worked_transition_is_what_the_sequencer_scores() {
 version = 1
 tracks = 2
 [intensity]
+version = 3
 shape = [{ at = 0.0, intensity = 0.6 }]
 [tempo]
 max_change = 4.0
@@ -496,6 +499,8 @@ weight = 0.0
     .unwrap();
     let track = |id: &str, bpm: f64, key: &str, intensity: f64, situations: Option<Vec<String>>| {
         Candidate {
+            artist: String::new(),
+            duration_seconds: 300,
             id: id.into(),
             title: id.into(),
             bpm: Some(bpm),
@@ -563,7 +568,11 @@ fn steepest_step(recipe: &Recipe) -> f64 {
 #[test]
 fn example_recipes_are_valid_and_their_steps_fit() {
     let blocks = toml_blocks();
-    assert_eq!(blocks.len(), 3, "warm-up, peak-time hour, closing");
+    assert_eq!(blocks.len(), 4, "warm-up, peak-time hour, closing, sunset");
+    let sunset = Recipe::parse(blocks[3]).unwrap();
+    assert_eq!(sunset.length_seconds, Some(9000));
+    assert_eq!(sunset.pin[0].clock.as_deref(), Some("1:45:00"));
+    assert_eq!(sunset.section.len(), 2);
     let rows = table("steepest-step");
     assert_eq!(rows.len(), 3);
     for (text, row) in blocks.iter().zip(rows) {
@@ -606,5 +615,52 @@ fn shapes_table_points_match_the_examples() {
             .map(|p| format!("({}, {})", p.at, p.intensity))
             .collect();
         assert!(line.contains(&points.join(", ")), "{line} vs {points:?}");
+    }
+}
+
+// ---- The words answers use ----
+
+/// Every name the scorer can give a key move, and every other word a
+/// transition's reason or rough note uses, has a row of its own in the
+/// guide's "Words in answers" table: an agent must never have to guess one.
+#[test]
+fn every_reason_word_the_scorer_can_emit_is_defined() {
+    let defined: BTreeSet<String> = table("words").into_iter().map(|row| row[0].clone()).collect();
+    let keys: Vec<Camelot> = (1..=12)
+        .flat_map(|n| ["A", "B"].map(|ring| format!("{n}{ring}")))
+        .map(|code| Camelot::parse(&code).unwrap())
+        .collect();
+    assert_eq!(keys.len(), 24);
+    let mut names = BTreeSet::new();
+    for from in &keys {
+        for to in &keys {
+            names.insert(from.step_to(*to).name().to_owned());
+        }
+    }
+    assert!(names.contains("ring change") && names.contains("tritone ring flip"));
+    for name in &names {
+        assert!(
+            defined.contains(name),
+            "the key move {name:?} has no row in Words in answers"
+        );
+    }
+    for word in [
+        "rough",
+        "heard as",
+        "with the shape",
+        "against the shape",
+        "the Recipe wants variety",
+        "standing in for Intensity",
+        "breaks",
+        "problem",
+    ] {
+        assert!(
+            defined.contains(word),
+            "{word:?} has no row in Words in answers"
+        );
+    }
+    // Each defined row says something.
+    for row in table("words") {
+        assert!(row.len() == 2 && row[1].len() > 10, "{row:?}");
     }
 }

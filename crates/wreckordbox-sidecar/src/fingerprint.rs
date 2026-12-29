@@ -73,6 +73,21 @@ impl Fingerprint {
         }
     }
 
+    /// A fingerprint as it was observed earlier, with the original
+    /// algorithm's digest it carried then: for a cache of observations
+    /// that outlives the process. Never for a stored Fact's fingerprint.
+    #[must_use]
+    pub fn from_observed(identity: String, legacy: Option<String>) -> Self {
+        Self { identity, legacy }
+    }
+
+    /// The original algorithm's digest, when this value carries one that
+    /// differs from its identity: what [`Self::from_observed`] takes back.
+    #[must_use]
+    pub fn observed_legacy(&self) -> Option<&str> {
+        self.legacy.as_deref()
+    }
+
     /// Compare freshly observed audio with the version of stored evidence.
     /// This deliberately is NOT Eq: two a2 identities can have the same a1
     /// digest while decoding differently. Never use compatibility as a key.
@@ -106,8 +121,23 @@ const AUDIO_DOMAIN: &[u8] = b"wreckordbox audio fingerprint 1\0";
 /// Fingerprints the audio in the file at `path`. Ordinarily one audio pass;
 /// raw FLAC/M4A trailers require an additional original-view legacy pass.
 pub fn fingerprint_file(path: &Path) -> Result<Fingerprint> {
+    // Nothing stops a read that nobody can stop, so the first answer is it.
+    loop {
+        if let Some(fingerprint) = fingerprint_file_until(path, &|| false)? {
+            return Ok(fingerprint);
+        }
+    }
+}
+
+/// As [`fingerprint_file`], given up when `stop` says so (asked between
+/// packets, so a slow disk is left within one read of it; a disk that does
+/// not answer at all cannot be left). `None` when it was given up.
+pub fn fingerprint_file_until(path: &Path, stop: &dyn Fn() -> bool) -> Result<Option<Fingerprint>> {
     let before = crate::stems::file_stamp(path);
-    let result = read_fingerprint(path)?;
+    test_block();
+    let Some(result) = read_fingerprint(path, stop)? else {
+        return Ok(None);
+    };
     let mut cache = fingerprints();
     match (before, crate::stems::file_stamp(path)) {
         (Some(before), Some(after)) if before == after => {
@@ -120,7 +150,32 @@ pub fn fingerprint_file(path: &Path) -> Result<Fingerprint> {
             cache.remove(path);
         }
     }
-    Ok(result)
+    Ok(Some(result))
+}
+
+/// For tests only, and only with `RBXPORT_TEST=1`: a folder that stands for
+/// an audio disk that does not answer. While a file `reads` is in it, every
+/// fingerprint read in this process waits (two minutes at most) before it
+/// opens the audio, and says it got there by making `reads.reached`.
+#[doc(hidden)]
+pub const TEST_BLOCK_ENV: &str = "WRECKORDBOX_TEST_AUDIO_BLOCK";
+
+fn test_block() {
+    if std::env::var("RBXPORT_TEST").as_deref() != Ok("1") {
+        return;
+    }
+    let Some(dir) = std::env::var_os(TEST_BLOCK_ENV).filter(|dir| !dir.is_empty()) else {
+        return;
+    };
+    let block = Path::new(&dir).join("reads");
+    if !block.exists() {
+        return;
+    }
+    let _ = std::fs::write(block.with_extension("reached"), b"");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while block.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 type Fingerprints =
@@ -149,40 +204,63 @@ pub fn fingerprint_cached(path: &Path) -> Result<Fingerprint> {
     known_fingerprint(path).map_or_else(|| fingerprint_file(path), Ok)
 }
 
-fn read_fingerprint(path: &Path) -> Result<Fingerprint> {
+/// What a read that may be given up answers: `Stopped` when it was.
+enum Stoppable<T> {
+    Done(T),
+    Stopped,
+}
+
+fn read_fingerprint(path: &Path, stop: &dyn Fn() -> bool) -> Result<Option<Fingerprint>> {
     let mut file = File::open(path).map_err(io("could not open", path))?;
     let end =
         crate::fingerprint_bounds::stream_end(&mut file).map_err(io("could not inspect", path))?;
-    if let Some((audio, old)) = audio_stream_hash(path, end)? {
+    let hashed = match audio_stream_hash(path, end, stop)? {
+        Stoppable::Done(hashed) => hashed,
+        Stoppable::Stopped => return Ok(None),
+    };
+    if let Some((audio, old)) = hashed {
         let legacy = if end.is_some() {
             // The original demuxer can omit the last FLAC frame or reject an
             // M4A with trailers. Preserve precisely that old evidence rule.
-            match audio_stream_hash(path, None)? {
-                Some((_, old)) => format!("a1:{}", old.to_hex()),
-                None => whole_file(path)?,
+            match audio_stream_hash(path, None, stop)? {
+                Stoppable::Done(Some((_, old))) => format!("a1:{}", old.to_hex()),
+                Stoppable::Done(None) => match whole_file(path, stop)? {
+                    Stoppable::Done(whole) => whole,
+                    Stoppable::Stopped => return Ok(None),
+                },
+                Stoppable::Stopped => return Ok(None),
             }
         } else {
             format!("a1:{}", old.to_hex())
         };
-        return Ok(Fingerprint {
+        return Ok(Some(Fingerprint {
             identity: format!("a2:{}", audio.to_hex()),
             legacy: Some(legacy),
-        });
+        }));
     }
-    Ok(Fingerprint::from_stored(whole_file(path)?))
+    Ok(match whole_file(path, stop)? {
+        Stoppable::Done(whole) => Some(Fingerprint::from_stored(whole)),
+        Stoppable::Stopped => None,
+    })
 }
-fn whole_file(path: &Path) -> Result<String> {
+fn whole_file(path: &Path, stop: &dyn Fn() -> bool) -> Result<Stoppable<String>> {
     let mut file = File::open(path).map_err(io("could not open", path))?;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     loop {
+        if stop() {
+            return Ok(Stoppable::Stopped);
+        }
         let read = file.read(&mut buffer).map_err(io("could not read", path))?;
         if read == 0 {
             break;
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("f1:{}", hasher.finalize().to_hex()))
+    Ok(Stoppable::Done(format!(
+        "f1:{}",
+        hasher.finalize().to_hex()
+    )))
 }
 
 /// The hash of the file's audio stream, or `None` when the file cannot be
@@ -190,7 +268,8 @@ fn whole_file(path: &Path) -> Result<String> {
 fn audio_stream_hash(
     path: &Path,
     end: Option<u64>,
-) -> Result<Option<(blake3::Hash, blake3::Hash)>> {
+    stop: &dyn Fn() -> bool,
+) -> Result<Stoppable<Option<(blake3::Hash, blake3::Hash)>>> {
     let mut file = File::open(path).map_err(io("could not open", path))?;
     // Read only chunk/footer headers before demuxing. Legacy still sees the
     // original packets; only a2 excludes bytes outside the audio payload.
@@ -210,11 +289,11 @@ fn audio_stream_hash(
         &FormatOptions::default(),
         &MetadataOptions::default(),
     ) else {
-        return Ok(None);
+        return Ok(Stoppable::Done(None));
     };
     let mut format = probed.format;
     let Some(track) = format.default_track() else {
-        return Ok(None);
+        return Ok(Stoppable::Done(None));
     };
     let track_id = track.id;
     let mut hasher = blake3::Hasher::new();
@@ -228,6 +307,10 @@ fn audio_stream_hash(
     let mut current = crate::fingerprint_format::hash(&track.codec_params);
     let mut packets = 0_u64;
     loop {
+        // Every 64 packets: a few hundred kilobytes of audio at most.
+        if packets % 64 == 0 && stop() {
+            return Ok(Stoppable::Stopped);
+        }
         match format.next_packet() {
             Ok(packet) if packet.track_id() == track_id => {
                 hasher.update(&packet.data);
@@ -251,8 +334,10 @@ fn audio_stream_hash(
                 break;
             }
             // Damaged part-way: not something to half-hash.
-            Err(_) => return Ok(None),
+            Err(_) => return Ok(Stoppable::Done(None)),
         }
     }
-    Ok((packets > 0).then(|| (current.finalize(), hasher.finalize())))
+    Ok(Stoppable::Done(
+        (packets > 0).then(|| (current.finalize(), hasher.finalize())),
+    ))
 }

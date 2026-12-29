@@ -17,6 +17,37 @@ import {
 } from "./preferences";
 
 describe("sanitisePreferences", () => {
+  it("starts information closed and remembers bounded journey height independently of old sessions", () => {
+    expect(sanitisePreferences({}).view).toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 240, setPlanOverlapSeconds: 30 });
+    expect(sanitisePreferences({ view: { libraryInfoOpen: true, setPlanJourneyHeight: 320, setPlanOverlapSeconds: 45 } }).view)
+      .toMatchObject({ libraryInfoOpen: true, setPlanJourneyHeight: 320, setPlanOverlapSeconds: 45 });
+    expect(sanitisePreferences({ view: { libraryInfoOpen: "yes", setPlanJourneyHeight: 900, setPlanOverlapSeconds: 400 } }).view)
+      .toMatchObject({ libraryInfoOpen: false, setPlanJourneyHeight: 420, setPlanOverlapSeconds: 180 });
+    expect(sanitisePreferences({ view: { setPlanOverlapSeconds: -10 } }).view.setPlanOverlapSeconds).toBe(0);
+    expect(sanitisePreferences({ view: { setPlanOverlapSeconds: "wide" } }).view.setPlanOverlapSeconds).toBe(30);
+  });
+  it("fills new shell fields in older blobs without replacing later choices", () => {
+    const old = sanitisePreferences({ view: { viewShell: true, tooltips: true } });
+    expect(old.view).toMatchObject({ skin: "system", libraryWaveformOpen: true, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    const changed = { ...old, view: { ...old.view, skin: "graphite", libraryWaveformOpen: true, libraryWaveformHeight: 300, shellTreeWidth: 250 } };
+    expect(sanitisePreferences(changed).view).toMatchObject(changed.view);
+  });
+
+  it("starts with the expanded wave shown and bounds remembered shell dimensions", () => {
+    expect(sanitisePreferences({}).view).toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 } }).view)
+      .toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 280, shellTreeWidth: 320 });
+    expect(sanitisePreferences({ view: { libraryWaveformHeight: -10, shellTreeWidth: 900 } }).view)
+      .toMatchObject({ libraryWaveformHeight: 140, shellTreeWidth: 420 });
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: "true", libraryWaveformHeight: NaN, shellTreeWidth: "wide" } }).view)
+      .toMatchObject({ libraryWaveformOpen: true, libraryWaveformHeight: 240, shellTreeWidth: 186 });
+    // A "closed" stored before the wave was shown by default was only the old default: opened once.
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: false } }).view)
+      .toMatchObject({ libraryWaveformOpen: true, libraryWaveformShownByDefault: true });
+    // Closed by the DJ since then: it stays closed.
+    expect(sanitisePreferences({ view: { libraryWaveformOpen: false, libraryWaveformShownByDefault: true } }).view.libraryWaveformOpen)
+      .toBe(false);
+  });
   it("keeps the chosen output device and treats anything else as the system default (#799)", () => {
     expect(DEFAULT_PREFERENCES.audio.outputDevice).toBeNull();
     expect(sanitisePreferences({ audio: {} }).audio.outputDevice).toBeNull();
@@ -351,16 +382,24 @@ describe("the whole-interface scale", () => {
 });
 
 describe("the view shell switch", () => {
-  it("is off unless it was turned on", () => {
-    expect(DEFAULT_PREFERENCES.view.viewShell).toBe(false);
-    expect(sanitisePreferences({}).view.viewShell).toBe(false);
-    expect(sanitisePreferences({ view: {} }).view.viewShell).toBe(false);
+  it("defaults to the view shell without a stored value", () => {
+    expect(DEFAULT_PREFERENCES.view.viewShell).toBe(true);
+    for (const stored of [undefined, {}, { view: {} }]) {
+      expect(sanitisePreferences(stored).view.viewShell).toBe(true);
+    }
   });
 
-  it("keeps a stored on and reads anything that is not a yes or no as off", () => {
+  it("keeps an explicit stored true", () => {
     expect(sanitisePreferences({ view: { viewShell: true } }).view.viewShell).toBe(true);
+  });
+
+  it("keeps an explicit stored false for the old layout", () => {
+    expect(sanitisePreferences({ view: { viewShell: false } }).view.viewShell).toBe(false);
+  });
+
+  it("uses the default for values that are not booleans", () => {
     for (const stored of ["true", 1, null]) {
-      expect(sanitisePreferences({ view: { viewShell: stored } }).view.viewShell, String(stored)).toBe(false);
+      expect(sanitisePreferences({ view: { viewShell: stored } }).view.viewShell, String(stored)).toBe(true);
     }
   });
 });
@@ -392,6 +431,26 @@ describe("the transport edge (wbx-45.16)", () => {
   it("reads anything else as immediate", () => {
     for (const stored of ["3ms", 2, "", null, "2 ms"]) {
       expect(sanitisePreferences({ audio: { transportEdge: stored } }).audio.transportEdge, String(stored)).toBe("immediate");
+    }
+  });
+});
+
+describe("the skin", () => {
+  it("follows the desktop theme unless one was chosen", () => {
+    expect(DEFAULT_PREFERENCES.view.skin).toBe("system");
+    expect(sanitisePreferences({}).view.skin).toBe("system");
+    expect(sanitisePreferences({ view: {} }).view.skin).toBe("system");
+  });
+
+  it("keeps a stored skin", () => {
+    for (const stored of ["graphite", "midnight", "ember", "ultraviolet", "vinyl", "booth", "system"]) {
+      expect(sanitisePreferences({ view: { skin: stored } }).view.skin).toBe(stored);
+    }
+  });
+
+  it("reads a skin it does not know as system", () => {
+    for (const stored of ["neon", "Midnight", "", 3, null, true, {}]) {
+      expect(sanitisePreferences({ view: { skin: stored } }).view.skin, JSON.stringify(stored)).toBe("system");
     }
   });
 });

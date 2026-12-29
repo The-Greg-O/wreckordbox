@@ -11,11 +11,16 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /** Reads a token from the running page, so the test and the app agree. */
 async function token(page: Page, name: string): Promise<number> {
-  const value = await page.evaluate(
-    (n) => getComputedStyle(document.documentElement).getPropertyValue(n),
-    name,
-  );
-  return Number.parseFloat(value);
+  // Font tokens include the theme scale in calc(). Resolve each length in CSS pixels.
+  return page.evaluate((n) => {
+    const probe = document.createElement("div");
+    probe.style.position = "absolute";
+    probe.style.width = `var(${n})`;
+    document.body.append(probe);
+    const width = probe.getBoundingClientRect().width;
+    probe.remove();
+    return width;
+  }, name);
 }
 
 async function style(target: Locator, prop: string): Promise<string> {
@@ -253,12 +258,14 @@ test("the top bar's right-hand items keep their places without the info button a
   const bar = page.getByRole("banner");
   await expect(bar.getByRole("button", { name: "Information" })).toHaveCount(0);
   await expect(bar.getByText("Professional")).toHaveCount(0);
-  // Measured before the two were removed: the gear's box 243.7pt from the
-  // right edge, the clock 14. Hanging off the right edge, they do not move.
+  // The device underrun count and its gap now sit just before the clock.
+  const underruns = bar.getByTestId("underrun-count");
+  await expect(underruns).toHaveText(/UNDERRUNS.*0/);
+  const extra = (await underruns.boundingBox())!.width + 14;
   const right = async (target: Locator) => {
     const b = await target.boundingBox();
     return 1800 - (b?.x ?? 0) - (b?.width ?? 0);
   };
-  expect(await right(bar.getByRole("button", { name: "Settings", exact: true }))).toBeCloseTo(243.7, 0);
+  expect(await right(bar.getByRole("button", { name: "Settings", exact: true }))).toBeCloseTo(243.7 + extra, 0);
   expect(await right(page.getByTestId("clock"))).toBeCloseTo(14, 0);
 });

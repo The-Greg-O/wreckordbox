@@ -281,7 +281,7 @@ pub(crate) fn is_plain_playlist(conn: &Connection, playlist: &str) -> Result<boo
 pub(crate) fn refuse_while_rekordbox_runs(writer: &rbl_db::write::Writer) -> Result<(), DbError> {
     if writer.library().location().is_real_install && rbl_db::is_rekordbox_running() {
         return Err(DbError::WriteRefused(
-            "rekordbox is running. Quit it before making changes.".to_owned(),
+            rbl_db::REKORDBOX_RUNNING.to_owned(),
         ));
     }
     Ok(())

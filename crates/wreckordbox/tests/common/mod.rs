@@ -386,6 +386,27 @@ impl Sandbox {
         self.dir.path().join("sidecar")
     }
 
+    /// Every file of the Sidecar and its bytes (SQLite's `-shm` index left
+    /// out: a reader may rebuild it), to show a read left it as it was.
+    pub fn sidecar_files(&self) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if !path.to_string_lossy().ends_with("-shm") {
+                    out.insert(path.clone(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(&self.sidecar_dir(), &mut out);
+        out
+    }
+
     /// How many separations the fake engine has been asked for.
     pub fn engine_runs(&self) -> usize {
         std::fs::read_to_string(self.engine_log()).map_or(0, |log| log.lines().count())

@@ -50,9 +50,10 @@ export const LargePlayer = memo(function LargePlayer({ shell, armed, empty, stri
  * scrolling layer's own coordinates (`window` is that layer's span of the
  * track, 0 to 1), so they slide with the waveform under the playhead.
  */
-export const DetailPhrases = memo(function DetailPhrases({ phrases, window }: {
+export const DetailPhrases = memo(function DetailPhrases({ phrases, window, onPhrase }: {
   phrases: readonly PhraseSpan[];
   window: { from: number; to: number };
+  onPhrase: (fraction: number) => void;
 }) {
   const width = window.to - window.from;
   if (phrases.length === 0 || width <= 0) return null;
@@ -64,7 +65,11 @@ export const DetailPhrases = memo(function DetailPhrases({ phrases, window }: {
           className={styles.phrase}
           data-phrase={span.kind}
           style={{ left: `${((span.from - window.from) / width) * 100}%`, width: `${((span.to - span.from) / width) * 100}%` }}
-          title={span.label}
+          title={`Jump to ${span.label} start`}
+          role="button" tabIndex={0} aria-label={`Jump to ${span.label} start`}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); onPhrase(span.from); }}
+          onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); onPhrase(span.from); } }}
         >
           {span.label}
         </span>

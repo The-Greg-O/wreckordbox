@@ -312,22 +312,26 @@ fn analyse_and_save_notated(
     if library_locked(state) {
         return Err(AppError::new(
             ErrorKind::ReadOnly,
-            "rekordbox is running. Quit it before analysing.",
+            "rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them before analysing.",
         ));
     }
 
     let started = std::time::Instant::now();
+    // The audio is read from its offline copy when it has one
+    // (wreckordbox_offline); everything written stays the track's own.
+    // (The PPTH written into the analysis below names the original.)
+    let source = crate::offline::readable_path(std::path::Path::new(path));
     if !settings.bpm_grid && !ordered {
-        let audio = rbl_audio::decode_mono(std::path::Path::new(path), Some(DECODE_CAP_SECS)).map_err(|e| decode_error(&e))?;
+        let audio = rbl_audio::decode_mono(&source, Some(DECODE_CAP_SECS)).map_err(|e| decode_error(&e))?;
         return analyse_key_only(state, library, row, track_id, &audio, editor, started, notation);
     }
     let captured=std::cell::RefCell::new(None);
     let (analysis,waves,duration_secs)=if ordered {
-        analyse_file_with(std::path::Path::new(path),DECODE_CAP_SECS,drawing,&|samples,rate,complete| {
+        analyse_file_with(&source,DECODE_CAP_SECS,drawing,&|samples,rate,complete| {
             let result=crate::analysis_pipeline::execute(&registry,&plan,samples,rate,complete)?;
             let analysis=result.analysis.clone();*captured.borrow_mut()=Some(result);Ok(analysis)
         })?
-    } else {analyse_file(std::path::Path::new(path),&options,DECODE_CAP_SECS,drawing)?};
+    } else {analyse_file(&source,&options,DECODE_CAP_SECS,drawing)?};
     let (analysis_artifacts,completed_stages)=captured.into_inner().map_or_else(||(std::collections::BTreeMap::new(),Vec::new()),|r|(r.artifacts,r.order));
     if !settings.bpm_grid {
         let mut result=if settings.key {
@@ -789,7 +793,7 @@ pub async fn edit_phrase<R: tauri::Runtime>(
 pub(crate) fn phrase_edit(state: &AppState, library: &rbl_index::Library, share: &std::path::Path, track_id: &str,
     edit: rbl_anlz::PhraseEdit) -> AppResult<bool> {
     if library_locked(state) {
-        return Err(AppError::new(ErrorKind::ReadOnly, "rekordbox is running. Quit it before editing phrases."));
+        return Err(AppError::new(ErrorKind::ReadOnly, "rekordbox or rekordboxAgent (rekordbox's helper in the menu bar) is running. Quit them before editing phrases."));
     }
     let Some(row) = library.row_of(track_id) else {
         return Err(AppError::new(ErrorKind::NotFound, "That track is not in the library."));

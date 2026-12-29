@@ -27,6 +27,7 @@ import { WaveformDetail } from "./WaveformDetail";
 import styles from "./CompactPlayer.module.css";
 
 export interface CompactPlayerProps {
+  drawer?: { open: boolean; toggle: () => void } | undefined;
   track: RowDto | null;
   deck: DeckId;
   /** The deck's own element: a pointer down inside it gives the deck the arrows. */
@@ -72,6 +73,7 @@ export interface CompactPlayerProps {
   onJumpBeats: (beats: CompactJumpBeats) => void;
   /** One press of beat jump: -1 back, 1 forward, by `jumpBeats`. */
   onJump: (direction: -1 | 1) => void;
+  onPhrase: (fraction: number) => void;
 }
 
 /** The keys that press a focused button. */
@@ -94,7 +96,7 @@ export const CompactPlayer = memo(function CompactPlayer({
   track, deck, shell, region = true, armed, droppable, onDragOver, onDrop,
   playing, idle, onToggle, onCueDown, onCueUp, positionSource, total, bpmX100, keyText,
   cues, loop, phrases, overviewRef, overview, overviewHead, onScrubStart, onScrubMove, onScrubEnd, drawn,
-  jumpBeats, onJumpBeats, onJump,
+  jumpBeats, onJumpBeats, onJump, onPhrase, drawer,
 }: CompactPlayerProps) {
   // The selector is a radio group: the arrows inside it move the choice and
   // must not reach the deck's own arrow keys, which jump.
@@ -129,9 +131,10 @@ export const CompactPlayer = memo(function CompactPlayer({
       <div className={styles.transport} role="group" aria-label="Transport">
         <button
           type="button"
-          className={styles.button}
+          className={`${styles.button} ${styles.cue}`}
+          data-on={!idle && !playing ? "" : undefined}
           aria-label="Cue"
-          onPointerDown={onCueDown}
+          onPointerDown={(event) => { if (event.button === 0) onCueDown(); }}
           onPointerUp={onCueUp}
           onPointerCancel={onCueUp}
           onPointerLeave={onCueUp}
@@ -158,7 +161,8 @@ export const CompactPlayer = memo(function CompactPlayer({
           onClick={onToggle}
           disabled={idle}
         >
-          {playing ? "❚❚" : "▶"}
+          <span aria-hidden>{playing ? "❚❚" : "▶"}</span>
+          <span className={styles.transportLabel}>{playing ? "PAUSE" : "PLAY"}</span>
         </button>
       </div>
 
@@ -217,7 +221,11 @@ export const CompactPlayer = memo(function CompactPlayer({
                 className={styles.phrase}
                 data-phrase={span.kind}
                 style={{ left: `${span.from * 100}%`, width: `${(span.to - span.from) * 100}%` }}
-                title={span.label}
+                title={`Jump to ${span.label} start`}
+                role="button" tabIndex={0} aria-label={`Jump to ${span.label} start`}
+                onPointerDown={event => event.stopPropagation()}
+                onClick={event => { event.stopPropagation(); onPhrase(span.from); }}
+                onKeyDown={event => { if (isActivation(event.key)) { event.preventDefault(); event.stopPropagation(); onPhrase(span.from); } }}
               >
                 {span.label}
               </span>
@@ -228,6 +236,12 @@ export const CompactPlayer = memo(function CompactPlayer({
       </div>
 
       <div className={styles.jump} role="group" aria-label="Beat jump">
+        {drawer ? <button type="button" className={`${styles.button} ${styles.drawerToggle}`}
+          data-waveform-toggle="" aria-expanded={drawer.open} aria-controls={drawer.open ? "library-waveform-drawer" : undefined}
+          aria-label={drawer.open ? "Hide detail waveform" : "Show detail waveform"} aria-keyshortcuts="Alt+W"
+          title="Detail waveform · Alt+W · Esc closes" onClick={drawer.toggle}>
+          <span aria-hidden>{drawer.open ? "▴" : "▾"}</span><span className={styles.drawerLabel}> Wave</span>
+        </button> : null}
         <button
           type="button"
           className={styles.button}

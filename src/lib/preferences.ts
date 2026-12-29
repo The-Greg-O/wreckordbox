@@ -10,11 +10,14 @@
  * the same way: a hand-edited value, a value from a build that spelt a choice
  * differently, or nothing at all must each come back as a working set.
  */
+import { shellDimension, TREE_WIDTH, WAVEFORM_HEIGHT, SET_VIEW_WAVEFORM_HEIGHT, JOURNEY_HEIGHT, INFO_WIDTH } from "./shellDimensions";
+
 import { ANALYSIS_SLOTS, SLOTS } from "./queue";
 import { KEY_PRESETS, type KeyPreset } from "./keyPresets";
 import type { KeyChord } from "./shortcuts";
 import { fromCamelot, toCamelot, type TrafficLightReach } from "./camelot";
 import { COMPACT_JUMP_DEFAULT, compactJumpBeats, type CompactJumpBeats } from "./compactPlayer";
+import { SKIN_CHOICES, type SkinChoice } from "./skins";
 import type {
   KeyDisplay, MenuSlot, OverviewWaveform, WaveformColor, WaveformPosition,
 } from "@/ipc/types";
@@ -167,13 +170,49 @@ export interface ViewPreferences {
   uiScale: number;
   /**
    * The view shell (Library, Intake, Review and Stick on keys 1 to 4) drawn
-   * in place of upstream's single layout. Off unless turned on, while views
-   * move into the shell one at a time; ticket #77 removes the old layout and
+   * in place of upstream's single layout by default. A stored false keeps
+   * the old layout reachable; ticket #77 removes the old layout and
    * this switch with it. No Preferences pane offers it.
    */
   viewShell: boolean;
+  /**
+   * The window's skin (wbx-k5r, `skins.ts`): a named set of colour roles, or
+   * `system` to follow the desktop theme as before.
+   */
+  skin: SkinChoice;
   /** The view shell's compact player: the beat jump size on its selector (#51). */
   shellJumpBeats: CompactJumpBeats;
+  libraryWaveformOpen: boolean;
+  /**
+   * Set once the expanded wave became shown by default (2026-11-28). Stored
+   * preferences from before have no such mark, and their "closed" was only
+   * the old default, so they are opened once; a DJ who closes it after that
+   * keeps it closed.
+   */
+  libraryWaveformShownByDefault: boolean;
+  libraryWaveformHeight: number;
+  setViewWaveformHeight: number;
+  shellTreeWidth: number;
+  /**
+   * The views in which the DJ has put the Tree away (hands-on 2026-11-28:
+   * it is not needed while working through Intake). Each view remembers its
+   * own; "Go to the Tree" still draws it over the view.
+   */
+  shellTreeHiddenIn: readonly ("library" | "intake" | "review" | "tags" | "stick")[];
+  /**
+   * Set once Review started with the Tree put away (DJ, 2026-11-28: Review
+   * has its own list of tracks and does not need the Tree again). A stored
+   * choice from before has no such mark and gets Review added once; shown
+   * again by the DJ after that, it stays shown.
+   */
+  shellTreeReviewDecided: boolean;
+  libraryRows: "compact" | "comfortable";
+  libraryInfoOpen: boolean;
+  /** The track information panel's width in the Library view, dragged by its edge. */
+  libraryInfoWidth: number;
+  setPlanJourneyHeight: number;
+  /** Assumed overlap per transition in the Set plan lanes view, in seconds (0..180, default 30). */
+  setPlanOverlapSeconds: number;
   /**
    * The Stick view's running load drawn as the loud display (wbx-73), or,
    * off, as the plain progress bar.
@@ -313,6 +352,13 @@ export interface DjSystemPreferences {
   linkInterface: string | null;
   /** Start PRO DJ LINK when a player or mixer first appears on the network. */
   autoJoinLink: boolean;
+  /**
+   * Draw the LINK bar above the status line whenever a player or mixer is
+   * heard on the network. Off unless the DJ turns it on (hands-on
+   * 2026-11-28: the bar appeared by itself next to an XDJ and meant nothing
+   * to a DJ who loads Sticks). It is always drawn while LINK is on.
+   */
+  showLinkBar: boolean;
   linkKeySort: "alphabetical" | "musical";
 }
 
@@ -396,8 +442,38 @@ export interface KeyboardPreferences {
   overrides: Record<string, KeyChord>;
 }
 
+/** Preferences › Assistant: which agent, where it works, how it starts. */
+export type AssistantAgent = "claude" | "codex" | "antigravity" | "grok" | "custom";
+export const ASSISTANT_AGENTS: readonly AssistantAgent[] = ["claude", "codex", "antigravity", "grok", "custom"];
+/** Must match `launch::Terminal` in `src-tauri/src/assistant/launch.rs`. */
+export type AssistantTerminal =
+  | "auto" | "mac-terminal" | "iterm" | "xdg-terminal-exec" | "ghostty" | "alacritty" | "kitty" | "foot"
+  | "gnome-terminal" | "konsole" | "xterm" | "custom";
+export const ASSISTANT_TERMINALS: readonly AssistantTerminal[] = [
+  "auto", "mac-terminal", "iterm", "xdg-terminal-exec", "ghostty", "alacritty", "kitty", "foot",
+  "gnome-terminal", "konsole", "xterm", "custom",
+];
+
+export interface AssistantPreferences {
+  agent: AssistantAgent;
+  /** The Custom agent's command line. */
+  customCommand: string;
+  /** The working folder; empty for the default (`~/wreckordbox-assistant`). */
+  folder: string;
+  /** The starter prompt; `null` for the default one. */
+  prompt: string | null;
+  terminal: AssistantTerminal;
+  /** The Terminal command, for a terminal not in the list. */
+  terminalCommand: string;
+  /** Give the launched assistant process the DJ's stored Sources keys as env vars. Default off. */
+  passSourcesKeys: boolean;
+  /** Mirror of the backend-owned "Assistants may only propose" switch (default off). */
+  proposeOnly: boolean;
+}
+
 export interface Preferences {
   rekordbox: { syncBrowseSettings: boolean };
+  assistant: AssistantPreferences;
   view: ViewPreferences;
   audio: AudioPreferences;
   analysis: AnalysisPreferences;
@@ -426,6 +502,7 @@ export type PreferencePane = keyof Preferences;
  */
 export const DEFAULT_PREFERENCES: Preferences = {
   rekordbox: { syncBrowseSettings: true },
+  assistant: { agent: "claude", customCommand: "", folder: "", prompt: null, terminal: "auto", terminalCommand: "", passSourcesKeys: false, proposeOnly: false },
   view: {
     locale: "en",
     showBpmChanges: true,
@@ -436,9 +513,22 @@ export const DEFAULT_PREFERENCES: Preferences = {
     browseBold: false,
     browseLineSpace: BROWSE_SCALE_DEFAULT,
     uiScale: UI_SCALE_DEFAULT,
-    viewShell: false,
+    viewShell: true,
+    libraryRows: "compact",
+    libraryInfoOpen: false,
+    libraryInfoWidth: INFO_WIDTH.initial,
+    setPlanJourneyHeight: JOURNEY_HEIGHT.initial,
+    setPlanOverlapSeconds: 30,
+    skin: "system",
     loudStickLoad: true,
     shellJumpBeats: COMPACT_JUMP_DEFAULT,
+    libraryWaveformOpen: true,
+    libraryWaveformShownByDefault: true,
+    libraryWaveformHeight: WAVEFORM_HEIGHT.initial,
+    setViewWaveformHeight: SET_VIEW_WAVEFORM_HEIGHT.initial,
+    shellTreeWidth: TREE_WIDTH.initial,
+    shellTreeHiddenIn: ["review"],
+    shellTreeReviewDecided: true,
     keyDisplay: "alphanumeric",
     keySort: "auto",
     overviewWaveform: "half",
@@ -487,6 +577,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     createDatabaseFolders: true,
     linkInterface: null,
     autoJoinLink: false,
+    showLinkBar: false,
     linkKeySort: "musical",
   },
   usbExport: { deleteUnlistedMusic: false, maximumCompatibility: false, conversionFormat: "wav", verifyAllFiles: false, importButtonCues: true, importButtonHistory: true, importButtonSettings: false, importButtonRatings: true },
@@ -608,9 +699,21 @@ export function sanitisePreferences(value: unknown): Preferences {
   const keyboard = part<KeyboardPreferences>(raw.keyboard);
   const usb = part<Preferences["usbExport"]>(raw.usbExport);
   const rekordbox = part<Preferences["rekordbox"]>(raw.rekordbox);
+  const assistant = part<AssistantPreferences>(raw.assistant);
   const d = DEFAULT_PREFERENCES;
+  const text = (value: unknown, max = 4000) => typeof value === "string" ? value.slice(0, max) : "";
   return {
     rekordbox: { syncBrowseSettings: bool(rekordbox.syncBrowseSettings, true) },
+    assistant: {
+      agent: oneOf(assistant.agent, ASSISTANT_AGENTS, d.assistant.agent),
+      customCommand: text(assistant.customCommand),
+      folder: text(assistant.folder),
+      prompt: typeof assistant.prompt === "string" ? assistant.prompt.slice(0, 8000) : null,
+      terminal: oneOf(assistant.terminal, ASSISTANT_TERMINALS, d.assistant.terminal),
+      terminalCommand: text(assistant.terminalCommand),
+      passSourcesKeys: bool(assistant.passSourcesKeys, d.assistant.passSourcesKeys),
+      proposeOnly: bool(assistant.proposeOnly, d.assistant.proposeOnly),
+    },
     usbExport: { deleteUnlistedMusic: bool(usb.deleteUnlistedMusic, false), maximumCompatibility: bool(usb.maximumCompatibility, false), conversionFormat: oneOf(usb.conversionFormat, ["wav", "aiff", "mp3"] as const, "wav"), verifyAllFiles: bool(usb.verifyAllFiles, false), importButtonCues: bool(usb.importButtonCues, true), importButtonHistory: bool(usb.importButtonHistory, true), importButtonSettings: bool(usb.importButtonSettings, false), importButtonRatings: bool(usb.importButtonRatings, true) },
     view: {
       locale: oneOf(view.locale, LOCALES, d.view.locale),
@@ -625,8 +728,25 @@ export function sanitisePreferences(value: unknown): Preferences {
       // a build with a different set of stops is not a size anyone chose.
       uiScale: isUiScaleStop(view.uiScale) ? view.uiScale : d.view.uiScale,
       viewShell: bool(view.viewShell, d.view.viewShell),
+      libraryRows: oneOf(view.libraryRows, ["compact", "comfortable"] as const, d.view.libraryRows),
+      skin: oneOf(view.skin, SKIN_CHOICES, d.view.skin),
       loudStickLoad: bool(view.loudStickLoad, d.view.loudStickLoad),
       shellJumpBeats: compactJumpBeats(view.shellJumpBeats),
+      libraryInfoOpen: bool(view.libraryInfoOpen, false),
+      libraryInfoWidth: shellDimension(view.libraryInfoWidth, INFO_WIDTH),
+      setPlanJourneyHeight: shellDimension(view.setPlanJourneyHeight, JOURNEY_HEIGHT),
+      setPlanOverlapSeconds: typeof view.setPlanOverlapSeconds === "number" && Number.isFinite(view.setPlanOverlapSeconds)
+        ? Math.round(Math.min(180, Math.max(0, view.setPlanOverlapSeconds)))
+        : d.view.setPlanOverlapSeconds,
+      libraryWaveformOpen: view.libraryWaveformShownByDefault === true ? bool(view.libraryWaveformOpen, true) : true,
+      libraryWaveformShownByDefault: true,
+      libraryWaveformHeight: shellDimension(view.libraryWaveformHeight, WAVEFORM_HEIGHT),
+      setViewWaveformHeight: shellDimension(view.setViewWaveformHeight, SET_VIEW_WAVEFORM_HEIGHT),
+      shellTreeWidth: shellDimension(view.shellTreeWidth, TREE_WIDTH),
+      shellTreeHiddenIn: (["library", "intake", "review", "tags", "stick"] as const).filter((name) =>
+        (Array.isArray(view.shellTreeHiddenIn) && (view.shellTreeHiddenIn as unknown[]).includes(name))
+        || (name === "review" && view.shellTreeReviewDecided !== true)),
+      shellTreeReviewDecided: true,
       keyDisplay: oneOf(view.keyDisplay, KEY_DISPLAYS, d.view.keyDisplay),
       keySort: oneOf(
         view.keySort,
@@ -681,6 +801,7 @@ export function sanitisePreferences(value: unknown): Preferences {
         : null,
       createDatabaseFolders: bool(dj.createDatabaseFolders, d.djSystem.createDatabaseFolders),
       autoJoinLink: bool(dj.autoJoinLink, d.djSystem.autoJoinLink),
+      showLinkBar: bool(dj.showLinkBar, d.djSystem.showLinkBar),
       linkKeySort: oneOf(dj.linkKeySort, ["alphabetical", "musical"] as const, d.djSystem.linkKeySort),
       linkInterface: typeof dj.linkInterface === "string" && dj.linkInterface !== "" ? dj.linkInterface : null,
     },

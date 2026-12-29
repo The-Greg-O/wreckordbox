@@ -150,7 +150,7 @@ fn check(sandbox: &Sandbox, id: &str, candidate: &Value, extra: &[&str]) -> Valu
     ok(sandbox, &args)
 }
 
-/// Declares the two kinds a shop's listing has beyond the built-in ones.
+/// The kinds file used for shop listings before label was built in.
 fn declare_label_and_release_date(sandbox: &Sandbox) {
     std::fs::create_dir_all(sandbox.sidecar_dir()).unwrap();
     std::fs::write(
@@ -340,8 +340,8 @@ fn another_mix_or_a_duration_outside_the_tolerance_is_held_and_makes_no_fact() {
         .filter(|fact| fact["source"]["kind"] == "web")
         .count();
     assert_eq!(
-        looked_up, 3,
-        "only the accepted check's artist, title and genre: {shown}"
+        looked_up, 4,
+        "only the accepted check's artist, title, genre and label: {shown}"
     );
 }
 
@@ -507,7 +507,7 @@ fn a_missing_file_is_said_and_its_tags_are_not_guessed() {
 type Locked = (Option<String>, Vec<String>);
 
 /// The packages `Cargo.lock` says `root` is built from, itself included.
-fn dependencies_of(root: &str) -> BTreeMap<String, Option<String>> {
+pub(crate) fn dependencies_of(root: &str) -> BTreeMap<String, Option<String>> {
     let lock =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"))
             .unwrap();
@@ -554,15 +554,22 @@ fn dependencies_of(root: &str) -> BTreeMap<String, Option<String>> {
 }
 
 #[test]
-fn no_command_in_wreckordbox_uses_the_network() {
-    let built_from = dependencies_of("wreckordbox");
+fn library_service_never_uses_the_network_or_lookup_crate() {
+    // ADR 0009 amends ADR 0005: the CLI process may fetch from named sources
+    // via `wreckordbox-lookup`, while the Library service (`wreckordbox-service`)
+    // must remain completely offline with zero network crates or sockets.
+    let built_from = dependencies_of("wreckordbox-service");
     assert!(
         built_from.contains_key("wreckordbox-service"),
         "{built_from:?}"
     );
+    assert!(
+        !built_from.contains_key("wreckordbox-lookup"),
+        "ADR 0009 violation: wreckordbox-service must never depend on wreckordbox-lookup"
+    );
 
     // No client of the web, of name lookups or of encrypted connections is
-    // built into the program at all.
+    // built into the Library service at all.
     const NETWORK_CRATES: &[&str] = &[
         "reqwest",
         "ureq",
@@ -715,4 +722,155 @@ fn a_candidate_whose_mix_name_and_version_disagree_is_refused_and_records_nothin
         "{error}"
     );
     assert_eq!(changed(&before, &everything(&s)), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn a_shops_numbered_artist_is_the_same_artist() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+
+    // A catalogue that tells two artists of one name apart with "(2)".
+    let mut numbered = listing();
+    numbered["artist"] = json!("Vane (2), Kessler");
+    let checked = check(&s, &id, &numbered, &["--dry-run"]);
+
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    let artist = checked["proposed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["kind"] == "artist")
+        .expect("the artist would be recorded");
+    assert_eq!(
+        artist["value"], "Vane, Kessler",
+        "the number is the catalogue's, not the artist's name"
+    );
+}
+
+#[test]
+fn a_held_candidate_is_proposed_for_review_only_when_asked_with_low_confidence_and_its_reason() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    let mut no_duration = listing();
+    no_duration.as_object_mut().unwrap().remove("duration");
+
+    // Asked for on a dry run: says what would wait, records nothing.
+    let dry = check(&s, &id, &no_duration, &["--propose-held", "--dry-run"]);
+    assert_eq!(dry["verdict"], "held", "{dry}");
+    assert_eq!(dry["proposed_held"], true, "{dry}");
+    assert!(!dry["proposed"].as_array().unwrap().is_empty(), "{dry}");
+    assert_eq!(dry["facts"], json!([]));
+
+    let held = check(&s, &id, &no_duration, &["--propose-held"]);
+    assert_eq!(held["verdict"], "held", "{held}");
+    assert_eq!(
+        held["decision"]["answers"][0]["choice"], "held",
+        "the check itself is still a hold"
+    );
+    let facts = held["facts"].as_array().unwrap();
+    assert!(!facts.is_empty(), "{held}");
+    for fact in facts {
+        assert_eq!(fact["source"]["kind"], "web", "{fact}");
+        assert_eq!(fact["confidence"], 0.4, "{fact}");
+        let reason = fact["reason"].as_str().unwrap();
+        assert!(
+            reason.starts_with("held by lookup check: ")
+                && reason.contains("the candidate gives no duration"),
+            "{reason}"
+        );
+    }
+    let label = facts.iter().find(|f| f["kind"] == "label").unwrap();
+    let rows = ok(&s, &["review", "waiting", "--field", "label"]);
+    let row = &rows["waiting"][0];
+    assert_eq!(row["fact"], label["id"]);
+    assert_eq!(row["confidence"], 0.4);
+    assert_eq!(row["source"]["name"], ADDRESS);
+    assert_eq!(row["fact_reason"], label["reason"]);
+
+    let said = sandbox_text(&s, &id, &no_duration);
+    assert!(
+        said.contains("Held for review") && said.contains("Recorded for Review, at confidence 0.4"),
+        "{said}"
+    );
+
+    // A rejected candidate is never proposed, asked or not.
+    let mut other = listing();
+    other["title"] = json!("Day Signal");
+    let rejected = check(&s, &id, &other, &["--propose-held"]);
+    assert_eq!(rejected["verdict"], "rejected");
+    assert_eq!(rejected["facts"], json!([]));
+}
+
+#[test]
+fn only_the_fields_asked_for_become_facts_and_every_field_is_still_compared() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    let checked = check(&s, &id, &listing(), &["--fields", "label,release_date"]);
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    let mut kinds: Vec<&str> = checked["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|fact| fact["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["label"], "{checked}");
+    assert_eq!(checked["facts"][0]["confidence"], 0.9);
+    let skipped = checked["not_recorded"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{checked}");
+    assert_eq!(skipped[0]["field"], "release_date");
+    assert_eq!(skipped[0]["code"], "kind_not_declared");
+
+    let title_only = check(&s, &id, &listing(), &["--fields", "title", "--dry-run"]);
+    let proposed = title_only["proposed"].as_array().unwrap();
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(proposed[0]["kind"], "title");
+    assert_eq!(title_only["not_recorded"], json!([]));
+
+    // The title is not asked for, and is compared all the same.
+    let mut other = listing();
+    other["title"] = json!("Day Signal");
+    let rejected = check(&s, &id, &other, &["--fields", "label", "--dry-run"]);
+    assert_eq!(rejected["verdict"], "rejected", "{rejected}");
+}
+
+fn sandbox_text(sandbox: &Sandbox, id: &str, candidate: &Value) -> String {
+    let candidate = candidate.to_string();
+    text(
+        sandbox,
+        &[
+            "lookup",
+            "check",
+            id,
+            "--candidate",
+            &candidate,
+            "--address",
+            ADDRESS,
+            "--date",
+            LOOKED_UP,
+            "--propose-held",
+        ],
+    )
+}
+
+#[test]
+fn catalogue_labels_do_not_become_terms_in_a_label_dimension() {
+    let s = Sandbox::new();
+    let (id, _) = night_signal(&s);
+    std::fs::create_dir_all(s.sidecar_dir()).unwrap();
+    std::fs::write(
+        s.sidecar_dir().join("tag-schema.toml"),
+        "version=1\n[dimensions.label]\nterms=[{id='lowfield',name='Lowfield'}]\n",
+    )
+    .unwrap();
+    let mut candidate = listing();
+    candidate["label"] = json!("lowfield");
+    let checked = check(&s, &id, &candidate, &["--fields", "label", "--dry-run"]);
+    assert_eq!(checked["verdict"], "accepted", "{checked}");
+    assert_eq!(checked["proposed"], json!([]));
+    assert_eq!(checked["not_recorded"][0]["kind"], "label");
+    assert!(checked["not_recorded"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("dimension"));
 }

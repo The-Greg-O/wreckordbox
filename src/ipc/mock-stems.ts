@@ -15,7 +15,10 @@
  * (the next splits fail with this reason), `__stemsBurst(n)` (n progress
  * events at once for the running split), `__setStems(id, state)` (Stems
  * changed by another client, announced), `__otherClientSplitting(id | null)`
- * (another client's separation holds the engine), `__failStemsReads(on)`.
+ * (another client's separation holds the engine), `__failStemsReads(on)`,
+ * `__stemsUnchecked(id, on, then?)` (the service has not compared the
+ * track's Stems with its audio file yet; silent, as the service's background
+ * read is; `then` is the state that read found).
  */
 import type { ActiveRun } from "./serviceActivity";
 import type { SplitOutcome, StemsProgress } from "@/lib/stemSplits";
@@ -44,6 +47,7 @@ export function createMockStems(deps: {
   let heldFinish: (() => void) | null = null;
   let failWith: string | null = null;
   let failReads = false;
+  const unchecked = new Set<string>();
   let other: string | null = null;
   let nextRun = 900;
   // As `readFlagFromUrl`: a unit test may stand a bare object in for `window`.
@@ -80,6 +84,7 @@ export function createMockStems(deps: {
       madeAt: known?.madeAt ?? null,
       separating: job?.id ?? other,
       unavailable: deps.hasFile(id) ? null : { code: "track_file_missing", message: `the audio file of track ${id} is missing` },
+      audio: !deps.hasFile(id) ? "missing" : unchecked.has(id) ? "unchecked" : "checked",
     });
   };
 
@@ -132,6 +137,12 @@ export function createMockStems(deps: {
     hooks.__setStems = (id: string, state: StemsState | "none") => {
       if (state === "none") states.delete(id); else states.set(id, { state, madeAt: Date.now() });
       announce(id);
+    };
+    // `then`: what the background read found, set without an announcement.
+    hooks.__stemsUnchecked = (id: string, on: boolean, then?: StemsState) => {
+      if (on) unchecked.add(id); else unchecked.delete(id);
+      const known = states.get(id);
+      if (then && known) states.set(id, { ...known, state: then });
     };
     hooks.__otherClientSplitting = (id: string | null) => { other = id; };
   }

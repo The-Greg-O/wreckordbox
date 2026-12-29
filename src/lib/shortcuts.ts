@@ -9,6 +9,7 @@
 
 /** What a key press asks for. */
 export type Action =
+  | `libraryEnergy${0 | 1 | 2 | 3 | 4 | 5}`
   | "focusSearch"
   | "clearSearch"
   // The selected tracks go to the analyser.
@@ -44,6 +45,12 @@ export type Action =
   | "analysisLockOn"
   | "analysisLockOff"
   | "reloadTag"
+  /** Offline copies of the selection (`lib/offline.ts`). */
+  | "offlineMake"
+  // Opens the assistant in a terminal straight away (the palette), as Preferences › Assistant would.
+  | "assistantLaunch"
+  | "offlineRefresh"
+  | "offlineRemove"
   | "removeFromCollection"
   | "showInFinder"
   | "autoRelocate"
@@ -147,6 +154,7 @@ export type Action =
   | "viewLibrary"
   | "viewIntake"
   | "viewReview"
+  | "viewTags"
   | "viewStick"
   // The Library view's second list, a target playlist (wbx-59). No row in
   // `BINDINGS`: the keys are the shell's own while the list is shown. See
@@ -155,6 +163,9 @@ export type Action =
   // The tree over a narrow view, or the keyboard to the tree (wbx-45.21;
   // `GO_TO_TREE` in `shellTreeOverlay.ts`). No row in `BINDINGS` either.
   | "goToTree"
+  | "setPlanMoveUp" | "setPlanMoveDown" | "setPlanSwap" | "setPlanReset"
+  | "setPlanPrevTrack" | "setPlanNextTrack" | "setPlanAudition" | "setPlanToggleOrder"
+  | "togglePlaylistSetView"
   | "addToTarget"
   | "moveTargetUp"
   | "moveTargetDown"
@@ -188,6 +199,8 @@ export type Action =
   // The grid's TAP (wbx-64): this app's own row, unbound, so the palette
   // lists it as it lists every other action.
   | "tapTempo"
+  // To the grid's first downbeat (round 3 of the user tests): this app's own.
+  | "firstBeat"
   // The mixer's kill buttons, one per band and deck. rekordbox's Export preset
   // binds nothing to them [OBS: no EQ command in keymap.ts], so these rows are
   // this app's own and start unbound; the Keyboard pane assigns them.
@@ -520,6 +533,9 @@ const WHILE_TYPING: ReadonlySet<Action> = new Set<Action>([
   "uiScaleReset",
 ]);
 
+/** Where Space still presses the focused control and never plays or pauses. */
+const SPACE_STAYS = '[role="dialog"], [role="alertdialog"], [role="menu"], dialog';
+
 /** The action to run for an event, accounting for where the focus is. */
 export function dispatch(
   chord: KeyChord,
@@ -542,7 +558,13 @@ export function dispatchBinding(
   if (isTyping(target) && !WHILE_TYPING.has(binding.action)) return null;
   // Space is Play/Pause and Enter loads a track, but on a focused control that
   // marks itself (the zoom buttons) they press that control, not the deck.
-  if ((chord.key === " " || chord.key === "Enter") && target?.closest?.(`[${OWN_ACTIVATION}]`)) return null;
+  // Enter still does. Space does not (DJ, hands-on 2026-11-16 and 11-28):
+  // it is Play/Pause wherever the DJ last clicked, text fields aside, so a
+  // button or a queue row that happens to hold the focus never takes it.
+  // The exceptions are a dialog and a menu, which are not the window's own
+  // surface: there Space presses what is focused, as anywhere else.
+  if (chord.key === "Enter" && target?.closest?.(`[${OWN_ACTIVATION}]`)) return null;
+  if (chord.key === " " && target?.closest?.(SPACE_STAYS)) return null;
   return binding;
 }
 
@@ -705,6 +727,10 @@ export const BINDINGS: readonly Binding[] = [
   // TAP (wbx-64): this app's own, unbound until the person picks a key.
   // Player A's alone, as `Adjust BPM/BeatGrid`: the view shell has one deck.
   { id: "a.tapTempo", group: "Player A", label: "Tap Tempo", chord: { key: "" }, action: "tapTempo", deck: "a", pane: "Player A" },
+  // To the grid's first downbeat: this app's own, on U, a key no preset
+  // (Export, Performance 1 and 2) and no view gives anything. Player A's
+  // alone, as TAP.
+  { id: "a.firstBeat", group: "Player A", label: "Jump to First Beat", chord: { key: "u" }, action: "firstBeat", deck: "a", pane: "Player A" },
   // Hot cue pads D to H, and Player B's clears: unbound, since the Export
   // preset binds nothing to them, but rekordbox's own commands [OBS static:
   // `djplay::UiPlayer::getAllCommands` lists them in EXPORT mode, rekordbox

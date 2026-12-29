@@ -68,7 +68,10 @@
 .how kbd {
   font: inherit;
   padding: 0 var(--s-shell-space-2);
-  border: var(--s-shell-border) solid var(--role-accent);
+  border: var(--s-shell-border) solid var(--role-hairline);
   border-radius: var(--s-shell-radius);
-  color: var(--role-text-bright);
 }
+/* The key is lit only while a hold would start. */
+.how[data-ready] kbd { border-color: var(--role-accent); color: var(--role-text-bright); }
+.hold .button:disabled .big { font-size: calc(var(--f-size-shell-title) * 1.25); }
+.hold .button:disabled .track { stroke-dasharray: 1 1.5; }

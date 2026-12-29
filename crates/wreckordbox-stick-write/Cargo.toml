@@ -17,6 +17,8 @@ rbl-export = { path = "../rbl-export" }
 rbl-index = { path = "../rbl-index" }
 wreckordbox-stick-outline = { path = "../wreckordbox-stick-outline" }
 wreckordbox-stick-protection = { path = "../wreckordbox-stick-protection" }
+# A track's offline copy is what a Stick load copies.
+wreckordbox-offline = { path = "../wreckordbox-offline" }
 parking_lot = "0.12"
 serde = { workspace = true }
 serde_json = { workspace = true }

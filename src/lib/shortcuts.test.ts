@@ -89,11 +89,15 @@ describe("detectPlatform", () => {
 describe("dispatch", () => {
   const field = { tagName: "INPUT" };
 
-  it("leaves Space and Enter to a focused control that keeps them for itself (#832)", () => {
+  it("leaves Enter to a focused control that keeps it for itself (#832); Space is always Play/Pause", () => {
     const rst = { tagName: "BUTTON", closest: (selector: string) => (selector === "[data-own-activation]" ? {} : null) };
     const plain = { tagName: "BUTTON", closest: () => null };
     expect(dispatch({ key: " " }, MAC, plain)).toBe("playPause");
-    expect(dispatch({ key: " " }, MAC, rst)).toBeNull();
+    // Space is Play/Pause wherever the focus rests (hands-on 2026-11-28)…
+    expect(dispatch({ key: " " }, MAC, rst)).toBe("playPause");
+    // …except in a dialog or a menu, where it presses what is focused.
+    const inDialog = { tagName: "BUTTON", closest: (selector: string) => (selector.includes('[role="dialog"]') ? {} : null) };
+    expect(dispatch({ key: " " }, MAC, inDialog)).toBeNull();
     expect(dispatch({ key: "Enter" }, MAC, rst)).toBeNull();
     // Only those two keys: the rest of the map still applies beside the zoom.
     expect(dispatch({ key: "q" }, MAC, rst)).toBe(dispatch({ key: "q" }, MAC, plain));

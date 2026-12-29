@@ -48,7 +48,7 @@ async function openDeck(page: Page, view: Record<string, unknown> = {}) {
   await page.addInitScript((extra) => {
     if (sessionStorage.getItem("wave-seeded")) return;
     sessionStorage.setItem("wave-seeded", "1");
-    localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { protectLibrary: false }, view: extra }));
+    localStorage.setItem("rbl.preferences", JSON.stringify({ advanced: { protectLibrary: false }, view: { viewShell: false, ...extra } }));
   }, view);
   await page.goto("/");
   await expect(page.getByTestId("browser-title")).toContainText("Tracks)");

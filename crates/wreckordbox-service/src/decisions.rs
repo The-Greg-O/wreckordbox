@@ -531,6 +531,7 @@ impl<'a> Decisions<'a> {
                 value,
                 confidence: None,
                 source: None,
+                reason: None,
             },
             given.decider,
             choice_probability,

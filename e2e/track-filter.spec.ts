@@ -11,9 +11,9 @@ import { expect, test, type Page } from "@playwright/test";
 /** The row count out of "Name (N Tracks)". */
 async function trackCount(page: Page): Promise<number> {
   const title = page.getByTestId("browser-title");
-  await expect(title).toContainText("Tracks");
+  await expect(title).toContainText(/Tracks?\)/);
   const text = (await title.textContent()) ?? "";
-  return Number(/\((\d+) Tracks\)/.exec(text)?.[1] ?? "-1");
+  return Number(/\((\d+) Tracks?\)/.exec(text)?.[1] ?? "-1");
 }
 
 test("the header button shows the bar and hides it again, and the choice survives a reload", async ({ page }) => {

@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
 
 import { dispatch, type Platform } from "./shortcuts";
-import { SHELL_VIEWS, shellViewForKey } from "./shellViews";
+import { SHELL_VIEWS, shellViewForKey, shellViewHolds } from "./shellViews";
 
 const linux: Platform = { mac: false, linux: true };
 const list = { tagName: "DIV" };
 
 describe("the shell's views", () => {
-  it("are Library, Intake, Review and Stick, in that order", () => {
-    expect(SHELL_VIEWS.map((view) => view.id)).toEqual(["library", "intake", "review", "stick"]);
-    expect(SHELL_VIEWS.map((view) => view.label)).toEqual(["Library", "Intake", "Review", "Stick"]);
+  it("are Library, Intake, Review, Tags and Stick, in that order", () => {
+    expect(SHELL_VIEWS.map((view) => view.id)).toEqual(["library", "intake", "review", "tags", "stick"]);
+    expect(SHELL_VIEWS.map((view) => view.label)).toEqual(["Library", "Intake", "Review", "Tags", "Stick"]);
   });
 
-  it("are on keys 1 to 4", () => {
+  it("are on keys 1 to 5", () => {
     expect(shellViewForKey({ key: "1" }, linux, list)).toBe("library");
     expect(shellViewForKey({ key: "2" }, linux, list)).toBe("intake");
     expect(shellViewForKey({ key: "3" }, linux, list)).toBe("review");
-    expect(shellViewForKey({ key: "4" }, linux, list)).toBe("stick");
-    expect(shellViewForKey({ key: "5" }, linux, list)).toBeNull();
+    expect(shellViewForKey({ key: "4" }, linux, list)).toBe("tags");
+    expect(shellViewForKey({ key: "5" }, linux, list)).toBe("stick");
+    expect(shellViewForKey({ key: "6" }, linux, list)).toBeNull();
     expect(shellViewForKey({ key: "a" }, linux, list)).toBeNull();
   });
 
@@ -45,7 +46,7 @@ describe("the shell's views", () => {
     const overrides = { viewIntake: { key: "F5" }, viewStick: { key: "" } };
     expect(shellViewForKey({ key: "F5" }, linux, list, overrides)).toBe("intake");
     expect(shellViewForKey({ key: "2" }, linux, list, overrides)).toBeNull();
-    expect(shellViewForKey({ key: "4" }, linux, list, overrides)).toBeNull();
+    expect(shellViewForKey({ key: "5" }, linux, list, overrides)).toBeNull();
     expect(shellViewForKey({ key: "1" }, linux, list, overrides)).toBe("library");
   });
 
@@ -54,5 +55,16 @@ describe("the shell's views", () => {
     expect(dispatch({ key: "2" }, linux, list)).toBe("hotCueB");
     expect(dispatch({ key: "3" }, linux, list)).toBe("hotCueC");
     expect(dispatch({ key: "4" }, linux, list)).toBe("beatLoop1");
+  });
+
+  it("say which keys they hold, so nothing prints one against a deck command", () => {
+    expect(shellViewHolds({ key: "1" })).toBe(true);
+    expect(shellViewHolds({ key: "5" })).toBe(true);
+    expect(shellViewHolds({ key: "6" })).toBe(false);
+    expect(shellViewHolds({ key: "1", metaKey: true })).toBe(false);
+    expect(shellViewHolds({ key: "" })).toBe(false);
+    // A view moved to another key gives the old one back.
+    expect(shellViewHolds({ key: "1" }, { viewLibrary: { key: "F5" } })).toBe(false);
+    expect(shellViewHolds({ key: "F5" }, { viewLibrary: { key: "F5" } })).toBe(true);
   });
 });

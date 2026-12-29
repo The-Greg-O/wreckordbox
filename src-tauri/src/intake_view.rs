@@ -227,3 +227,23 @@ pub async fn intake_set_prep_colour(
     })
     .await
 }
+
+/// Stores the DJ's Intake colour meanings beside the Tag schema.
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value, reason = "Tauri command state")]
+pub async fn intake_configure(
+    state: tauri::State<'_, Arc<AppState>>,
+    done: u8,
+    problem: u8,
+) -> AppResult<Value> {
+    let state = Arc::clone(&state);
+    blocking("intake_configure", move || {
+        ask(
+            &state,
+            intake::commands::INTAKE_CONFIGURE,
+            json!({"done": done, "problem": problem}),
+        )?
+        .map_err(|error| AppError::new(ErrorKind::Internal, error.message).with_detail(error.code))
+    })
+    .await
+}

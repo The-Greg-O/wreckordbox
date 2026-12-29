@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  atOrAbove,
+  acceptNote,
+  atOrAbove, atOrBelow, changedText, bulkLabel,
   bulkAcceptable,
   fieldText,
   emptyBoard,
@@ -21,7 +22,9 @@ import {
   showLatest,
   rowsToAccept,
   valueText,
+  fieldChoices,
   reasonText,
+  whyText,
   type ReviewListing,
 } from "./reviewQueue";
 
@@ -67,6 +70,14 @@ describe("the listing in the view's terms", () => {
     expect(groups[0]!.facts.map((f) => f.fact)).toEqual([3, 4]);
   });
 
+  it("ranks competing spellings inside a Run without moving other rows", () => {
+    const l = listing([
+      held(1, "a", 0.4, "A", "artist"), held(2, "b", 0.3),
+      held(3, "a", 0.9, "B", "artist"), held(4, "a", 0.9, "C", "artist"),
+    ], [{ id: 1, facts: [1, 2, 3, 4] }]);
+    expect(groupByRun(l)[0]?.facts.map(f => f.fact)).toEqual([4, 2, 3, 1]);
+  });
+
   it("puts a Fact whose Run is not named in a group of its own rather than drop it", () => {
     const l = listing([held(3, "10002", 0.8), held(4, "10003", 0.7)], [{ id: 2, facts: [3] }]);
     const groups = groupByRun(l);
@@ -94,6 +105,31 @@ describe("the listing in the view's terms", () => {
     expect(reasonText({ reason: "waits_for_dj", threshold: undefined })).toBe("waits for you");
     expect(reasonText({ reason: "below_confidence", threshold: 0.7 })).toBe("held: below 0.70");
     expect(reasonText({ reason: "duration mismatch", threshold: undefined })).toBe("held: duration mismatch");
+  });
+});
+
+describe("the Why column and the Field menu", () => {
+  const agent = { kind: "agent", name: "tagger" };
+
+  it("says who proposed the value, how sure, and what it replaces", () => {
+    expect(whyText({ reason: "waits_for_dj", threshold: undefined, source: agent, confidence: 0.86, field: "energy", before: null }))
+      .toBe("agent:tagger suggested this at 0.86 · your value is empty");
+    expect(whyText({ reason: "waits_for_dj", threshold: undefined, source: agent, confidence: 0.9, field: "title", before: "old name" }))
+      .toBe("agent:tagger suggested this at 0.90 · replaces “old name”");
+    expect(whyText({ reason: "waits_for_dj", threshold: undefined, source: { kind: "import", name: "" }, confidence: 1, field: "artist", before: "" }))
+      .toBe("import suggested this at 1.00 · your value is empty");
+  });
+
+  it("adds why Projection held a Fact back when it was not only waiting for the DJ", () => {
+    expect(whyText({ reason: "below_confidence", threshold: 0.7, source: agent, confidence: 0.55, field: "energy", before: 3 }))
+      .toBe("agent:tagger suggested this at 0.55 · replaces “3” · held: below 0.70");
+  });
+
+  it("lists the fields in one fixed order whatever order they wait in, keeping the chosen one", () => {
+    expect(fieldChoices(["artist", "title", "energy", "artist"], "all")).toEqual(["energy", "title", "artist"]);
+    expect(fieldChoices(["title", "artist", "energy"], "all")).toEqual(["energy", "title", "artist"]);
+    expect(fieldChoices(["tag", "zeta", "alpha", "prep_colour"], "all")).toEqual(["prep_colour", "tag", "alpha", "zeta"]);
+    expect(fieldChoices(["energy"], "artist")).toEqual(["energy", "artist"]);
   });
 });
 
@@ -170,7 +206,7 @@ describe("after the DJ's own decision", () => {
     let board = pinBoard(received(emptyBoard(), three), true);
     board = afterDecision(board, other, [2], "accepted");
     expect(board.shown?.token).toBe("t1");
-    expect(pendingChanges(board)).toEqual({ added: [4], gone: [2], changed: [] });
+    expect(pendingChanges(board)).toEqual({ added: [4], gone: [], changed: [] });
   });
 });
 
@@ -261,5 +297,135 @@ describe("a proposed tag in Review (wbx-45.26)", () => {
       [{ id: 1, facts: [1, 2, 4] }],
     ).facts.map((f) => (f.fact === 2 ? { ...f, field: "title" } : f));
     expect(bulkAcceptable(facts, 0.8)).toEqual([1, 4]);
+  });
+});
+
+describe("overlapping reads after the DJ's decisions", () => {
+  const first = listing([held(1, "a", 0.9), held(2, "b", 0.5), held(3, "c", 0.7)], [{ id: 1, facts: [1, 2, 3] }]);
+  it("accounts for all confirmed decisions, even when their refreshes overlap", () => {
+    let board = pinBoard(received(emptyBoard(), first), true);
+    board = decidedNow(board, [1], "accepted");
+    board = decidedNow(board, [2], "rejected");
+    const fresh = listing([held(3, "c", 0.7)], [{ id: 1, facts: [3] }], "t2");
+    board = afterDecision(board, fresh, [2], "rejected");
+    expect(pendingChanges(board)).toBeNull();
+    expect(shownGroups(board)[0]!.rows.map(r => r.ghost)).toEqual(["accepted", "rejected", null]);
+  });
+  it("still reports an outside removal while suppressing the DJ's own removal", () => {
+    let board = decidedNow(pinBoard(received(emptyBoard(), first), true), [1], "accepted");
+    board = received(board, listing([held(3, "c", 0.7)], [{ id: 1, facts: [3] }], "t2"));
+    expect(pendingChanges(board)).toEqual({ added: [], changed: [], gone: [2] });
+  });
+});
+
+ it("rejects below the ceiling inclusively and describes the actual fields", () => {
+   const facts = listing([held(1, "a", 0.59), held(2, "b", 0.6), held(3, "c", 0.9)], []).facts;
+   expect(atOrBelow(facts, 0.6)).toEqual([1, 2]);
+   expect(bulkLabel("reject", facts, [1, 2], 0.6)).toBe("Reject 2 Energy suggestions at 0.60 or below");
+ });
+ it("highlights additions, deletions, casing, and Unicode without losing characters", () => {
+   expect(changedText("Track (Extended Mix)", "Track (Radio Mix)")).toEqual(["Track (", "Extended", " Mix)"]);
+   expect(changedText("Track", "Track (Dub)")).toEqual(["Track", "", ""]);
+   expect(changedText("Track (Dub)", "Track")).toEqual(["Track", " (Dub)", ""]);
+   expect(changedText("🌅 Mix", "🌃 Mix")).toEqual(["", "🌅", " Mix"]);
+   expect(changedText("TRACK", "Track")).toEqual(["T", "RACK", ""]);
+ });
+
+describe("what accepting a proposed tag does (wbx-hpd)", () => {
+  const before = { dimension: "setting", terms: ["peak"], label: "Peak", dimension_label: "Situation" };
+  it("adds in a dimension of several tags, replaces in a single-tag one, and says nothing with nothing set", () => {
+    expect(acceptNote("tag", before, { ...before, terms: ["warm-up"], label: "Warm-up", accept: "add" })).toBe("adds to “Peak”");
+    expect(acceptNote("tag", before, { ...before, terms: ["warm-up"], label: "Warm-up", accept: "replace" })).toBe("replaces “Peak”");
+    expect(acceptNote("tag", { ...before, terms: [], label: "" }, { ...before, accept: "add" })).toBe("");
+    expect(acceptNote("energy", 3, 4)).toBe("");
+  });
+  it("the Why column does not say an added tag replaces the tags set", () => {
+    const fact = { reason: "waits_for_dj", threshold: undefined, source: { kind: "agent" as const, name: "tagger" }, confidence: 0.84, field: "tag" as const, before };
+    expect(whyText({ ...fact, after: { ...before, label: "Warm-up", accept: "add" } })).toBe("agent:tagger suggested this at 0.84 · adds to “Situation: Peak”");
+    expect(whyText({ ...fact, after: { ...before, label: "Warm-up", accept: "replace" } })).toBe("agent:tagger suggested this at 0.84 · replaces “Situation: Peak”");
+  });
+});
+
+describe("richer proposals: reasons, tag removals/replacements, and genre_field", () => {
+  const agent = { kind: "agent", name: "tagger" };
+
+  it("lifts fact_reason from the service listing and puts it ahead of generated text in whyText", () => {
+    const raw = service(
+      [{ ...held(10, "10001", 0.82, 2, "energy"), fact_reason: "Intensity 0.71 sits on the median of Energy 2 tracks" } as ReturnType<typeof held>],
+      [{ id: 1, facts: [10] }],
+    );
+    const l = fromServiceListing(raw);
+    expect(l.facts[0]?.factReason).toBe("Intensity 0.71 sits on the median of Energy 2 tracks");
+    expect(whyText(l.facts[0]!)).toBe(
+      "Intensity 0.71 sits on the median of Energy 2 tracks · agent:tagger suggested this at 0.82 · your value is empty",
+    );
+  });
+
+  it("formats tag removal and replacement in valueText, acceptNote, and whyText", () => {
+    const before = { dimension: "genre", terms: ["prog", "deep"], label: "Progressive, Deep", dimension_label: "Genre" };
+    const removeAfter = {
+      dimension: "genre",
+      terms: ["deep"],
+      label: "Deep",
+      dimension_label: "Genre",
+      accept: "remove",
+      adds: [],
+      adds_label: "",
+      removes: ["prog"],
+      removes_label: "Progressive",
+    };
+    const replaceAfter = {
+      dimension: "genre",
+      terms: ["deep", "downtempo"],
+      label: "Deep, Downtempo",
+      dimension_label: "Genre",
+      accept: "replace",
+      adds: ["downtempo"],
+      adds_label: "Downtempo",
+      removes: ["prog"],
+      removes_label: "Progressive",
+    };
+    expect(valueText("tag", removeAfter)).toBe("Genre: removes Progressive");
+    expect(acceptNote("tag", before, removeAfter)).toBe("removes “Progressive”");
+    expect(whyText({
+      reason: "waits_for_dj",
+      threshold: undefined,
+      source: agent,
+      confidence: 0.81,
+      field: "tag",
+      before,
+      after: removeAfter,
+      factReason: "Too slow for Progressive",
+    })).toBe("Too slow for Progressive · agent:tagger suggested this at 0.81 · removes “Progressive”");
+
+    expect(valueText("tag", replaceAfter)).toBe("Genre: Downtempo (removes Progressive)");
+    expect(acceptNote("tag", before, replaceAfter)).toBe("replaces “Progressive”");
+    expect(whyText({
+      reason: "waits_for_dj",
+      threshold: undefined,
+      source: agent,
+      confidence: 0.86,
+      field: "tag",
+      before,
+      after: replaceAfter,
+    })).toBe("agent:tagger suggested this at 0.86 · replaces “Progressive”");
+  });
+
+  it("offers the Label filter and keeps label proposals out of bulk acceptance", () => {
+    expect(fieldText("label")).toBe("Label");
+    expect(fieldChoices(["tag", "label", "genre_field"], "all")).toEqual(["genre_field", "label", "tag"]);
+    const facts = listing([held(1, "a", 1, "Cloud Loom", "label")], [{ id: 1, facts: [1] }]).facts;
+    expect(bulkAcceptable(facts, 0)).toEqual([]);
+  });
+
+  it("handles genre_field like title and artist: named Genre, ordered before tag, excluded from bulk accept", () => {
+    expect(fieldText("genre_field")).toBe("Genre");
+    expect(valueText("genre_field", "Indie Dance")).toBe("Indie Dance");
+    expect(fieldChoices(["tag", "genre_field", "artist"], "all")).toEqual(["artist", "genre_field", "tag"]);
+    const facts = listing(
+      [held(1, "a", 0.9, 3, "energy"), held(2, "b", 0.95, "Indie Dance", "genre_field")],
+      [{ id: 1, facts: [1, 2] }],
+    ).facts;
+    expect(bulkAcceptable(facts, 0.8)).toEqual([1]);
   });
 });

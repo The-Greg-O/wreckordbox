@@ -10,7 +10,8 @@
   --lp-wave-h: 180px;
 
   display: grid;
-  grid-template-rows: auto auto auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
   min-width: 0;
   background: var(--role-ground, var(--c-black));
 }
@@ -89,3 +90,8 @@
   /* A box's outline, a CSS pixel all round; its own colour untouched. */
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.85);
 }
+
+.detailSection { min-width: 0; }
+
+/* Leave list rows below the taller wrapped controls on a narrow window. */
+@container shell (max-width: 600px) { .detailSection { --drawer-height-cap: 18vh; } }

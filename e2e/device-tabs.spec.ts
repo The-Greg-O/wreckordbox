@@ -187,7 +187,7 @@ test("opening a stick with no library leaves it untouched until sync", async ({ 
 test("a stick with no library shows the rows but will not edit them", async ({ page }) => {
   // With the switch off nothing is created, and the rows stay read-only.
   await page.addInitScript(() => {
-    window.localStorage.setItem("rbl.preferences", JSON.stringify({ djSystem: { createDatabaseFolders: false } }));
+    window.localStorage.setItem("rbl.preferences", JSON.stringify({ view: { viewShell: false }, djSystem: { createDatabaseFolders: false } }));
   });
   await page.goto("/");
   await page.getByRole("tablist", { name: "Library sources" }).getByRole("tab", { name: "Devices" }).click();

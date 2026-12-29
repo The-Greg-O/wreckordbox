@@ -1,3 +1,7 @@
+import { setShellFolderOpen } from "@/lib/shellTreeActions";
+import { libraryAbsentNote, libraryActivity, libraryPresence } from "@/lib/libraryPresence";
+import { useLibraryEnergy } from "@/views/shell/useLibraryEnergy";
+import { audioEvidenceStamp, noteAudioAvailability } from "@/store/audioAvailability";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { removalQuestion } from "@/lib/collectionRemoval";
 import type { DuplicateAnswer } from "@/components/DuplicateTracksDialog";
@@ -13,7 +17,7 @@ import { reportStartupPaint } from "@/lib/startup";
 import { useShowWindowWhenReady } from "@/lib/windowReady";
 import { waveformKindOf } from "@/canvas";
 import { useAutoJoinLink } from "@/store/useAutoJoinLink";
-import { stickDevicesSeen } from "@/store/stickLoads";
+import { ejectStick, stickDevicesSeen, stickIdentity } from "@/store/stickLoads";
 import { useEventCallback } from "@/store/useEventCallback";
 import { useCommands } from "@/store/useCommands";
 /**
@@ -24,7 +28,7 @@ import { useCommands } from "@/store/useCommands";
  */
 import type { TrackSearchField } from "@/lib/search";
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLibraryProtection } from "@/store/useLibraryProtection";
 import { droppedFilePaths, getBackend, subscribeNativeFileDrops } from "@/ipc/client";
 import type {
@@ -33,16 +37,13 @@ import type {
 import { TREE_ROOT } from "@/ipc/types";
 import { TrackTable, type TrackDrag } from "@/views/browser/TrackTable";
 import { clearWaveformPreviewCache } from "@/views/browser/WaveformPreview";
-import { TreeView } from "@/views/tree/TreeView";
-import { ConnectedTopBar } from "@/views/topbar/TopBar";
-import { StatusBar } from "@/views/statusbar/StatusBar";
-import { LinkDeckStrip } from "@/views/statusbar/LinkDeckStrip";
 import styles from "./App.module.css";
+import { useOldLayout } from "./oldLayout";
 import { locateLoadedTrack } from "@/lib/locateLoaded";
 import { keyMap } from "@/lib/keyPresets";
 import { detectPlatform, dispatch, isTyping, menuAccelerator, type Action } from "@/lib/shortcuts";
 import { hasCommand, runCommand } from "@/lib/commands";
-import { browserFocus, followBrowserFocus, onBrowserFocus } from "@/lib/browserFocus";
+import { browserFocus, followBrowserFocus, onBrowserFocus, setBrowserFocus } from "@/lib/browserFocus";
 import { menuBarEnabled, menuBarSide, menuBarState, onMenuBarState } from "@/lib/menuBar";
 import { hasEditHistory, runEditHistory, setLibraryEditHistory } from "@/lib/editHistory";
 import { transposeKey } from "@/lib/camelot";
@@ -73,23 +74,27 @@ import { useShellWidth } from "@/store/useShellWidth";
 import { libraryWidthOf } from "@/lib/libraryFit";
 import { libraryLookFor } from "@/views/shell/libraryFitLook";
 import { SHELL_PLAYER_LAYOUT, ViewShell } from "@/views/shell/ViewShell";
+import { EmptyView } from "@/views/shell/EmptyView";
 import { useShellTree } from "@/views/shell/useShellTree";
 import { WaveformThemeChooser } from "@/views/shell/WaveformThemeChooser";
 import { breadcrumbOf } from "@/lib/shellTreeOverlay";
 import { crumbTally } from "@/lib/crumbTally";
 import { useTargetList } from "@/views/shell/useTargetList";
-import { IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand } from "@/views/shell/shellOnDemand";
+import { useSetPlans } from "@/views/shell/useSetPlans";
+import type { PlanDraft } from "@/views/shell/SetPlanView";
+import { PlaylistViewSwitch } from "@/views/shell/PlaylistViewSwitch";
+import { usePlaylistSetView } from "@/views/shell/usePlaylistSetView";
+import { useSetPlanTreeActions } from "@/views/shell/useSetPlanTreeActions";
+import { getAssistant } from "@/ipc/assistant";
+import { chosenTerminal, readiness as assistantReadiness, starterPrompt } from "@/lib/assistant";
+import { PlaylistSetOnDemand, SetPlanOnDemand, IntakeOnDemand, preloadShellViews, ReviewOnDemand, StickLoadOnDemand, TagsOnDemand } from "@/views/shell/shellOnDemand";
 import { useReviewCount } from "@/views/shell/reviewQueueStore";
 import { useIntakeCounts } from "@/views/shell/useIntakeCounts";
 import { useStickOutlines } from "@/store/useStickOutlines";
-import { useStickProtection } from "@/store/useStickProtection";
-import { StickProtectionDialog } from "@/views/shell/StickProtectionDialog";
+import { ejectDevice, useStickProtection } from "@/store/useStickProtection";
 import { StickWriteGateProvider, useStickWriteGate } from "@/views/shell/StickWriteGate";
 import { shellOpensNode, stickPlaylistsUnder } from "@/lib/stickWrites";
 import { FIELD_LABEL } from "@/views/info/fieldLabel";
-import { SubBrowser } from "@/views/subbrowser/SubBrowser";
-import { RightRail } from "@/views/browser/RightRail";
-import { MyTagPanel } from "@/views/browser/MyTagPanel";
 import { columnContextFor, useColumns, type ColumnContext } from "@/store/useColumns";
 import { useExplorer } from "@/store/useExplorer";
 import { hasLooseId, importLoose, isLooseId } from "@/lib/explorer";
@@ -99,20 +104,20 @@ import { DETAIL_BARS } from "@/lib/player";
 import type { Deck as SyncDeck } from "@/lib/sync";
 import { LayoutDualIcon } from "@/components/icons";
 import { Player } from "@/views/player/Player";
-import { MixerStrip } from "@/views/player/MixerStrip";
-import { DualZoom } from "@/views/player/DualDeck";
 import type { PreferencesTarget } from "@/views/settings/Preferences";
 import { PreferencesProvider, usePreferencesStore } from "@/store/usePreferences";
 import { formatKey, stepUiScale, type PreferencePane } from "@/lib/preferences";
 import { useEffectiveWaveform } from "@/lib/waveTheme";
-import { answer, deckNumber, setPlaying, whenLoaded, withSetting, type ScriptHandler } from "@/lib/scripting";
+import { answer, deckControls, deckNumber, setPlaying, whenLoaded, withSetting, type ScriptHandler } from "@/lib/scripting";
 import { continuesFrom, playedToEnd, skipRowIndex, type ListPosition } from "@/lib/continuousPlay";
 import { useAnalysis } from "@/store/useAnalysis";
 import type { AnalysisChoice } from "@/views/analysis/AnalysisDialog";
 import { autoAnalysisOffer, takeRemainingPages } from "@/lib/autoAnalysis";
 import type { LibraryQuestion } from "@/views/library/NewLibraryDialog";
+import type { WelcomeProblem } from "@/views/library/Welcome";
 import type { QueueItem } from "@/lib/queue";
-import { TrackFilter } from "@/views/browser/TrackFilter";
+import { EMPTY_SHELL_FILTER } from "@/lib/shellTrackFilter";
+import { FilterImpact, LibraryRows } from "@/views/shell/LibraryListControls";
 import { TrackFilterBar } from "@/views/shell/TrackFilterBar";
 import { useShellTrackFilter } from "@/views/shell/useShellTrackFilter";
 import { useSaveFilterPlaylist } from "@/views/shell/SaveFilterPlaylist";
@@ -121,10 +126,11 @@ import { EMPTY_FILTER, toSpecFilter, type FilterState } from "@/lib/trackFilter"
 import type { AnalysisResult, DeviceFormat, DeviceImportMissing, DevicePlaylistEdit, DevicePlaylistImportPlan, FilterValues, LinkPeerSeen, LinkStatus, ListTotals, RelocateSearch, SaveFilterRequest, SmartRule, StickWriteOperation, TrackLookups, UnanalysedTracks } from "@/ipc/types";
 import { statusBarListText } from "@/lib/format";
 import { StatusLine } from "@/views/shell/StatusLine";
+import { useAgentEditTrace } from "@/views/shell/useAgentEditTrace";
 import { autoRelocated, missingAmong, relocateSteps, relocateTracks } from "@/lib/relocate";
 import { useTooltip } from "@/store/usePreferences";
 import { useTranslation } from "@/i18n";
-import { CommandPaletteButton, CommandPaletteHost } from "@/views/palette/CommandPalette";
+import { CommandPaletteButton, CommandPaletteHost } from "@/views/palette/CommandPaletteHost";
 import { nativeMenuLabels } from "@/lib/nativeMenu";
 
 /** The commands the shell itself registers, and so the keys it runs. */
@@ -147,12 +153,18 @@ const FolderClashDialog = lazy(() => import("@/components/FolderClashDialog").th
 const DeviceImportCopyDialog = lazy(() => import("@/components/DeviceImportCopyDialog").then(m => ({ default: m.DeviceImportCopyDialog })));
 const AnalysisDialog = lazy(() => import("@/views/analysis/AnalysisDialog").then(m => ({ default: m.AnalysisDialog })));
 const NewLibraryDialog = lazy(() => import("@/views/library/NewLibraryDialog").then(m => ({ default: m.NewLibraryDialog })));
+const Welcome = lazy(() => import("@/views/library/Welcome").then(m => ({ default: m.Welcome })));
 /** No Sticks: what the shell's tree reads while the shell is off. */
+// The LINK strip draws nothing until a player or mixer is heard: loaded then.
+const LinkDeckStrip = lazy(() => import("@/views/statusbar/LinkDeckStrip").then(m => ({ default: m.LinkDeckStrip })));
+const StickProtectionDialog = lazy(() => import("@/views/shell/StickProtectionDialog").then(m => ({ default: m.StickProtectionDialog })));
 const DevicePanel = lazy(() => import("@/views/devices/DevicePanel").then(m => ({ default: m.DevicePanel })));
+import { InfoResizeHandle } from "@/views/shell/InfoResizeHandle";
 const InfoPanel = lazy(() => import("@/views/info/InfoPanel").then(m => ({ default: m.InfoPanel })));
 const LogView = lazy(() => import("@/views/log/LogView").then(m => ({ default: m.LogView })));
 const Preferences = lazy(() => import("@/views/settings/Preferences").then(m => ({ default: m.Preferences })));
 const SyncManager = lazy(() => import("@/views/sync/SyncManager").then(m => ({ default: m.SyncManager })));
+const SmartRuleLine = lazy(() => import("@/views/shell/SmartRuleLine").then(m => ({ default: m.SmartRuleLine })));
 const SmartPlaylistEditor = lazy(() => import("@/views/tree/SmartPlaylistEditor").then(m => ({ default: m.SmartPlaylistEditor })));
 const MissingFileManager = lazy(() => import("@/views/library/MissingFileManager").then(m => ({ default: m.MissingFileManager })));
 
@@ -259,9 +271,14 @@ function AppBody() {
   // What to ask when there is no library to load: none anywhere, or one
   // configured on a drive that is not connected.
   const [missingLibrary, setMissingLibrary] = useState<LibraryQuestion | null>(null);
+  /** The first start's welcome (wbx-689), kept up past the copy's load for its next step. */
+  const [welcome, setWelcome] = useState<WelcomeProblem | null>(null);
   /** File › Display All Missing Files: the Missing File Manager is open. */
   const [missingFilesOpen, setMissingFilesOpen] = useState(false);
   const [summary, setSummary] = useState<LibrarySummary | null>(null);
+  // Whether there is a Library to show at all (wbx-m4v): with none, the
+  // views say so quietly instead of each reporting a failure to read it.
+  const libraryState = libraryPresence({ open: summary !== null, failed: loadError !== null, asking: missingLibrary !== null || welcome !== null });
   // Do not write the empty bootstrap selection over the session while the
   // backend is still restoring the node that was open at exit. WebKit gets
   // to the effect before the mock backend answers, which exposed the same
@@ -590,16 +607,22 @@ function AppBody() {
   const [chosenLayout, setLayout] = useState<PlayerLayout>(restored.layout);
   /**
    * The view shell (ticket #50): the four-view frame drawn in place of the
-   * layout below, behind a switch that is off unless turned on. Its player
+   * layout below, enabled by default with an explicit old-layout switch. Its player
    * area holds one deck at its smallest until ticket #51 builds the compact
    * player, so while the shell is on the deck layout is that one, whatever
    * the layout menu last chose; the choice itself is kept for the old layout.
    */
   const shellOn = prefs.preferences.view.viewShell;
+  // The old layout's own parts are a chunk of their own, here once loaded.
+  const { parts: old, failed: oldLayoutFailed } = useOldLayout(!shellOn);
+  // Read only once a Library is open (wbx-m4v): with none, the service's
+  // refusal is not these readers' error.
+  const libraryOpen = libraryState === "open";
+  const setPlans = useSetPlans(shellOn && libraryOpen);
   // Set during render, before any effect of this commit can read it.
   stickReadBack.current = !shellOn;
-  const intakeCounts = useIntakeCounts(shellOn);
-  const reviewCount = useReviewCount(shellOn);
+  const intakeCounts = useIntakeCounts(shellOn && libraryOpen);
+  const reviewCount = useReviewCount(shellOn && libraryOpen);
   // The views loaded on demand (wbx-45.13): fetched once the shell has painted.
   useEffect(() => { if (shellOn) { const at = setTimeout(preloadShellViews, 0); return () => clearTimeout(at); } return undefined; }, [shellOn]);
   // The shell's tree reads each Stick's playlists without writing to it
@@ -737,10 +760,14 @@ function AppBody() {
    * the library is open read-only" arrive the same way and are not the same
    * kind of news.
    */
-  const [note, setNote] = useState<{ text: string; failed: boolean; busy?: boolean } | null>(null);
+  const [note, setNote] = useState<{ text: string; failed: boolean; busy?: boolean; undoable?: boolean } | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const report = useCallback((text: string) => setNote({ text, failed: false }), []);
   const refuse = useCallback((text: string) => setNote({ text, failed: true }), []);
+  const reportAgentEdit = useCallback((text: string, undoable: boolean) => {
+    setNote({ text, failed: false, ...(undoable ? { undoable: true } : {}) });
+  }, []);
+  useAgentEditTrace({ enabled: shellOn && libraryOpen, onTrace: reportAgentEdit });
   useEffect(() => {
     if (analysis.recordingError) refuse(analysis.recordingError);
   }, [analysis.recordingError, refuse]);
@@ -771,6 +798,8 @@ function AppBody() {
   useLibraryProtection(
     advancedPrefs.protectLibrary,
     useCallback((on: boolean) => updateAdvanced("advanced", { protectLibrary: on }), [updateAdvanced]),
+    getBackend,
+    () => report("Library Protection off: edits are live"),
   );
   jobError.current = (job, error) => refuse(error instanceof Error ? error.message : `${job.label} failed.`);
   // A waveform click whose track could not be previewed says why.
@@ -875,6 +904,10 @@ function AppBody() {
           // A library that is there and would not open is reported, not asked about.
           setMissingLibrary(null);
           setLoadError(problem.message);
+        } else if (problem.kind === "welcome" || problem.kind === "copyMissing"
+          || (problem.kind === "missing" && problem.firstRun === true)) {
+          setMissingLibrary(null);
+          setWelcome(problem);
         } else {
           setMissingLibrary(problem);
         }
@@ -1002,11 +1035,20 @@ function AppBody() {
   const listNode = shellOpensNode(selectedNode, stickGate.refusal);
   // The view shell's Track Filter bar (wbx-57): always shown above the list,
   // its text is the list's search. Of the node the list may open, as the list.
-  const shellFilterBase: ViewSpec = useMemo(() => ({ ...specForNode(listNode, "", null, "classic", "alphabetical", relatedTo, deviceLibraries.revision), searchField }),
-    [listNode, relatedTo, deviceLibraries.revision, searchField]);
+  const shellFilterBase: ViewSpec = useMemo(() => ({ ...specForNode(listNode, "", null, "classic", "alphabetical", relatedTo, deviceLibraries.revision), searchField: "all" }),
+    [listNode, relatedTo, deviceLibraries.revision]);
   // Key match and BPM ±6% follow the track the key lights follow (wbx-57).
   const shellFilterLoaded = useMemo(() => ({ key: trafficKey || null, bpmX100: trafficTrack?.bpmX100 ?? null }), [trafficKey, trafficTrack?.bpmX100]);
-  const shellFilter = useShellTrackFilter({ enabled: shellOn, base: shellFilterBase, query, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
+  // What the Track Filter's Text field holds is drawn at once; the list is
+  // sent it when the window is next free (the shell only). A key in the field
+  // then redraws the field alone: the list, its counts and all that follow a
+  // new list no longer run behind every key. Run behind every key, they left
+  // an update waiting at each redraw when keys came faster than they
+  // finished, and after fifty of those in a row React refuses the next
+  // change ("Maximum update depth exceeded"): the typed character was lost.
+  const deferredQuery = useDeferredValue(query);
+  const listQuery = shellOn ? deferredQuery : query;
+  const shellFilter = useShellTrackFilter({ enabled: shellOn, libraryOpen, base: shellFilterBase, query, listQuery, setQuery, generation: libraryGeneration, tagListRevision, loaded: shellFilterLoaded });
   // Selected tracks the filter hid and the list deselected, as last told;
   // said until the filter is cleared.
   const [filterDeselected, setFilterDeselected] = useState(0);
@@ -1016,12 +1058,12 @@ function AppBody() {
     shellFilterChange(next);
   }, [shellFilterChange]);
   const spec: ViewSpec = useMemo(() => {
-    const base = { ...specForNode(listNode, query, sortState, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision), searchField };
+    const base = { ...specForNode(listNode, listQuery, sortState, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision), searchField: shellOn ? "all" as const : searchField };
     // Only while the bar is showing: hiding it puts the whole list back,
     // so a closed bar can never be silently narrowing the library.
     const filter = shellOn ? shellFilter.viewFilter : filterOpen ? toSpecFilter(filterState, masterBpmX100) : undefined;
     return filter ? { ...base, filter } : base;
-  }, [listNode, sortState, query, searchField, filterOpen, filterState, masterBpmX100, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision, shellOn, shellFilter.viewFilter]);
+  }, [listNode, sortState, listQuery, searchField, filterOpen, filterState, masterBpmX100, viewPrefs.keyDisplay, viewPrefs.keySort, relatedTo, deviceLibraries.revision, shellOn, shellFilter.viewFilter]);
 
   // What the bar's lists offer, from Rust, for the source and query alone.
   // Re-asked when either changes or the library does, and only while the bar
@@ -1101,7 +1143,7 @@ function AppBody() {
     return () => {
       observer.disconnect();
     };
-  }, [bounds]);
+  }, [bounds, old]);
 
   const onSplitterDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
@@ -1129,7 +1171,7 @@ function AppBody() {
 
   /** Runs one edit and reports what happened, refusals included; resolves whether it was written. */
   const writeEdit = useCallback(
-    async (what: string, edit: (b: Awaited<ReturnType<typeof getBackend>>) => Promise<unknown>): Promise<boolean> => {
+    async (what: string | (() => string), edit: (b: Awaited<ReturnType<typeof getBackend>>) => Promise<unknown>): Promise<boolean> => {
       // Library Protection is a choice the backend cannot see, so it is
       // refused here, with the same words the menu uses. rekordbox holding
       // the database is the backend's to refuse, checked as the write starts.
@@ -1140,7 +1182,7 @@ function AppBody() {
       const backend = await getBackend();
       try {
         await edit(backend);
-        report(what);
+        report(typeof what === "function" ? what() : what);
         return true;
       } catch (e) {
         refuse(e instanceof Error ? e.message : "That could not be saved.");
@@ -1190,10 +1232,10 @@ function AppBody() {
 
   /** Rates one track from the list, or the information panel's whole selection. */
   const rateTracks = useCallback(
-    (ids: readonly string[], stars: number) => {
+    (ids: readonly string[], stars: number, said?: string) => {
       if (ids.some(refuseLoose)) return;
       for (const id of ids) showPending(id, { rating: stars });
-      void writeEdit(stars === 0 ? "Rating cleared." : `Rated ${stars} of 5.`, (b) =>
+      void writeEdit(said ?? (stars === 0 ? "Rating cleared." : `Rated ${stars} of 5.`), (b) =>
         b.edits.setTrackRating(ids, stars),
       ).then((written) => {
         // A refused write takes back what was shown, so the row says what
@@ -1203,6 +1245,16 @@ function AppBody() {
     },
     [writeEdit, showPending, dropPending, refuseLoose],
   );
+  // An Energy key changes the Library with one press, so it is never silent
+  // (round 3 of the user tests): the status line names the track and the
+  // change and says how to take it back.
+  const rateByKey = useEventCallback((ids: readonly string[], level: number, byKey: boolean) => {
+    if (!byKey) { rateTracks(ids, level); return; }
+    const title = selectedTracks.find((track) => track.id === ids[0])?.title ?? "";
+    const on = ids.length === 1 ? `“${title}”` : `${ids.length} tracks`;
+    rateTracks(ids, level, `${level === 0 ? "Energy cleared" : `Energy ${level} set`} on ${on} · ${platform.mac ? "Cmd" : "Ctrl"}+Z undoes it.`);
+  });
+  useLibraryEnergy(shellOn && shellView === "library", platform, selectedTracks.map(track => track.id), rateByKey, report);
   const rateTrack = useCallback((id: string, stars: number) => rateTracks([id], stars), [rateTracks]);
 
   const commentTracks = useCallback(
@@ -1531,7 +1583,10 @@ function AppBody() {
       // disconnected or returned at the same path since the row was fetched.
       try {
         const backend = await getBackend();
+        const at = audioEvidenceStamp();
         const missing = await backend.trackMissing(row.id);
+        // An answer for the rows' `!` even when another load has overtaken this one.
+        if (missing !== null) noteAudioAvailability(row.id, missing, at);
         if (request !== loadRequest.current[deck]) return false;
         if (missing === true || (missing === null && row.missing === true)) {
           refuse(t("Load error. The file could not be found."));
@@ -1683,7 +1738,9 @@ function AppBody() {
    */
   const continuePlaylist = useEventCallback(async () => {
     const from = continuation.current;
-    if (!from || !continuesFrom(from.position.spec.source, layout)) return;
+    // The view shell is a preparation deck: track end stops it. The legacy
+    // export layout retains its continuous playlist playback.
+    if (viewPrefs.viewShell || !from || !continuesFrom(from.position.spec.source, layout)) return;
     await loadAdjacentRow("next", true);
   });
 
@@ -1771,11 +1828,35 @@ function AppBody() {
       return e instanceof Error ? e.message : "That could not be saved.";
     }
   }, [readOnly, advancedPrefs.protectLibrary, afterWrite]);
+  // The tracks the filter shows now as an ordinary playlist: what is left
+  // when the filter needs a rule rekordbox would read differently (review
+  // 3.2). A playlist made, then its tracks added: two steps of Undo.
+  const saveShownTo = useEventCallback(async (name: string): Promise<string | null> => {
+    if (readOnly) return refusal(advancedPrefs.protectLibrary);
+    try {
+      const backend = await getBackend();
+      const handle = await backend.openView(spec);
+      const ids = handle.len > 0 ? await backend.viewIdsInRange(handle.viewId, 0, handle.len - 1) : [];
+      if (ids.length === 0) return "The filter shows no tracks, so there is nothing to save.";
+      const before = new Set((await backend.playlistTree()).map((node) => node.id));
+      await backend.edits.createPlaylist(name, TREE_ROOT);
+      const made = childrenOf(await backend.playlistTree(), TREE_ROOT).find((node) => node.kind === "playlist" && node.name === name && !before.has(node.id));
+      if (!made) return "The playlist was made, but it could not be found to add the tracks to.";
+      await backend.edits.addTracksToPlaylist(made.id, ids);
+      await afterWrite(`Saved ${name}.`);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : "That could not be saved.";
+    }
+  });
   const saveShellFilter = useSaveFilterPlaylist({
     filter: shellFilter.model,
+    loaded: shellFilterLoaded,
     within: shellFilterBase.source.kind === "collection" ? null : (listNode?.name ?? "this list"),
     keyName: (identity) => formatKey(identity, viewPrefs.keyDisplay),
     save: saveFilterTo,
+    saveTracks: saveShownTo,
+    shown: shellFilter.count.state === "known" ? shellFilter.count.matching : null,
   });
 
   // rekordbox asks OK/Cancel ("Remove") before a track leaves a playlist, a
@@ -1790,6 +1871,19 @@ function AppBody() {
     return backend.confirm(message, { yes: t("OK"), no: t("Cancel") });
   }, [t]);
 
+  const [renameCreatedId, setRenameCreatedId] = useState<string | null>(null);
+  const revealCreated = useCallback(async (backend: Backend, before: readonly TreeNode[], kind: "playlist" | "folder", parent: string) => {
+    if (!shellOn) return;
+    const fresh = await backend.playlistTree();
+    const oldIds = new Set(before.map(node => node.id));
+    const made = childrenOf(fresh, parent).find(node => node.kind === kind && node.name === `New ${kind}` && !oldIds.has(node.id));
+    if (!made) return;
+    setTree(withSources(fresh));
+    setTreeExpansion(current => setShellFolderOpen(current, parent, true));
+    setSelectedNode(made);
+    setRenameCreatedId(made.id);
+  }, [shellOn]);
+
   const createPlaylistIn = useCallback(
     (node: TreeNode) => {
       // rekordbox's own default name, from german.lang. It goes where the menu
@@ -1798,21 +1892,26 @@ function AppBody() {
       const index =
         node.kind === "folder" ? 0 : childrenOf(tree, parent).findIndex((n) => n.id === node.id) + 1;
       write(async (backend) => {
+        const before = await backend.playlistTree();
         await backend.edits.createPlaylist("New playlist", parent, index);
+        await revealCreated(backend, before, "playlist", parent);
         return "Created New playlist.";
       });
     },
-    [write, tree],
+    [write, tree, revealCreated],
   );
 
   const createFolderIn = useCallback(
     (node: TreeNode) => {
       write(async (backend) => {
-        await backend.edits.createFolder("New folder", parentFor(tree, node));
+        const before = await backend.playlistTree();
+        const parent = parentFor(tree, node);
+        await backend.edits.createFolder("New folder", parent);
+        await revealCreated(backend, before, "folder", parent);
         return "Created New folder.";
       });
     },
-    [write, tree],
+    [write, tree, revealCreated],
   );
 
   // The intelligent playlist editor: over a new rule under a node, or over
@@ -1854,6 +1953,11 @@ function AppBody() {
         const backend = await getBackend();
         try {
           const rule = await backend.smartRule(node.id);
+          // The flat editor would save a rule with groups without them.
+          if (rule.nested) {
+            refuse("This intelligent playlist's rule has groups of conditions, which the rule editor cannot change without losing them. Its rule is said above its list.");
+            return;
+          }
           setSmartEditor({ mode: "edit", id: node.id, name: node.name, rule });
         } catch (e) {
           refuse(e instanceof Error ? e.message : "That rule could not be read.");
@@ -2061,6 +2165,7 @@ function AppBody() {
     !readOnly &&
     sortState.column === "trackNo" &&
     query === "" &&
+    spec.query === "" &&
     spec.filter === undefined;
 
   // Asked first, as rekordbox asks (its history wording). One Undo entry
@@ -2390,16 +2495,21 @@ function AppBody() {
   const removeTracksFromPlaylist = useCallback(
     async (playlist: string, ids: readonly string[]): Promise<boolean> => {
       if (ids.length === 0) return false;
-      const sure = await confirmRemoval(t(
+      if (readOnly) { explainEditLock(); return false; }
+      // The view shell does not ask (round 3 of the user tests): the tracks
+      // stay in the Library and one Undo puts them back, which the status
+      // line says. Upstream's layout asks, as rekordbox does.
+      const sure = shellOn || await confirmRemoval(t(
         "Are you sure you want to remove the selected track(s) from the playlist?\nTrack(s) will be removed from the playlists of all synced devices.",
       ));
       if (!sure) return false;
       return writeNow(async (backend) => {
         await backend.edits.removeTracksFromPlaylist(playlist, [...ids]);
-        return `Removed ${ids.length} track${ids.length === 1 ? "" : "s"}.`;
+        const removed = `Removed ${ids.length} track${ids.length === 1 ? "" : "s"}`;
+        return shellOn ? `${removed} from this playlist; ${ids.length === 1 ? "it stays" : "they stay"} in All Tracks · ${platform.mac ? "Cmd" : "Ctrl"}+Z undoes it.` : `${removed}.`;
       });
     },
-    [confirmRemoval, t, writeNow],
+    [confirmRemoval, t, writeNow, readOnly, explainEditLock, shellOn, platform],
   );
   const removeFromPlaylist = useCallback(
     (ids: readonly string[]): Promise<boolean> => {
@@ -2423,7 +2533,12 @@ function AppBody() {
   // Clear the note after a moment: it reports an action, not a state.
   useEffect(() => {
     if (note === null || note.busy) return;
-    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : 4000);
+    // A Library Protection refusal stays until it is dismissed, protection
+    // is turned off or the next action says something else: its "Open
+    // Preferences" must not vanish under the pointer (round 3 of the user tests).
+    if (note.failed && note.text === refusal(true)) return;
+    // A message that says how to undo stays long enough to be read and used.
+    const timer = setTimeout(() => setNote(null), note.failed ? 10000 : (note.undoable || /undoes it\.$/.test(note.text)) ? 12000 : 4000);
     return () => {
       clearTimeout(timer);
     };
@@ -2613,7 +2728,8 @@ function AppBody() {
       return;
     }
     if (outcome.action === "info") {
-      setInfoOpen((open) => !open);
+      if (viewPrefs.viewShell) prefs.update("view", { libraryInfoOpen: !viewPrefs.libraryInfoOpen });
+      else setInfoOpen((open) => !open);
       setMyTagOpen(false);
       return;
     }
@@ -2652,13 +2768,13 @@ function AppBody() {
     openPreferences("view");
   }, [
     readOnly, advancedPrefs.protectLibrary, importFromMenu, importFolderFromMenu, importXmlFromMenu, exportXmlFromMenu, refuse,
-    openPreferences, prefs, viewPrefs.tempoSlider,
+    openPreferences, prefs, viewPrefs.tempoSlider, viewPrefs.viewShell, viewPrefs.libraryInfoOpen,
     editHistory, runLibraryHistory,
   ]);
 
   // The command palette (#54): from the view shell, a part only the old
-  // layout draws (the two-deck layout, the Information and Sub-Browser
-  // windows, the tempo slider) switches to that layout and shows it; the
+  // layout draws (the two-deck layout, the Sub-Browser window and tempo
+  // slider) switches to that layout and shows it; the
   // palette's "Use the view shell" comes back.
   const updateView = prefs.update;
   const setShell = useCallback((on: boolean) => updateView("view", { viewShell: on }), [updateView]);
@@ -2740,6 +2856,38 @@ function AppBody() {
   const mutedFrom = useRef<number | null>(null);
   // The shell's own commands (see `src/lib/commands.ts`): the keys below, the
   // Track menu's Analyze Track and anything else that asks run these.
+  // "Launch the assistant now" (the palette): what Preferences › Assistant's
+  // Open in terminal does, without the trip there. Anything that pane would
+  // refuse for (the agent not found, the folder not set up, or set up for
+  // another wreckordbox) opens the pane instead and says why.
+  const launchAssistant = useEventCallback(() => {
+    void (async () => {
+      const chosen = prefs.preferences.assistant;
+      const assistant = getAssistant();
+      try {
+        const status = await assistant.status({ agent: chosen.agent, customCommand: chosen.customCommand, folder: chosen.folder, fresh: false });
+        const plan = status.mcpPath !== null && status.folderProblem === null
+          ? await assistant.plan(chosen.agent, chosen.folder).catch(() => null)
+          : null;
+        const blocked = assistantReadiness(status, plan, chosen).openBlocked;
+        if (blocked !== null) {
+          refuse(`The assistant was not opened: ${blocked}`);
+          openPreferences("assistant");
+          return;
+        }
+        await assistant.launch({
+          agent: chosen.agent, customCommand: chosen.customCommand, folder: chosen.folder, prompt: starterPrompt(chosen),
+          terminal: chosenTerminal(status, chosen), terminalCommand: chosen.terminalCommand, passSourcesKeys: chosen.passSourcesKeys,
+        });
+        report(t("The assistant is opening in a terminal."));
+      } catch (error) {
+        refuse(error instanceof Error ? error.message : String(error));
+      }
+    })();
+    return true;
+  });
+  useCommands({ assistantLaunch: launchAssistant });
+
   useCommands({
     // A knob reading a step: rekordbox's command + F12 and F11.
     volumeUp: () => {
@@ -2878,8 +3026,16 @@ function AppBody() {
     ejectingDeviceRef.current = true;
     setEjectingDeviceId(node.id);
     try {
-      const backend = await getBackend();
-      await backend.ejectDevice(path);
+      if (shellOn) {
+        let ejected = false;
+        await ejectStick({ path, name: node.name, identity: stickIdentity(path, devices.find((d) => d.path === path)?.volumeId) }, async () => {
+          await ejectDevice(path);
+          ejected = true;
+        });
+        if (!ejected) return;
+      } else {
+        await ejectDevice(path);
+      }
       // Leave the device view before removing the row. This also keeps the
       // disconnect watcher from reporting an intentional eject as a loss.
       setSelectedNode((current) => current?.id === node.id
@@ -2893,7 +3049,7 @@ function AppBody() {
       ejectingDeviceRef.current = false;
       setEjectingDeviceId(null);
     }
-  }, [syncing, exportRunning, tree, report, refuse]);
+  }, [syncing, exportRunning, tree, report, refuse, shellOn, devices]);
 
   // A stick renamed while the panel is open moves to another mount point on
   // macOS, so the node that was selected names a path that no longer
@@ -3554,16 +3710,28 @@ function AppBody() {
 
   const tip = useTooltip();
   const openViewSettings = useCallback(() => openPreferences("view"), [openPreferences]);
+  // Down or Enter in the Track Filter's Text field: the main list takes the
+  // keyboard, its cursor on the first row, so Enter there loads it.
+  const leaveSearchToList = useCallback(() => {
+    setBrowserFocus({ pane: "list", side: "main" });
+    runCommand("toTop", { scope: "main" });
+  }, []);
+  const openLibraryProtection = useCallback(() => openPreferences("libraryProtection"), [openPreferences]);
   const ejectA = useCallback(() => { loadRequest.current.a++; setPlayerTrack(null); }, []);
   const ejectB = useCallback(() => { loadRequest.current.b++; setPlayerTrackB(null); }, []);
   const masterA = useCallback(() => setSyncMaster("a"), [setSyncMaster]);
   const masterB = useCallback(() => setSyncMaster("b"), [setSyncMaster]);
   const exportDeckTrack = useCallback((device: string, id: string) => exportTrackTo(device, [id]), [exportTrackTo]);
-  const showInformation = useCallback((row: RowDto) => { loadRequest.current.a++; setPlayerTrack(row); setInfoOpen(true); setMyTagOpen(false); }, []);
+  const showInformation = useCallback((row: RowDto) => {
+    if (shellOn) { setSelectedRow(row); prefs.update("view", { libraryInfoOpen: true }); }
+    else { loadRequest.current.a++; setPlayerTrack(row); setInfoOpen(true); }
+    setMyTagOpen(false);
+  }, [shellOn, prefs]);
   const toggleFilter = useCallback(() => setFilterOpen(was => !was), []);
-  const filterBar = useMemo(() => <TrackFilter state={filterState} onChange={setFilterState}
-    values={filterValues} masterBpmX100={masterBpmX100} />, [filterState, filterValues, masterBpmX100]);
+  const filterBar = useMemo(() => old ? <old.TrackFilter state={filterState} onChange={setFilterState}
+    values={filterValues} masterBpmX100={masterBpmX100} /> : null, [old, filterState, filterValues, masterBpmX100]);
   const subTree = useMemo(() => ({
+    renameCreatedId,
     dragging: draggedTracks !== null, onDropTracks: addDraggedTo,
     canDropToDevicePlaylists: draggedTracks?.sourceKind !== "device", onDropDeviceTracks: addDraggedToDevice,
     draggingToDevice: draggedTracks !== null && !hasLooseId(draggedTracks.ids), onDropTracksOnDevice: exportDraggedTo,
@@ -3580,7 +3748,7 @@ function AppBody() {
     ejectingDeviceId, deviceBusy: syncing || exportRunning || ejectingDeviceId !== null, readOnly,
   }), [
     draggedTracks, addDraggedTo, addDraggedToDevice, exportDraggedTo, readOnly, importDroppedFilesTo, exportPlaylist, menuDevices, exportPlaylistFile,
-    createPlaylistIn, createFolderIn, deleteNode, renameNode, moveNode, expandNode,
+    createPlaylistIn, createFolderIn, deleteNode, renameNode, moveNode, expandNode, renameCreatedId,
     viewPrefs.playlistCounts, openSyncManager, createSmartPlaylistIn, editSmartPlaylist,
     addPlaylistArtwork, addToShortcut, sortItems, createOnDevice, renameOnDevice, deleteOnDevice,
     importFromDevice, ejectDeviceFromTree, ejectingDeviceId, syncing,
@@ -3640,6 +3808,13 @@ function AppBody() {
         <span className={styles.appName}>wreckordbox</span>
       </div>
   );
+  const playlistSetView = usePlaylistSetView({
+    active: shellOn && shellView === "library" && setPlans.selected === null,
+    selectedNode,
+    plannedPlaylistIds: setPlans.plannedPlaylistIds,
+    platform,
+  });
+  const inSetView = shellOn && shellView === "library" && (setPlans.selected !== null || (playlistSetView.inSetView && selectedNode !== null));
   const deckA = (
           <Player
             track={playerTrack}
@@ -3653,6 +3828,9 @@ function AppBody() {
             simple={!isFullDeck(layout)}
             compact={shellOn}
             large={shellOn && shellView === "intake"}
+            // The Wave is the Library's and Review's (DJ, 2026-11-28: a proposal is judged by ear, with the Wave in view).
+            libraryDrawer={shellOn && (shellView === "library" || shellView === "review")}
+            setView={inSetView}
             dragging={draggedTracks !== null}
             onDropTrack={loadDroppedInto.a}
             onLoadSelected={loadSelectedInto.a}
@@ -3680,10 +3858,11 @@ function AppBody() {
             onGridNudge={gridNudged.a}
             onKeyShift={reportKeyShift.a}
             readOnly={readOnly}
+            onOpenProtection={openLibraryProtection}
           />
   );
-  const treeView = (
-        <TreeView
+  const treeView = old === null ? null : (
+        <old.TreeView
           nodes={treeNodes}
           selectedId={selectedNode?.id ?? null}
           onSelect={setSelectedNode}
@@ -3736,6 +3915,11 @@ function AppBody() {
   // answer says whether it loaded; a refresh that failed is said in the
   // status line, and cleared there when it recovers, if it is still ours.
   const loadFromIntake = useCallback((row: RowDto) => openInDeckA(row), [openInDeckA]);
+  // A row carried out of the Intake queue: the Player band takes it as it takes one from the List.
+  const [intakeDragged, setIntakeDragged] = useState<RowDto | null>(null);
+  const loadIntakeDragged = useCallback(() => {
+    setIntakeDragged((row) => { if (row) void openInDeckA(row); return null; });
+  }, [openInDeckA]);
   // The Review view's Listen (wbx-74): load, then play once the deck is ready.
   const listenFromReview = useCallback((row: RowDto) => {
     void (async () => {
@@ -3748,6 +3932,21 @@ function AppBody() {
       setTimeout(tryPlay, 0);
     })();
   }, [openInDeckA]);
+  // Review's First-beat Show: load the track if needed, seek to the proposed beat and open the Wave.
+  const showFirstBeatFromReview = useCallback((row: RowDto, timeMs: number) => {
+    updatePreferences("view", { libraryWaveformOpen: true });
+    void (async () => {
+      try {
+        if (deckControls("a")?.track() !== row.id) {
+          if (!await openInDeckA(row)) return;
+          await whenLoaded("a", row.id);
+        }
+        deckControls("a")?.seek?.(timeMs / 1000);
+      } catch {
+        // Track failed to load; the player already reports the error.
+      }
+    })();
+  }, [openInDeckA, updatePreferences]);
   const intakeProblem = useRef<string | null>(null);
   const reportIntakeProblem = useCallback((message: string | null) => {
     const before = intakeProblem.current;
@@ -3758,20 +3957,88 @@ function AppBody() {
   }, []);
   // The Library view's second list (wbx-59): its state, keys and edits.
   const targetList = useTargetList({
-    active: shellOn && shellView === "library", platform, tree, source: selectedNode, sourceKind: spec.source.kind,
+    active: shellOn && shellView === "library" && setPlans.selected === null && !playlistSetView.inSetView, platform, tree, source: selectedNode, sourceKind: spec.source.kind,
     onOpen: setSelectedNode, selection: selectedTracks, locked: readOnly, explainLock: explainEditLock, refuse,
-    add: addToPlaylist, reorderEntries: reorderPlaylistEntries, keyOverrides,
+    add: addToPlaylist, remove: removeTracksFromPlaylist, reorderEntries: reorderPlaylistEntries, keyOverrides,
     dragged: draggedTracks, endDrag: () => setDraggedTracks(null),
     keyDisplay: viewPrefs.keyDisplay, loadedKey: trafficKey || null,
   });
   // The Library's columns at the shell's width, and beside the second list (wbx-60).
   const shellWidth = useShellWidth();
-  const libraryLook = libraryLookFor(libraryWidthOf(shellWidth), targetList.shown);
+  const libraryLook = libraryLookFor(libraryWidthOf(shellWidth), targetList.shown, viewPrefs.libraryRows);
+  const planDrafts = useRef(new Map<number, PlanDraft>());
+  const selectPlan = setPlans.select;
+  const openPlan = useCallback((id: string | null) => {
+    if (id !== null) { setSelectedTracks([]); setSelectedRow(null); setSelectedCount(0); setInfoSelection([]); }
+    selectPlan(id === null ? null : Number(id.replace("set-plan:", "")) || 0);
+  }, [selectPlan]);
+  const playPlanTrack = useCallback(async (row: RowDto, startSeconds?: number) => {
+    if (deckControls("a")?.track() !== row.id) {
+      if (!await openInDeckA(row)) throw new Error("The track could not be loaded");
+      if (startSeconds !== undefined) {
+        // Ask for the place while the track is still opening: the deck keeps a
+        // seek made before it is loaded and opens there, so neither the heads
+        // nor the audio pass through the track's start on the way.
+        for (let frame = 0; frame < 90 && deckControls("a")?.track() !== row.id; frame += 1) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
+        deckControls("a")?.seek?.(startSeconds);
+      }
+      await whenLoaded("a", row.id);
+    }
+    if (startSeconds !== undefined) {
+      // The deck's own seek may still belong to the track it held before (its
+      // length, or no track at all) for a moment after a load, and would then
+      // clamp or drop the move: tell the engine directly, then the head.
+      await (await getBackend()).deckSeek("a", startSeconds * 1000).catch(() => undefined);
+      deckControls("a")?.seek?.(startSeconds);
+    }
+    setPlaying("a", true);
+  }, [openInDeckA]);
+  const notifyStatus = useCallback((text: string) => setNote({ text, failed: false }), []);
+  const revealTreeFolders = useCallback((folderIds: readonly string[]) => {
+    setTreeExpansion(current => folderIds.reduce((acc, folderId) => setShellFolderOpen(acc, folderId, true), current));
+  }, []);
+  const setPlanActions = useSetPlanTreeActions({
+    tree,
+    readOnly,
+    explainEditLock,
+    confirmDelete: confirmRemoval,
+    refuse,
+    notify: notifyStatus,
+    drafts: planDrafts.current,
+    selectedPlanId: setPlans.selected,
+    selectPlan,
+    refreshPlans: setPlans.refresh,
+    setSelectedNode,
+    setPlaylistMode: playlistSetView.setPlaylistMode,
+    onRevealFolders: revealTreeFolders,
+  });
+  const shellTreeActions = useMemo(() => ({
+    ...subTree,
+    onRenameSetPlan: setPlanActions.onRenameSetPlan,
+    onDeleteSetPlan: setPlanActions.onDeleteSetPlan,
+    onSaveSetPlanAsPlaylist: setPlanActions.onSaveSetPlanAsPlaylist,
+    onOpenSavedPlaylist: setPlanActions.onOpenSavedPlaylist,
+  }), [subTree, setPlanActions.onRenameSetPlan, setPlanActions.onDeleteSetPlan, setPlanActions.onSaveSetPlanAsPlaylist, setPlanActions.onOpenSavedPlaylist]);
   const shellTree = useShellTree({
+    setPlans: setPlans.error ? [{ id: "set-plan:error", name: "Set plans unavailable" }] : setPlans.plans.map(p => {
+      const savedPlaylistId = setPlans.savedPlaylistByPlanId.get(p.id);
+      return {
+        id: `set-plan:${p.id}`,
+        name: p.name,
+        pulse: setPlans.announcement?.id === p.id,
+        saved: setPlans.savedPlanIds.has(p.id),
+        ...(savedPlaylistId ? { savedPlaylistId } : {}),
+        count: p.tracks,
+      };
+    }),
+    selectedPlan: setPlans.selected === null ? null : `set-plan:${setPlans.selected || (setPlans.error ? "error" : "empty")}`, onSelectPlan: openPlan,
+    plannedPlaylistIds: setPlans.plannedPlaylistIds,
     library: tree, sticks: shellSticksShown, selectedNode, onSelectNode: setSelectedNode,
     view: shellView, onViewChange: changeShellView, queueCounts: intakeCounts, targetId: targetList.targetId,
     // The old tree's handlers (wbx-45.4); a Stick's own tracks may go on its playlists, as in the main tree.
-    actions: subTree, fromStick: draggedTracks !== null, expansion: treeExpansion, onExpansionChange: setTreeExpansion,
+    actions: shellTreeActions, fromStick: draggedTracks !== null, expansion: treeExpansion, onExpansionChange: setTreeExpansion,
     stickGate, confirmDelete: confirmRemoval,
   });
   // The open list's folders and name, its heading at half width (wbx-45.21).
@@ -3856,16 +4123,26 @@ function AppBody() {
           onSearchFieldChange={setSearchField}
           onQueryChange={setQuery}
           searchRef={searchRef}
+          hideSearch={shellOn}
+          headEnd={shellOn ? <>{playlistSetView.canSwitch ? <PlaylistViewSwitch mode={playlistSetView.mode} onChange={playlistSetView.setCurrentMode} /> : null}<LibraryRows /></> : undefined}
+          listNotice={shellOn ? <FilterImpact count={shellFilter.count} filtering={shellFilter.filtering}
+            playlist={spec.source.kind === "playlist"} onClear={() => onShellFilterChange(EMPTY_SHELL_FILTER)} /> : undefined}
           seed={seed}
           onFirstRows={onFirstRows}
           filterOpen={shellOn || filterOpen}
           {...(shellOn ? { onHiddenSelectionDropped: setFilterDeselected } : { onToggleFilter: toggleFilter })}
-          filterBar={shellOn ? (
-            <TrackFilterBar model={shellFilter.model} onChange={onShellFilterChange} values={shellFilter.values}
+          filterBar={shellOn ? (<>
+            {listNode?.kind === "smartPlaylist" ? (
+              <Suspense fallback={null}>
+                <SmartRuleLine playlist={listNode.id} generation={libraryGeneration}
+                  onEdit={readOnly ? undefined : () => editSmartPlaylist(listNode)} />
+              </Suspense>
+            ) : null}
+            <TrackFilterBar searchRef={searchRef} onLeaveToList={leaveSearchToList} model={shellFilter.model} onChange={onShellFilterChange} values={shellFilter.values}
               valuesError={shellFilter.valuesError} categories={shellFilter.categories} dropped={shellFilter.dropped}
               deselected={filterDeselected} onStick={shellFilter.onStick} count={shellFilter.count} filtering={shellFilter.filtering} loaded={shellFilterLoaded}
               keyDisplay={viewPrefs.keyDisplay} keySort={viewPrefs.keySort} save={saveShellFilter} />
-          ) : filterBar}
+          </>) : filterBar}
         />
         )
   );
@@ -3904,6 +4181,12 @@ function AppBody() {
             })();
           }}
         />
+      ) : null}
+      {welcome !== null ? (
+        <Welcome problem={welcome}
+          onCreate={async () => { await (await getBackend()).createLibrary(); }}
+          onQuit={() => { void getBackend().then(backend => backend.closeWindow()); }}
+          onClose={() => setWelcome(null)} />
       ) : null}
       {missingLibrary !== null ? (
         <NewLibraryDialog key={missingLibrary.kind} problem={missingLibrary}
@@ -3979,11 +4262,12 @@ function AppBody() {
         />
       ) : null}
 
+      {setPlanActions.dialog}
       </Suspense>
   );
   const linkStrip = (
       <div className={styles.linkStrip}>
-        <LinkDeckStrip
+        {(link?.on ?? false) || (prefs.preferences.djSystem.showLinkBar && linkPeers.some((peer) => peer.kind === "player" || peer.kind === "mixer")) ? <Suspense fallback={null}><LinkDeckStrip
           peers={linkPeers}
           link={link}
           busy={linkBusy}
@@ -3993,12 +4277,13 @@ function AppBody() {
           onSetMaster={setLinkMaster}
           onNudgeMaster={nudgeLinkMaster}
           onTakeMasterTempo={takeLinkMasterTempo}
-        />
+        /></Suspense> : null}
       </div>
   );
-  const Status = shellOn ? StatusLine : StatusBar;
-  const statusBar = (
+  const Status = shellOn ? StatusLine : old?.StatusBar ?? null;
+  const statusBar = Status === null ? null : (
       <Status
+        draftNotice={setPlans.announcement ? { name: setPlans.announcement.name, open: () => openPlan(`set-plan:${setPlans.announcement!.id}`) } : undefined}
         jobs={jobList}
         onStopJob={stopJob}
         exports={(exportRunning ? exportBatch : []).map(job => ({
@@ -4014,13 +4299,16 @@ function AppBody() {
           total: analysis.total,
           waiting: analysis.waiting,
         } : undefined}
-        activity={statusActivity || (summary ? "" : "Loading the library…")}
+        activity={statusActivity || libraryActivity(libraryState)}
         // Everything that went wrong, in one place and in red: the deck's
         // refusals, a library that would not open, and a write the library
         // turned down.
         error={statusError}
         onOpenProtection={!playerError && !loadError && note?.failed && note.text === refusal(true) && advancedPrefs.protectLibrary
           ? () => openPreferences("libraryProtection") : undefined}
+        onOpenLibraryCopy={() => openPreferences("libraryCopy")}
+        onDismissError={!playerError && !loadError && note?.failed ? () => setNote(null) : undefined}
+        onUndo={note !== null && !note.failed && (note.undoable || /undoes it\.$/.test(note.text)) ? () => { runMenu("undo"); } : undefined}
         onCancelAnalysis={analysis.running ? analysis.cancel : undefined}
         analysisFailures={analysis.state.failed.length}
         sticks={devices.flatMap((device) => {
@@ -4032,7 +4320,7 @@ function AppBody() {
         selection={selectionText}
         readOnly={readOnly}
         protectedLibrary={advancedPrefs.protectLibrary}
-        onExplainReadOnly={() => { setPlayerError(null); explainEditLock(); }}
+        onExplainReadOnly={() => { setPlayerError(null); if (advancedPrefs.protectLibrary) openLibraryProtection(); else explainEditLock(); }}
         onDisableReadOnly={() => {
           if (advancedPrefs.protectLibrary) {
             explainEditLock();
@@ -4058,23 +4346,69 @@ function AppBody() {
           platform={platform}
           keyOverrides={keyOverrides}
           player={deckA}
+          onDropOnPlayer={draggedTracks !== null ? loadDroppedInto.a : intakeDragged !== null ? loadIntakeDragged : undefined}
           tree={shellTree.tree}
           intakeQueue={shellTree.intakeQueue}
           tabCounts={{ intake: intakeCounts?.intake ?? null, review: reviewCount }}
-          review={<ReviewOnDemand.View onListen={listenFromReview} loadedTrackId={playerTrack?.id ?? null} />}
+          // Intake shows its own loading state and reads once the Library is up.
+          libraryAbsent={libraryState === "open" || libraryState === "loading" ? null : libraryAbsentNote(libraryState)}
+          review={libraryState === "loading" ? <EmptyView title="Review" note={libraryAbsentNote("loading")} />
+            : <ReviewOnDemand.View onListen={listenFromReview} onShowFirstBeat={showFirstBeatFromReview} onDragRow={setIntakeDragged} loadedTrackId={playerTrack?.id ?? null} />}
+          tags={<TagsOnDemand.View libraryAbsent={libraryState === "open" ? null : libraryAbsentNote(libraryState)} />}
           intake={(queue) => (
             <IntakeOnDemand.View
               queue={queue} onQueue={shellTree.showQueue} counts={intakeCounts}
-              loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onProblem={reportIntakeProblem}
+              loadedTrackId={playerTrack?.id ?? null} onLoad={loadFromIntake} onShowFirstBeat={showFirstBeatFromReview} onDragRow={setIntakeDragged} onProblem={reportIntakeProblem}
               onEdit={writeEdit} protectLibrary={advancedPrefs.protectLibrary} platform={platform} keyOverrides={keyOverrides}
+              libraryLoading={libraryState === "loading"}
             />
           )}
           stick={<StickLoadOnDemand.View devices={devices} selected={selectedDevice?.path ?? null} library={tree} revision={deviceLibraries.revision} panel={selectedDevice ? library : undefined} onEjected={refreshDevices} />}
           stickHoldsLibrary={selectedDevice !== null}
-          library={library}
-          libraryTarget={targetList.pane}
-          libraryCrumb={libraryCrumb}
-          libraryTally={crumbTally(listTotals)}
+          library={setPlans.selected !== null ? (
+            <SetPlanOnDemand.View
+              key={setPlans.selected}
+              active={shellView === "library"}
+              id={setPlans.selected}
+              planRun={setPlans.plans.find(p => p.id === setPlans.selected)?.run}
+              planName={setPlans.plans.find(p => p.id === setPlans.selected)?.name}
+              listingError={setPlans.error}
+              onRetry={setPlans.refresh}
+              drafts={planDrafts.current}
+              loadedTrackId={playerTrack?.id ?? null}
+              onLoad={playPlanTrack}
+            />
+          ) : playlistSetView.inSetView && selectedNode ? (
+            <PlaylistSetOnDemand.View
+              key={selectedNode.id}
+              playlistId={selectedNode.id}
+              playlistName={selectedNode.name}
+              active={shellView === "library"}
+              readOnly={readOnly}
+              loadedTrackId={playerTrack?.id ?? null}
+              onLoad={playPlanTrack}
+              onReorder={reorderPlaylistEntries}
+              onEditBlocked={readOnly ? explainEditLock : undefined}
+              onSwitchToList={() => playlistSetView.setCurrentMode("list")}
+              onPlanFromPlaylist={() => setPlanActions.onPlanFromPlaylist(selectedNode.id, selectedNode.name)}
+            />
+          ) : (
+            <div className={styles.shellLibrary}>
+              <div className={styles.shellList}>{library}</div>
+              {viewPrefs.libraryInfoOpen ? <aside className={styles.shellInfo} aria-label={t("Track information")} data-own-activation="" style={{ width: viewPrefs.libraryInfoWidth }}>
+                <InfoResizeHandle width={viewPrefs.libraryInfoWidth} onWidth={(width) => prefs.update("view", { libraryInfoWidth: width })} />
+                <header><span>{t("Track information")}</span><button type="button" aria-label={t("Close track information")} onClick={() => prefs.update("view", { libraryInfoOpen: false })}>×</button></header>
+                <Suspense fallback={null}><InfoPanel
+                  track={infoSelection.length > 1 ? null : selectedRow ?? playerTrack} selection={infoSelection}
+                  readOnly={readOnly} libraryGeneration={libraryGeneration} onRate={rateTracks} onComment={commentTracks} onEdit={runEdit}
+                  onOpenPlaylist={(id) => { const node = tree.find(n => n.id === id); if (node) setSelectedNode(node); }}
+                /></Suspense>
+              </aside> : null}
+            </div>
+          )}
+          libraryTarget={setPlans.selected === null && !playlistSetView.inSetView ? targetList.pane : null}
+          libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
+          libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}
           status={<>{linkStrip}{statusBar}</>}
           topBarEnd={<><WaveformThemeChooser /><CommandPaletteButton platform={platform} /></>}
         />
@@ -4089,15 +4423,22 @@ function AppBody() {
     <ConfirmHost />
     <div className={styles.window} data-platform={platform.linux ? "linux" : platform.mac ? "mac" : "windows"}>
       {titleBar}
-      <ConnectedTopBar
+      {/* The old layout's parts are loaded before the first render when the
+          window starts in it (`main.tsx`); after a switch from the shell the
+          rows below are drawn once they arrive. */}
+      {old ? (
+      <old.ConnectedTopBar
         clock={clock}
         onOpenSettings={openViewSettings}
         layout={chosenLayout}
         onLayoutChange={setLayout}
         beforeSettings={<CommandPaletteButton platform={platform} />}
       />
+      ) : oldLayoutFailed !== null ? (
+        <p role="alert">{t("This view could not be loaded")}: {oldLayoutFailed}</p>
+      ) : null}
       {/* Full Browser draws no deck at all, and no gutter under one. */}
-      {deckCount(layout) > 0 ? (
+      {old && deckCount(layout) > 0 ? (
         <div
           className={styles.decks}
           data-mixer={deckCount(layout) > 1 ? "" : undefined}
@@ -4129,7 +4470,7 @@ function AppBody() {
           {/* Only with two decks. The one-player layout has no mixer and no
               crossfader, which is what rekordbox does — and what keeps a deck
               nobody has touched a fader for playing at the level of its file. */}
-          {deckCount(layout) > 1 ? <MixerStrip /> : null}
+          {deckCount(layout) > 1 ? <old.MixerStrip /> : null}
           {deckA}
           {deckCount(layout) > 1 ? (
             <Player
@@ -4176,12 +4517,13 @@ function AppBody() {
               After the decks, so it paints over both. */}
           {deckCount(layout) > 1 ? (
             <div className={styles.zoomSlot}>
-              <DualZoom onZoom={zoomBoth} onReset={resetZoom} />
+              <old.DualZoom onZoom={zoomBoth} onReset={resetZoom} />
             </div>
           ) : null}
           <div className={styles.playerGutter} aria-hidden />
         </div>
       ) : null}
+      {old ? (
       <div
         data-testid="body"
         className={styles.body}
@@ -4204,7 +4546,7 @@ function AppBody() {
         />
         {library}
         {subOpen ? (
-          <SubBrowser
+          <old.SubBrowser
             nodes={treeNodes}
             libraryGeneration={libraryGeneration}
             width={subWidth}
@@ -4239,14 +4581,14 @@ function AppBody() {
           /></Suspense>
         ) : null}
         {myTagOpen ? (
-          <MyTagPanel
+          <old.MyTagPanel
             selection={infoSelection}
             readOnly={readOnly}
             libraryGeneration={libraryGeneration}
             onEdit={runEdit}
           />
         ) : null}
-        <RightRail
+        <old.RightRail
           className={styles.rightRail}
           myTagOpen={myTagOpen}
           onToggleMyTag={() => { setMyTagOpen((open) => !open); setInfoOpen(false); }}
@@ -4256,6 +4598,7 @@ function AppBody() {
           onToggleSub={() => setSubOpen((open) => !open)}
         />
       </div>
+      ) : null}
       {dialogs}
       {/* The LINK strip: present from the moment a player or mixer is heard,
           and the whole LINK interface from then on. It draws nothing at all

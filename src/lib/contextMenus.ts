@@ -15,6 +15,7 @@
  * track goes to, the device it is exported to.
  */
 export type TrackAction =
+  | `libraryEnergy${0 | 1 | 2 | 3 | 4 | 5}`
   | "analyse"
   | "importToCollection"
   | "analysisLock"
@@ -35,6 +36,10 @@ export type TrackAction =
   | "loadPlayer2"
   | "autoRelocate"
   | "relocate"
+  /** Offline copies (`lib/offline.ts`): wreckordbox's own, after rekordbox's rows. */
+  | "offlineMake"
+  | "offlineRemove"
+  | "offlineRefresh"
   /** A device track into one of its own library's playlists. */
   | `deviceAddToPlaylist:${string}`;
 
@@ -91,6 +96,8 @@ export interface MenuEntry<A> {
   importsLoose?: boolean;
   /** In a submenu of choices, the one in force: drawn with a tick. */
   checked?: boolean;
+  /** Keep the command clickable so its handler can explain Library Protection. */
+  explainsProtection?: boolean;
 }
 
 /** A separator between groups. */
@@ -570,7 +577,7 @@ export function enabled<A extends string>(
   // having something under it that is.
   if (entry.items) return entriesOf(entry.items).some((row) => enabled(row, context));
   if (entry.action === null) return false;
-  if (context.readOnly && (WRITES.has(entry.action) || entry.action.startsWith("addToPlaylist:") || entry.action.startsWith("deviceAddToPlaylist:"))) return false;
+  if (context.readOnly && !entry.explainsProtection && (WRITES.has(entry.action) || entry.action.startsWith("addToPlaylist:") || entry.action.startsWith("deviceAddToPlaylist:"))) return false;
   if (context.loose === true && entry.needs !== "loose" && entry.needs !== "file" && entry.importsLoose !== true) {
     return entry.action.startsWith("loadPlayer");
   }

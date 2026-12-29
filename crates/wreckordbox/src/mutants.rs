@@ -35,7 +35,8 @@ pub enum MutantCommands {
             conflicts_with_all = ["playlist", "position"]
         )]
         entry: Option<String>,
-        /// The playlist's identifier: the ID column of `playlists tree`.
+        /// The playlist: its identifier (the ID column of `playlists tree`)
+        /// or its exact name.
         #[arg(long, value_name = "PLAYLIST_ID", requires = "position")]
         playlist: Option<String>,
         /// The entry's place in the playlist now, from 1.

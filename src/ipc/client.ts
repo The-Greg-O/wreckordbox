@@ -9,14 +9,16 @@ import { fromServiceStatus } from "@/lib/stemsStatus";
 import type { SplitOutcome, StemsProgress } from "@/lib/stemSplits";
 import { confirmHandler } from "./confirmHost";
 import type {
+  AppBuild,
   AnalysisStageDescriptor, AnalysisResult, AudioDevices, Backend, Backup, BackupProgress, BackupSizes, ConfirmReplace, Cue, SyncEstimate, StickWritePlan, StickProtection, DeckEvent, Device, DeviceLibrary,
   DevicePlaylistEditResult, DevicePlaylistImportPlan, DevicePlaylistImportResult, DeviceSettings, DeviceSyncState,
-  Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRule, SyncDeviceReport, SyncProgress, XmlImportReport,
+  CliTool, Diagnostics, Duplicates, LibraryProtection, LogPage, GridState, Limiter, PreferencesRequest, SavedFilterPlaylist, SmartRuleRead, SyncDeviceReport, SyncProgress, XmlImportReport,
   ExportProgress, ExportReport, ExplorerChildren, ExplorerRoot, FilterValues, FolderPlaylistReport, Phrase, ImportReport,
-  DatabaseDrive, EditHistoryState, ItunesLibrary, LibraryProblem, LibrarySummary, LinkPeerSeen, Meters,
+  DatabaseDrive, EditHistoryState, ItunesLibrary, LibraryCopyProgress, LibraryCopyState, LibraryProblem, LibrarySummary, LinkPeerSeen, Meters,
   LinkStatus, MissingExportFile, MissingTrack, MissingTracks, PreviewState, UnanalysedTracks, ReferenceStickSettings, RelocateReport, RowDto, ScriptRequest, Tick,
   TreeNode, ViewHandle,
   PlaylistEntry, SelectionDetails, TrackDetails, TrackLookups, RelatedPlaylist, StickOutline,
+  OfflineQueued, OfflineStatus, SetPlanBuiltEvent,
 } from "./types";
 import { tauriInvoke } from "./invoke";
 import { importRecordingWarning } from "./importRecording";
@@ -25,6 +27,7 @@ import { fromServiceColours, type ServiceColours } from "@/lib/intakeEdits";
 import { fromServicePanel, fromServiceTagsSet } from "@/lib/tagPanel";
 import { fromServicePage, type ServiceQueuePage } from "@/lib/intakeQueue";
 import { fromServiceListing, fromServiceRejected, outcomeOf } from "@/lib/reviewQueue";
+import { lyricsFromService } from "@/lib/lyrics";
 import { fromKeptReport, fromServiceDryRun, fromServiceLoad, fromServiceSticks } from "@/lib/stickLoad";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -201,6 +204,19 @@ async function subscribeListening<T>(event: string, listener: (payload: T) => vo
 async function realBackend(): Promise<Backend> {
   const invoke = await tauriInvoke();
   return {
+    offline: {
+      make: (tracks) => invoke<OfflineQueued>("offline_make", { tracks }),
+      refresh: (tracks) => invoke<OfflineQueued>("offline_refresh", { tracks }),
+      remove: (tracks) => invoke<number>("offline_remove", { tracks }),
+      status: () => invoke<OfflineStatus>("offline_status"),
+      setSettings: (folder, keepAll) => invoke<OfflineStatus>("offline_set_settings", { folder, keepAll }),
+      chooseFolder: async () => {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const picked = await open({ multiple: false, directory: true, title: "Choose the folder for offline copies" });
+        return typeof picked === "string" ? picked : null;
+      },
+      onChanged: (listener) => subscribe("offline:changed", listener),
+    },
     rekordboxBrowseSettings: () => invoke<string | null>("rekordbox_browse_settings"),
     librarySummary: () => invoke<LibrarySummary>("library_summary"),
     disableReadOnly: () => invoke<void>("disable_read_only"),
@@ -445,6 +461,7 @@ async function realBackend(): Promise<Backend> {
     setEqCurve: (isolator) => invoke<void>("set_eq_curve", { isolator }),
     appDiagnostics: () => invoke<Diagnostics>("app_diagnostics"),
     appVersion: () => invoke<string>("app_version"),
+    appBuild: () => invoke<AppBuild>("app_build"),
     openLog: () => invoke<void>("open_log"),
     openLogWindow: async () => { await invoke<void>("open_log_window"); return true; },
     logLines: (after) => invoke<LogPage>("log_lines", { after }),
@@ -483,13 +500,27 @@ async function realBackend(): Promise<Backend> {
     serviceProblem: () => invoke<string | null>("service_problem"),
     serviceActivity: () => invoke<import("./serviceActivity").ServiceActivity>("service_activity"),
     libraryProtection: () => invoke<LibraryProtection>("library_protection"),
+    cliTool: () => invoke<CliTool>("cli_tool_status"),
+    installCliTool: () => invoke<CliTool>("cli_tool_install"),
+    removeCliTool: () => invoke<CliTool>("cli_tool_remove"),
     adoptLibraryProtection: (windowPreference) => invoke<LibraryProtection>("adopt_library_protection", { windowPreference }),
     setLibraryProtection: (protectLibrary) => invoke<LibraryProtection>("set_library_protection", { protectLibrary }),
     onLibraryProtectionChanged: (listener) => subscribeListening<LibraryProtection>("library-protection:changed", listener),
+    assistantsProposeOnly: () => invoke<import("./types").AssistantsProposeOnly>("assistants_propose_only"),
+    setAssistantsProposeOnly: (proposeOnly) => invoke<import("./types").AssistantsProposeOnly>("set_assistants_propose_only", { proposeOnly }),
+    onAssistantsProposeOnlyChanged: (listener) => subscribeListening<import("./types").AssistantsProposeOnly>("assistants-propose-only:changed", listener),
     createLibrary: () => invoke<void>("create_library"),
     useDefaultLibrary: () => invoke<void>("use_default_library"),
     databaseDrives: () => invoke<DatabaseDrive[]>("database_drives"),
     switchLibrary: (masterDb) => invoke<void>("switch_library", { masterDb }),
+    libraryCopyState: () => invoke<LibraryCopyState>("library_copy_state"),
+    onLibraryCopyChanged: (listener) => subscribe<null>("library-copy:changed", () => listener()),
+    makeLibraryCopy: () => invoke<void>("make_library_copy"),
+    onLibraryCopyProgress: (listener) => subscribe<LibraryCopyProgress>("library-copy:progress", listener),
+    cancelLibraryCopy: () => invoke<void>("cancel_library_copy"),
+    openRealLibrary: () => invoke<void>("open_real_library"),
+    switchLibraryCopy: (toCopy) => invoke<void>("switch_library_copy", { toCopy }),
+    makeLibraryCopyMine: () => invoke<LibraryCopyState>("make_library_copy_mine"),
     onCuesChanged: (listener) => subscribe<string>("cues:changed", listener),
     onGridChanged: (listener) => subscribe<string>("grid:changed", listener),
     onAnalysisChanged: (listener) => subscribe<string>("analysis:changed", listener),
@@ -571,6 +602,7 @@ async function realBackend(): Promise<Backend> {
     },
     relocateTrack: (trackId, path) => invoke<boolean>("relocate_track", { track: trackId, path }),
     relocationTargets: (tracks) => invoke<MissingTrack[]>("relocation_targets", { tracks }),
+    tracksMissing: (tracks) => invoke<{ gone: string[]; unanswered: string[] }>("tracks_missing", { tracks }),
     relocateByLocation: (tracks, from, to) => invoke<number>("relocate_by_location", { tracks, from, to }),
     autoRelocate: (search, tracks) => invoke<RelocateReport>("auto_relocate", { search, tracks }),
     pickImage: async (title) => {
@@ -641,7 +673,7 @@ async function realBackend(): Promise<Backend> {
     ejectDevice: (path) => invoke<void>("eject_device", { path }),
     formatDevice: (path, layout, approval) => invoke<void>("format_device", { path, layout, approval: approval ?? null }),
     deviceSyncState: (path) => invoke<DeviceSyncState>("device_sync_state", { path }),
-    smartRule: (playlist) => invoke<SmartRule>("smart_rule", { playlist }),
+    smartRule: (playlist) => invoke<SmartRuleRead>("smart_rule", { playlist }),
     onSyncProgress: (listener) => subscribe<SyncProgress>("sync:progress", listener),
     deviceSettings: (path) => invoke<DeviceSettings>("device_settings", { path }),
     saveDeviceSettings: (path, settings, approval) =>
@@ -666,6 +698,7 @@ async function realBackend(): Promise<Backend> {
       const counts = await invoke<{ intake: number; problems: number | null }>("intake_counts");
       return { intake: counts.intake, problems: counts.problems };
     },
+    intakeConfigure: async (done, problem) => fromServiceColours(await invoke<ServiceColours>("intake_configure", { done, problem })),
     intakeColours: async () => fromServiceColours(await invoke<ServiceColours>("intake_colours")),
     intakeSetPrepColour: async (id, colour) => {
       await invoke<unknown>("intake_set_prep_colour", { id, colour });
@@ -675,10 +708,17 @@ async function realBackend(): Promise<Backend> {
       fromServiceTagsSet(await invoke<unknown>("intake_set_tags", {
         track, dimension, terms: [...terms], version, dropUnmapped: [...dropUnmapped], comments,
       })),
+    setPlanRead: (command, args) => invoke("set_plan_read", { command, args }),
+    setPlanChange: (command, args) => invoke("set_plan_change", { command, args }),
+    onSetPlanBuilt: (listener) => subscribe<SetPlanBuiltEvent | null | undefined>("set-plan:built", (payload) => {
+      listener(payload && typeof payload === "object" ? payload : undefined);
+    }),
+    setPlanRows: (ids) => invoke<RowDto[]>("set_plan_rows", { ids }),
     reviewWaiting: async () => fromServiceListing(await invoke<unknown>("review_waiting")),
-    reviewAccept: async (rows) => outcomeOf(await invoke<unknown>("review_accept", { rows })),
-    reviewReject: async (facts) => outcomeOf(await invoke<unknown>("review_reject", { facts })),
+    reviewAccept: async (rows, skipChanged = false) => outcomeOf(await invoke<unknown>("review_accept", { rows, skipChanged })),
+    reviewReject: async (facts, rows) => outcomeOf(await invoke<unknown>("review_reject", { facts, rows })),
     reviewRejected: async () => fromServiceRejected(await invoke<unknown>("review_rejected")),
+    reviewUndo: (entry) => invoke<EditHistoryState>("undo_edit_bound", { entry }),
     reviewReopen: async (facts, rejection) => outcomeOf(await invoke<unknown>("review_reopen", { facts, rejection })),
     onReviewChanged: (listener) => subscribe("review:changed", () => listener()),
     onSidecarChanged: (listener) => subscribe("sidecar:changed", (payload) => listener(payload as { trackId: string; kind: string })),
@@ -784,6 +824,7 @@ async function realBackend(): Promise<Backend> {
     filterValues: (spec) => invoke<FilterValues>("filter_values", { spec }),
     trackDetails: (trackId) => invoke<TrackDetails>("track_details", { track: trackId }),
     trackPlaylists: (trackId) => invoke<RelatedPlaylist[]>("track_playlists", { track: trackId }),
+    trackLyrics: async (trackId) => lyricsFromService(await invoke<unknown>("track_lyrics", { track: trackId })),
     selectionDetails: (trackIds) => invoke<SelectionDetails>("selection_details", { tracks: trackIds }),
     trackLookups: () => invoke<TrackLookups>("track_lookups"),
     selectionMyTags: (trackIds) => invoke<string[]>("selection_my_tags", { tracks: trackIds }),

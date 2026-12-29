@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createMockBackend } from "@/ipc/backend-mock";
 import type { Backend } from "@/ipc/types";
+import { LEGACY_PREFERENCES } from "@/lib/legacyPreferences.fixture";
 import { PREFERENCES_KEY } from "@/lib/preferences";
 import { refusal } from "@/lib/menu";
 import { App } from "./App";
+import { loadOldLayout } from "./oldLayout";
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -51,7 +53,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 async function mount(options: { writable: boolean; protectLibrary: boolean }) {
-  localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ advanced: { protectLibrary: options.protectLibrary } }));
+  localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ ...LEGACY_PREFERENCES, advanced: { protectLibrary: options.protectLibrary } }));
   held.backend = createMockBackend({ trackCount: 1, writable: options.writable });
   await act(async () => { root.render(<App />); await Promise.resolve(); });
   await act(async () => { await Promise.resolve(); });
@@ -59,6 +61,9 @@ async function mount(options: { writable: boolean; protectLibrary: boolean }) {
 }
 
 const alertText = () => host.querySelector('[role="alert"]')?.textContent ?? "";
+
+// As the window does when it starts in the old layout (`main.tsx`).
+beforeAll(async () => { await loadOldLayout(); });
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -101,7 +106,7 @@ it("says rekordbox is running when protection is off and the library is read-onl
   await mount({ writable: false, protectLibrary: false });
   act(() => held.analyseOne?.("1", "One"));
   expect(alertText()).toBe(refusal(false));
-  expect(alertText()).toContain("rekordbox is running");
+  expect(alertText()).toContain("rekordboxAgent (rekordbox's helper in the menu bar) is running");
 });
 
 it("opens the settings dialog on a writable, unprotected library", async () => {

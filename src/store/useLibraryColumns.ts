@@ -12,7 +12,8 @@ import {
   LIBRARY_COLUMNS_STORAGE_KEY,
   libraryDefaultLayout,
   resolveLibrary,
-  sanitiseLibrary,
+  migrateLibraryColumns,
+  LIBRARY_COLUMNS_VERSION,
   toggleLibraryColumn,
 } from "@/lib/libraryColumns";
 import { LIBRARY_LOOK } from "@/views/shell/libraryLook";
@@ -20,7 +21,7 @@ import { LIBRARY_LOOK } from "@/views/shell/libraryLook";
 function load(): Layout {
   try {
     const raw = localStorage.getItem(LIBRARY_COLUMNS_STORAGE_KEY);
-    return sanitiseLibrary(raw === null ? null : JSON.parse(raw));
+    return migrateLibraryColumns(raw === null ? null : JSON.parse(raw));
   } catch {
     return libraryDefaultLayout();
   }
@@ -30,7 +31,7 @@ export function useLibraryColumns() {
   const [layout, setLayout] = useState(load);
   useEffect(() => {
     try {
-      localStorage.setItem(LIBRARY_COLUMNS_STORAGE_KEY, JSON.stringify(layout));
+      localStorage.setItem(LIBRARY_COLUMNS_STORAGE_KEY, JSON.stringify({ ...layout, version: LIBRARY_COLUMNS_VERSION }));
     } catch {
       // Not remembering the choice is no reason to break the session.
     }

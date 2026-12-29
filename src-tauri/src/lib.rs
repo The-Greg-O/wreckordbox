@@ -18,6 +18,8 @@ mod file_ledger_tests;
 #[cfg(test)]
 mod grid_history_tests;
 pub mod analysis;
+pub mod assistant;
+pub mod sources;
 pub mod bulk_writes;
 mod import_recording;
 mod player_ledger;
@@ -40,6 +42,7 @@ mod backup_sizes;
 mod backup_restore_scripts;
 mod file_journal;
 mod new_library;
+pub mod library_copy;
 mod diagnostics;
 mod explorer;
 pub mod device_library;
@@ -64,13 +67,17 @@ pub mod omarchy_theme;
 pub mod theme_file;
 mod protocol;
 mod relocate;
+pub mod offline;
 mod sync_window;
 mod scripting;
 pub mod service_host;
+pub mod cli_tool;
 pub mod intake_tags;
+pub mod lyrics_view;
 pub mod intake_stems;
 pub mod intake_view;
 pub mod review_view;
+pub mod set_plan_view;
 pub mod stick_view;
 pub mod shutdown;
 pub mod test_holds;
@@ -115,10 +122,20 @@ fn schema_key(db_version: Option<i64>) -> u32 {
 pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         let started = std::time::Instant::now();
+        // The first start asks which Library to work on before any is
+        // opened (wbx-689): nothing is hosted or read until it is chosen.
+        if let Some(welcome) = library_copy::first_run() {
+            tracing::info!("first start: asking whether to work on a copy of the Library");
+            report_problem(&app, welcome);
+            return;
+        }
         let backup_dir = app.state::<Arc<state::AppState>>().backup_dir().to_path_buf();
         // Found even when a restore stopped with `master.db` set aside: its
         // owner recovers it before anything reads it.
         if let Ok(location) = wreckordbox_service::locate_library_with(&backup_dir) {
+            // Library Protection follows the chosen Library from now on, before
+            // it is hosted or read: a copy's is kept in the copy (wbx-689).
+            app.state::<Arc<state::AppState>>().core().follow_protection(&location);
             // Before anything is read or recovered: the window owns the
             // Library (hosting recovers an interrupted restore under its
             // lock), or reads it while another owner has it and nothing is
@@ -181,7 +198,8 @@ pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
                         let load_ms =
                             u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                         tracing::debug!(tracks = library.len(), load_ms, "library from cache");
-                        let read_only = rbl_db::is_rekordbox_running();
+                        let read_only = rbl_db::rekordbox_locks(&location);
+                        if let Some(editor) = app.try_state::<Arc<grid::GridEditor>>() { editor.follow(&location); }
                         app.state::<Arc<AppState>>().set_library(
                             library, read_only, db_version, load_ms, location,
                         );
@@ -204,7 +222,8 @@ pub(crate) fn spawn_library_load(app: tauri::AppHandle) {
                         );
                         // Writes are gated on rekordbox not running, which we
                         // re-check per transaction; the banner reflects it now.
-                        let read_only = rbl_db::is_rekordbox_running();
+                        let read_only = rbl_db::rekordbox_locks(&location);
+                        if let Some(editor) = app.try_state::<Arc<grid::GridEditor>>() { editor.follow(&location); }
                         app.state::<Arc<AppState>>()
                             .set_library(library, read_only, db_version, load_ms, location);
                         let _ = tauri::Emitter::emit(&app, "library:ready", ());
@@ -448,6 +467,15 @@ pub fn browser_args() -> Option<String> {
 pub fn run() {
     startup::begin();
     logging::install();
+    // The window asks a mount whether a file is there, and how big the
+    // mount is, through a helper process (this program started again; see
+    // `main`): closing the window then never leaves a thread of its own
+    // parked in a mount that does not answer (wbx-u4v). Linux, where the
+    // DJ's cloud mount is; elsewhere the questions stay in-process.
+    #[cfg(target_os = "linux")]
+    if let Ok(program) = std::env::current_exe() {
+        wreckordbox_bounded::helper::enable(program, Vec::new());
+    }
 
     let mut context = tauri::generate_context!();
     #[cfg(target_os = "macos")]
@@ -513,6 +541,7 @@ pub fn run() {
             }
             // Every turn of Library Protection reaches the interface, in order.
             service_host::announce_protection(app.handle());
+            service_host::announce_propose_only(app.handle());
             #[cfg(target_os = "macos")]
             if let Some(store) = crate::test_port::data_store() {
                 let config = app.config().app.windows.iter().find(|window| window.label == MAIN_WINDOW)
@@ -526,6 +555,9 @@ pub fn run() {
             // scriptable classes, before any Apple Event can arrive.
             crate::scripting::install(app.handle());
             spawn_library_load(app.handle().clone());
+            // Offline copies: their events, and the looks for stale copies
+            // and for tracks to keep offline once the Library is loaded.
+            crate::offline::start(app.handle());
             // Join the network on start: a passive watcher that hears every
             // player and mixer and reports them, so the shell can offer LINK
             // the moment one appears. Nothing is transmitted until LINK is on.
@@ -601,11 +633,24 @@ pub fn run() {
             menu::run_edit_command,
             commands::library_summary,
             commands::disable_read_only,
+            // Preferences › Assistant: an agent in a terminal on this Library.
+            assistant::assistant_status,
+            assistant::assistant_plan,
+            assistant::assistant_set_up,
+            assistant::assistant_launch,
+            assistant::assistant_register,
+            sources::sources_read,
+            sources::sources_save,
+            sources::sources_clear,
+            sources::sources_set_cli_read,
             new_library::library_problem,
             service_host::service_problem,
             intake_stems::intake_stems_separate,
             intake_stems::intake_stems_status,
             intake_view::intake_queue,
+            set_plan_view::set_plan_read,
+            set_plan_view::set_plan_change,
+            set_plan_view::set_plan_rows,
             review_view::review_waiting,
             review_view::review_accept,
             review_view::review_reject,
@@ -620,17 +665,31 @@ pub fn run() {
             mutant_window::collection_removal_mutants,
             intake_view::intake_counts,
             intake_view::intake_colours,
+            intake_view::intake_configure,
             intake_view::intake_set_prep_colour,
             intake_tags::intake_tag_panel,
+            lyrics_view::track_lyrics,
             intake_tags::intake_set_tags,
             service_status::service_activity,
             service_host::library_protection,
+            cli_tool::cli_tool_status,
+            cli_tool::cli_tool_install,
+            cli_tool::cli_tool_remove,
             service_host::adopt_library_protection,
             service_host::set_library_protection,
+            service_host::assistants_propose_only,
+            service_host::set_assistants_propose_only,
             new_library::create_library,
             new_library::use_default_library,
             new_library::database_drives,
             new_library::switch_library,
+            // Working on a copy of the Library (wbx-689).
+            library_copy::library_copy_state,
+            library_copy::make_library_copy,
+            library_copy::cancel_library_copy,
+            library_copy::open_real_library,
+            library_copy::switch_library_copy,
+            library_copy::make_library_copy_mine,
             commands::playlist_tree,
             commands::open_view,
             commands::fetch_rows,
@@ -678,6 +737,7 @@ pub fn run() {
             commands::deck_scrub_end,
             commands::app_diagnostics,
             commands::app_version,
+            commands::app_build,
             commands::open_log,
             log_window::open_log_window,
             log_window::log_lines,
@@ -720,6 +780,13 @@ pub fn run() {
             commands::track_vocals,
             relocate::missing_tracks,
             relocate::track_missing,
+            offline::offline_make,
+            offline::offline_refresh,
+            offline::offline_remove,
+            offline::offline_status,
+            offline::offline_set_settings,
+            offline::offline_check,
+            relocate::tracks_missing,
             relocate::sort_missing_tracks,
             relocate::remove_missing_tracks,
             commands::unanalysed_tracks,
@@ -751,6 +818,7 @@ pub fn run() {
             commands::sort_playlist_items,
             commands::delete_playlist,
             commands::undo_edit,
+            commands::undo_edit_bound,
             commands::redo_edit,
             commands::add_tracks_to_playlist,
             commands::playlist_duplicates,

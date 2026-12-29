@@ -15,12 +15,13 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::link::LinkStatusDto;
 use crate::dto::{
-    cue_colour_css, AudioDeviceDto, AudioDevicesDto, CueDto, DeviceDto, DeviceExportDto, ExportReportDto,
-    EditHistoryDto, FolderPlaylistDto, ImportReportDto, LibrarySummaryDto, LimiterDto, PhraseDto, RowDto, UnanalysedTrackDto, UnanalysedTracksDto,
-    TreeNodeDto, ViewHandleDto, ViewSpecDto,
-    BackupDto, CountedDto, DeviceSyncStateDto, DuplicateGroupDto, DuplicateTrackDto, DuplicatesDto,
-    ExportProgressDto, FilterValuesDto, ItunesLibraryDto, MissingExportFileDto, SmartConditionDto, SmartRuleDto, SyncDeviceReportDto, SyncPlaylistDto, SyncProgressDto, TagCategoryDto,
-    XmlImportReportDto,
+    cue_colour_css, AudioDeviceDto, AudioDevicesDto, BackupDto, CountedDto, CueDto, DeviceDto,
+    DeviceExportDto, DeviceSyncStateDto, DuplicateGroupDto, DuplicateTrackDto, DuplicatesDto,
+    EditHistoryDto, ExportProgressDto, ExportReportDto, FilterValuesDto, FolderPlaylistDto,
+    ImportReportDto, ItunesLibraryDto, LibrarySummaryDto, LimiterDto, MissingExportFileDto,
+    PhraseDto, RowDto, SmartConditionDto, SmartItemDto, SmartRuleDto, SmartRuleReadDto,
+    SyncDeviceReportDto, SyncPlaylistDto, SyncProgressDto, TagCategoryDto, TreeNodeDto,
+    UnanalysedTrackDto, UnanalysedTracksDto, ViewHandleDto, ViewSpecDto, XmlImportReportDto,
 };
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::state::{rows_to_dto, spec_from_wire, AppState, EditHistory, LibraryEdit};
@@ -319,13 +320,35 @@ fn enrich_my_tags(state: &AppState, rows: &mut [RowDto]) -> AppResult<()> {
 /// The file system's creation time of each row's file, in seconds since the
 /// Unix epoch, or null where it cannot be read (#308). Read from the files on
 /// this page only, unless a sort by the column has already read them all.
+///
+/// One read for the page, each mount the files are on given
+/// `rbl_index::file_time::PAGE_BUDGET`: a file on a mount that does not
+/// answer is null, and the page does not wait for it (wbx-u4v).
 fn enrich_file_created(state: &AppState, rows: &mut [RowDto]) -> AppResult<()> {
     let library = state.library()?;
-    for row in rows {
-        let created = match rbl_index::folder::loose_path(&row.id) {
-            Some(path) => rbl_index::file_time::created_secs(path),
-            None => library.row_of(&row.id).and_then(|index| library.file_created(index)),
-        };
+    let mut created = vec![None; rows.len()];
+    let (mut tracks, mut loose) = (Vec::new(), Vec::new());
+    for (at, row) in rows.iter().enumerate() {
+        match rbl_index::folder::loose_path(&row.id) {
+            Some(path) => loose.push((at, path.to_string_lossy().into_owned())),
+            None => {
+                if let Some(index) = library.row_of(&row.id) {
+                    tracks.push((at, index));
+                }
+            }
+        }
+    }
+    let indexes: Vec<rbl_index::Row> = tracks.iter().map(|&(_, index)| index).collect();
+    for ((at, _), secs) in tracks.iter().zip(library.file_created_of(&indexes)) {
+        created[*at] = secs;
+    }
+    let (ats, paths): (Vec<usize>, Vec<String>) = loose.into_iter().unzip();
+    if !paths.is_empty() {
+        for (at, secs) in ats.into_iter().zip(rbl_index::file_time::created_within(paths, rbl_index::file_time::PAGE_BUDGET)) {
+            created[at] = secs;
+        }
+    }
+    for (row, created) in rows.iter_mut().zip(created) {
         row.extra.get_or_insert_with(Default::default).insert("fileCreated".to_owned(), serde_json::json!(created));
     }
     Ok(())
@@ -580,7 +603,8 @@ pub async fn track_pcm_waveform(
         let Some(path) = library.audio_path_of(&track_id).map(std::path::PathBuf::from) else {
             return Ok(Vec::new());
         };
-        let path = crate::device_library::openable(&state, &track_id, path);
+        // Its offline copy when it has one (wreckordbox_offline).
+        let path = crate::offline::readable(&state, &track_id, path);
         if !path.exists() || to_ms <= from_ms {
             return Ok(Vec::new());
         }
@@ -934,7 +958,8 @@ pub(crate) async fn reload<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: A
         let (library, _) = rbl_index::load(&db)
             .map_err(|e| AppError::new(ErrorKind::Internal, e.to_string()))?;
         let load_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let read_only = rbl_db::is_rekordbox_running();
+        // rekordbox never sees a copy of the Library (wbx-689).
+        let read_only = rbl_db::rekordbox_locks(&location);
         state.set_library(library, read_only, db_version, load_ms, location);
         Ok(state.summary().3)
     })
@@ -1804,7 +1829,13 @@ pub async fn eject_device(state: State<'_, Arc<AppState>>, path: String) -> AppR
         // write to the Stick, from here, the service or the CLI, to finish,
         // and keeps new ones out until the volume is gone. Then the export
         // registry, in the order an export takes them.
-        let root = wreckordbox_stick_protection::root_of(std::path::Path::new(&path));
+        // A Stick that does not say which one it is in time is not ejected:
+        // its execution lock cannot be named, so a write to it in progress
+        // could not be waited for (wbx-u4v).
+        let root = wreckordbox_stick_protection::root_of(std::path::Path::new(&path)).map_err(|e| {
+            AppError::new(ErrorKind::NotFound, "The Stick is not answering, so it was not ejected. Try again when it answers.")
+                .with_detail(e.to_string())
+        })?;
         let drained = wreckordbox_stick_protection::exec_lock(handle.backup_dir(), &root)
             .map_err(|e| AppError::internal("The Stick could not be reserved.").with_detail(e.to_string()))?;
         // Keep new exports from starting until the OS has finished ejecting.
@@ -2045,7 +2076,9 @@ fn write_export_with_phase(
     if rbl_db::is_rekordbox_app_running() {
         return Err(AppError::new(ErrorKind::ReadOnly, "Quit rekordbox before syncing this USB so only one application writes its libraries."));
     }
-    let preferred_root = rbl_devices::list()
+    // Its file system is the mount table's word, which a Stick that is slow
+    // to say how big it is has too.
+    let preferred_root = rbl_devices::list_with_silent()
         .into_iter()
         .find(|device| device.mount_point == destination)
         .and_then(|device| rbl_export::ExportRoot::for_file_system(&device.file_system));
@@ -2136,7 +2169,9 @@ pub async fn list_devices() -> AppResult<Vec<DeviceDto>> {
         Ok(devices
             .into_iter()
             .map(|device| {
-                let found = rbl_devices::inspect(&device.mount_point);
+                // A volume that did not answer is listed as itself, and not
+                // read: that would wait on it.
+                let found = if device.not_answering { None } else { rbl_devices::inspect(&device.mount_point) };
                 DeviceDto {
                     name: device.name,
                     path: device.mount_point.to_string_lossy().into_owned(),
@@ -2145,6 +2180,7 @@ pub async fn list_devices() -> AppResult<Vec<DeviceDto>> {
                     file_system: device.file_system,
                     removable: device.removable,
                     volume_id: device.volume_id,
+                    not_answering: device.not_answering,
                     export: found.map(|export| DeviceExportDto {
                         tracks: u32::try_from(export.tracks).unwrap_or(u32::MAX),
                         playlists: u32::try_from(export.playlists).unwrap_or(u32::MAX),
@@ -2285,12 +2321,21 @@ pub async fn deck_load<R: tauri::Runtime>(
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(format!("track {track}")));
     };
-    let path = crate::device_library::openable(&state, &track, path);
+    // Its offline copy when it has a good one: answered from the offline
+    // folder alone, so a track with a copy loads while its cloud mount is
+    // not answering, and the missing-file look below is of the copy.
+    let original = path.clone();
+    let path = crate::offline::readable(&state, &track, path);
+    tracing::info!(%track, file = %path.display(), offline = path != original, "deck load");
     // [OBS rekordbox 7.2.19 static] `UiPlayer::handleMessageDragAndDrop`
     // @0x101abadc4 opens a track only when its file is there; otherwise the
     // status bar says `kPlayerOperateErrorLoadMissingFile` (@0x101abb0f4)
     // and the deck is left as it was.
-    if crate::relocate::is_missing_path(&path) {
+    // Asked through the probe, off this runtime worker: a mount that does
+    // not answer refuses the load in a few seconds and holds no thread
+    // here (wbx-u4v).
+    let asked = path.clone();
+    if blocking("deck_load", move || crate::relocate::missing_for_load(&asked)).await? {
         return Err(AppError::new(ErrorKind::NotFound, crate::relocate::LOAD_MISSING_FILE)
             .with_detail(format!("track {track}: {}", path.display())));
     }
@@ -2504,20 +2549,23 @@ pub async fn deck_seek<R: tauri::Runtime>(
 
 /// Moves a deck's playhead by `by_ms` from where the engine has it.
 #[tauri::command]
-pub async fn deck_move(
+pub async fn deck_move<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     player: State<'_, Arc<crate::player::Player>>,
     deck: String,
     by_ms: f64,
 ) -> AppResult<()> {
     if let Some(engine) = player.opened() {
         engine.move_ms(crate::player::deck_of(&deck), by_ms);
+        crate::player::start_ticker(&app);
     }
     Ok(())
 }
 
 /// Count grid beats from the engine head when the command arrives.
 #[tauri::command]
-pub async fn deck_move_grid(
+pub async fn deck_move_grid<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     player: State<'_, Arc<crate::player::Player>>,
     deck: String,
     grid_times_ms: Vec<f64>,
@@ -2525,6 +2573,7 @@ pub async fn deck_move_grid(
 ) -> AppResult<()> {
     if let Some(engine) = player.opened() {
         engine.move_grid_beats(crate::player::deck_of(&deck), &grid_times_ms, beats);
+        crate::player::start_ticker(&app);
     }
     Ok(())
 }
@@ -2815,7 +2864,8 @@ pub async fn reveal_track<R: tauri::Runtime>(
             .with_detail(format!("track {track}")));
     };
     let path = crate::device_library::openable(&state, &track, path);
-    if !path.exists() {
+    let asked = path.clone();
+    if blocking("reveal_track", move || crate::relocate::missing_for_load(&asked)).await? {
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(path.display().to_string()));
     }
@@ -2828,12 +2878,32 @@ pub async fn reveal_track<R: tauri::Runtime>(
 ///
 /// Sampled on demand: nothing keeps this up to date in the background, so a
 /// window with the readout hidden pays nothing for it.
-/// The version this build carries — the tag it was built from, or 0.1.0
-/// for a development build — for the About pane. Nothing is asked over the
-/// network; that is the Update Manager's job.
+/// The version this build carries (`YEAR.MONTH.RELEASE`: see
+/// `docs/development/releases.md`), for the status line and the About pane.
+/// Nothing is asked over the network.
 #[tauri::command]
 pub async fn app_version<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> AppResult<String> {
     Ok(app.package_info().version.to_string())
+}
+
+/// When this build was made and from which commit, for the About pane: two
+/// builds of one version are told apart by it.
+#[tauri::command]
+pub async fn app_build() -> AppResult<AppBuild> {
+    let build = wreckordbox_service::whereabouts::Build::of_this_program();
+    Ok(AppBuild {
+        built: build.built,
+        commit: build
+            .commit
+            .and_then(|line| line.split_whitespace().next().map(|sha| sha.chars().take(8).collect())),
+    })
+}
+
+/// What [`app_build`] answers; a part that is not known is `null`.
+#[derive(Debug, serde::Serialize)]
+pub struct AppBuild {
+    built: Option<String>,
+    commit: Option<String>,
 }
 
 /// Opens the active daily log in the application associated with `.log` files
@@ -2941,7 +3011,8 @@ pub async fn preview_play<R: tauri::Runtime>(
         return Err(AppError::new(ErrorKind::NotFound, "That track's file could not be found.")
             .with_detail(format!("track {track}")));
     };
-    let path = crate::device_library::openable(&state, &track, path);
+    // Its offline copy when it has one (wreckordbox_offline).
+    let path = crate::offline::readable(&state, &track, path);
     let decks = Arc::clone(&player);
     let preview = Arc::clone(&preview);
     // Waits on the file opening, which may be a disk waking up: off the
@@ -3106,26 +3177,59 @@ pub async fn unanalysed_tracks(
     }
     let library = state.library()?;
     blocking("unanalysed_tracks", move || {
-        let wanted = limit as usize;
-        let mut tracks = Vec::with_capacity(wanted);
-        let mut next = None;
-        for row in library.unanalysed_rows(from) {
-            if tracks.len() == wanted {
-                next = Some(row);
-                break;
-            }
-            let index = row as usize;
-            if !std::path::Path::new(library.folder_path.get(index)).exists() {
-                continue;
-            }
-            tracks.push(UnanalysedTrackDto {
-                id: library.ids.get(index).copied().unwrap_or(0).to_string(),
-                title: library.title.get(index).to_owned(),
-            });
-        }
-        Ok(UnanalysedTracksDto { tracks, next })
+        Ok(unanalysed_page(&library, from, limit as usize, |paths| {
+            crate::relocate::missing_within(paths, UNANALYSED_BUDGET)
+        }))
     })
     .await
+}
+
+/// How long the disk has to say which of a batch of unanalysed tracks have
+/// their file. Nobody is watching this scan, so it can wait longer than a
+/// page of rows does, but not for good: it ran at every launch on a thread
+/// of the shared pool, which a mount that never answered then kept
+/// (wbx-u4v).
+const UNANALYSED_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+/// How many files are asked about at once.
+const UNANALYSED_BATCH: usize = 64;
+
+/// [`unanalysed_tracks`], with the look at the disk passed in: `missing`
+/// answers, for each path, whether its file is gone, or `None` when the
+/// disk did not say in time. A file not answered for is left out: Auto
+/// Analysis cannot read a file on a disk that is not answering, and it is
+/// offered again at the next launch. The scan goes on past it, to the
+/// tracks on disks that do answer; a mount that stays silent is told so
+/// at once after its first batch, so the rest of its tracks cost nothing.
+pub(crate) fn unanalysed_page(
+    library: &Library,
+    from: u32,
+    wanted: usize,
+    missing: impl Fn(Vec<String>) -> Vec<Option<bool>>,
+) -> UnanalysedTracksDto {
+    let mut tracks = Vec::with_capacity(wanted);
+    let mut rows = library.unanalysed_rows(from).peekable();
+    while rows.peek().is_some() {
+        let batch: Vec<u32> = rows.by_ref().take(UNANALYSED_BATCH).collect();
+        let paths = batch.iter().map(|row| library.folder_path.get(*row as usize).to_owned()).collect();
+        let answers = missing(paths);
+        for (at, row) in batch.iter().enumerate() {
+            if tracks.len() == wanted {
+                return UnanalysedTracksDto { tracks, next: Some(*row) };
+            }
+            let index = *row as usize;
+            match answers.get(at).copied().flatten() {
+                // Gone, or on a disk that is not answering.
+                None | Some(true) => {}
+                // A track with no path has no file to analyse.
+                Some(false) if library.folder_path.get(index).is_empty() => {}
+                Some(false) => tracks.push(UnanalysedTrackDto {
+                    id: library.ids.get(index).copied().unwrap_or(0).to_string(),
+                    title: library.title.get(index).to_owned(),
+                }),
+            }
+        }
+    }
+    UnanalysedTracksDto { tracks, next: None }
 }
 
 /// How deep a chosen folder is walked. A music library is a handful of levels
@@ -3371,10 +3475,14 @@ pub async fn create_playlist<R: tauri::Runtime>(
     .map(|history| history.generation)
 }
 
-/// An intelligent playlist's rule, for the editor. Refused when the rule
-/// nests groups, which the editor cannot show without losing them.
+/// An intelligent playlist's rule, for the editor and the rule line above
+/// the list. A rule that nests groups is read whole, with what rekordbox
+/// reads of it (`SmartRuleReadDto`); the editor does not open one.
 #[tauri::command]
-pub async fn smart_rule(state: State<'_, Arc<AppState>>, playlist: String) -> AppResult<SmartRuleDto> {
+pub async fn smart_rule(
+    state: State<'_, Arc<AppState>>,
+    playlist: String,
+) -> AppResult<SmartRuleReadDto> {
     let library = state.library()?;
     blocking("smart_rule", move || {
         let playlists = library.playlists();
@@ -3384,46 +3492,75 @@ pub async fn smart_rule(state: State<'_, Arc<AppState>>, playlist: String) -> Ap
         let Some(rule) = playlists.smart_rule(index) else {
             // A new intelligent playlist, or one whose rule does not parse,
             // starts from an empty "all of the following".
-            return Ok(SmartRuleDto { logic: "all".to_owned(), conditions: Vec::new() });
+            return Ok(SmartRuleReadDto {
+                logic: "all".to_owned(),
+                conditions: Vec::new(),
+                nested: None,
+            });
         };
-        rule_to_dto(&rule)
+        Ok(rule_to_dto(&rule))
     })
     .await
 }
 
-fn rule_to_dto(rule: &rbl_index::SmartRule) -> AppResult<SmartRuleDto> {
-    use rbl_index::smart::{Item, Logic};
-    let mut conditions = Vec::with_capacity(rule.root.items.len());
-    for item in &rule.root.items {
-        match item {
-            Item::Condition(c) => {
-                // As the editor shows them: a BPM in BPM, not the
-                // hundredths `SmartList` holds.
-                let (left, right, unit) = c.editor_values();
-                conditions.push(SmartConditionDto {
-                    property: c.property.name().to_owned(),
-                    operator: c.operator.code().to_owned(),
-                    left,
-                    right,
-                    unit,
-                });
-            }
-            Item::Group(_) => {
-                return Err(AppError::new(
-                    ErrorKind::Malformed,
-                    "This intelligent playlist nests groups of conditions, which this editor cannot show.",
-                ))
-            }
-        }
+fn logic_name(logic: rbl_index::smart::Logic) -> String {
+    match logic {
+        rbl_index::smart::Logic::All => "all",
+        rbl_index::smart::Logic::Any => "any",
     }
-    Ok(SmartRuleDto {
-        logic: match rule.root.logic {
-            Logic::All => "all",
-            Logic::Any => "any",
-        }
-        .to_owned(),
+    .to_owned()
+}
+
+/// A condition as the editor shows it: a BPM in BPM, not the hundredths
+/// `SmartList` holds.
+fn condition_to_dto(c: &rbl_index::smart::Condition) -> SmartConditionDto {
+    let (left, right, unit) = c.editor_values();
+    SmartConditionDto {
+        property: c.property.name().to_owned(),
+        operator: c.operator.code().to_owned(),
+        left,
+        right,
+        unit,
+    }
+}
+
+/// The rule for the window. `conditions` are the conditions directly in the
+/// rule's first group, which is all rekordbox reads (`rbl_index::smart`); a
+/// rule that nests groups also carries them whole as `nested`.
+fn rule_to_dto(rule: &rbl_index::SmartRule) -> SmartRuleReadDto {
+    use rbl_index::smart::{Group, Item};
+    fn items(group: &Group) -> Vec<SmartItemDto> {
+        group
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Condition(c) => SmartItemDto::Condition(condition_to_dto(c)),
+                Item::Group(g) => SmartItemDto::Group {
+                    logic: logic_name(g.logic),
+                    items: items(g),
+                },
+            })
+            .collect()
+    }
+    let conditions = rule
+        .root
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Condition(c) => Some(condition_to_dto(c)),
+            Item::Group(_) => None,
+        })
+        .collect();
+    let nests = rule
+        .root
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Group(_)));
+    SmartRuleReadDto {
+        logic: logic_name(rule.root.logic),
         conditions,
-    })
+        nested: nests.then(|| items(&rule.root)),
+    }
 }
 
 fn rule_from_dto(dto: &SmartRuleDto) -> AppResult<rbl_index::SmartRule> {
@@ -3549,12 +3686,22 @@ pub async fn delete_playlist<R: tauri::Runtime>(
     }).await
 }
 
+/// Undo the exact metadata entry returned by a single-row Review acceptance.
+#[tauri::command]
+pub async fn undo_edit_bound<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, Arc<AppState>>,
+    entry: i64,
+) -> AppResult<EditHistoryDto> {
+    run_history(app, Arc::clone(&state), true, Some(entry)).await
+}
+
 #[tauri::command]
 pub async fn undo_edit<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<EditHistoryDto> {
-    run_history(app, Arc::clone(&state), true).await
+    run_history(app, Arc::clone(&state), true, None).await
 }
 
 #[tauri::command]
@@ -3562,7 +3709,7 @@ pub async fn redo_edit<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: State<'_, Arc<AppState>>,
 ) -> AppResult<EditHistoryDto> {
-    run_history(app, Arc::clone(&state), false).await
+    run_history(app, Arc::clone(&state), false, None).await
 }
 
 /// Edit › Undo or Redo of the library history, and the window told what
@@ -3572,14 +3719,37 @@ async fn run_history<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: Arc<AppState>,
     undo: bool,
+    entry: Option<i64>,
 ) -> AppResult<EditHistoryDto> {
     let worker = Arc::clone(&state);
     // Every window manages one; an app built without it steps no grid entry.
     let editor = tauri::Manager::try_state::<Arc<crate::grid::GridEditor>>(&app).map(|editor| Arc::clone(&*editor));
     let name = if undo { "undo_edit" } else { "redo_edit" };
-    let result = blocking(name, move || match &editor {
-        Some(editor) => step_history(&worker, editor, undo),
-        None => step_history_without_grid(&worker, undo),
+    let result = blocking(name, move || {
+        // Review accepts only metadata (a track's values, its MyTags, or the
+        // DJ's Fact of a Sidecar-only dimension), so a bound step never
+        // stages audio.
+        // Hold the same reentrant gate through the check and the existing Undo.
+        let _bound = entry.map(|_| worker.edit_gate().lock());
+        if let Some(entry) = entry {
+            let history = worker.edit_history().lock();
+            if history.latest_ledger_entry() != Some(entry)
+                || !history.next(true).is_some_and(|top| matches!(
+                    top.edit,
+                    LibraryEdit::Track(_)
+                        | LibraryEdit::TrackTags { .. }
+                        | LibraryEdit::Judgements(_)
+                        | LibraryEdit::Grid(_)
+                ))
+            {
+                return Err(AppError::new(ErrorKind::Conflict,
+                    "A newer edit is now first in Undo. Use Edit > Undo to review it; nothing was undone."));
+            }
+        }
+        match &editor {
+            Some(editor) => step_history(&worker, editor, undo),
+            None => step_history_without_grid(&worker, undo),
+        }
     }).await;
     match &result {
         Ok((dto, stepped)) => {
@@ -3592,8 +3762,11 @@ async fn run_history<R: tauri::Runtime>(
                 Stepped::Library | Stepped::LibraryWarning(_) => tauri::Emitter::emit(&app, "library:changed", dto.generation),
                 // A grid step (wbx-64): every deck showing the track re-reads
                 // its grid, and a changed tempo is a changed BPM column.
-                Stepped::Grid { track, bpm_changed } => {
+                Stepped::Grid { track, bpm_changed, cues_changed } => {
                     let told = tauri::Emitter::emit(&app, "grid:changed", track);
+                    if *cues_changed {
+                        let _ = tauri::Emitter::emit(&app, "cues:changed", track);
+                    }
                     if *bpm_changed {
                         let _ = reload(app.clone(), Arc::clone(&state)).await;
                     }
@@ -3620,8 +3793,9 @@ pub(crate) enum Stepped {
     TagList,
     /// One track's cues (#504).
     Cues(String),
-    /// One track's beat grid, and whether its tempo changed (wbx-64).
-    Grid { track: String, bpm_changed: bool },
+    /// One track's beat grid, whether its tempo changed (wbx-64), and whether
+    /// companion cues changed alongside it.
+    Grid { track: String, bpm_changed: bool, cues_changed: bool },
 }
 
 /// Runs the next Undo (`undo`) or Redo entry of the library history.
@@ -3663,7 +3837,10 @@ fn step_history_with(state: &AppState, editor: Option<&crate::grid::GridEditor>,
         let outcome = crate::grid::guarded(state, editor, &*state.library()?, &state.location()?, &track, action,
             &crate::grid::GridOptions::default())?;
         let generation = state.core().generation();
-        return Ok((history_dto(generation, &state.edit_history().lock()), Stepped::Grid { track, bpm_changed: outcome.bpm_changed }));
+        return Ok((
+            history_dto(generation, &state.edit_history().lock()),
+            Stepped::Grid { track, bpm_changed: outcome.bpm_changed, cues_changed: outcome.cues_changed },
+        ));
     }
     // The core stages audio without holding the Library gate. Grid steps
     // above keep their existing serialization.
@@ -4063,7 +4240,8 @@ pub async fn export_loop_wav(
         let Some(source) = library.audio_path_of(&track).map(std::path::PathBuf::from) else {
             return Err(AppError::new(ErrorKind::NotFound, "That track has no file to read."));
         };
-        let source = crate::device_library::openable(&state, &track, source);
+        // Its offline copy when it has one (wreckordbox_offline).
+        let source = crate::offline::readable(&state, &track, source);
         rbl_audio::write_range_wav(&source, in_ms / 1000.0, out_ms / 1000.0, std::path::Path::new(&path))
             .map_err(|e| AppError::new(ErrorKind::Malformed, format!("The loop could not be written: {e}")))
     })
@@ -4211,14 +4389,20 @@ pub fn cancel_backup(state: State<'_, Arc<AppState>>) {
 }
 
 #[tauri::command]
-#[allow(clippy::needless_pass_by_value, reason = "Tauri's State extractor is injected by value")]
-pub fn start_backup(state: State<'_, Arc<AppState>>) -> AppResult<()> {
-    // A backup folder on a Stick is a Stick write (wbx-45.11): refused at
-    // once on a protected Stick, so the DJ is told now; nothing else is held
-    // here. The worker authorizes itself again against the folder and holds
-    // that for the whole backup (`backups::create_with_progress`).
-    drop(crate::stick_guard::enter(state.backup_dir(), &state.backup_destination())?);
-    crate::backups::start(Arc::clone(&state))
+pub async fn start_backup(state: State<'_, Arc<AppState>>) -> AppResult<()> {
+    // Off the window's main thread, where a command that is not `async`
+    // runs: the check below asks the backup folder's volume what it is,
+    // and a volume in trouble answers late (wbx-u4v).
+    let state = Arc::clone(&state);
+    blocking("start_backup", move || {
+        // A backup folder on a Stick is a Stick write (wbx-45.11): refused at
+        // once on a protected Stick, so the DJ is told now; nothing else is held
+        // here. The worker authorizes itself again against the folder and holds
+        // that for the whole backup (`backups::create_with_progress`).
+        drop(crate::stick_guard::enter(state.backup_dir(), &state.backup_destination())?);
+        crate::backups::start(Arc::clone(&state))
+    })
+    .await
 }
 
 /// Explicit backups, newest first.

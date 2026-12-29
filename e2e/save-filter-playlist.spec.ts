@@ -58,10 +58,9 @@ async function pick(page: Page, controlName: string, groupName: string, choice: 
 }
 
 async function energy(page: Page, from: string, to: string) {
-  const control = bar(page).getByRole("button", { name: /^Energy( .*)?$/ });
-  if (await control.getAttribute("aria-expanded") !== "true") await control.click();
-  await bar(page).getByRole("combobox", { name: "Energy from" }).selectOption(from);
-  await bar(page).getByRole("combobox", { name: "Energy to" }).selectOption(to);
+  const group = bar(page).getByRole("group", { name: "Energy filter", exact: true });
+  await group.getByRole("button", { name: `Energy ${from}`, exact: true }).click();
+  await group.getByRole("button", { name: `Energy ${to}`, exact: true }).click();
 }
 
 /** Situation Peak, Energy 3 to 5: Bar 06, 08, 10, 18, 20, 22. */
@@ -126,15 +125,32 @@ test("a filter an intelligent playlist cannot hold is refused with the reason, a
   await form(page).getByRole("button", { name: "Cancel" }).click();
   await bar(page).getByRole("button", { name: "Clear filter" }).click();
 
-  // Two Prep colours (an OR) beside Energy (an AND).
+  // Two Prep colours (an OR) beside Energy (an AND): a rule with a group,
+  // which rekordbox would read as another rule. Refused in those words, and
+  // the tracks shown are offered as an ordinary playlist instead.
   await pick(page, "Prep colour", "Prep colours", "Green");
   await pick(page, "Prep colour", "Prep colours", "Red");
   await energy(page, "2", "4");
+  const mixed = await rows(page).locator('[data-col="title"]').allInnerTexts();
+  expect(mixed.length).toBeGreaterThan(0);
   await saveAs(page, "Mixed");
-  await expect(form(page).getByRole("alert")).toContainText(
-    "cannot hold 2 Prep colours (Green, Red) together with the rest of this filter",
+  await expect(form(page).getByRole("alert")).toHaveText(
+    "Not saved: rekordbox's intelligent playlists hold one list of conditions that must all match, or any one of them. This filter needs (Prep colour is Green or Prep colour is Red) and Energy 2 to 4, which rekordbox would read differently, so it is not saved as an intelligent playlist. Save the tracks it shows now as an ordinary playlist instead, or keep one choice in each field to save it as an intelligent playlist.",
   );
-  await form(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(shellPlaylist(page, "Mixed")).toHaveCount(0);
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: `${process.env.SHOTS_DIR}/save-filter-nested-refusal.png` });
+  await form(page).getByRole("button", { name: /^Save the \d+ tracks? shown as a playlist$/ }).click();
+  await expect(form(page)).toHaveCount(0);
+  await expect(bar(page).getByRole("status").filter({ hasText: "Saved “Mixed” as a playlist of the tracks shown. It does not update itself." })).toBeVisible();
+  await expect(shellPlaylist(page, "Mixed")).toBeVisible();
+  // An ordinary playlist of exactly those tracks, with no rule above it.
+  await bar(page).getByRole("button", { name: "Clear filter" }).click();
+  await shellPlaylist(page, "Mixed").click();
+  await expect(page.getByTestId("browser-title")).toContainText("Mixed");
+  await expect.poll(async () => (await rows(page).locator('[data-col="title"]').allInnerTexts()).sort()).toEqual([...mixed].sort());
+  await expect(page.getByTestId("smart-rule")).toHaveCount(0);
+  await allTracks(page);
+  await pick(page, "Prep colour", "Prep colours", "Green");
 
   // On a playlist: an intelligent playlist chooses from the whole Library.
   await shellPlaylist(page, "Melodic Vox").click();
@@ -142,12 +158,14 @@ test("a filter an intelligent playlist cannot hold is refused with the reason, a
   await saveAs(page, "Within");
   await expect(form(page).getByRole("alert")).toContainText("cannot keep this filter to \"Melodic Vox\". Open All Tracks to save it.");
 
-  await expect(tree(page).getByRole("treeitem")).toHaveCount(before);
+  await expect(tree(page).getByRole("treeitem")).toHaveCount(before + 1);
 });
 
 test("with nothing picked there is nothing to save", async ({ page }) => {
   await open(page);
-  await expect(saveButton(page)).toBeDisabled();
+  const save = bar(page).getByRole("button", { name: "Save as intelligent playlist", includeHidden: true });
+  await expect(save).toBeDisabled();
+  await expect(save).toBeHidden();
   await pick(page, "Prep colour", "Prep colours", "Green");
   await expect(saveButton(page)).toBeEnabled();
 });
@@ -167,25 +185,70 @@ test("under Library Protection the save is refused, and nothing is saved", async
   await expect(shellPlaylist(page, "Protected")).toHaveCount(0);
 });
 
-test("the save works from the keyboard, and Space and Enter never reach the deck", async ({ page }) => {
+test("Enter opens Save and submits the name, while Space on the button controls playback", async ({ page }) => {
   await open(page);
   const deck = page.getByTestId("shell-player");
   await rows(page).nth(3).locator('[data-col="title"]').dblclick();
   await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await peakAndEnergy(page);
 
-  await saveButton(page).focus();
-  await page.keyboard.press("Space");
+  await saveButton(page).press("Space");
+  await expect(deck.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(form(page)).toHaveCount(0);
+  await saveButton(page).press("Space");
+  await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  await saveButton(page).press("Enter");
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(form(page)).toHaveCount(0);
   await expect(saveButton(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(nameField(page)).toBeFocused();
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Keyed in");
   await page.keyboard.press("Enter");
   await expect(shellPlaylist(page, "Keyed in")).toBeVisible();
   await expect(deck.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   await expect(deck.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
+});
+
+test("compound alternatives and loaded-track matches are not saved as a rule rekordbox would misread; the tracks shown are", async ({ page }) => {
+  await open(page);
+  await rows(page).filter({ hasText: "Bar 08" }).locator('[data-col="title"]').dblclick();
+  await expect(page.getByTestId("compact-player-title")).toHaveText("Bar 08");
+  await pick(page, "Situation", "Situation tags", "Peak");
+  await pick(page, "Situation", "Situation tags", "Warm-up");
+  await bar(page).getByRole("group", { name: "Situation match", exact: true }).getByRole("button", { name: "Any", exact: true }).click();
+  await pick(page, "Components", "Components tags", "Synth");
+  await pick(page, "Components", "Components tags", "Vocal");
+  await bar(page).getByRole("group", { name: "Components match", exact: true }).getByRole("button", { name: "Any", exact: true }).click();
+  await energy(page, "3", "5");
+  await bar(page).getByRole("button", { name: /^Key match/ }).click();
+  await bar(page).getByRole("button", { name: /^BPM ±6%/ }).click();
+  await expect(count(page)).toHaveText("2 of 30 tracks");
+  const before = await titles(page, 2);
+  expect(before).toEqual(bars(8, 20));
+  await saveButton(page).click();
+  await expect(form(page)).toContainText("Frozen for this playlist: keys");
+  await nameField(page).fill("Compound alternatives");
+  await form(page).getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form(page).getByRole("alert")).toContainText("which rekordbox would read differently, so it is not saved as an intelligent playlist");
+  await expect(form(page).getByRole("alert")).toContainText("(Situation: Peak or Situation: Warm-up)");
+  await expect(shellPlaylist(page, "Compound alternatives")).toHaveCount(0);
+  await form(page).getByRole("button", { name: "Save the 2 tracks shown as a playlist" }).click();
+  await expect(shellPlaylist(page, "Compound alternatives")).toBeVisible();
+  await bar(page).getByRole("button", { name: "Clear filter" }).click();
+  await expect(count(page)).toHaveText("30 tracks");
+  await rows(page).filter({ hasText: "Bar 29" }).locator('[data-col="title"]').dblclick();
+  await shellPlaylist(page, "Compound alternatives").click();
+  await expect.poll(() => rows(page).locator('[data-col="title"]').allInnerTexts()).toEqual(before);
+});
+
+test("tag selections leave the first row controls in place", async ({ page }) => {
+  await open(page);
+  const control = bar(page).getByRole("group", { name: "Energy filter", exact: true });
+  const before = await control.boundingBox();
+  await pick(page, "Situation", "Situation tags", "Peak");
+  await pick(page, "Situation", "Situation tags", "Warm-up");
+  expect(await control.boundingBox()).toEqual(before);
 });

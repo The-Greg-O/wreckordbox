@@ -10,11 +10,20 @@ description = "A Model Context Protocol server over stdio: a thin client of the 
 workspace = true
 
 [dependencies]
+wreckordbox-lookup = { path = "../wreckordbox-lookup" }
 wreckordbox-service = { path = "../wreckordbox-service" }
 wreckordbox-setplan = { path = "../wreckordbox-setplan" }
+# The guides, read in pieces (`read_guide`, `read_set_planning_guide`).
+wreckordbox-guide = { path = "../wreckordbox-guide" }
+# `change_sound_measure`: the model, its fetch, and the measuring (ADR 0010).
+wreckordbox-sound-model = { path = "../wreckordbox-sound-model" }
+serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+rbl-export = { path = "../rbl-export" }
 rbl-db = { path = "../rbl-db" }
 serde_json = { workspace = true }
 tempfile = "3"
+# Only to give a test's audio file an embedded cover (`change_artwork_fill`).
+lofty = { version = "0.22", default-features = false }

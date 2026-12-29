@@ -435,6 +435,11 @@ impl Loads {
         LoadHold(self)
     }
 
+    /// How many loads are under way now.
+    pub(crate) fn running(&self) -> usize {
+        *self.lock()
+    }
+
     /// The service is stopping: a load not begun is refused, one running
     /// stops where it safely can.
     pub(crate) fn stopping(&self) -> bool {
