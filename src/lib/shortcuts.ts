@@ -49,6 +49,8 @@ export type Action =
   | "offlineMake"
   // Opens the assistant in a terminal straight away (the palette), as Preferences › Assistant would.
   | "assistantLaunch"
+  // The "Ask Claude" dialog (the top bar's button and the palette).
+  | "askClaude"
   | "offlineRefresh"
   | "offlineRemove"
   | "removeFromCollection"

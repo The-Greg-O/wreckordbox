@@ -58,6 +58,7 @@ import { usePreferences } from "@/store/usePreferences";
 import { IntakeTagPanel, TagFailures, TagPicker } from "./IntakeTagPanel";
 import { DeckWriteFailures } from "./DeckWriteFailures";
 import { deckWrites } from "@/lib/trackWrites";
+import { IntakeBeforeCopy } from "./IntakeBeforeCopy";
 import { IntakeColourSettings } from "./IntakeColourSettings";
 import { IntakeQueueSwitcher, type IntakeQueueMode } from "./IntakeProposalControls";
 import { IntakeTrackPanel } from "./IntakeTrackPanel";
@@ -782,6 +783,10 @@ export function IntakeView(props: IntakeViewProps) {
     />
   );
 
+  const beforeCopy = queue === "intake" && !inSuggestions ? (
+    <IntakeBeforeCopy setAside={counts?.setAside ?? 0} broughtIn={counts?.broughtIn ?? 0} colours={colours} />
+  ) : null;
+
   // Nothing read yet in Intake/Problems mode: still reading, or the first read failed.
   if (!inSuggestions && !page) {
     return (
@@ -820,7 +825,10 @@ export function IntakeView(props: IntakeViewProps) {
         <DeckWriteFailures titleOf={titleOf} shownTrack={null} />
         {queue === "intake" ? (
           <>
-            <p>{t("Intake is empty: every track has a Prep colour.")}</p>
+            {(counts?.setAside ?? 0) > 0
+              ? <p>{t("Nothing new to prepare. Tracks you add from now on wait here.")}</p>
+              : <p>{t("Intake is empty: every track has a Prep colour.")}</p>}
+            {beforeCopy}
             <button type="button" className={styles.offer} onClick={() => onQueue("problems")}>
               {t("Show Problems")}{problems !== null ? <span className={styles.offerCount}>{problems}</span> : null}
             </button>
@@ -893,6 +901,7 @@ export function IntakeView(props: IntakeViewProps) {
           </span>
         </header>
         <MediaColumns {...media} />
+        {beforeCopy}
         {stale}
         {tagFailures}
         {picker}

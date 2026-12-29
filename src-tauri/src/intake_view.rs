@@ -235,13 +235,18 @@ pub async fn intake_configure(
     state: tauri::State<'_, Arc<AppState>>,
     done: u8,
     problem: u8,
+    include_existing: Option<bool>,
 ) -> AppResult<Value> {
     let state = Arc::clone(&state);
     blocking("intake_configure", move || {
         ask(
             &state,
             intake::commands::INTAKE_CONFIGURE,
-            json!({"done": done, "problem": problem}),
+            json!(intake::Configure {
+                done,
+                problem,
+                include_existing
+            }),
         )?
         .map_err(|error| AppError::new(ErrorKind::Internal, error.message).with_detail(error.code))
     })

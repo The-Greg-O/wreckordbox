@@ -25,6 +25,7 @@ import { Button, Note, Radios, Section, Select, Toggle } from "./controls";
 
 const AGENT_CHOICES: readonly { value: AssistantAgent; label: string }[] = [
   { value: "claude", label: "Claude Code" },
+  { value: "claudeDesktop", label: "Claude desktop app" },
   { value: "codex", label: "Codex" },
   { value: "antigravity", label: "Antigravity" },
   { value: "grok", label: "Grok" },
@@ -147,6 +148,7 @@ export function AssistantPane({ onOpenProtection }: { onOpenProtection?: () => v
   const home = parentOf(status?.defaultFolder ?? null);
   const prompt = starterPrompt(prefs);
   const terminals = status?.terminals ?? [];
+  const desktop = prefs.agent === "claudeDesktop";
   const terminal: AssistantTerminal = chosenTerminal(status, prefs);
 
   const startSetUp = async () => {
@@ -371,7 +373,7 @@ export function AssistantPane({ onOpenProtection }: { onOpenProtection?: () => v
         onChange={(passSourcesKeys) => set({ passSourcesKeys })}
       />
       <p className={layout.help}>
-        Off by default. When on, wreckordbox sets these environment variables on the assistant process it launches.
+        {desktop ? "The Claude desktop app is never given these: open Claude Code in a terminal for that. " : null}Off by default. When on, wreckordbox sets these environment variables on the assistant process it launches.
         They are never written into <code>.mcp.json</code>, <code>AGENTS.md</code> or any file in the working folder.
       </p>
       <div className={styles.server} data-testid="assistant-sources-vars">
@@ -394,7 +396,8 @@ export function AssistantPane({ onOpenProtection }: { onOpenProtection?: () => v
       </div>
     </Section>
 
-    <Section title="Terminal">
+    <Section title={desktop ? "Open" : "Terminal"}>
+      {desktop ? <p className={layout.help}>The Claude desktop app opens a new Code session on the folder, with the starter prompt ready to send.</p> : <>
       <Select
         label="Terminal"
         caption="Open in"
@@ -416,13 +419,14 @@ export function AssistantPane({ onOpenProtection }: { onOpenProtection?: () => v
         </label>
       ) : null}
       {terminal === "custom" ? <p className={styles.dim}>{"{}"} stands for the launcher wreckordbox writes in the folder; without it, the launcher goes at the end.</p> : null}
+      </>}
       <div className={styles.actions}>
-        <Button className={styles.primary} onClick={() => void open()} disabled={busy || ready.openBlocked !== null}>Open in terminal</Button>
+        <Button className={styles.primary} onClick={() => void open()} disabled={busy || ready.openBlocked !== null}>{desktop ? "Open in Claude" : "Open in terminal"}</Button>
         {ready.openBlocked !== null && status !== null ? <span className={styles.dim} data-testid="assistant-open-blocked">{ready.openBlocked}</span> : null}
       </div>
       {launched ? (
         <p className={styles.ok} role="status" data-testid="assistant-launched">
-          Opened a terminal running {prefs.agent === "custom" ? "your agent" : agent.label} in {status ? homeShort(status.folder, home) : "the folder"}.
+          {desktop ? "Opened the Claude desktop app" : <>Opened a terminal running {prefs.agent === "custom" ? "your agent" : agent.label}</>} in {status ? homeShort(status.folder, home) : "the folder"}.
         </p>
       ) : null}
       {message?.where === "open" ? <Note failed={message.failed}>{message.text}</Note> : null}

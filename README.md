@@ -2,6 +2,9 @@
 
 Wreckordbox helps DJs organise a rekordbox-compatible music library, prepare
 tracks, and export USB Sticks for Pioneer / AlphaTheta players on Linux.
+New here with a Mac and a rekordbox collection? Read
+[Getting started on a Mac](docs/user/getting-started.md).
+
 Listen, check beat grids and cues, and edit tracks in the desktop window, or
 ask an assistant to prepare your Library through the CLI or MCP server.
 It is a personal project maintained by one DJ and a hard fork of

@@ -13,6 +13,7 @@ import { testEnvironment } from "./lib.mjs";
 
 const release = fileURLToPath(new URL("./release.mjs", import.meta.url));
 const signMacos = fileURLToPath(new URL("./sign-macos.sh", import.meta.url));
+const makeDmg = fileURLToPath(new URL("./make-dmg.sh", import.meta.url));
 const appleSilicon = process.platform === "darwin" && process.arch === "arm64";
 
 let root, clone, out, baseEnv;
@@ -188,4 +189,17 @@ test("sign-macos.sh refuses without its settings, and checks the keychain file",
   const app = spawnSync("bash", [signMacos, join(root, "none.app"), join(root, "none.plist")], { env, encoding: "utf8" });
   assert.equal(app.status, 1);
   assert.match(app.stderr, /no app at/);
+});
+
+test("make-dmg.sh refuses a missing app, a file already there, and signing without its settings", () => {
+  const run = (...args) => spawnSync("bash", [makeDmg, ...args], { env: baseEnv, encoding: "utf8" });
+  const refuses = (r, why) => { assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, why); };
+  refuses(run(join(root, "none.app"), join(root, "a.dmg")), /no app at/);
+  const app = join(root, "dmg", "wreckordbox.app");
+  mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
+  refuses(run(app, join(root, "a.zip")), /does not end in \.dmg/);
+  const there = join(root, "there.dmg");
+  writeFileSync(there, "");
+  refuses(run(app, there), /already there/);
+  refuses(run(app, join(root, "a.dmg"), "--sign"), /refusing to sign: WBX_SIGN_IDENTITY not set/);
 });

@@ -1,0 +1,6 @@
+.button { color: var(--c-text); }
+/* Where the tabs, the waveform chooser and the palette opener fill the bar,
+   the palette still has it. */
+@container shell (max-width: 1000px) {
+  .button { display: none; }
+}

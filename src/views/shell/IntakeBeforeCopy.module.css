@@ -1,0 +1,23 @@
+/* One quiet line under Intake's heading. */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-shell-space-2) var(--s-shell-space-4);
+  padding: var(--s-shell-space-3) var(--s-shell-space-5);
+  color: var(--role-text-dim);
+  line-height: 1.4;
+}
+.change {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--role-text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.change:hover:not(:disabled) { color: var(--role-text-bright); }
+.change:disabled { opacity: .5; cursor: default; }
+.failed { color: var(--c-error); }

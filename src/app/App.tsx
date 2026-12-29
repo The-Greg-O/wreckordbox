@@ -114,6 +114,7 @@ import { useAnalysis } from "@/store/useAnalysis";
 import type { AnalysisChoice } from "@/views/analysis/AnalysisDialog";
 import { autoAnalysisOffer, takeRemainingPages } from "@/lib/autoAnalysis";
 import type { LibraryQuestion } from "@/views/library/NewLibraryDialog";
+import { AskClaudeButton } from "@/views/library/AskClaudeButton";
 import type { WelcomeProblem } from "@/views/library/Welcome";
 import type { QueueItem } from "@/lib/queue";
 import { EMPTY_SHELL_FILTER } from "@/lib/shellTrackFilter";
@@ -153,6 +154,7 @@ const FolderClashDialog = lazy(() => import("@/components/FolderClashDialog").th
 const DeviceImportCopyDialog = lazy(() => import("@/components/DeviceImportCopyDialog").then(m => ({ default: m.DeviceImportCopyDialog })));
 const AnalysisDialog = lazy(() => import("@/views/analysis/AnalysisDialog").then(m => ({ default: m.AnalysisDialog })));
 const NewLibraryDialog = lazy(() => import("@/views/library/NewLibraryDialog").then(m => ({ default: m.NewLibraryDialog })));
+const ClaudeDialog = lazy(() => import("@/views/library/ClaudeDialog").then(m => ({ default: m.ClaudeDialog })));
 const Welcome = lazy(() => import("@/views/library/Welcome").then(m => ({ default: m.Welcome })));
 /** No Sticks: what the shell's tree reads while the shell is off. */
 // The LINK strip draws nothing until a player or mixer is heard: loaded then.
@@ -272,6 +274,7 @@ function AppBody() {
   // configured on a drive that is not connected.
   const [missingLibrary, setMissingLibrary] = useState<LibraryQuestion | null>(null);
   /** The first start's welcome (wbx-689), kept up past the copy's load for its next step. */
+  const [askingClaude, setAskingClaude] = useState(false);
   const [welcome, setWelcome] = useState<WelcomeProblem | null>(null);
   /** File › Display All Missing Files: the Missing File Manager is open. */
   const [missingFilesOpen, setMissingFilesOpen] = useState(false);
@@ -2886,7 +2889,7 @@ function AppBody() {
     })();
     return true;
   });
-  useCommands({ assistantLaunch: launchAssistant });
+  useCommands({ assistantLaunch: launchAssistant, askClaude: () => { setAskingClaude(true); return true; } });
 
   useCommands({
     // A knob reading a step: rekordbox's command + F12 and F11.
@@ -4186,7 +4189,13 @@ function AppBody() {
         <Welcome problem={welcome}
           onCreate={async () => { await (await getBackend()).createLibrary(); }}
           onQuit={() => { void getBackend().then(backend => backend.closeWindow()); }}
+          onAskClaude={() => setAskingClaude(true)}
           onClose={() => setWelcome(null)} />
+      ) : null}
+      {askingClaude ? (
+        <ClaudeDialog protectedLibrary={advancedPrefs.protectLibrary}
+          onPreferences={() => openPreferences("assistant")}
+          onClose={() => setAskingClaude(false)} />
       ) : null}
       {missingLibrary !== null ? (
         <NewLibraryDialog key={missingLibrary.kind} problem={missingLibrary}
@@ -4410,7 +4419,7 @@ function AppBody() {
           libraryCrumb={setPlans.selected === null ? libraryCrumb : ["Set plans", setPlans.plans.find(p => p.id === setPlans.selected)?.name ?? "No Set plans yet"]}
           libraryTally={setPlans.selected === null ? crumbTally(listTotals) : ""}
           status={<>{linkStrip}{statusBar}</>}
-          topBarEnd={<><WaveformThemeChooser /><CommandPaletteButton platform={platform} /></>}
+          topBarEnd={<><AskClaudeButton /><WaveformThemeChooser /><CommandPaletteButton platform={platform} /></>}
         />
         {dialogs}
       </div>
