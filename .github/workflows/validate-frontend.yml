@@ -45,6 +45,7 @@ permissions:
 jobs:
   frontend:
     name: Frontend checks
+    if: inputs.run_lint || inputs.run_typecheck || inputs.run_build || inputs.run_budget
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -93,46 +94,12 @@ jobs:
         run: pnpm typecheck
 
       - name: Production build
-        if: inputs.run_build || inputs.run_e2e || inputs.run_budget
+        if: inputs.run_build || inputs.run_budget
         run: pnpm exec vite build
 
       - name: Bundle budget
         if: inputs.run_budget
         run: pnpm budget
-
-      - name: Install Playwright browsers
-        if: inputs.run_e2e
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: End-to-end
-        if: inputs.run_e2e
-        env:
-          BASE_REF: ${{ inputs.base_ref }}
-          FULL: ${{ inputs.full }}
-        run: |
-          port="$((20000 + GITHUB_RUN_NUMBER % 10000))"
-          if [ "$FULL" = true ] || [ -z "$BASE_REF" ]; then
-            E2E_PORT="$port" pnpm e2e --project chromium --workers=1 --trace off
-            exit 0
-          fi
-
-          changed="$RUNNER_TEMP/frontend-changed-paths"
-          git diff --name-only "$BASE_REF...HEAD" > "$changed"
-          if grep -Fxq playwright.config.ts "$changed" || \
-            grep '^e2e/' "$changed" | grep -vqE '\.spec\.[cm]?[jt]s$'; then
-            E2E_PORT="$port" pnpm e2e --project chromium --workers=1 --trace off
-          else
-            pnpm build:mock
-            E2E_PREVIEW_DIR=dist-mock E2E_PORT="$port" pnpm exec playwright test \
-              --only-changed "$BASE_REF" --pass-with-no-tests --project chromium --workers=1 --trace off
-          fi
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: failure() && inputs.run_e2e
-        with:
-          name: playwright-report
-          path: playwright-report/
-          retention-days: 7
 
   unit:
     name: Frontend unit tests
@@ -165,3 +132,66 @@ jobs:
           else
             pnpm exec vitest run --changed "$BASE_REF" --passWithNoTests --maxWorkers=2
           fi
+
+  e2e:
+    name: Browser tests ${{ matrix.shard }}
+    if: inputs.run_e2e
+    runs-on: ubuntu-latest
+    strategy:
+      # One machine's failure must not hide what the others would find.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: End-to-end
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          FULL: ${{ inputs.full }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          port="$((20000 + GITHUB_RUN_NUMBER % 10000))"
+          if [ "$FULL" = true ] || [ -z "$BASE_REF" ]; then
+            E2E_PORT="$port" pnpm e2e --project chromium --shard "$SHARD" --workers=1 --trace off
+            exit 0
+          fi
+
+          changed="$RUNNER_TEMP/frontend-changed-paths"
+          git diff --name-only "$BASE_REF...HEAD" | { grep -vE '\.test\.[cm]?[jt]sx?$' || true; } > "$changed"
+          # Specs reach the window through the browser, not through imports, so
+          # `--only-changed` cannot tell which of them a source change affects.
+          # The same goes for dependencies, build settings and shared helpers.
+          if grep -vqE '^e2e/.*\.spec\.[cm]?[jt]s$' < <(grep -E \
+            '^(e2e/|src/|public/|index\.html$|package\.json$|pnpm-lock\.yaml$|(playwright|vite)\.config\.|\.github/workflows/validate-frontend\.yml$)' \
+            "$changed"); then
+            E2E_PORT="$port" pnpm e2e --project chromium --shard "$SHARD" --workers=1 --trace off
+          else
+            pnpm build:mock
+            E2E_PREVIEW_DIR=dist-mock E2E_PORT="$port" pnpm exec playwright test \
+              --only-changed "$BASE_REF" --pass-with-no-tests --project chromium --shard "$SHARD" --workers=1 --trace off
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: playwright-report/
+          retention-days: 7
