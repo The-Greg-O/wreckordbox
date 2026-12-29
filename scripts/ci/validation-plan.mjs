@@ -41,7 +41,20 @@ function enableFrontend(plan) {
   );
 }
 
-export function planValidation(paths, { all = false } = {}) {
+/** Lanes a draft pull request leaves for when it is marked ready. */
+export const readyOnlyLanes = ["frontend_e2e", "linux_window"];
+
+/**
+ * `draft` keeps to the quick lanes. A draft still selects `rust`, which the
+ * workflow then narrows to Clippy and the safety tests.
+ */
+export function planValidation(paths, { all = false, draft = false } = {}) {
+  const plan = planPaths(paths, { all });
+  if (draft) for (const lane of readyOnlyLanes) plan[lane] = false;
+  return plan;
+}
+
+function planPaths(paths, { all }) {
   const plan = emptyPlan();
   if (all) {
     enable(plan, ...validationKeys);
@@ -52,9 +65,9 @@ export function planValidation(paths, { all = false } = {}) {
     const path = rawPath.replace(/^\.\//, "").trim();
     if (!path) continue;
 
-    // PR checks stay intentionally focused; pushes run all supported lanes.
+    // PR checks stay intentionally focused; the nightly runs all supported lanes.
     // A lane's own workflow change exercises that lane, while orchestration
-    // and packaging changes rely on actionlint here and the full main-branch gate.
+    // and packaging changes rely on actionlint here and the nightly run.
     if (/^\.github\/workflows\/.*\.ya?ml$/.test(path)) {
       enable(plan, "scripts");
       if (path.endsWith("validate-rust.yml")) enable(plan, "rust");
@@ -70,7 +83,10 @@ export function planValidation(paths, { all = false } = {}) {
       ) {
         enable(plan, "nix_source");
       }
-      if (path.endsWith("validate-frontend.yml")) enableFrontend(plan);
+      if (path.endsWith("validate-frontend.yml")) {
+        enableFrontend(plan);
+        enable(plan, "frontend_e2e");
+      }
       if (path.endsWith("validation.yml") || path.endsWith("ci.yml")) {
         enableFrontend(plan);
         enable(plan, "rust");
@@ -145,6 +161,7 @@ export function planValidation(paths, { all = false } = {}) {
       enableFrontend(plan);
       enable(plan, "frontend_build");
       enable(plan, "scripts");
+      if (/^(package\.json|pnpm-lock\.yaml|vite\.config\.)/.test(path)) enable(plan, "frontend_e2e");
       continue;
     }
 
@@ -154,7 +171,10 @@ export function planValidation(paths, { all = false } = {}) {
     }
 
     if (path.startsWith("src/")) {
+      // Nothing runs the browser suite between the merge and the nightly run,
+      // so the window's own source selects it before the merge.
       enable(plan, "frontend_lint", "frontend_typecheck", "frontend_unit");
+      if (!/\.test\.[cm]?[jt]sx?$/.test(path)) enable(plan, "frontend_e2e");
       if (/^src\/ipc\/file-drop(?:\.|\/)/.test(path)) enable(plan, "windows_file_drop");
       continue;
     }
@@ -165,7 +185,7 @@ export function planValidation(paths, { all = false } = {}) {
     }
 
     if (/^(public\/|index\.html$)/.test(path)) {
-      enable(plan, "frontend_build");
+      enable(plan, "frontend_build", "frontend_e2e");
       continue;
     }
 
@@ -204,8 +224,9 @@ export function formatGithubOutput(plan) {
 
 function main() {
   const all = process.argv.includes("--all");
+  const draft = process.argv.includes("--draft");
   const paths = all ? [] : readFileSync(0, "utf8").split(/\0|\r?\n/);
-  const plan = planValidation(paths, { all });
+  const plan = planValidation(paths, { all, draft });
   process.stdout.write(`${formatGithubOutput(plan)}\n`);
 }
 

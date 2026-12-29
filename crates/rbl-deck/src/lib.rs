@@ -738,8 +738,10 @@ impl Engine {
         handle.clock().set_pre_roll(pre_roll);
         handle.clock().set_position(frame);
         if total > 0 && frame == total {
-            handle.clock().set_end_of_stream(true);
+            // Stopped first: the callback takes a playing deck with nothing
+            // left for a track that played out.
             handle.clock().set_playing(false);
+            handle.clock().set_end_of_stream(true);
         }
         // A head moved by hand is no longer where the beat was worked out
         // from; whatever wait was pending is over.
@@ -1133,7 +1135,8 @@ impl DeckReader {
         }
 
         let frames = out.len() / 2;
-        let mut position = self.clock.position();
+        let from = self.clock.position();
+        let mut position = from;
         let mut done = 0;
         while done < frames {
             // Faded out and the clock has moved on: this is where a seek, a
@@ -1220,15 +1223,20 @@ impl DeckReader {
             }
         }
 
-        self.clock.set_position(position);
+        self.clock.advance_position(from, position);
 
         // Ran dry with nothing more coming: the track has ended. An underrun
         // that is not the end leaves the deck playing and writes silence,
-        // which is a glitch rather than a stop.
+        // which is a glitch rather than a stop. Nor is a deck the DJ sent to
+        // the end, by a seek or a drag: it stops there, and must not look
+        // played out, which would go on to the next track.
         if done < frames
             && self.current.is_none()
             && self.consumer.is_empty()
             && self.clock.end_of_stream()
+            && self.clock.playing()
+            && !self.clock.scrubbing()
+            && self.generation == self.clock.generation()
         {
             self.clock.play_out();
         }
