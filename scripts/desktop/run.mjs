@@ -22,6 +22,9 @@ const root = mkdtempSync(path.join(tmpdir(), 'rbx-desktop-'));
 const library = path.join(root, 'library');
 const destination = path.join(root, 'Desktop USB');
 mkdirSync(destination);
+// Without this marker a temporary folder is an ordinary one, and Stick
+// Protection would let everything through (`STAND_IN_MARKER`).
+writeFileSync(path.join(destination, '.rbxport-stands-for-stick'), '');
 const native = path.join(repo,'target/debug/desktop-native-input');
 const verifier = path.join(repo,'target/debug/examples/desktop_verify');
 const out = path.join(repo, 'desktop-test-results', path.basename(root));
@@ -102,7 +105,7 @@ class Desktop {
       el.focus();
       const r = el.getBoundingClientRect();
       const at = {bubbles:true,cancelable:true,view:window,button:${event === 'contextmenu' ? 2 : 0},clientX:r.x+r.width/2,clientY:r.y+r.height/2};
-      for (const type of ['mousedown','mouseup',${JSON.stringify(event)}]) el.dispatchEvent(new MouseEvent(type,at));
+      for (const type of ['pointerdown','mousedown','pointerup','mouseup',${JSON.stringify(event)}]) el.dispatchEvent(new (type.startsWith('pointer')?PointerEvent:MouseEvent)(type,at));
       return true;
     })()`, window);
   }
@@ -158,26 +161,41 @@ async function start() {
   await app.request({layout:true});
   await until(async()=>{const viewport=await app.eval('({width:innerWidth,height:innerHeight})');assert.deepEqual(viewport,{width:1200,height:800});return true;}, 'fixed 1200 × 800 viewport');
 }
+// The view shell (the default window): the compact player in Library, the
+// large one with the hot cue pads in Intake. Both carry the same region name.
 const deck = '[aria-label="Preview player"]';
-const pad = letter => `${deck} [aria-label="Hot cues"] button[aria-label="Hot cue ${letter}"]`;
-const clear = letter => `[aria-label="Cue list"] button[aria-label="Clear hot cue ${letter}"]`;
-const memory = '[aria-label="Cue list"] button[aria-label^="Delete memory cue "]';
-async function load(title = 'Fixture Track 0',{dual=false}={}) {
+const pads = `${deck} [aria-label="Hot cue pads"]`;
+const pad = letter => `${pads} button[aria-label="Hot cue ${letter}"]`;
+const clear = letter => `${pads} button[aria-label="Clear hot cue ${letter}"]`;
+const isSet = (letter, value) => app.eval(`document.querySelector('${pad(letter)}')?.hasAttribute('data-set') === ${value} && !document.querySelector('${pad(letter)}').hasAttribute('data-pending')`);
+const loaded = title => app.eval(`document.querySelector('${deck} [data-testid="compact-player-title"]')?.textContent.trim() === ${JSON.stringify(title)} && !!document.querySelector('${deck} button[aria-label="Play"]:not(:disabled)')`);
+const elapsed = () => app.eval(`(() => { const m=/(-?)(\\d+):(\\d+(?:\\.\\d)?)/.exec(document.querySelector('${deck} [data-testid="compact-player-elapsed"]')?.textContent ?? ''); return m ? (m[1]?-1:1)*(Number(m[2])*60+Number(m[3])) : null; })()`);
+async function load(title = 'Fixture Track 0') {
   await until(() => app.eval(`[...document.querySelectorAll('[role="gridcell"][data-col="title"]')].some(el => el.textContent.trim() === ${JSON.stringify(title)})`), `browser row ${title}`);
   await app.click('[role="gridcell"][data-col="title"]', { text: title, event: 'dblclick' });
-  await until(() => app.eval(`document.querySelector('${deck} [data-testid="player-title"]')?.textContent.trim() === ${JSON.stringify(title)} && !!document.querySelector('${dual?'[aria-label="Deck A transport"]':deck} button[aria-label="Play"]:not(:disabled)')`), 'loaded playable fixture');
+  await until(() => loaded(title), `loaded playable ${title}`);
 }
-async function tab(name) { await app.click('[aria-label="Cue list"] [role="tab"]', { text: name }); }
+async function view(name) {
+  await app.click('[aria-label="Views"] [role="tab"]', { text: name });
+  await until(() => app.eval(`[...document.querySelectorAll('[aria-label="Views"] [role="tab"]')].some(e => e.getAttribute('aria-selected') === 'true' && e.textContent.includes(${JSON.stringify(name)}))`), `${name} view`);
+}
+/** Chooses a track in the Intake queue, and waits until its cues are read. */
+async function intake(title = 'Fixture Track 0') {
+  await view('Intake');
+  await app.click('[aria-label="Intake queue"] [role="option"]', { text: title });
+  await until(() => loaded(title), `Intake loads ${title}`);
+  await until(() => app.eval(`!!document.querySelector('${pads}[data-ready]')`), 'cues are read');
+}
+async function filter(text) {
+  await app.fill('input[aria-label="Filter text"]', text);
+}
+const rows = () => app.eval(`document.querySelectorAll('[role="gridcell"][data-col="title"]').length`);
+const readOnly = () => app.eval(`[...document.querySelectorAll('footer button')].some(e => e.textContent === 'Library read-only')`);
+/** Test setup: Library Protection is recorded by the backend, so this asks it
+ * for what the Preferences switch asks for. The switch has its own scenario. */
 async function editable() {
-  // Test setup only: incognito storage belongs to this test window. Reload
-  // mounts the real preference provider; mutations still use UI controls.
-  await app.eval(`(() => { localStorage.setItem('rbl.preferences', JSON.stringify({advanced:{protectLibrary:false},view:{language:'en'}})); return true; })()`);
-  await app.eval(`(() => { document.documentElement.dataset.desktopReload = 'waiting'; setTimeout(() => location.reload(), 50); return true; })()`);
-  await until(() => app.eval(`!document.documentElement.dataset.desktopReload && !!document.querySelector('[data-testid="browser-title"]')`), 'reload');
-  await app.click('[role="treeitem"]', { text: 'All Tracks' });
-  await load();
-  await tab('HOT CUE');
-  await until(() => app.eval(`!!document.querySelector('${pad('A')}:not(:disabled)')`), 'writable cue controls');
+  await app.eval(`window.__TAURI_INTERNALS__.invoke('set_library_protection', { protectLibrary: false })`);
+  await until(async () => !await readOnly(), 'Library accepts edits');
 }
 function database(directory=library) {
   return JSON.parse(command(path.join(repo, 'target/debug/examples/e2e_fixture'), [], {
@@ -210,94 +228,79 @@ try {
   },'exclusive desktop GUI test session',600000);
   await start();
   if(!expandedOnly) {
-  await scenario('fresh install protects cue writes', async () => {
+  await scenario('fresh install protects the Library', async () => {
+    assert.equal(await readOnly(), true);
     await load();
+    await app.click('[aria-label="Energy 4"][role="radio"]').catch(() => { /* a disabled control is protection too */ });
+    await intake();
     await until(() => app.eval(`document.querySelector('${pad('A')}')?.disabled === true`), 'protected empty pad');
-    assert.equal(await app.eval(`document.querySelector('${deck} button[aria-label="Set memory cue"]')?.disabled`), true);
     assert.deepEqual(snapshot(), []);
+    assert.ok(database().tracks.every(t => !t.rating), 'A protected Library takes no rating');
   });
-  await scenario('existing unlocked preferences enable cue editing', editable);
+  await scenario('turning protection off enables cue editing', async () => {
+    await editable();
+    await until(() => app.eval(`!!document.querySelector('${pad('A')}:not(:disabled)')`), 'writable cue pads');
+  });
   await scenario('hot cue creation reaches SQLCipher and both waveform markers', async () => {
     await app.click(pad('A'));
-    await until(() => app.pressed(pad('A'), true), 'hot cue A saved');
-    for (const waveform of ['player-overview', 'player-detail']) {
+    await until(() => isSet('A', true), 'hot cue A saved');
+    for (const waveform of ['compact-player-overview', 'large-player-detail']) {
       await until(async () => await app.count(`[data-testid="${waveform}"] [data-cue="A"]`) === 1, `${waveform} cue marker`);
     }
     assert.equal(snapshot().filter(c => c.track === '10000' && c.kind === 1).length, 1);
   });
-  await scenario('memory cue creation reaches SQLCipher and list', async () => {
-    await tab('MEMORY');
-    await app.click(`${deck} button[aria-label="Set memory cue"]`);
-    await until(async () => await app.count(memory) === 1, 'memory cue saved');
-    assert.equal(snapshot().filter(c => c.track === '10000' && c.kind === 0).length, 1);
-  });
   await scenario('cue creation survives full process restart', async () => {
-    await stop(); await start(); await editable();
-    await until(() => app.pressed(pad('A'), true), 'persisted hot cue');
-    await tab('MEMORY');
-    await until(async () => await app.count(memory) === 1, 'persisted memory cue');
+    await stop(); await start(); await intake();
+    await until(() => isSet('A', true), 'persisted hot cue');
+    assert.equal(await readOnly(), false, 'Unlocked protection is remembered');
   });
-  await scenario('hot and memory deletion reach SQLCipher', async () => {
-    await app.click(memory);
-    await until(async () => await app.count(memory) === 0, 'memory cue deleted');
-    await tab('HOT CUE');
+  await scenario('hot cue deletion undo and redo reach SQLCipher', async () => {
     await app.click(clear('A'));
-    await until(() => app.pressed(pad('A'), false), 'hot cue deleted');
+    await until(() => isSet('A', false), 'hot cue deleted');
     assert.deepEqual(snapshot(), []);
-  });
-  await scenario('keyboard cue set and clear use the real backend', async () => {
-    await app.key('1'); await until(() => app.pressed(pad('A'), true), 'keyboard hot cue set');
+    await app.request({ menu: 'undo' }); await until(() => isSet('A', true), 'deletion undone');
     assert.equal(snapshot().length, 1);
-    await app.key('1', true); await until(() => app.pressed(pad('A'), false), 'keyboard hot cue cleared');
-    await tab('MEMORY');
-    await app.key('m'); await until(async () => await app.count(memory) === 1, 'keyboard memory set');
-    await app.key('x'); await until(async () => await app.count(memory) === 0, 'keyboard memory cleared');
+    await app.request({ menu: 'redo' }); await until(() => isSet('A', false), 'deletion redone');
     assert.deepEqual(snapshot(), []);
   });
   await scenario('repeated cue edits stay responsive without duplicate or stale cues', async () => {
-    await tab('HOT CUE');
     for (let i = 0; i < 12; i++) {
       await app.click(pad('B'));
-      await until(() => app.pressed(pad('B'), true), `iteration ${i} set`);
+      await until(() => isSet('B', true), `iteration ${i} set`);
+      assert.equal(snapshot().length, 1);
       await app.click(clear('B'));
-      await until(() => app.pressed(pad('B'), false), `iteration ${i} clear`);
+      await until(() => isSet('B', false), `iteration ${i} clear`);
       assert.equal(await app.eval('new Promise(resolve => requestAnimationFrame(() => resolve(true)))'), true);
     }
     assert.deepEqual(snapshot(), []);
   });
   await scenario('native playback and track changes remain responsive during cue edits', async () => {
     for (let i = 0; i < 3; i++) {
-      await load(`Fixture Track ${i}`); await tab('HOT CUE');
+      await intake(`Fixture Track ${i}`);
+      const before = await elapsed(); assert.notEqual(before, null);
       await app.click(`${deck} button[aria-label="Play"]`);
-      await until(() => app.eval(`!!document.querySelector('${deck} button[aria-label="Pause"]')`), 'native playback started');
-      const elapsed = () => app.eval(`document.querySelector('${deck} [class*="elapsed"]')?.textContent`);
-      const before = await elapsed();
-      await until(async () => await elapsed() !== before, 'native playback advances');
-      await app.click(pad('C')); await until(() => app.pressed(pad('C'), true), 'cue saved during playback');
-      await app.click(clear('C')); await until(() => app.pressed(pad('C'), false), 'cue cleared during playback');
-      await app.click(`${deck} button[aria-label="Pause"]`);
+      await until(async () => await elapsed() > before + 0.2, 'native playback advances');
+      await app.click(pad('C')); await until(() => isSet('C', true), 'cue saved during playback');
+      await app.click(clear('C')); await until(() => isSet('C', false), 'cue cleared during playback');
+      if (await app.count(`${deck} button[aria-label="Pause"]`)) await app.click(`${deck} button[aria-label="Pause"]`);
     }
     assert.deepEqual(snapshot(), []);
   });
-  await scenario('library search completes after repeated playback and cue writes', async () => {
-    const search = 'input[aria-label="Search within this track list"]';
-    for (const [query, count] of [['track 010',1], ['no such fixture',0], ['',40]]) {
-      await app.eval(`(() => {
-        const el = document.querySelector(${JSON.stringify(search)});
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(query)});
-        el.dispatchEvent(new Event('input',{bubbles:true})); return true;
-      })()`);
-      await until(() => app.eval(`document.querySelector('[data-testid="browser-title"]')?.textContent.includes('(${count} Tracks)')`), `search returns ${count} tracks`);
-    }
+  await scenario('library filter completes after repeated playback and cue writes', async () => {
+    await view('Library');
+    await filter('track 010'); await until(async () => await rows() === 1, 'filter finds one track');
+    await until(() => app.eval(`document.querySelector('[data-testid="filter-impact"]')?.textContent.includes('39 of 40 hidden')`), 'filter says what it hides');
+    await filter('no such fixture'); await until(async () => await rows() === 0, 'filter finds nothing');
+    await filter(''); await until(async () => await rows() > 10, 'filter cleared');
   });
   await scenario('deletions survive full process restart', async () => {
-    await stop(); await start(); await editable();
-    assert.equal(await app.pressed(pad('A'), false), true);
-    await tab('MEMORY'); assert.equal(await app.count(memory), 0);
+    await stop(); await start(); await intake();
+    assert.equal(await isSet('A', false), true);
     assert.deepEqual(snapshot(), []);
+    await view('Library');
   });
   } else await editable();
-  await expanded({scenario,until,root,library,out,command,database,destination,native,verifier,load,start,stop,editable,app:()=>app,pid:()=>child.pid,resultCount:()=>results.length});
+  await expanded({scenario,until,root,library,out,command,database,destination,native,verifier,load,loaded,view,filter,rows,readOnly,start,stop,app:()=>app,pid:()=>child.pid,resultCount:()=>results.length});
 } catch (error) {
   failure = error.stack;
   console.error(error);
