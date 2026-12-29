@@ -225,10 +225,9 @@ export function parseNotes(text) {
 
 export function artifactNames(version) {
   return {
-    macos: `wreckordbox-${version}-macos-arm64.zip`,
+    macos: `wreckordbox-${version}-macos-arm64.dmg`,
     linux: `wreckordbox-${version}-linux-aarch64.tar.gz`,
     linuxDir: `wreckordbox-${version}-linux-aarch64`,
-    macosDir: `wreckordbox-${version}-macos-arm64`,
   };
 }
 
@@ -275,8 +274,8 @@ export function renderNotes(r) {
   if (r.artifacts.macos) {
     out.push(`\n## Install on macOS (Apple silicon)
 
-1. Download \`${names.macos}\` and open it: Finder unpacks a folder, \`${names.macosDir}\`, holding \`wreckordbox.app\` and the licence files.
-2. **Move \`wreckordbox.app\` to Applications before you open it.** Opened straight from Downloads, macOS runs it from a hidden temporary place, and the command-line tool cannot be installed from there.
+1. Download \`${names.macos}\` and open it.
+2. **Drag \`wreckordbox\` onto Applications before you open it.** Opened from the disk image, the command-line tool and an assistant cannot be set up.
 3. Open it from Applications. It is signed and notarised by Apple; macOS asks once whether to open an app downloaded from the internet.
 4. **First start: work on a copy.** When a rekordbox Library is found, wreckordbox offers to make a copy of it and work on the copy, or to open your rekordbox Library protected. On the copy nothing outside the copy is written (no audio file is touched) until you choose *Make this copy my Library*. rekordbox itself must be closed while the copy is made; its menu-bar helper can stay open.
 5. **Library Protection.** Your rekordbox Library opens with Library Protection on: nothing can change it until you turn Protection off yourself. A USB stick is protected the same way (Stick Protection) until you unlock it by name.

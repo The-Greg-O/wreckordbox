@@ -323,16 +323,19 @@ impl Worker {
                 }
                 // Reassert in command order: a seek to the end queued just
                 // before Play must not cancel the later transport request.
-                self.clock.set_playing(true);
-                self.clock.set_start_in(delay);
+                // Unless PAUSE has been pressed since.
+                if self.clock.settle_on(true) {
+                    self.clock.set_start_in(delay);
+                }
                 if self.failed {
                     let at = self.clock.position();
                     self.seek(at, at);
                 }
             }
             Command::Pause => {
-                self.clock.set_playing(false);
-                self.clock.set_start_in(0);
+                if self.clock.settle_on(false) {
+                    self.clock.set_start_in(0);
+                }
             }
             Command::Wake => {}
             Command::Quit => return false,
@@ -625,13 +628,15 @@ impl Worker {
             Ok(landed) => {
                 let ended = streamer.finished();
                 self.failed = false;
-                self.clock.set_end_of_stream(ended);
                 if ended {
                     // A deliberate seek is not natural play-out: it must
                     // not trigger continuous-play or repeat in the window.
+                    // Stopped before the end is announced, or the callback
+                    // could take it for one in between.
                     self.clock.set_playing(false);
                     self.clock.set_start_in(0);
                 }
+                self.clock.set_end_of_stream(ended);
                 // The position first, then the generation: the callback reads
                 // them in that order, and must never take a new generation's
                 // blocks while still believing the old position.
@@ -1272,6 +1277,7 @@ mod tests {
         assert!(matches!(&errors[0], DeckEvent::Error { message, .. }
             if message.contains("Press Play to retry") && !message.contains("timestamp")));
         drop(errors);
+        rig.clock.ask(true);
         rig.worker.handle(Command::Play(0));
         assert!(rig.clock.playing());
         assert_eq!(rig.clock.position(), last_good);
@@ -1315,7 +1321,7 @@ mod tests {
             assert!(rig.clock.end_of_stream(), "aimed at {aim}");
             // What `Engine::play` does when it has not yet seen the end.
             rig.clock.set_start_in(0);
-            rig.clock.set_playing(true);
+            rig.clock.ask(true);
             rig.worker.handle(Command::Play(0));
 
             assert!(rig.clock.playing(), "aimed at {aim}: the deck stopped");
@@ -1331,6 +1337,30 @@ mod tests {
             );
             assert_eq!(render.blocks[0].0, 0, "aimed at {aim}");
         }
+    }
+
+    /// The engine starts or stops the device on what the last press asked
+    /// for, so a command handled after that press must not turn the deck back:
+    /// it would leave the device running for silence, or stopped under a deck
+    /// that shows itself playing.
+    #[test]
+    fn a_late_command_does_not_undo_a_later_press() {
+        let mut rig = Rig::new(1.0, false);
+        rig.clock.ask(true);
+        rig.clock.ask(false);
+        rig.worker.handle(Command::Play(64));
+        assert!(!rig.clock.playing(), "PLAY undid the PAUSE after it");
+        assert_eq!(rig.clock.start_in(), 0);
+        rig.worker.handle(Command::Pause);
+        assert!(!rig.clock.playing());
+
+        rig.clock.set_start_in(64);
+        rig.clock.ask(true);
+        rig.worker.handle(Command::Pause);
+        assert!(rig.clock.playing(), "PAUSE undid the PLAY after it");
+        assert_eq!(rig.clock.start_in(), 64);
+        rig.worker.handle(Command::Play(64));
+        assert!(rig.clock.playing());
     }
 
     /// Output frames between successive returns to the in point.

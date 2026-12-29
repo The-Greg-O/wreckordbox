@@ -3,10 +3,12 @@ name: Validate
 # This workflow never receives deployment secrets and never runs packaging,
 # publication, or branch mutations. It detects which parts of a pull request
 # changed, then asks the shared validation workflow to run only the matching
-# lanes. Pushes and manual validation run every supported lane.
+# lanes: the quick ones while it is a draft, the rest once it is ready. The
+# nightly and manual runs cover every supported lane. A merge starts nothing.
 on:
-  push:
-    branches: [main]
+  schedule:
+    # 03:17 in New York in winter, away from the busy top of the hour.
+    - cron: "17 8 * * *"
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -28,8 +30,34 @@ permissions:
   contents: read
 
 jobs:
+  # A night with nothing new on `main` costs one small job. Only scheduled runs
+  # count: a manual run can validate another ref under the same head commit.
+  nightly:
+    name: Look for changes since the last green nightly
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      needed: ${{ steps.last.outputs.needed }}
+    steps:
+      - id: last
+        name: Compare with the last green nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          green="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f event=schedule -f status=success -f head_sha="$GITHUB_SHA" --jq .total_count)"
+          if [ "$green" -gt 0 ]; then needed=false; else needed=true; fi
+          echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
+
   changes:
     name: Detect affected validation lanes
+    needs: [nightly]
+    if: >-
+      !cancelled() && (github.event_name != 'schedule' ||
+      needs.nightly.outputs.needed == 'true' || needs.nightly.result == 'failure')
     runs-on: ubuntu-latest
     outputs:
       base_ref: ${{ steps.paths.outputs.base_ref }}
@@ -55,6 +83,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/validation-plan"
@@ -62,8 +91,10 @@ jobs:
             node scripts/ci/validation-plan.mjs --all > "$plan"
             echo "base_ref=" >> "$plan"
           else
+            stage=()
+            if [ "$DRAFT" = true ]; then stage=(--draft); fi
             git diff --name-only -z "$BASE_SHA...$HEAD_SHA" \
-              | node scripts/ci/validation-plan.mjs > "$plan"
+              | node scripts/ci/validation-plan.mjs "${stage[@]}" > "$plan"
             echo "base_ref=$BASE_SHA" >> "$plan"
           fi
           cat "$plan" >> "$GITHUB_OUTPUT"
@@ -84,6 +115,7 @@ jobs:
       source_ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || inputs.source_ref || github.sha }}
       base_ref: ${{ needs.changes.outputs.base_ref }}
       full: ${{ github.event_name != 'pull_request' }}
+      quick: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
       validate_rust: ${{ needs.changes.outputs.rust == 'true' }}
       validate_linux: ${{ needs.changes.outputs.linux_window == 'true' }}
       validate_scripts: ${{ needs.changes.outputs.scripts == 'true' }}

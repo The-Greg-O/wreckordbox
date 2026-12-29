@@ -186,7 +186,7 @@ The palette does not open while a modal dialog has the keyboard.
 | Cue | C (held) | 3007 | no | CUE (held) |
 | Quantize | Q | 301c | no | Q button |
 | Jump Forward, Jump Reverse | cursor right, cursor left | 3008, 3009 | no | jump buttons |
-| Memory Cue | M | 3024 | no | the memory store button |
+| Memory Cue | M | 3024 | no | the memory store button; in the shell's player there is no button, and M stores the playhead (on the nearest beat with Q on) |
 | Call Previous/Next Memory Cue | B, N | 303a, 3039 | no | memory call buttons |
 | Delete Memory Cue | X | 303b | no | the memory delete button |
 | Memory Cue 1-10 | A to ; | 3025-302e | no | none |

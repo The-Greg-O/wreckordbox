@@ -2,7 +2,7 @@
  * Preferences › Assistant, the parts that are not drawing: the agents it
  * knows, the starter prompt, and what the pane allows from what it found.
  */
-import type { AssistantStatus, FileAction, PlannedFile } from "@/ipc/assistant";
+import type { AssistantBackend, AssistantStatus, FileAction, PlannedFile } from "@/ipc/assistant";
 import type { AssistantAgent, AssistantPreferences, AssistantTerminal } from "./preferences";
 
 export interface AgentInfo {
@@ -21,6 +21,12 @@ export const AGENTS: Record<AssistantAgent, AgentInfo> = {
     install: "Claude Code is not installed. Install it with Anthropic's installer, run claude once in a terminal to sign in, then click Check again.",
     page: "https://docs.anthropic.com/en/docs/claude-code/setup",
     firstStart: "On its first start in this folder Claude Code asks whether to trust the folder and whether to use the wreckordbox server from .mcp.json: answer yes to both, or it cannot reach the Library.",
+  },
+  claudeDesktop: {
+    label: "Claude desktop app",
+    install: "The Claude desktop app is not installed. Install it, sign in, then click Check again.",
+    page: "https://claude.com/download",
+    firstStart: "Claude asks whether to use this folder: answer yes, then press Send. When it first asks to use a wreckordbox tool, allow it, or it cannot reach the Library.",
   },
   codex: {
     label: "Codex",
@@ -114,23 +120,59 @@ export function chosenTerminal(status: AssistantStatus | null, preferences: Assi
   return terminals.some((t) => t.id === preferences.terminal) ? preferences.terminal : terminals[0]?.id ?? "auto";
 }
 
-export function readiness(status: AssistantStatus | null, plan: readonly PlannedFile[] | null, preferences: AssistantPreferences): PaneReadiness {
-  if (status === null) return { setUpBlocked: "Looking…", openBlocked: "Looking…" };
-  const setUpBlocked = status.mcpPath === null
-    ? "wreckordbox-mcp was not found, so the agent would have no way to reach the Library."
-    : status.folderProblem;
+/** Why the chosen terminal cannot be opened, or null when it can. */
+function terminalBlocked(status: AssistantStatus, preferences: AssistantPreferences): string | null {
   const terminal = chosenTerminal(status, preferences);
   const choice = status.terminals.find((t) => t.id === terminal);
   const customTerminal = terminal === "custom" && preferences.terminalCommand.trim() === "";
   const missingTerminal = choice && !choice.found
     ? terminal === "auto" ? "No terminal was found. Choose one, or type a Terminal command." : `${choice.label} was not found. Choose another terminal.`
     : null;
+  return missingTerminal ?? (customTerminal ? "Type the terminal command first." : null);
+}
+
+export function readiness(status: AssistantStatus | null, plan: readonly PlannedFile[] | null, preferences: AssistantPreferences): PaneReadiness {
+  if (status === null) return { setUpBlocked: "Looking…", openBlocked: "Looking…" };
+  const setUpBlocked = status.mcpPath === null
+    ? "wreckordbox-mcp was not found, so the agent would have no way to reach the Library."
+    : status.folderProblem;
   const openBlocked = setUpBlocked
     ?? (status.agentPath === null ? `${preferences.agent === "custom" ? "The command" : AGENTS[preferences.agent].label} was not found.` : null)
     ?? (isSetUp(plan) ? null : needsSetUp(plan))
-    ?? missingTerminal
-    ?? (customTerminal ? "Type the terminal command first." : null);
+    // The desktop app needs no terminal.
+    ?? (preferences.agent === "claudeDesktop" ? null : terminalBlocked(status, preferences));
   return { setUpBlocked, openBlocked };
+}
+
+/** The guide for a DJ who has just installed wreckordbox. */
+export const GETTING_STARTED_PAGE = "https://github.com/The-Greg-O/wreckordbox/blob/main/docs/user/getting-started.md";
+
+/**
+ * Opens the chosen agent in one step, writing its folder's files first when
+ * they are not there. A file the folder already has is never changed here:
+ * answers why it was not opened, with `review` when Preferences › Assistant
+ * has a change to show. `null` when it opened.
+ */
+export async function openAgent(
+  assistant: AssistantBackend, preferences: AssistantPreferences, prompt: string,
+): Promise<{ text: string; review: boolean } | null> {
+  const { agent, customCommand, folder } = preferences;
+  const status = await assistant.status({ agent, customCommand, folder, fresh: false });
+  let plan = status.mcpPath !== null && status.folderProblem === null ? await assistant.plan(agent, folder) : null;
+  if (plan !== null && status.agentPath !== null && hasWork(plan)) {
+    if (plan.some((file) => file.action === "merge")) {
+      return { text: "The assistant's folder already holds other settings, so nothing was written.", review: true };
+    }
+    await assistant.setUp(agent, folder, plan);
+    plan = await assistant.plan(agent, folder);
+  }
+  const { openBlocked } = readiness(status, plan, preferences);
+  if (openBlocked !== null) return { text: openBlocked, review: false };
+  await assistant.launch({
+    agent, customCommand, folder, prompt, terminal: chosenTerminal(status, preferences),
+    terminalCommand: preferences.terminalCommand, passSourcesKeys: preferences.passSourcesKeys,
+  });
+  return null;
 }
 
 /** `path` with the home folder shown as `~`. */

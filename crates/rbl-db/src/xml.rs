@@ -37,6 +37,7 @@ use std::path::PathBuf;
 use rbl_core::xml::{attribute, tags, Tag};
 use rusqlite::params;
 
+use crate::write::date_added::day;
 use crate::write::{MembershipReplacement, Writer, ATTRIBUTE_FOLDER, ATTRIBUTE_PLAYLIST, ROOT};
 use crate::{Library, Result};
 
@@ -61,6 +62,8 @@ pub struct XmlTrack {
     /// Stars, 0 to 5, from the 0/51/…/255 `Rating`.
     pub rating: u8,
     pub comment: String,
+    /// `DateAdded`, as `YYYY-MM-DD`; `None` when it is absent or not a date.
+    pub date_added: Option<String>,
     pub cues: Vec<XmlCue>,
 }
 
@@ -108,6 +111,7 @@ impl XmlLibrary {
                             path: file_path(&attribute(&attributes, "Location")),
                             rating: stars(&attribute(&attributes, "Rating")),
                             comment: attribute(&attributes, "Comments"),
+                            date_added: day(&attribute(&attributes, "DateAdded")),
                             cues: Vec::new(),
                         };
                         if closed {
@@ -328,6 +332,9 @@ pub fn import(writer: &mut Writer, library: &XmlLibrary, progress: &mut dyn FnMu
                 if !track.comment.trim().is_empty() {
                     writer.set_comment(&id, track.comment.trim())?;
                 }
+                if let Some(date) = &track.date_added {
+                    writer.set_dates_added_with_undo(&[(id.clone(), date.clone())])?;
+                }
                 report.cues += add_cues(writer, &id, &track.cues)?;
                 report.tracks.push((id.clone(), track.title.clone()));
                 ids.insert(track.id.as_str(), id);
@@ -496,7 +503,7 @@ mod tests {
 <DJ_PLAYLISTS Version="1.0.0">
   <PRODUCT Name="rekordbox" Version="7.2.11" Company="AlphaTheta"/>
   <COLLECTION Entries="2">
-    <TRACK TrackID="1" Name="All U Need" Artist="TRIODE" Rating="204" Comments="peak &amp; more"
+    <TRACK TrackID="1" Name="All U Need" Artist="TRIODE" Rating="204" DateAdded="2020-02-29" Comments="peak &amp; more"
            Location="file://localhost/Users/me/Music/All%20U%20Need.mp3">
       <TEMPO Inizio="0.025" Bpm="128.00" Metro="4/4" Battito="1"/>
       <POSITION_MARK Name="" Type="0" Start="12.5" Num="-1"/>
@@ -525,6 +532,8 @@ mod tests {
         let first = &library.tracks[0];
         assert_eq!(first.path.as_deref(), Some(Path::new("/Users/me/Music/All U Need.mp3")));
         assert_eq!((first.rating, first.comment.as_str()), (4, "peak & more"));
+        assert_eq!(first.date_added.as_deref(), Some("2020-02-29"));
+        assert_eq!(library.tracks[1].date_added, None);
         assert_eq!(first.cues.len(), 3);
         assert_eq!(first.cues[2], XmlCue { num: 1, start_secs: 60.0, end_secs: Some(63.75) });
         assert_eq!(library.tracks[1].path, None);
@@ -544,6 +553,7 @@ mod tests {
             path: None,
             rating: 0,
             comment: String::new(),
+            date_added: None,
             cues: Vec::new(),
         };
         let node = |name: &str, folder: bool, depth: usize, track_ids: &[&str]| XmlNode {

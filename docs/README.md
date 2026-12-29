@@ -35,6 +35,7 @@ root unless stated otherwise.
 
 ## Using the app and CLI
 
+- [Getting started on a Mac](user/getting-started.md): install, work on a copy of your rekordbox Library, and ask Claude.
 - [Loading a Stick from the command line](user/stick-load.md): `stick list`, `stick dry-run`, `stick load`, Stick Protection, and deck settings.
 - [Projection: Energy, Prep colour, and MyTags](user/projection.md): `projection-policy.toml`, Large-run backups, barriers, and `tag-schema.toml`.
 - [Review: Facts waiting for you](user/review.md): inspecting, accepting, rejecting, and reopening held-back Facts.

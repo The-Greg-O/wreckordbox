@@ -71,7 +71,9 @@ Nothing is uninstalled.
 
    That writes `package.json`, `src-tauri/tauri.conf.json`, the Cargo
    workspace version and the workspace crates in `Cargo.lock`.
-2. **Tag.** After the pull request is merged, tag that commit of `main` and
+2. **Tag.** After the pull request is merged, run the full validation on
+   `main` by hand (Actions, Validate, Run workflow: a merge starts none) and
+   wait for it to pass. Then tag that commit of `main` and
    push the tag. Release tags are `v` and the version (`v2026.12.1`) and are never moved
    or replaced; a broken release gets a new version.
 
@@ -126,7 +128,7 @@ Nothing is uninstalled.
    makes a full release.
 
 The artifacts stay in `target/releases/<tag>/` (`--out` changes it):
-`wreckordbox-<version>-macos-arm64.zip`, `wreckordbox-<version>-linux-aarch64.tar.gz`,
+`wreckordbox-<version>-macos-arm64.dmg`, `wreckordbox-<version>-linux-aarch64.tar.gz`,
 `SHA256SUMS`, `release-notes.md`, `check-bundle.log` (and `check-bundle-signed.log`
 after signing), `macos-contents.txt` and `linux-contents.txt`. Do not pass a dry
 run's `release-notes.md` back as `--notes`: the script refuses it (it carries the
@@ -184,10 +186,11 @@ Then, in a temporary `git worktree` at the tag (removed at the end;
    report a notarised Developer ID app (each tool's output is printed in full
    when it fails). The signed app is then checked again: its `Info.plist`,
    the bundled `wreckordbox --version` and `check-bundle.sh`, so the hardened
-   runtime is known not to stop the programs. Then a folder
-   `wreckordbox-<version>-macos-arm64/` holding the app, `LICENSE`,
-   `LICENSING.md` and Rubber Band's `COPYING` (the GPL text) is zipped with
-   `ditto`. A dry run zips the unsigned app (the output folder holds a
+   runtime is known not to stop the programs. Then
+   `scripts/release/make-dmg.sh` packs the app, a link to Applications and a
+   `Licences` folder (`LICENSE`, `LICENSING.md` and Rubber Band's `COPYING`,
+   the GPL text) into a disk image, which is signed, notarised and stapled
+   too. A dry run packs the unsigned app (the output folder holds a
    `DRY-RUN` file).
 4. **Linux.** A source archive of the tag goes to the Linux build hook, which
    builds `wreckordbox`, `wreckordbox-mcp` and `wreckordbox-desktop` in the

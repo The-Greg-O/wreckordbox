@@ -135,7 +135,7 @@ A playlist's own edited version of a track: its parent track plus the edits made
 _Avoid_: Variant, edit, version, copy
 
 **Intake**:
-Preparing a newly added track for playing: correcting its title and artist, tagging it, checking its beat grid and cues, and marking it done with the chosen Prep colour. A track is waiting for Intake while it has no Prep colour.
+Preparing a newly added track for playing: correcting its title and artist, tagging it, checking its beat grid and cues, and marking it done with the chosen Prep colour. A track is waiting for Intake while it has no Prep colour. The tracks a Library already held when wreckordbox first copied it are set aside from Intake until the DJ brings them in.
 _Avoid_: Import (import means adding audio files to the Library), prep queue, inbox
 
 **Name style**:

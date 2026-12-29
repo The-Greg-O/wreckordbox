@@ -1,6 +1,6 @@
 [toolchain]
 # Pin lint and build behavior. Update this deliberately in its own validated
-# change; the MSRV lane in release.yml independently checks Cargo.toml's 1.85.
+# change; the MSRV lane in validate-rust.yml independently checks Cargo.toml's 1.92.
 channel = "1.99.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]

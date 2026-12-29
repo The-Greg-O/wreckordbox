@@ -69,11 +69,12 @@ test("frontend test-only changes skip browser and bundle checks", () => {
   ]);
 });
 
-test("frontend source changes use the fast frontend checks", () => {
+test("frontend source changes add the browser tests to the fast frontend checks", () => {
   assert.deepEqual(enabled("src/views/player/useGridEditor.ts"), [
     "frontend_lint",
     "frontend_typecheck",
     "frontend_unit",
+    "frontend_e2e",
   ]);
 });
 
@@ -91,6 +92,7 @@ test("file-drop bridge changes retain Linux checks (Windows is disabled)", () =>
     "frontend_lint",
     "frontend_typecheck",
     "frontend_unit",
+    "frontend_e2e",
   ]);
 });
 
@@ -128,6 +130,7 @@ test("source and dependency changes leave the source smoke to release", () => {
     "frontend_typecheck",
     "frontend_build",
     "frontend_unit",
+    "frontend_e2e",
     "scripts",
   ]);
   assert.deepEqual(enabled("package.json"), [
@@ -135,18 +138,27 @@ test("source and dependency changes leave the source smoke to release", () => {
     "frontend_typecheck",
     "frontend_build",
     "frontend_unit",
+    "frontend_e2e",
     "scripts",
   ]);
   assert.deepEqual(enabled("src/lib/cues.ts"), [
     "frontend_lint",
     "frontend_typecheck",
     "frontend_unit",
+    "frontend_e2e",
   ]);
-  assert.deepEqual(enabled("public/icon.png"), ["frontend_build"]);
+  assert.deepEqual(enabled("public/icon.png"), ["frontend_build", "frontend_e2e"]);
 });
 
 test("a lane workflow change exercises only that lane on the PR", () => {
   assert.deepEqual(enabled(".github/workflows/validate-windows.yml"), [
+    "scripts",
+  ]);
+  assert.deepEqual(enabled(".github/workflows/validate-frontend.yml"), [
+    "frontend_lint",
+    "frontend_typecheck",
+    "frontend_unit",
+    "frontend_e2e",
     "scripts",
   ]);
 });

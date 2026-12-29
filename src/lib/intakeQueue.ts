@@ -74,6 +74,10 @@ export interface IntakeQueuePage {
 export interface IntakeCounts {
   intake: number;
   problems: number | null;
+  /** Tracks from before the first copy, kept out of Intake. Absent: none. */
+  setAside?: number;
+  /** Those tracks while the DJ has them wait in Intake (part of `intake`). Absent: none. */
+  broughtIn?: number;
 }
 
 /** The app shell's `intake_queue` answer, as it arrives. */

@@ -49,6 +49,8 @@ export type Action =
   | "offlineMake"
   // Opens the assistant in a terminal straight away (the palette), as Preferences › Assistant would.
   | "assistantLaunch"
+  // The "Ask Claude" dialog (the top bar's button and the palette).
+  | "askClaude"
   | "offlineRefresh"
   | "offlineRemove"
   | "removeFromCollection"
@@ -76,7 +78,8 @@ export type Action =
   | "showMemory"
   | "showHotCues"
   | "showInfo"
-  // The MEMORY cluster: M stores the cue point as a memory cue, B and N call
+  // The MEMORY cluster: M stores the cue point as a memory cue (the
+  // playhead, in the shell's player), B and N call
   // the one before and after the playhead, X deletes the one it is on, and
   // A to ; call the first ten by number.
   | "memoryCue"

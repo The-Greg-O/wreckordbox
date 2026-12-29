@@ -696,10 +696,11 @@ async function realBackend(): Promise<Backend> {
     stickLoadReportDismiss: (id) => invoke<void>("stick_load_report_dismiss", { id }),
     stickLoadReportReserve: () => invoke<string>("stick_load_report_reserve"),
     intakeCounts: async () => {
-      const counts = await invoke<{ intake: number; problems: number | null }>("intake_counts");
-      return { intake: counts.intake, problems: counts.problems };
+      const counts = await invoke<{ intake: number; problems: number | null; set_aside?: number; brought_in?: number }>("intake_counts");
+      return { intake: counts.intake, problems: counts.problems, setAside: counts.set_aside ?? 0, broughtIn: counts.brought_in ?? 0 };
     },
-    intakeConfigure: async (done, problem) => fromServiceColours(await invoke<ServiceColours>("intake_configure", { done, problem })),
+    intakeConfigure: async (done, problem, includeExisting) =>
+      fromServiceColours(await invoke<ServiceColours>("intake_configure", { done, problem, includeExisting: includeExisting ?? null })),
     intakeColours: async () => fromServiceColours(await invoke<ServiceColours>("intake_colours")),
     intakeSetPrepColour: async (id, colour) => {
       await invoke<unknown>("intake_set_prep_colour", { id, colour });

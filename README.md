@@ -2,6 +2,9 @@
 
 Wreckordbox helps DJs organise a rekordbox-compatible music library, prepare
 tracks, and export USB Sticks for Pioneer / AlphaTheta players on Linux.
+New here with a Mac and a rekordbox collection? Read
+[Getting started on a Mac](docs/user/getting-started.md).
+
 Listen, check beat grids and cues, and edit tracks in the desktop window, or
 ask an assistant to prepare your Library through the CLI or MCP server.
 It is a personal project maintained by one DJ and a hard fork of
@@ -161,7 +164,7 @@ On macOS (Apple silicon), start with [Start here](docs/development/start-here.md
 
 Tool versions are pinned in [`mise.toml`](mise.toml) and
 [`rust-toolchain.toml`](rust-toolchain.toml): **Node 24**, **pnpm 10.17.1**,
-and **Rust 1.99.0** (workspace MSRV `1.89`).
+and **Rust 1.99.0** (workspace MSRV `1.92`).
 
 With [mise](https://mise.jdx.dev/):
 

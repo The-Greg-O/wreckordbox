@@ -581,8 +581,8 @@ pub fn catalogue() -> Vec<Tool> {
     );
     b.add(
         "change_intake_colours", "intake.configure", Effect::Sidecar, Who::Request,
-        "Choose the existing colour IDs meaning done and Problem; preserves label names. Stored in intake.toml beside the Tag schema. Zero restores Clean/Problem name defaults. A change is recorded in the Ledger with what the colours were and its source; to put it back, set them again (`wreckordbox intake configure`).",
-        vec![("done", json!({"type": "integer", "minimum": 0, "maximum": 8})), ("problem", json!({"type": "integer", "minimum": 0, "maximum": 8}))],
+        "Choose the existing colour IDs meaning done and Problem; preserves label names. Stored in intake.toml beside the Tag schema. Zero restores Clean/Problem name defaults. `include_existing` puts the tracks the Library already held when wreckordbox first copied it (`set_aside` in read_intake_counts) in Intake too, or takes them out again. A change is recorded in the Ledger with what the colours were and its source; to put it back, set them again (`wreckordbox intake configure`).",
+        vec![("done", json!({"type": "integer", "minimum": 0, "maximum": 8})), ("problem", json!({"type": "integer", "minimum": 0, "maximum": 8})), ("include_existing", boolean("Whether tracks from before the first copy wait in Intake. Left out, it stays as it is."))],
         vec!["done", "problem"], json!({}),
     );
     b.read(

@@ -277,7 +277,10 @@ pub async fn make_library_copy(app: tauri::AppHandle) -> AppResult<()> {
                         );
                     }
                 },
-                |folder| record_protection(folder, false),
+                |folder| {
+                    record_protection(folder, false)?;
+                    set_aside_existing(folder, source)
+                },
             );
             *cancel_flag()
                 .lock()
@@ -431,6 +434,39 @@ fn choose_with(sources: &rbl_db::locate::Sources, which: Which, state_dir: &Path
     })
 }
 
+/// A collection wreckordbox never worked on is not a pile of work: the
+/// tracks it holds as it is first copied do not wait in Intake, only those
+/// added after (the DJ can bring them in from the Intake view). A Library
+/// that already has a Sidecar was prepared in wreckordbox, and its Intake
+/// is copied as it is.
+fn set_aside_existing(folder: &Path, source: &rbl_db::LibraryLocation) -> rbl_db::Result<()> {
+    let sidecar = |library: &Path| library.join(library_copy::SIDECAR_FOLDER);
+    if source
+        .master_db
+        .parent()
+        .map(sidecar)
+        .is_some_and(|dir| dir.exists())
+    {
+        return Ok(());
+    }
+    let copy = rbl_db::Library::open(
+        rbl_db::LibraryLocation {
+            master_db: folder.join("master.db"),
+            share_root: folder.join("share"),
+            passphrase: source.passphrase.clone(),
+            is_real_install: false,
+        },
+        rbl_db::OpenMode::ReadOnly,
+    )?;
+    let ids = copy
+        .connection()
+        .prepare("SELECT ID FROM djmdContent WHERE COALESCE(rb_local_deleted, 0) = 0")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    wreckordbox_service::intake::set_aside_existing(&sidecar(folder), ids)?;
+    Ok(())
+}
+
 fn record_protection(dir: &Path, on: bool) -> rbl_db::Result<()> {
     rbl_library::protection::store(dir, on)
         .map(drop)
@@ -531,6 +567,91 @@ mod tests {
         )
         .unwrap();
         (sources, real, copy)
+    }
+
+    fn set_aside(copy: &rbl_db::LibraryLocation) -> Option<String> {
+        let folder = copy.master_db.parent().unwrap();
+        std::fs::read_to_string(
+            folder
+                .join(library_copy::SIDECAR_FOLDER)
+                .join("intake-existing.txt"),
+        )
+        .ok()
+    }
+
+    /// The first copy sets every track it holds aside from Intake; the
+    /// rekordbox Library itself is not written.
+    #[test]
+    fn a_first_copy_sets_the_tracks_already_there_aside_from_intake() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, real, copy) = machine(root.path());
+        set_aside_existing(copy.master_db.parent().unwrap(), &real).unwrap();
+        let ids = set_aside(&copy).unwrap();
+        assert_eq!(
+            ids.lines().count(),
+            rbl_db::fixture::Shape::default().tracks
+        );
+        assert!(ids.lines().any(|id| id == rbl_db::fixture::track_id(0)));
+        assert_eq!(set_aside(&real), None);
+    }
+
+    /// Added dates come across as they were, not as the day of the copy.
+    #[test]
+    fn a_first_copy_keeps_the_added_dates() {
+        fn dates(location: &rbl_db::LibraryLocation) -> Vec<(String, String, String)> {
+            let library =
+                rbl_db::Library::open(location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+            let mut read = library
+                .connection()
+                .prepare("SELECT ID, StockDate, created_at FROM djmdContent ORDER BY ID")
+                .unwrap();
+            let rows = read
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap();
+            rows.map(Result::unwrap).collect()
+        }
+        let root = tempfile::tempdir().unwrap();
+        let sources = rbl_db::locate::Sources::under(root.path());
+        std::fs::create_dir_all(&sources.default_dir).unwrap();
+        let real = rbl_db::fixture::build(&sources.default_dir, rbl_db::fixture::Shape::default())
+            .unwrap();
+        rbl_db::Library::open(real.clone(), rbl_db::OpenMode::ReadWrite)
+            .unwrap()
+            .connection()
+            .execute(
+                "UPDATE djmdContent SET StockDate = date('2019-03-01', '+' || (ID % 100) || ' days'), \
+                 created_at = '2019-03-01 10:00:00.000 +00:00'",
+                [],
+            )
+            .unwrap();
+        let before = dates(&real);
+        assert!(before.iter().any(|(_, added, _)| added == "2019-03-02"));
+        let copy = library_copy::make_copy(
+            &real,
+            sources.app_data.as_deref().unwrap(),
+            &AtomicBool::new(false),
+            |_| {},
+            |folder| record_protection(folder, false),
+        )
+        .unwrap();
+        set_aside_existing(copy.master_db.parent().unwrap(), &real).unwrap();
+        assert_eq!(dates(&copy), before);
+    }
+
+    /// A Library already prepared in wreckordbox keeps its Intake.
+    #[test]
+    fn a_library_with_a_sidecar_keeps_its_intake_when_copied() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, real, copy) = machine(root.path());
+        std::fs::create_dir_all(
+            real.master_db
+                .parent()
+                .unwrap()
+                .join(library_copy::SIDECAR_FOLDER),
+        )
+        .unwrap();
+        set_aside_existing(copy.master_db.parent().unwrap(), &real).unwrap();
+        assert_eq!(set_aside(&copy), None);
     }
 
     /// Switching to the rekordbox Library turns its Library Protection on,

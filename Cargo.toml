@@ -3,9 +3,9 @@ members = ["src-tauri", "crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "2026.12.1"
+version = "2026.12.2"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.92"
 license = "GPL-2.0-or-later"
 
 [workspace.dependencies]
@@ -38,6 +38,9 @@ dbg_macro = "deny"
 print_stdout = "deny"
 # noise from pedantic that does not serve this codebase
 module_name_repetitions = "allow"
+# `Duration::from_mins` came with Rust 1.91; the seconds read well enough, and
+# rewriting them would touch the protected crates for style alone.
+duration_suboptimal_units = "allow"
 must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"

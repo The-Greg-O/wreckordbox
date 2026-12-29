@@ -10,8 +10,8 @@ use std::fmt::Write as _;
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use wreckordbox_service::intake::{
-    commands, Colours, Counts, CountsOf, GridState, Page, PrepColour, PrepColourSet, ProblemsPage,
-    Queue, QueuedTrack, SetPrepColour,
+    commands, Colours, Configure, Counts, CountsOf, GridState, Page, PrepColour, PrepColourSet,
+    ProblemsPage, Queue, QueuedTrack, SetPrepColour,
 };
 use wreckordbox_service::tracks::DEFAULT_PAGE_LIMIT;
 use wreckordbox_service::{Client, ServiceError};
@@ -51,6 +51,10 @@ pub enum IntakeCommands {
         done: u8,
         #[arg(long)]
         problem: u8,
+        /// Whether the tracks the Library already held when wreckordbox
+        /// first copied it wait in Intake too. Left out, it stays as it is.
+        #[arg(long, value_name = "BOOL")]
+        include_existing: Option<bool>,
     },
     /// Set a track's Prep colour and report what it was and what it is
     /// now.
@@ -145,7 +149,7 @@ pub fn run(
             Ok(if as_json {
                 json!(queue).to_string()
             } else {
-                queue_text(&queue, "Intake is empty: every track has a Prep colour.")
+                queue_text(&queue, "Intake is empty: no track is waiting to be prepared.")
             })
         }
         IntakeCommands::Problems { page, label } => {
@@ -176,10 +180,18 @@ pub fn run(
                 counts_text(&counts)
             })
         }
-        IntakeCommands::Configure { done, problem } => {
+        IntakeCommands::Configure {
+            done,
+            problem,
+            include_existing,
+        } => {
             let colours: Colours = client.call(
                 commands::INTAKE_CONFIGURE,
-                json!({"done": done, "problem": problem}),
+                json!(Configure {
+                    done: *done,
+                    problem: *problem,
+                    include_existing: *include_existing,
+                }),
             )?;
             Ok(if as_json {
                 json!(colours).to_string()
@@ -344,7 +356,18 @@ fn counts_text(counts: &Counts) -> String {
                 .map_or("not counted", |why| why.message.as_str())
         ),
     };
-    format!("Intake    {}\nProblems  {problems}", counts.intake)
+    let set_aside = if counts.set_aside == 0 {
+        String::new()
+    } else {
+        format!(
+            "  ({} from before the first copy set aside)",
+            counts.set_aside
+        )
+    };
+    format!(
+        "Intake    {}{set_aside}\nProblems  {problems}",
+        counts.intake
+    )
 }
 
 /// The eight labels as a table; MEANS says which is Clean and which is

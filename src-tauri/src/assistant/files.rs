@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub enum Agent {
     Claude,
+    /// The Claude desktop app: its Code tab reads the folder as Claude Code does.
+    ClaudeDesktop,
     Codex,
     /// Google's Antigravity CLI, `agy`.
     Antigravity,
@@ -37,6 +39,7 @@ impl Agent {
     pub fn label(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
+            Self::ClaudeDesktop => "the Claude desktop app",
             Self::Codex => "Codex",
             Self::Antigravity => "Antigravity",
             Self::Grok => "Grok",
@@ -491,7 +494,7 @@ pub const ANTIGRAVITY_PLUGIN: &str = ".agents/plugins/wreckordbox";
 #[must_use]
 pub fn config_names(agent: Agent) -> &'static [&'static str] {
     match agent {
-        Agent::Claude | Agent::Custom => &[".mcp.json"],
+        Agent::Claude | Agent::ClaudeDesktop | Agent::Custom => &[".mcp.json"],
         Agent::Codex => &[".codex/config.toml"],
         Agent::Antigravity => &[
             ".agents/plugins/wreckordbox/plugin.json",
@@ -504,7 +507,7 @@ pub fn config_names(agent: Agent) -> &'static [&'static str] {
 /// The notes files Set up writes for `agent`, with what they hold.
 fn notes_files(agent: Agent) -> Vec<(&'static str, String)> {
     let mut notes = vec![("AGENTS.md", agents_md())];
-    if agent == Agent::Claude {
+    if matches!(agent, Agent::Claude | Agent::ClaudeDesktop) {
         notes.push(("CLAUDE.md", CLAUDE_MD.to_owned()));
     }
     notes
@@ -538,7 +541,9 @@ fn config_after(
     server: &Server,
 ) -> Result<String, String> {
     match (agent, name.rsplit('/').next().unwrap_or(name)) {
-        (Agent::Claude | Agent::Custom, _) => merged_mcp_json(before, server),
+        (Agent::Claude | Agent::ClaudeDesktop | Agent::Custom, _) => {
+            merged_mcp_json(before, server)
+        }
         (Agent::Codex, _) => merged_codex_toml(before, server),
         (Agent::Grok, _) => merged_toml(before, name, &toml_entry(server, true)),
         (Agent::Antigravity, "plugin.json") => Ok(match before {

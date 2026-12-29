@@ -8,6 +8,7 @@ mod assistants;
 mod backup;
 mod barriers;
 mod cues;
+mod date_added;
 mod decisions;
 mod fact_warnings;
 mod facts;
@@ -359,6 +360,14 @@ enum TrackCommands {
         #[arg(value_name = "STARS")]
         stars: u8,
     },
+    /// Set the day tracks were added to the collection (the window's Date
+    /// Added), for tracks an import stamped with the day it ran.
+    ///
+    /// All the dates are set or, when a track is not in the Library or a
+    /// date is not one, none. One step of the window's Undo and one Run,
+    /// which `runs unwind` takes back. Refused while Library Protection is
+    /// on.
+    DateAdded(date_added::DateAddedArgs),
     /// Show everything the Library holds about one track.
     Show(tracks::ShowArgs),
     /// Read every tag frame and an interpreted summary from one or more
@@ -645,6 +654,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             command: TrackCommands::Artwork { command },
             ..
         } => print(&tracks::artwork(&mut connect(&config)?, command, cli.json)?),
+        Commands::Tracks {
+            command: TrackCommands::DateAdded(args),
+            ..
+        } => print(&date_added::run(&mut connect(&config)?, cli.json, args)?),
         Commands::Tracks {
             command: TrackCommands::Show(args),
             ..
