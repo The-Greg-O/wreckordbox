@@ -71,7 +71,9 @@ Nothing is uninstalled.
 
    That writes `package.json`, `src-tauri/tauri.conf.json`, the Cargo
    workspace version and the workspace crates in `Cargo.lock`.
-2. **Tag.** After the pull request is merged, tag that commit of `main` and
+2. **Tag.** After the pull request is merged, run the full validation on
+   `main` by hand (Actions, Validate, Run workflow: a merge starts none) and
+   wait for it to pass. Then tag that commit of `main` and
    push the tag. Release tags are `v` and the version (`v2026.12.1`) and are never moved
    or replaced; a broken release gets a new version.
 
