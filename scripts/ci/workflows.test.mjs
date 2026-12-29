@@ -59,3 +59,15 @@ test("the browser tests are split into as many parts as there are machines", () 
   const runs = frontend.match(/pnpm e2e|playwright test/g);
   assert.equal(frontend.match(/--shard "\$SHARD"/g).length, runs.length);
 });
+
+test("every package whose tests run the prebuilt CLI gets it built first", () => {
+  // Those tests say so themselves when it is missing.
+  const found = spawnSync("git", ["grep", "-l", "run `cargo build -p wreckordbox`", "--", "crates/*.rs", "src-tauri/*.rs"], {
+    cwd: root, encoding: "utf8",
+  });
+  const packages = new Set(found.stdout.trim().split("\n").map(file =>
+    file.startsWith("src-tauri/") ? "rbxport" : file.split("/")[1]));
+  assert.ok(packages.size > 1, found.stderr);
+  const built = read("validate-rust.yml").split("\n").find(line => line.includes(") cargo build -p wreckordbox ;;"));
+  for (const name of packages) assert.ok(built.includes(`" ${name} "`), `${name} runs without the CLI`);
+});
