@@ -97,6 +97,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use crate::{is_rekordbox_running, DbError, Library, OpenMode, Result};
 
 pub mod checked;
+pub mod date_added;
 pub mod stored;
 mod analysis_lock;
 
@@ -214,6 +215,8 @@ const WRITABLE_COLUMNS: &[&str] = &[
     // The information panel's Info tab.
     "Title", "Lyricist", "ReleaseYear", "TrackNo", "DiscNo", "DJPlayCount", "KeyID", "BPM", "ImagePath",
     "ArtistID", "OrgArtistID", "ComposerID", "RemixerID", "AlbumID", "GenreID", "LabelID",
+    // The date added, which a track keeps from the library it came from.
+    "StockDate",
 ];
 
 /// Lookup tables [`intern`] may add a row to. Same reason as above.

@@ -449,6 +449,11 @@ const EXPLICIT_ENTRIES: readonly PaletteEntry[] = [
     keywords: ["assistant", "agent", "ai", "claude", "codex", "terminal", "mcp", "chat"],
     run: { kind: "preferences", pane: "assistant" },
   },
+  {
+    id: "askClaude", label: "Ask Claude", group: "Assistant",
+    keywords: ["claude", "assistant", "agent", "ai", "desktop", "help", "start"],
+    run: { kind: "command", action: "askClaude" },
+  },
   // Straight to the terminal, with what Preferences › Assistant holds; that
   // pane opens instead when something there still needs the DJ.
   {

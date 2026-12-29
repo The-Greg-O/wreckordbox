@@ -1922,6 +1922,9 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // write guard refuses a Library on a protected Stick.
     "tracks.import",
     "tracks.analyze",
+    // Dates added: a Library edit through the core, whose write guard
+    // refuses a Library on a protected Stick.
+    "tracks.set_date_added",
     // Barriers: a read and a Sidecar entry; no Library or Stick write.
     "projection.acknowledge", "projection.barriers",
     "assistants.propose_only.get", "assistants.propose_only.set",

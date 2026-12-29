@@ -101,12 +101,17 @@ export function createMockIntake(source: MockIntakeSource) {
     source.colors.forEach((colour, at) => { if (colour === 0) source.colors[at] = MOCK_CLEAN_COLOUR; });
   }
 
-  const positions = (queue: IntakeQueueName): number[] => {
-    const wanted = queue === "intake" ? 0 : problemId;
+  // `?intakeSetAside=N`: the Library was copied with all but its last N tracks already in it.
+  const newTracks = url.has("intakeSetAside") ? Number(url.get("intakeSetAside")) : null;
+  let includeExisting = false;
+  const fromBefore = (at: number) => newTracks !== null && at < source.all.length - newTracks;
+  const coloured = (wanted: number): number[] => {
     const out: number[] = [];
     source.all.forEach((_, at) => { if ((source.colors[at] ?? 0) === wanted) out.push(at); });
     return out;
   };
+  const positions = (queue: IntakeQueueName): number[] =>
+    queue === "problems" ? coloured(problemId) : coloured(0).filter((at) => includeExisting || !fromBefore(at));
 
   const queued = (row: RowDto): QueuedTrack => {
     const held = source.tagsOf(row);
@@ -199,12 +204,18 @@ export function createMockIntake(source: MockIntakeSource) {
   }
 
   const intakeCounts = (): Promise<IntakeCounts> => guarded("counts", () =>
-    source.wait({ intake: positions("intake").length, problems: problemId ? positions("problems").length : null }));
+    source.wait({
+      intake: positions("intake").length,
+      problems: problemId ? positions("problems").length : null,
+      setAside: includeExisting ? 0 : coloured(0).filter(fromBefore).length,
+      broughtIn: includeExisting ? coloured(0).filter(fromBefore).length : 0,
+    }));
 
-  const intakeConfigure = async (done: number, problem: number) => {
+  const intakeConfigure = async (done: number, problem: number, include?: boolean) => {
     if (done && done === problem) throw new Error("Done and Problem need different colour labels.");
     doneId = done || (cleanNamed ? MOCK_CLEAN_COLOUR : 0);
     problemId = problem || (problemNamed ? MOCK_PROBLEM_COLOUR : 0);
+    includeExisting = include ?? includeExisting;
     source.settingsChanged();
     return intakeColours();
   };

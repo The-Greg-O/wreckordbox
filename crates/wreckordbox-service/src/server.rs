@@ -735,6 +735,15 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::date_added::TRACKS_SET_DATE_ADDED => {
+                let (result, changed) = self.with_library(|library| {
+                    crate::date_added::answer(library, &self.stems, &request.args)
+                })??;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
             crate::track_import::TRACKS_IMPORT => {
                 // The files are read with the Library free; only finding
                 // the tracks it holds and the write take it.

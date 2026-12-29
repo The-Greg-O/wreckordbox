@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use rbl_core::xml::unescape;
 
+use crate::write::date_added::day;
 use crate::xml::{file_path, stars_of_hundred, XmlLibrary, XmlNode, XmlTrack};
 
 /// The files Music.app and iTunes write their shared library XML to, under the
@@ -98,6 +99,7 @@ pub fn parse(text: &str) -> Option<XmlLibrary> {
             path: if location.is_empty() { None } else { file_path(&location) },
             rating: stars_of_hundred(rating),
             comment: track.text("Comments"),
+            date_added: day(&track.text("Date Added")),
             cues: Vec::new(),
         });
     }
@@ -214,7 +216,7 @@ impl Scanner<'_> {
                         Token::Open(_) | Token::Empty(_) => {}
                     }
                 }
-                Some(if open == "string" || open == "integer" { Value::Text(text.trim().to_owned()) } else { Value::Other })
+                Some(if matches!(open, "string" | "integer" | "date") { Value::Text(text.trim().to_owned()) } else { Value::Other })
             }
             _ => {
                 self.skip_to_close(open)?;
@@ -315,6 +317,7 @@ mod tests {
 			<key>Name</key><string>Tech &amp; House</string>
 			<key>Artist</key><string>Someone</string>
 			<key>Rating</key><integer>80</integer>
+			<key>Date Added</key><date>2019-04-05T21:30:00Z</date>
 			<key>Comments</key><string>a note</string>
 			<key>Location</key><string>file:///Users/me/Music/Tech%20%26%20House.mp3</string>
 		</dict>
@@ -369,6 +372,8 @@ mod tests {
         assert_eq!((first.id.as_str(), first.title.as_str(), first.artist.as_str()), ("101", "Tech & House", "Someone"));
         assert_eq!(first.path.as_deref().map(|p| p.display().to_string()), Some("/Users/me/Music/Tech & House.mp3".to_owned()));
         assert_eq!((first.rating, first.comment.as_str()), (4, "a note"));
+        assert_eq!(first.date_added.as_deref(), Some("2019-04-05"));
+        assert_eq!(library.tracks[1].date_added, None);
         assert_eq!(library.tracks[1].path, None, "a stream has no file");
 
         // Top-level at depth 0, as a rekordbox document flattens — so the

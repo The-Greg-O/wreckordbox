@@ -12,7 +12,8 @@
  *    test-only feature.
  * 3. macOS: `pnpm build:macos`, scripts/macos/check-bundle.sh, then
  *    scripts/release/sign-macos.sh (sign, notarise, staple, spctl), the
- *    checks again on the signed app, zip (with the licence files).
+ *    checks again on the signed app, then scripts/release/make-dmg.sh (a disk
+ *    image with the licence files, signed and notarised too).
  * 4. Linux: the Linux build hook builds the release binaries from a source
  *    archive; they are packed with a README and the licence.
  * 5. SHA256SUMS and the release notes.
@@ -269,16 +270,26 @@ else {
     // The hardened runtime and the entitlements must not stop the programs: run them again, signed.
     report.checkBundle = checkApp(app, "signed", "check-bundle-signed.log");
   }
-  step("macOS: zip (the app and the licence files)");
-  const folder = join(scratch, names.macosDir);
-  mkdirSync(folder);
-  run("ditto", [app, join(folder, "wreckordbox.app")], { what: "ditto (copy the app)" });
-  for (const [from, to] of LICENCE_FILES) copyFileSync(join(tree, from), join(folder, to));
+  step(`macOS: disk image (the app and the licence files${opts.dryRun ? "" : "; signed and notarised"})`);
   artifacts.macos = join(out, names.macos);
-  run("ditto", ["-c", "-k", "--keepParent", folder, artifacts.macos], { what: "ditto (zip)" });
-  report.macosContents = execFileSync("zipinfo", ["-1", artifacts.macos], { encoding: "utf8", maxBuffer: 64 << 20 })
-    .split("\n").filter(l => /^[^/]+\/[^/]+\/?$/.test(l) || /^[^/]+\/wreckordbox\.app\/Contents\/MacOS\/[^/]+$/.test(l)).join("\n");
-  say(`zip holds:\n${report.macosContents}`);
+  const licences = LICENCE_FILES.map(([from, to]) => {
+    const file = join(scratch, to);
+    copyFileSync(join(tree, from), file);
+    return file;
+  });
+  run("bash", [join(here, "make-dmg.sh"), app, artifacts.macos, ...(opts.dryRun ? [] : ["--sign"]), ...licences], { env: buildEnv, what: "the disk image" });
+  // Read from the image itself, mounted read-only.
+  const mount = join(scratch, "image");
+  mkdirSync(mount);
+  run("hdiutil", ["attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", mount, artifacts.macos], { what: "hdiutil attach" });
+  try {
+    report.macosContents = [".", "Licences", "wreckordbox.app/Contents/MacOS"]
+      .flatMap(dir => readdirSync(join(mount, dir)).filter(name => !name.startsWith(".")).map(name => (dir === "." ? name : `${dir}/${name}`)))
+      .join("\n");
+  } finally {
+    run("hdiutil", ["detach", "-quiet", mount], { what: "hdiutil detach" });
+  }
+  say(`image holds:\n${report.macosContents}`);
 }
 
 // ---- 4. Linux

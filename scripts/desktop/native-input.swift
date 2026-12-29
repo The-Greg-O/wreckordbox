@@ -46,6 +46,18 @@ func setFrame(_ window: AXUIElement, _ position: CGPoint, _ dimensions: CGSize) 
     if let value = AXValueCreate(.cgPoint, &p) { AXUIElementSetAttributeValue(window,kAXPositionAttribute as CFString,value) }
     if let value = AXValueCreate(.cgSize, &s) { AXUIElementSetAttributeValue(window,kAXSizeAttribute as CFString,value) }
 }
+/// Fails when another app covers a point the drag is about to use: a system
+/// dialog or a stray window there takes the press or the drop, and what is
+/// under it never hears of either.
+func requireUncovered(_ at: CGPoint, _ pid: pid_t, _ what: String) {
+    var element: AXUIElement?; var found: pid_t = 0
+    guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(at.x),Float(at.y),&element) == .success,
+          let element, AXUIElementGetPid(element,&found) == .success else { return }
+    guard found == pid else {
+        let name = NSRunningApplication(processIdentifier:found)?.localizedName ?? "process \(found)"
+        fail("\(what) at \(Int(at.x)),\(Int(at.y)) is covered by \(name). Close it or answer it, then run again.")
+    }
+}
 func windows(_ pid: pid_t) -> [AXUIElement] { attribute(AXUIElementCreateApplication(pid),kAXWindowsAttribute) as? [AXUIElement] ?? [] }
 let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--preflight"] {
@@ -94,13 +106,20 @@ defer {
     }
 }
 setFrame(finderWindow, CGPoint(x:0,y:50),CGSize(width:480,height:650))
-finder.activate(options: [.activateAllWindows])
+// The fixture's window alone: any other Finder window brought forward could
+// cover the drop target.
+AXUIElementPerformAction(finderWindow,kAXRaiseAction as CFString)
+finder.activate(options: [])
+AXUIElementPerformAction(appWindow,kAXRaiseAction as CFString)
+AXUIElementPerformAction(finderWindow,kAXRaiseAction as CFString)
 var item: AXUIElement?
 guard wait({ item = selected(finderWindow,names:files.flatMap { [$0.lastPathComponent,$0.deletingPathExtension().lastPathComponent] }); return item != nil }), let item, let origin = point(item,kAXPositionAttribute), let itemSize = size(item) else { fail("Finder has no selected fixture row or icon") }
 // Node measured this DOM target after fixing the viewport and screen position.
 guard let appOrigin = point(appWindow,kAXPositionAttribute), let finalSize = size(appWindow) else { fail("Cannot read test window bounds") }
 let start = CGPoint(x:origin.x+min(itemSize.width/2,150),y:origin.y+itemSize.height/2)
 let destination = CGPoint(x: appOrigin.x+x, y:appOrigin.y+finalSize.height-viewport+y)
+requireUncovered(start,finder.processIdentifier,"The Finder drag source")
+requireUncovered(destination,pid,"The drop target")
 mouse(.mouseMoved,start); Thread.sleep(forTimeInterval:0.15)
 mouse(.leftMouseDown,start); Thread.sleep(forTimeInterval:0.2)
 for step in 1...45 {

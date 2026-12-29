@@ -112,14 +112,14 @@ export function createMockAssistant(options: { agentFound?: boolean; mcpFound?: 
   const planFor = (agent: AssistantAgent, folder: string): PlannedFile[] => {
     const there = files.get(folderOf(folder)) ?? new Map<string, string>();
     const names: [string, string][] = [...configs(agent), ["AGENTS.md", "# Helping a DJ with their wreckordbox Library\n"]];
-    if (agent === "claude") names.push(["CLAUDE.md", "@AGENTS.md\n"]);
+    if (agent === "claude" || agent === "claudeDesktop") names.push(["CLAUDE.md", "@AGENTS.md\n"]);
     return names.map(([name, after]) => {
       const before = there.get(name) ?? null;
       const action: FileAction = before === null ? "create" : before === after ? "unchanged" : name.endsWith(".md") ? "keep" : "merge";
       return { name, action, before, after: action === "keep" ? before ?? after : after };
     });
   };
-  const commands: Record<AssistantAgent, string> = { claude: "claude", codex: "codex", antigravity: "agy", grok: "grok", custom: "" };
+  const commands: Record<AssistantAgent, string> = { claude: "claude", claudeDesktop: "claude-desktop", codex: "codex", antigravity: "agy", grok: "grok", custom: "" };
   return {
     launched,
     registered,
@@ -129,7 +129,7 @@ export function createMockAssistant(options: { agentFound?: boolean; mcpFound?: 
       return Promise.resolve({
         platform: "macos",
         agentCommand: command,
-        agentPath: found ? `/opt/homebrew/bin/${command.split(/\s+/)[0]}` : null,
+        agentPath: found && agent === "claudeDesktop" ? "/Applications/Claude.app" : found ? `/opt/homebrew/bin/${command.split(/\s+/)[0]}` : null,
         mcpPath: options.mcpFound === false ? null : mcp,
         folder: folderOf(folder),
         defaultFolder: `${home}/wreckordbox-assistant`,
@@ -157,7 +157,12 @@ export function createMockAssistant(options: { agentFound?: boolean; mcpFound?: 
       files.set(folderOf(folder), there);
       return Promise.resolve(planned);
     },
-    launch: ({ folder }) => {
+    launch: ({ agent, folder, prompt }) => {
+      if (agent === "claudeDesktop") {
+        const opened = { argv: ["/usr/bin/open", `claude://code/new?folder=${encodeURIComponent(folderOf(folder))}&q=${encodeURIComponent(prompt)}`], script: "" };
+        launched.push(opened);
+        return Promise.resolve(opened);
+      }
       const script = `${folderOf(folder)}/.wreckordbox/start-assistant.command`;
       const done = { argv: ["/usr/bin/open", "-a", "Terminal", script], script };
       launched.push(done);

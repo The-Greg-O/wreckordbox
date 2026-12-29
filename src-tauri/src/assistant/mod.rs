@@ -77,11 +77,32 @@ fn folder_or_default(folder: Option<String>) -> AppResult<PathBuf> {
 fn agent_command(agent: Agent, custom: Option<&str>) -> String {
     match agent {
         Agent::Claude => "claude".into(),
+        // Linux's package; on a Mac it is an app ([`find_agent`]).
+        Agent::ClaudeDesktop => "claude-desktop".into(),
         Agent::Codex => "codex".into(),
         Agent::Antigravity => "agy".into(),
         Agent::Grok => "grok".into(),
         Agent::Custom => custom.unwrap_or("").trim().to_owned(),
     }
+}
+
+/// Where the agent `command` runs is: the Claude desktop app is an app
+/// bundle on a Mac, everything else a program.
+fn find_agent(agent: Agent, command: &str) -> Option<PathBuf> {
+    if agent == Agent::ClaudeDesktop && Os::current() == Os::Mac {
+        return launch::claude_desktop_app(dirs::home_dir().as_deref());
+    }
+    lookup::find(&lookup::program_of(command))
+}
+
+/// Why the tools at `mcp` may not be written into a folder: a Mac app run
+/// from the disk image it came in, or from where macOS puts a downloaded
+/// app until it is moved, is gone from there the next time.
+fn passing_place(mcp: &Path) -> Option<&'static str> {
+    let path = mcp.to_string_lossy();
+    (cfg!(target_os = "macos")
+        && (path.contains("/AppTranslocation/") || path.starts_with("/Volumes/")))
+    .then_some("Move wreckordbox to your Applications folder and open it from there first. Where it runs now, the assistant would lose its way to the Library when you quit.")
 }
 
 fn forbidden(state: &AppState) -> Forbidden {
@@ -281,7 +302,7 @@ pub async fn assistant_status(
         }
         let os = Os::current();
         let command = agent_command(agent, custom_command.as_deref());
-        let found = lookup::find(&lookup::program_of(&command));
+        let found = find_agent(agent, &command);
         let register = match (agent, &found) {
             (Agent::Antigravity, Some(agy)) => server()
                 .ok()
@@ -290,12 +311,14 @@ pub async fn assistant_status(
         };
         let agent_path = found.map(|p| p.to_string_lossy().into_owned());
         let folder = folder_or_default(folder)?;
+        let mcp = lookup::mcp_server();
         Ok(AssistantStatus {
             platform: if os == Os::Mac { "macos" } else { "linux" },
             agent_command: command,
             agent_path,
-            mcp_path: lookup::mcp_server().map(|p| p.to_string_lossy().into_owned()),
-            folder_problem: folder_refusal(&state, &folder),
+            folder_problem: folder_refusal(&state, &folder)
+                .or_else(|| mcp.as_deref().and_then(passing_place).map(str::to_owned)),
+            mcp_path: mcp.map(|p| p.to_string_lossy().into_owned()),
             folder: folder.to_string_lossy().into_owned(),
             default_folder: default_folder().map(|p| p.to_string_lossy().into_owned()),
             hosts_service: state.with_service(|_| ()).is_some(),
@@ -314,6 +337,9 @@ fn server() -> AppResult<Server> {
     let command = lookup::mcp_server().ok_or_else(|| {
         AppError::new(ErrorKind::NotFound, "wreckordbox-mcp was not found beside the app or on the PATH, so the agent would have no way to reach the Library.")
     })?;
+    if let Some(why) = passing_place(&command) {
+        return Err(AppError::new(ErrorKind::ReadOnly, why));
+    }
     Ok(Server {
         command,
         env: this_env(),
@@ -486,13 +512,26 @@ pub async fn assistant_launch(
         }
         let command = agent_command(agent, custom_command.as_deref());
         let program = lookup::program_of(&command);
-        let found = lookup::find(&program).ok_or_else(|| {
+        let found = find_agent(agent, &command).ok_or_else(|| {
             refuse(if agent == Agent::Custom {
                 format!("{program} was not found.")
+            } else if agent == Agent::ClaudeDesktop {
+                "The Claude desktop app was not found. Install it first.".into()
             } else {
                 format!("{command} was not found. Install it first.")
             })
         })?;
+        if agent == Agent::ClaudeDesktop {
+            let link = launch::claude_desktop_link(&folder, &prompt);
+            let argv = match Os::current() {
+                Os::Mac => vec!["/usr/bin/open".to_owned(), link],
+                Os::Linux => vec!["xdg-open".to_owned(), link],
+            };
+            tracing::info!(folder = %folder.display(), "opening the assistant in the Claude desktop app");
+            launch::start_terminal(&argv, &folder, &BTreeMap::new(), Duration::from_secs(10))
+                .map_err(refuse)?;
+            return Ok(Launched { argv, script: String::new() });
+        }
         let path_dirs = launch_path(&found);
         let runs = match agent {
             Agent::Custom => Runs::CommandLine(command),
