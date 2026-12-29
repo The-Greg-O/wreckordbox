@@ -23,6 +23,8 @@ export interface StemsStatus {
   unavailable: { code: string; message: string } | null;
   /** Whether `state` was compared with the audio the file holds now. */
   audio: StemsAudio;
+  /** Why nothing can be split on this computer (no separation engine), or `null`. */
+  engineMissing: string | null;
 }
 
 /** The service's snake_case answer as the view reads it; unknown fields ignored. */
@@ -38,5 +40,6 @@ export function fromServiceStatus(raw: unknown): StemsStatus {
       ? { code: typeof unavailable.code === "string" ? unavailable.code : "", message: unavailable.message }
       : null,
     audio: value.audio === "unchecked" || value.audio === "missing" ? value.audio : "checked",
+    engineMissing: typeof value.engine_missing === "string" ? value.engine_missing : null,
   };
 }

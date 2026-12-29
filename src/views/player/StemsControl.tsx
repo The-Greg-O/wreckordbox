@@ -18,8 +18,9 @@
  */
 import { memo } from "react";
 
-import { getBackend } from "@/ipc/client";
+import { splitOffer, type SplitOffer } from "@/lib/splitOffer";
 import { splitLine } from "@/lib/stemSplits";
+import { startSplit } from "@/store/startSplit";
 import { stemSplits, useStemSplit, useStemsStatus } from "@/store/stemSplits";
 import { useCommands } from "@/store/useCommands";
 import styles from "./StemsControl.module.css";
@@ -27,9 +28,6 @@ import styles from "./StemsControl.module.css";
 export interface StemsControlProps {
   track: { id: string; title: string } | null;
 }
-
-const AGAIN_QUESTION = "This track already has Stems made from its current audio. Splitting again takes a long time and replaces them.";
-const AGAIN_UNCHECKED_QUESTION = "This track already has Stems. They have not been checked against its audio file yet, so they may still be good. Splitting again takes a long time and replaces them.";
 
 function madeAt(ms: number | null): string {
   return ms === null ? "" : new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -46,24 +44,10 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
   const blocked = value?.unavailable ?? null;
   // Stems as last recorded, not yet compared with the audio file.
   const unchecked = value?.state === "current" && value.audio === "unchecked";
-  // What a press of Split would do: nothing to do, a plain split, or one
-  // that asks first (current Stems).
-  const offer: "none" | "split" | "again" = !track || busy || otherClient || read.status !== "read" || blocked
-    ? "none"
-    : value?.state === "current" ? "again" : "split";
+  const offer: SplitOffer = track ? splitOffer(track.id, split, read) : { kind: "none", why: "Load a track to split its Stems", short: null };
+  const start = async () => { if (track) await startSplit(track, offer, read); };
 
-  const start = async () => {
-    if (!track) return;
-    if (offer === "again") {
-      const yes = await (await getBackend()).confirm(unchecked ? AGAIN_UNCHECKED_QUESTION : AGAIN_QUESTION, { yes: "Split again", no: "Keep these Stems", title: "Split Stems again?" });
-      if (!yes) return;
-      stemSplits().request(track.id, track.title, { again: true });
-    } else if (offer === "split") {
-      stemSplits().request(track.id, track.title);
-    }
-  };
-
-  useCommands(offer === "none" ? {} : { intakeSplitStems: () => { void start(); return true; } });
+  useCommands(offer.kind === "none" ? {} : { intakeSplitStems: () => { void start(); return true; } });
 
   let state: string;
   let line: string;
@@ -76,7 +60,7 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
   else if (unchecked) { state = "unchecked"; line = `Stems made ${madeAt(value.madeAt)} · not checked against the audio yet`; }
   else if (value?.state === "current") { state = "current"; line = `Stems ready · made ${madeAt(value.madeAt)}`; }
   else if (value?.state === "stale") { state = "stale"; line = `Stale: the audio changed since these Stems were made (${madeAt(value.madeAt)})`; }
-  else { state = "none"; line = "No Stems yet"; }
+  else { state = "none"; line = value?.engineMissing ? "No Stems yet · separation engine not installed" : "No Stems yet"; }
 
   const percent = split?.phase === "running" && split.fraction !== null ? Math.round(split.fraction * 100) : null;
   return (
@@ -106,15 +90,15 @@ export const StemsControl = memo(function StemsControl({ track }: StemsControlPr
       </span>
       {state === "unread" && <button type="button" onClick={retry}>Retry</button>}
       {split?.phase === "failed" && <button type="button" onClick={() => { stemSplits().dismiss(split.trackId); }}>Dismiss</button>}
-      {(offer !== "none" || !busy) && (
+      {(offer.kind !== "none" || !busy) && (
         <button
           type="button"
           className={styles.split}
-          disabled={offer === "none"}
-          title={offer === "none" ? (blocked?.message ?? line) : offer === "again" ? "Split these Stems again (asks first)" : "Split this track into vocals, drums, bass and other"}
+          disabled={offer.kind === "none"}
+          title={offer.kind === "none" ? offer.why : offer.kind === "again" ? "Split these Stems again (asks first)" : "Split this track into vocals, drums, bass and other"}
           onClick={() => { void start(); }}
         >
-          {split?.phase === "failed" ? "Retry" : offer === "again" ? "Split again…" : "Split"}
+          {split?.phase === "failed" ? "Retry" : offer.kind === "again" ? "Split again…" : "Split"}
         </button>
       )}
     </div>

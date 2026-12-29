@@ -26,7 +26,7 @@ let asked: string[];
 let questions: string[];
 
 const MADE = Date.UTC(2026, 0, 2, 3, 4);
-const status = (more: Partial<StemsStatus>): StemsStatus => ({ state: "none", madeAt: null, separating: null, unavailable: null, audio: "checked", ...more });
+const status = (more: Partial<StemsStatus>): StemsStatus => ({ state: "none", madeAt: null, separating: null, unavailable: null, audio: "checked", engineMissing: null, ...more });
 const control = () => host.querySelector('[data-testid="stems-control"]')!;
 const line = () => host.querySelector('[data-testid="stems-state"]')!.textContent;
 const splitButton = () => [...host.querySelectorAll("button")].find((b) => /^Split/.test(b.textContent ?? ""))!;

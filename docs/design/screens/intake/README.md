@@ -27,7 +27,7 @@ The panel says the rule in one line under the actions. A Library with no Tag sch
 **States**
 - Queue empty: the view says so and offers Problems.
 - A tool running (Stems being split) shows as a Run in the status line and on the Stems control.
-- No Stems yet: the Stems control is a single "Split" action.
+- No Stems yet: the Stems control is a single "Split" action. The same split starts from "Split into Stems" in a track's right-click menu in the Library. On a computer without the separation engine both are off and say so.
 
 **Sizes**
 - Half width (`intake-640.png`): the queue becomes "2 of 23" with what the track needs; dimension buttons page through fixed banks of columns; a long dimension reads down two subcolumns to keep fifteen tags visible without scrolling at ordinary window heights; grid, Stems and key tools move behind the command palette.
