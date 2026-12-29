@@ -1,7 +1,7 @@
 name: Shared validation
 
 # Coordinates independently selectable validation lanes. Pull requests pass a
-# path-derived plan; pushes and manual runs validate every supported lane.
+# path-derived plan; nightly and manual runs validate every supported lane.
 on:
   workflow_call:
     inputs:
@@ -18,6 +18,11 @@ on:
         description: "Run full validation instead of focused PR checks"
         required: false
         default: true
+        type: boolean
+      quick:
+        description: "Draft PR: Clippy and the safety tests instead of the Rust suites"
+        required: false
+        default: false
         type: boolean
       skip_tests:
         required: false
@@ -72,13 +77,11 @@ jobs:
       source_ref: ${{ inputs.source_ref }}
       base_ref: ${{ inputs.base_ref }}
       full: ${{ inputs.full }}
+      quick: ${{ inputs.quick }}
 
   linux-window:
     name: Linux window
-    needs: rust
-    if: >-
-      always() && !inputs.skip_tests && inputs.validate_linux &&
-      (!inputs.validate_rust || needs.rust.result == 'success')
+    if: ${{ !inputs.skip_tests && inputs.validate_linux }}
     uses: ./.github/workflows/validate-linux.yml
     with:
       source_ref: ${{ inputs.source_ref }}

@@ -29,6 +29,8 @@ Wreckordbox is a personal, Linux-first hard fork of rbxport: a rekordbox-compati
 ## Branches
 
 - The integration branch is `main`. All work merges there.
+- Open a pull request as a draft and mark it ready when it is finished: the slow
+  suites run only then ([test tiers](docs/development/test-tiers.md)).
 
 ## Toolchain
 

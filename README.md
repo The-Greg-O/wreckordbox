@@ -161,7 +161,7 @@ On macOS (Apple silicon), start with [Start here](docs/development/start-here.md
 
 Tool versions are pinned in [`mise.toml`](mise.toml) and
 [`rust-toolchain.toml`](rust-toolchain.toml): **Node 24**, **pnpm 10.17.1**,
-and **Rust 1.99.0** (workspace MSRV `1.89`).
+and **Rust 1.99.0** (workspace MSRV `1.92`).
 
 With [mise](https://mise.jdx.dev/):
 

@@ -1,4 +1,4 @@
-import { validationKeys } from "./validation-plan.mjs";
+import { readyOnlyLanes, validationKeys } from "./validation-plan.mjs";
 
 /**
  * Which validation lanes run when. `docs/development/test-tiers.md` explains
@@ -17,25 +17,25 @@ export const tiers = [
     selection: "scoped commands only (cargo test -p <crate>, vitest <paths>, one e2e spec)",
   },
   {
+    id: "draft",
+    status: "active",
+    trigger: "each push to a draft pull request; a newer push cancels the older run",
+    lanes: validationKeys.filter(lane => !readyOnlyLanes.includes(lane)),
+    selection: "path plan with --draft; Rust runs Clippy and the safety tests only",
+  },
+  {
     id: "pull-request",
     status: "active",
-    trigger: "each push to a pull request; a newer push cancels the older run",
+    trigger: "a pull request marked ready, and each push after that; a newer push cancels the older run",
     lanes: validationKeys,
     selection: "path plan from scripts/ci/validation-plan.mjs, affected Rust packages only",
   },
   {
-    id: "integration",
+    id: "nightly",
     status: "active",
-    trigger: "push to main; runs are not cancelled",
+    trigger: "scheduled, and only when main changed since the last green nightly",
     lanes: validationKeys,
     selection: "every lane on Linux",
-  },
-  {
-    id: "nightly",
-    status: "planned",
-    trigger: "scheduled, and only when main changed since the last green run",
-    lanes: [],
-    selection: "the cross-platform lanes",
   },
   {
     id: "release",
