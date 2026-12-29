@@ -3098,7 +3098,8 @@ export function createMockBackend(options: MockOptions = {}): Backend {
       });
       return wait(bytes);
     },
-    gridState: (trackId) => {
+    gridState: async (trackId) => {
+      await cueHooks.gridReadGate();
       const held = gridOf(trackId);
       if (!held) return notFound("That track has no beat grid.");
       return wait(gridStateOf(held));

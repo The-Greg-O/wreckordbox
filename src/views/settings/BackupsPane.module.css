@@ -45,7 +45,7 @@
 .breakdownHeading > span { color: var(--c-text-dim); font-size: var(--f-size-sm); font-variant-numeric: tabular-nums; }
 .sizeBar { display: flex; height: 34px; border-radius: 4px; overflow: hidden; background: var(--c-raised); }
 .sizeBar > span { flex: none; height: 100%; }
-.sizeLegend { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 24px; list-style: none; padding: 0; margin: 16px 0 0; font-size: var(--f-size-sm); }
+.sizeLegend { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 10px 24px; list-style: none; padding: 0; margin: 16px 0 0; font-size: var(--f-size-sm); }
 .sizeLegend li { display: flex; align-items: center; gap: 8px; }
 .sizeDot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .sizeValue { margin-left: auto; font-variant-numeric: tabular-nums; }
