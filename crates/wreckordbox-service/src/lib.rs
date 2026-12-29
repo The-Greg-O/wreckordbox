@@ -1,8 +1,9 @@
 //! The Library service (ADR 0002): one process owns the Library, and every
 //! front end is a client of it.
 //!
-//! - [`Service::start`] takes the Library's lock, opens it and listens on a
-//!   Unix socket in the user's runtime directory.
+//! - [`Service::start`] takes the Library's lock (on the folder holding
+//!   `master.db`; taking it writes nothing), opens it and listens on a Unix
+//!   socket in the user's runtime directory.
 //! - [`Client`] connects to that socket; [`Client::connect_or_start`] starts
 //!   a service first when none is running.
 //! - [`protocol`] is what goes over the socket.
@@ -30,6 +31,7 @@ pub mod sound;
 pub mod large_run;
 pub mod ledger;
 mod library;
+mod library_lock;
 pub mod lookup_match;
 pub mod lookups;
 pub mod lyrics;
@@ -82,6 +84,7 @@ use std::time::Duration;
 use rbl_db::LibraryLocation;
 
 pub use client::{Client, Launcher, DEFAULT_LOADING_WAIT, LOADING_RETRY};
+pub use library_lock::{LibraryLock, Shared as SharedLibraryLock};
 pub use protocol::{
     codes, events, ChangeKind, Event, LibraryChanged, RateTrack, RatedTrack, ServiceError, Status,
     Track, TrackList, TrackQuery, DEFAULT_TRACK_LIMIT,
@@ -241,32 +244,13 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// The file whose lock says a service has the Library: beside `master.db`,
-/// so the rule holds whatever runtime directory a service was given.
-fn lock_path(master_db: &Path) -> PathBuf {
-    master_db
-        .parent()
-        .map_or_else(|| PathBuf::from(LOCK_FILE), |dir| dir.join(LOCK_FILE))
-}
-
-const LOCK_FILE: &str = ".wreckordbox-service.lock";
-
 /// Whether no service holds the Library's lock now. A service answers
 /// `stop` before it lets go of the Library, so whoever stops one and then
 /// needs the Library to itself (a restore) waits for this. Probes with a
-/// shared lock, let go at once.
+/// shared lock, let go at once; nothing is written, wherever the Library is.
 #[must_use]
 pub fn library_released(master_db: &Path) -> bool {
-    let Ok(file) = std::fs::File::open(lock_path(master_db)) else {
-        return true;
-    };
-    match file.try_lock_shared() {
-        Ok(()) => {
-            let _ = file.unlock();
-            true
-        }
-        Err(_) => false,
-    }
+    library_lock::released(master_db)
 }
 
 /// Lets go of the Library at `library` before something needs it to stay
@@ -308,13 +292,13 @@ pub fn release_library(library: &LibraryLocation, config: &Config) -> Result<(),
 
 /// Holds the Library's lock shared while something must keep every service
 /// from starting on it (a copy being made): a service takes it exclusive,
-/// so none starts until this is dropped. `None` when no service ever ran
-/// for it (there is no lock file, and none is made in the Library's folder).
-#[must_use]
-pub fn hold_released(master_db: &Path) -> Option<std::fs::File> {
-    let file = std::fs::File::open(lock_path(master_db)).ok()?;
-    file.try_lock_shared().ok()?;
-    Some(file)
+/// so none starts until this is dropped. Refused, with the reason, when a
+/// service has it (`SERVICE_ALREADY_RUNNING`) or when the lock cannot be
+/// asked for at all (`SERVICE_FAILED`): there is no guard then, and what
+/// needed one must not go on. Nothing is made or written in the Library's
+/// folder.
+pub fn hold_released(master_db: &Path) -> Result<SharedLibraryLock, ServiceError> {
+    library_lock::hold_shared(master_db)
 }
 
 mod dj_facts;

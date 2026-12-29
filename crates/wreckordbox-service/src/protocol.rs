@@ -92,7 +92,9 @@ pub mod codes {
     /// A stop asked only for an idle service (`stop` with `if_idle`, before
     /// a copy of the Library is made, wbx-689) found it working: a Run,
     /// a separation or a Stick load is under way, or another client is
-    /// connected. Nothing was stopped.
+    /// connected. Nothing was stopped. Also a service that could not start
+    /// in time because the Stick its Library is kept on was being written,
+    /// loaded, locked or ejected: nothing was started.
     pub const SERVICE_BUSY: &str = "service_busy";
     /// A restore that stopped midway could not be finished or rolled back,
     /// so neither the Library nor the Sidecar is opened. The message says

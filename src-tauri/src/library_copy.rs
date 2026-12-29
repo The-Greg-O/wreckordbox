@@ -366,7 +366,9 @@ pub(crate) const BUSY: &str =
 /// Asks a service running by itself for `source` to stop, waits for it,
 /// and answers the Library's lock held shared, so no service starts on it
 /// while the copy is made. Refused while another window has it.
-fn release_for_copy(source: &rbl_db::LibraryLocation) -> AppResult<Option<std::fs::File>> {
+fn release_for_copy(
+    source: &rbl_db::LibraryLocation,
+) -> AppResult<wreckordbox_service::SharedLibraryLock> {
     let refused = || {
         AppError::new(
             ErrorKind::ReadOnly,
@@ -385,7 +387,19 @@ fn release_for_copy(source: &rbl_db::LibraryLocation) -> AppResult<Option<std::f
     if !wreckordbox_service::library_released(&source.master_db) {
         return Err(refused());
     }
-    Ok(wreckordbox_service::hold_released(&source.master_db))
+    // No guard, no copy: a service that started between the two looks, or
+    // a lock that cannot be asked for, and the reason goes with the refusal.
+    wreckordbox_service::hold_released(&source.master_db).map_err(|error| {
+        if error.code == wreckordbox_service::codes::SERVICE_ALREADY_RUNNING {
+            refused().with_detail(error.message)
+        } else {
+            AppError::new(
+                ErrorKind::ReadOnly,
+                "Your Library could not be held still for the copy, so no copy was made.",
+            )
+            .with_detail(error.message)
+        }
+    })
 }
 
 fn choose(which: Which, state_dir: &Path) -> AppResult<()> {

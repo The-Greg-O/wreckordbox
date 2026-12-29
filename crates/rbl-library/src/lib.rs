@@ -28,6 +28,7 @@ pub mod file_edit;
 pub mod file_journal;
 pub mod file_record;
 pub mod read;
+pub mod locked_stick_read;
 pub mod stick;
 pub mod unwind;
 
@@ -362,7 +363,7 @@ impl LibraryCore {
             return Err(rbl_db::DbError::WriteRefused("A library restore is unfinished. Restart the app to recover it before reading.".into()));
         }
         let location = self.location().map_err(|e| rbl_db::DbError::NotInstalled(e.to_string()))?;
-        rbl_db::Library::open(location, rbl_db::OpenMode::ReadOnly)
+        locked_stick_read::open(&self.recovery_dir, &location)
     }
 
     /// Opens the Library for writing, runs one edit against it, then

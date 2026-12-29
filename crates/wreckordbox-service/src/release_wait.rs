@@ -8,10 +8,10 @@
 //! answer on its socket, which means a live service has the Library. The
 //! wait is bounded; a holder that never lets go is named in the error.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::library_lock::LibraryLock;
 use crate::protocol::{codes, ServiceError};
 
 /// Seconds a new service waits for a service that no longer answers to let
@@ -38,6 +38,12 @@ fn release_wait() -> Duration {
         .ok()
         .and_then(|secs| secs.trim().parse::<u64>().ok())
         .map_or(DEFAULT_RELEASE_WAIT, Duration::from_secs)
+}
+
+/// When a taker of the Library's lock that waits for nothing else gives up
+/// on a Stick that is busy (a hosting front end, a restore).
+pub(crate) fn deadline() -> Instant {
+    Instant::now() + release_wait()
 }
 
 /// The [`HOLD_LOCK_ENV`] fault, called by a stopping service just before it
@@ -71,16 +77,20 @@ pub(crate) fn hold_before_release() {
 /// Never takes a lock another process holds; nothing is removed or
 /// signalled. The stale socket file a crashed holder left is replaced only
 /// once the lock is this process's (`server::listen`).
-pub(crate) fn take_lock(master_db: &Path, socket: &Path) -> Result<File, ServiceError> {
+pub(crate) fn take_lock(
+    master_db: &Path,
+    state_dir: &Path,
+    socket: &Path,
+) -> Result<LibraryLock, ServiceError> {
     let patience = release_wait();
     let deadline = Instant::now() + patience;
     let mut told = false;
     loop {
-        let busy = match crate::server::take_lock(master_db, socket) {
+        let busy = match crate::library_lock::take(master_db, state_dir, socket, deadline) {
             Err(error) if error.code == codes::SERVICE_ALREADY_RUNNING => error,
             taken => return taken,
         };
-        let holder = Holder::read(master_db);
+        let holder = Holder::read(master_db, state_dir);
         if holder.restoring() || holder.answers(socket) {
             return Err(busy);
         }
@@ -122,22 +132,19 @@ pub(crate) fn take_lock(master_db: &Path, socket: &Path) -> Result<File, Service
     }
 }
 
-/// Who holds the lock, from the note the holder wrote in the lock file.
+/// Who holds the lock, from the note the holder wrote: in the lock file,
+/// or off the Stick when the Library is on one that is not unlocked.
 struct Holder {
     pid: Option<String>,
     socket: Option<PathBuf>,
 }
 
 impl Holder {
-    fn read(master_db: &Path) -> Self {
-        let note = std::fs::read_to_string(crate::lock_path(master_db)).unwrap_or_default();
-        let mut lines = note.lines();
+    fn read(master_db: &Path, state_dir: &Path) -> Self {
+        let note = crate::library_lock::Note::read(master_db, state_dir);
         Self {
-            pid: lines
-                .next()
-                .filter(|pid| !pid.is_empty())
-                .map(str::to_owned),
-            socket: lines.next().filter(|s| !s.is_empty()).map(PathBuf::from),
+            pid: note.pid,
+            socket: note.says,
         }
     }
 
