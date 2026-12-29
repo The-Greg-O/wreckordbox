@@ -640,7 +640,9 @@ mod tests {
         std::fs::create_dir_all(mount.join("PIONEER/rekordbox")).unwrap();
         let op = StickOperation::Settle;
         let t = token(&mount, &op, 0);
-        std::fs::remove_dir_all(&mount).unwrap();
+        // Moved aside, not deleted: ext4 can give a deleted folder's inode
+        // straight to the next one, which would then look like the same volume.
+        std::fs::rename(&mount, parent.path().join("REMOVED")).unwrap();
         std::fs::create_dir_all(mount.join("PIONEER/rekordbox")).unwrap();
         let refused = consume(Some(&t), &op, &mount, 0).err().unwrap();
         assert!(refused.to_string().contains("not the one"), "{refused}");
