@@ -700,6 +700,7 @@ pub fn run() {
             bulk_writes::begin_ledger_operation,
             bulk_writes::finish_ledger_operation,
             analysis::analysis_stages,
+            analysis::set_analysis_defaults,
             analysis::edit_phrase,
             commands::reload_library,
             // Editing. Every one of these is refused while rekordbox is

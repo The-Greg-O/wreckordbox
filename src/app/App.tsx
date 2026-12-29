@@ -63,6 +63,7 @@ import {
 } from "@/lib/session";
 import { startWindowDrag, toggleWindowMaximise } from "@/lib/windowDrag";
 import { AppCost } from "@/views/topbar/AppCost";
+import { useAnalysisDefaults } from "@/store/useAnalysisDefaults";
 import { useAudioOutput } from "@/store/useAudioOutput";
 import { useLimiter } from "@/store/useLimiter";
 import { onPreviewError, stopPreview } from "@/store/usePreview";
@@ -750,6 +751,7 @@ function AppBody() {
     analysisPrefs,
     analysisHeld,
   );
+  useAnalysisDefaults(analysisPrefs);
   // What is in flight out of the browser: a playlist takes the ids, a deck
   // takes the one row under the hand.
   const [draggedTracks, setDraggedTracks] = useState<TrackDrag | null>(null);

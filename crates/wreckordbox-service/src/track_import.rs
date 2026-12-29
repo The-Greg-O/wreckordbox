@@ -118,8 +118,8 @@ const SAME_LENGTH_SECONDS: f64 = 2.0;
 /// What a new track lacks, said with every answer that imports.
 pub const NOT_ANALYSED: &str = "Not analysed: a new track has what its file's tags say (title, artist, \
      album, genre, label, year, comment, a key the tag names) and its length, and no tempo, beat grid, \
-     waveform, analysed key or artwork. The window analyses it (Track > Analyze Track, or its offer at launch \
-     when Auto Analysis is on); `tracks artwork fill` takes the cover from the file.";
+     waveform, analysed key or artwork. `tracks analyze` gives it all of these (as Track > Analyze Track in \
+     the window does); `tracks artwork fill` takes only the cover from the file.";
 
 /// How an import is taken back, said with every answer that imports.
 pub const TAKE_BACK: &str = "`runs unwind` does not reverse an import. To take a track back out, \
@@ -262,7 +262,7 @@ pub struct Imported {
     pub generation: Option<u32>,
     /// Always `false`: an import does not analyse (see `not_analysed`).
     pub analysed: bool,
-    /// What a new track has and lacks until the window analyses it.
+    /// What a new track has and lacks until it is analysed.
     pub not_analysed: String,
     /// How an imported track is taken back out.
     pub take_back: String,

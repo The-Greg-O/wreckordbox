@@ -762,6 +762,7 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || crate::stick_rebuild::answers(command)
         || command == crate::artwork::TRACKS_ARTWORK_FILL
         || command == crate::track_import::TRACKS_IMPORT
+        || command == crate::track_analyze::TRACKS_ANALYZE
         || command == crate::cues::REMOVE
         // Settings that decide how the Library is treated: recorded with
         // their caller's source in a Run (review 1.2, 2.4).
@@ -821,6 +822,18 @@ pub(crate) fn name_added(added: &[(String, String)]) {
                     .iter()
                     .map(|(track, path)| json!({"track": track, "path": path}))
                     .collect::<Vec<_>>(),
+            }));
+        }
+    });
+}
+
+/// As [`name_added`], what an analysis gave `track` and what its row said
+/// before (`payload.analysed`). Evidence only.
+pub(crate) fn name_analysed(track: &str, kept: &rbl_library::analysis::Kept) {
+    CURRENT.with(|current| {
+        if let Some(scope) = current.borrow_mut().as_mut() {
+            scope.evidence = Some(json!({
+                "analysed": [{"track": track, "before": kept.before, "after": kept.after}],
             }));
         }
     });

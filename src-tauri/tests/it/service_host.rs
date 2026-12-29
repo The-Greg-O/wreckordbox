@@ -465,6 +465,22 @@ fn a_file_imported_from_the_command_is_in_the_windows_index_with_no_reload() {
     eventually("library:changed", || !window.changes.lock().unwrap().is_empty());
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(*window.changes.lock().unwrap(), [before + 1]);
+    // Then analysed from the command, with the settings the window left: in
+    // the window's own index too, and told once.
+    rbl_library::analysis::Settings { min_bpm: 90.0, ..Default::default() }
+        .store(window.state().core().recovery_dir())
+        .unwrap();
+    let analysed = window.cli(&["--json", "tracks", "analyze", id]).json();
+    assert_eq!(analysed["tracks"][0]["outcome"], "analysed", "{analysed}");
+    assert_eq!(analysed["settings_from"], "window", "{analysed}");
+    assert_eq!(analysed["settings"]["min_bpm"], 90.0, "{analysed}");
+    let index = window.state().library().unwrap();
+    let row = index.row_of(id).unwrap();
+    assert!(!index.analysis_path.get(row as usize).is_empty(), "the window's own index has the analysis");
+    assert_eq!(analysed["generation"], window.generation(), "one generation for both");
+    eventually("library:changed", || window.changes.lock().unwrap().len() > 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(*window.changes.lock().unwrap(), [before + 1, window.generation()]);
     // And refused, with nothing added, while the window's protection is on.
     window.protect(true);
     let other = file.with_file_name("high-tide.wav");

@@ -24,6 +24,16 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **12** (2026-12-29): Analysis from the command line. New command
+  `tracks analyze [TRACK_ID...] [--unanalyzed] [--dry-run]` gives tracks
+  their BPM, beat grid, key, length, waveforms and cover, as Track > Analyze
+  Track in the window does and with the window's own settings, and answers
+  per track. A track analysed already is left alone without `--force`, and
+  `runs unwind` does not reverse an analysis. New MCP tools `read_analyze`
+  (the dry run) and `change_analyze`. The recipe for a downloaded file now
+  analyses it.
+  Sections: `add-a-downloaded-file-and-prepare-it`, `tracks-import`,
+  `tracks-analyze`, `undo`, `tools`.
 - **11** (2026-12-05): A lookup can propose the Library's Label field. A
   `label` Fact waits in Review until the DJ decides its row. Existing text
   Judgements declared as `label` keep their provenance. Review ranks competing
@@ -123,7 +133,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: ffdfea3b21d065f5 -->
+<!-- guide-content: d09b233c9ba349a9 -->
 
 ## Rules that bind you
 
@@ -276,8 +286,9 @@ take back your most recent changes from the window. **Not all of them:**
   window brings them back; a restore from a backup is the only way. Ask the DJ
   first, every time.
 - **Outside the Undo history** (they are not Undo steps, and they end the
-  window's Redo): `mytags create`, `mytags rename` and `tracks import`. To take
-  one back, delete the new tag or rename it again. An imported track is taken
+  window's Redo): `mytags create`, `mytags rename`, `tracks import` and
+  `tracks analyze`. An analysis cannot be taken back: a track's earlier beat
+  grid is only in a backup. To take one of the others back, delete the new tag or rename it again. An imported track is taken
   back out with `tracks remove ID --confirm`, which is permanent and the DJ's
   to ask for; `runs unwind` does not reverse an import.
 
@@ -428,6 +439,9 @@ wreckordbox --json tracks import /music/new/night-signal.flac --dry-run
 wreckordbox --json tracks import /music/new/night-signal.flac --run 21
 # -> {"files": [{"outcome": "imported", "id": "24215896", "title": "Night Signal", ...}], ...}
 
+#    Then its BPM, beat grid, key, waveforms and cover
+wreckordbox --json tracks analyze 24215896 --run 21
+
 # 4. Its names against the Name style and the whole Library, then the
 #    certain fixes proposed for Review (see below for each finding)
 wreckordbox --json names check 24215896
@@ -437,20 +451,18 @@ wreckordbox --json intake list
 # 5. Label, release date and the right spelling, from the named sources
 wreckordbox --json lookup fetch 24215896 --check
 wreckordbox --json lookup check 24215896 --candidate '<candidate JSON>' --address '<address>' --date '<date>' --run 21
-# 6. Its Sound profile (a Run of its own) and its cover from the file
+# 6. Its Sound profile (a Run of its own)
 wreckordbox --json sound measure 24215896 --source agent:claude
-wreckordbox --json tracks artwork fill 24215896 --apply --run 21
 # 7. Lyrics: embedded first, then LRCLIB
 wreckordbox --json lyrics import-embedded --tracks 24215896 --run 21
 wreckordbox --json lyrics fetch 24215896 --run 21
 
-wreckordbox --json runs finish 21 --outcome "Imported and looked up; waiting for analysis and Review"
+wreckordbox --json runs finish 21 --outcome "Imported, analysed and looked up; waiting for Review"
 ```
 
-The DJ's steps, not yours: buying and downloading; analysing the track in the
-window (tempo, key, beat grid and waveform: an import does not analyse, so
-`intake list` shows `grid` not analysed until then); accepting what the lookup
-proposed, in Review; hot cues; and removing a track imported by mistake
+The DJ's steps, not yours: buying and downloading; checking the beat grid by
+ear and correcting it in the window; accepting what the lookup proposed, in
+Review; hot cues; and removing a track imported by mistake
 (`tracks remove`). If `likely_copies` names a track, tell the DJ before going
 on: the file was still imported, and which copy to keep is theirs to say.
 Then go on with [Work through Intake](#work-through-intake).
@@ -1155,11 +1167,11 @@ as "!!!").
 **What a new track has and lacks.** It has what the file's tags say (title,
 artist, album, genre, label, year, comment, a key the tag names), its length,
 bitrate and sample rate, and today as its date added. It is **not analysed**:
-no tempo, beat grid, waveform or analysed key, and no artwork. The window
-does that (Track > Analyze Track, or its offer at launch when Auto Analysis is on);
-a track imported in the window with Auto Analysis on is analysed at once,
-one imported here is not. `tracks artwork fill ID --apply` takes the cover
-from the file. With no Prep colour, the track is in Intake.
+no tempo, beat grid, waveform or analysed key, and no artwork.
+[`tracks analyze`](#wreckordbox-tracks-analyze) gives it all of these; a track
+imported in the window with Auto Analysis on is analysed at once, one imported
+here is not. `tracks artwork fill ID --apply` takes only the cover from the
+file. With no Prep colour, the track is in Intake.
 
 **Taking it back.** An import is outside the window's Undo history, and
 `runs unwind` does not reverse it. The Ledger records the import by name, in
@@ -1197,6 +1209,75 @@ levels below the nearest folder you named, in whatever order you named
 them; the message says which; a dry run fails the same way, so no answer
 ever leaves files out unsaid), `bad_request` (no path). Name a smaller folder, or the
 files themselves.
+
+### `wreckordbox tracks analyze`
+
+**Changes the Library** (not with `--dry-run`): analyses tracks as Track >
+Analyze Track in the window does: BPM, beat grid, key, length and waveforms,
+and the file's cover for a track with no artwork. `tracks analyse` is the same
+command. Arguments: `<TRACK_ID>...`, or `--unanalyzed` for every track in the
+Library that has no analysis yet; `--dry-run`; `--force`; and the Run options
+(`--run`, `--source`, `--description`). No network. The audio files are only
+read: a key is written to the Library, never into a file's tags, whatever the
+window's setting for that is.
+
+```sh
+wreckordbox --json tracks analyze 24215896 24215897 --source agent:claude
+```
+```json
+{"dry_run": false, "analysed": 1, "would_analyse": 0, "already_analysed": 0, "locked": 0, "failed": 1, "generation": 5,
+ "tracks": [
+  {"id": "24215896", "title": "Night Signal", "artist": "Vela & Orrin", "outcome": "analysed", "bpm": 124.0,
+   "key": "Am", "beats": 768, "duration_seconds": 372, "artwork_filled": true},
+  {"id": "24215897", "title": "Low Tide", "artist": "Marlow Finch", "outcome": "failed", "code": "audio_missing",
+   "reason": "the audio file is missing: ..."}],
+ "settings": {"mode": "rbxport", "min_bpm": 70.0, "max_bpm": 180.0, "detect_key": true, "key_notation": "classic",
+              "first_beat_cue": false},
+ "settings_from": "window", "take_back": "...", "run": {"id": 21, ...}}
+```
+
+Each track's `outcome`:
+
+- `analysed`: its `bpm`, `key`, `beats` and `duration_seconds` as the Library
+  now has them. `first_beat_cue_ms` says where a memory cue was added, and
+  `artwork_filled` that the cover was. `warnings` say what is missing: when no
+  steady tempo was found in the BPM range there is no `bpm` and no beat grid.
+- `would_analyse`: the same in a dry run, which decodes nothing.
+- `already_analysed`: left alone. `--force` analyses it again, which **replaces
+  its beat grid with any correction the DJ made to it**, for good. Ask first.
+- `locked`: its analysis is locked in the window. Never analysed, `--force` or
+  not.
+- `failed`, with a `code` and `reason`: `audio_missing`, `audio_unanswered`
+  (the disk holding it did not answer), `audio_decode_failed`, `not_saved`.
+  One that fails does not stop the others, and the command still succeeds:
+  read `failed`.
+
+**Settings.** It uses the window's Preferences > Analysis (`settings_from:
+"window"`), which the window leaves for it each time it starts and whenever
+one is changed; until a window of this version has run, the window's defaults
+(`"defaults"`). `--bpm-range 90-150`, `--key true|false` and
+`--first-beat-cue true|false` choose otherwise for this command only.
+
+**How long.** Several seconds a track, a few at once. The CLI asks for eight
+tracks at a time and says each on stderr as it is done (not with `--json`);
+every batch is saved as it finishes, so stopping the command keeps what is
+done, and running it again with `--unanalyzed` goes on from there. More than
+eight tracks without `--run` are in one Run made for the command. A command
+stopped by hand leaves that Run open: `runs finish` it.
+
+**Taking it back.** `runs unwind` does not reverse an analysis, and it is
+outside the window's Undo history. The Run has one entry per track, whose
+`payload.analysed` keeps its BPM, key and analysis path `before` and `after`;
+the earlier beat grid and waveforms are only in a backup. With `--run` each
+track counts toward that Run's backup.
+
+A dry run writes nothing and is not refused under Library Protection. MCP:
+`read_analyze` (the dry run), `change_analyze`.
+
+Fails, each for the whole call: `track_not_found`, `invalid_settings` (the BPM
+range: 40 to 300, slowest first), `library_protected`, `stick_protected`,
+`write_refused`. Turned on part-way, Library Protection stops the command: the
+tracks already done stay, and the rest are `failed` with that code.
 
 ### `wreckordbox cues`
 
@@ -3638,6 +3719,12 @@ Import: `read_import` (`tracks import --dry-run`) and `change_import`
 (`tracks import`), which take `paths` as absolute paths. `change_import`
 always answers `unwind: null`: an agent cannot take an import back. When it
 answers `recording_pending: true`, its `unwind_note` says so too.
+
+Analysis: `read_analyze` (`tracks analyze --dry-run`; `unanalysed: true` for
+every track not analysed yet) and `change_analyze` (`tracks analyze`), which
+takes `tracks`, at most 50 and better about ten a call, since it answers when
+all are done. `again: true` is `--force`: only when the DJ asked. It always
+answers `unwind: null`: an agent cannot take an analysis back.
 
 Artwork: `read_artwork_fill` (`tracks artwork fill`, the dry run) and
 `change_artwork_fill` (`tracks artwork fill --apply`), a bulk Library edit

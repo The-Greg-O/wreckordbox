@@ -687,6 +687,8 @@ export interface Backend {
   beginLedgerOperation(kind: "analysis" | "import"): Promise<string>;
   finishLedgerOperation(operation: string): Promise<string | null>;
   analysisStages(): Promise<AnalysisStageDescriptor[]>;
+  /** Leaves the analysis preferences for `wreckordbox tracks analyze`, which cannot read this window's storage. */
+  setAnalysisDefaults(defaults: AnalysisDefaults): Promise<void>;
   analyseTrack(trackId: string, mode?: "rekordbox" | "rbxport", settings?: AnalysisSettings, keyTag?: KeyDisplay, drawing?: boolean, keyDisplay?: KeyDisplay, operation?: string): Promise<AnalysisResult>;
 
   /**
@@ -2175,6 +2177,15 @@ export interface AnalysisStageDescriptor {
   defaultEnabled: boolean;
   requiresFullTrack: boolean;
   revision: string;
+}
+
+export interface AnalysisDefaults {
+  mode: "rekordbox" | "rbxport";
+  minBpm: number;
+  maxBpm: number;
+  detectKey: boolean;
+  keyNotation: KeyDisplay;
+  firstBeatCue: boolean;
 }
 
 export interface AnalysisSettings {

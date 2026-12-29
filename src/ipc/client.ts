@@ -248,6 +248,7 @@ async function realBackend(): Promise<Backend> {
     },
     beginLedgerOperation: (kind) => invoke<string>("begin_ledger_operation", { kind }),
     finishLedgerOperation: (operation) => invoke<string | null>("finish_ledger_operation", { operation }),
+    setAnalysisDefaults: (defaults) => invoke<void>("set_analysis_defaults", { defaults }),
     analysisStages: () => invoke<AnalysisStageDescriptor[]>("analysis_stages"),
     analyseTrack: (trackId, mode = "rbxport", settings, keyTag, drawing, keyDisplay, operation) =>
       invoke<AnalysisResult>("analyse_track", { trackId, mode, settings, keyTag: keyTag ?? null, drawing: drawing ?? false, keyDisplay: keyDisplay ?? null, operation: operation ?? null }),

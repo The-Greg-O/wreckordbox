@@ -4320,7 +4320,9 @@ name = "rbl-library"
 version = "2026.12.1"
 dependencies = [
  "parking_lot",
+ "rbl-analysis",
  "rbl-anlz",
+ "rbl-audio",
  "rbl-backup",
  "rbl-core",
  "rbl-db",

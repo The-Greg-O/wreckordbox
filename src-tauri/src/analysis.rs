@@ -23,36 +23,39 @@ use crate::commands::{blocking, write_error};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::state::AppState;
 
-/// How much of a file is held in memory for analysis, in seconds.
-///
-/// Tempo and key are global properties and three minutes settle them, so
-/// thirty minutes is plenty for both and stops a two-hour mix from becoming
-/// a gigabyte of samples. The grid and the waveforms still have to reach
-/// the end of the track, as rekordbox's do — a CDJ draws nothing past where
-/// they stop — so the rest of a longer file is decoded too, but streamed:
-/// folded into the waveform as it goes, with the grid carried on at the
-/// last tempo (see [`analyse_file`]).
-const DECODE_CAP_SECS: f64 = 1800.0;
+pub(crate) use rbl_library::analysis::Drawing;
+use rbl_library::analysis::{DECODE_CAP_SECS, FIRST_BEAT_CUE_TOLERANCE_MS};
 
-/// How near an existing memory cue has to be to the first beat to count as
-/// one already there. Re-analysing with the same settings places the first
-/// beat on the same millisecond, so this only absorbs rounding; a beat that
-/// moved further is a new place and gets its own cue.
-const FIRST_BEAT_CUE_TOLERANCE_MS: u32 = 5;
+/// Preferences > Analysis, as the window sends it to be left for clients
+/// with no window (`tracks analyze`).
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisDefaults {
+    mode: rbl_library::analysis::Mode,
+    min_bpm: f64,
+    max_bpm: f64,
+    detect_key: bool,
+    key_notation: rbl_library::analysis::KeyNotation,
+    first_beat_cue: bool,
+}
 
-/// How often a deck watching a track being analysed is shown the waveform
-/// so far. A five-minute file decodes in about a fifth of a second in a
-/// release build, so this is a handful of steps from left to right.
-const DRAWING_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// Where an analysis shows its waveform as the file decodes, for a deck that
-/// has the track loaded.
-pub(crate) struct Drawing<'a> {
-    /// Called with each snapshot: the waveform so far, over the whole track.
-    pub publish: &'a dyn Fn(rbl_analysis::waveform::Waveform),
-    /// The track's length as the library has it, for a file whose container
-    /// does not say how long it is.
-    pub length_secs: Option<f64>,
+/// Stores the window's analysis preferences in the app's state folder.
+#[tauri::command]
+pub async fn set_analysis_defaults(state: State<'_, Arc<AppState>>, defaults: AnalysisDefaults) -> AppResult<()> {
+    let state = Arc::clone(&state);
+    blocking("set_analysis_defaults", move || {
+        rbl_library::analysis::Settings {
+            mode: defaults.mode,
+            min_bpm: defaults.min_bpm,
+            max_bpm: defaults.max_bpm,
+            detect_key: defaults.detect_key,
+            key_notation: defaults.key_notation,
+            first_beat_cue: defaults.first_beat_cue,
+        }
+        .store(state.core().recovery_dir())
+        .map_err(|e| AppError::new(ErrorKind::Internal, "The analysis settings could not be saved.").with_detail(e.to_string()))
+    })
+    .await
 }
 
 /// Per-batch choices from the Analysis Setting dialog. Missing settings
@@ -86,19 +89,8 @@ impl AnalysisSettings {
         if !self.bpm_grid && !self.key && self.extension_stages.is_empty() {
             return Err(AppError::new(ErrorKind::Malformed, "Select BPM / Grid or KEY to analyze."));
         }
-        if !self.min_bpm.is_finite() || !self.max_bpm.is_finite()
-            || self.min_bpm < 40.0 || self.max_bpm > 300.0 || self.min_bpm >= self.max_bpm {
-            return Err(AppError::new(ErrorKind::Malformed, "Choose a valid BPM range between 40 and 300."));
-        }
-        let mut options = preset.options();
-        options.tempo.min_bpm = self.min_bpm;
-        options.tempo.max_bpm = self.max_bpm;
-        options.tempo.placement = if self.high_precision {
-            rbl_analysis::tempo::Placement::Attack
-        } else {
-            rbl_analysis::tempo::Placement::Envelope
-        };
-        Ok(options)
+        rbl_library::analysis::options(preset, self.min_bpm, self.max_bpm, self.high_precision)
+            .map_err(|why| AppError::new(ErrorKind::Malformed, why))
     }
 }
 
@@ -425,27 +417,8 @@ fn decode_error(e: &rbl_audio::AudioError) -> AppError {
     AppError::new(ErrorKind::Malformed, "That file could not be decoded.").with_detail(e.to_string())
 }
 
-/// Decodes and analyses a whole file, holding at most `head_secs` of it.
-///
-/// The tempo, key and level come from the first `head_secs`. A file longer
-/// than that is decoded on to its end without being kept: its waveform is
-/// built from every sample, start to finish, and the grid is carried on at
-/// the head's last tempo, so both reach the end of the track the way
-/// rekordbox's do [OBS: a 40.8-minute rekordbox export has `PWV5`/`PWV7`
-/// for all 2,447.9 s and its last beat at 2,447.5 s]. Before this the
-/// waveform and grid stopped at the half hour (#156).
-///
-/// With `drawing`, every sample also goes through a waveform builder from
-/// the start, and a snapshot of it is published as the file decodes, laid
-/// out over the length the container declares (or the library's, when it
-/// does not): the waveform fills in from the left. That is a second
-/// waveform pass, about a fifth of the analysis, so only a deck that is
-/// watching asks for it.
-///
-/// rekordbox's own colour and 3-band waveforms are drawn from every frame
-/// of the file, in stereo, as the decode goes.
-///
-/// Resolves to the analysis, those waveforms and the file's length in seconds.
+/// [`rbl_library::analysis::analyse_file_with`] with one set of options and
+/// this shell's errors.
 fn analyse_file(
     path: &std::path::Path,
     options: &rbl_analysis::AnalysisOptions,
@@ -459,85 +432,7 @@ fn analyse_file_with(
     path:&std::path::Path,head_secs:f64,drawing:Option<&Drawing<'_>>,
     run:&impl Fn(&[f32],u32,bool)->AppResult<rbl_analysis::Analysis>,
 )->AppResult<(rbl_analysis::Analysis,rbl_anlz::RekordboxWaves,f64)> {
-    let mut stream = rbl_audio::MonoStream::open(path).map_err(|e| decode_error(&e))?;
-    let mut creator = rbl_analysis::wave_creator::WaveCreator::new(stream.sample_rate());
-    if let Some(frames) = stream.expected_frames() {
-        creator.reserve(frames);
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a positive number of seconds at an audio rate")]
-    let cap = (head_secs.max(0.0) * f64::from(stream.sample_rate())) as usize;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a positive number of seconds at an audio rate")]
-    let expected = stream.expected_frames().and_then(|frames| usize::try_from(frames).ok())
-        .or_else(|| drawing?.length_secs.map(|secs| (secs * f64::from(stream.sample_rate())) as usize))
-        .unwrap_or(0);
-    let mut head: Vec<f32> = Vec::with_capacity(cap.min(1 << 24));
-    // The whole file's waveform, which begins with the head: built past the
-    // head, or from the first sample for a drawing.
-    let mut builder: Option<rbl_analysis::waveform::Builder> = None;
-    // How much of the head the builder has been given.
-    let mut fed = 0;
-    let mut past_head = false;
-    let mut shown = std::time::Instant::now();
-    while let Some((chunk, frames)) = stream.next_frames() {
-        creator.push(frames);
-        if past_head {
-            if let Some(builder) = builder.as_mut() {
-                builder.push(chunk);
-            }
-        } else {
-            head.extend_from_slice(chunk);
-            if drawing.is_some() || head.len() > cap {
-                let builder = builder.get_or_insert_with(|| rbl_analysis::waveform::Builder::new(stream.sample_rate()));
-                builder.push(&head[fed..]);
-                fed = head.len();
-            }
-            if head.len() > cap {
-                head.truncate(cap);
-                head.shrink_to_fit();
-                past_head = true;
-            }
-        }
-        if let (Some(drawing), Some(builder)) = (drawing, builder.as_ref()) {
-            if shown.elapsed() >= DRAWING_INTERVAL {
-                (drawing.publish)(builder.snapshot(expected));
-                shown = std::time::Instant::now();
-            }
-        }
-    }
-    // All of it, while the tempo, key and phrases are worked out.
-    if let (Some(drawing), Some(builder)) = (drawing, builder.as_ref()) {
-        (drawing.publish)(builder.snapshot(builder.samples()));
-    }
-    if head.is_empty() {
-        return Err(decode_error(&rbl_audio::AudioError::Unsupported("decoded no samples".into())));
-    }
-    let rate = stream.sample_rate();
-    let audio = rbl_audio::Audio { samples: head, sample_rate: rate, source_channels: stream.source_channels() };
-    let mut analysis = run(&audio.samples,rate,!past_head)?;
-    let waves = rekordbox_waves(creator.finish());
-    let Some(builder) = builder.filter(|_| past_head) else {
-        return Ok((analysis, waves, audio.duration_secs()));
-    };
-    #[allow(clippy::cast_precision_loss, reason = "a sample count well inside f64's exact range")]
-    let duration_secs = builder.samples() as f64 / f64::from(rate.max(1));
-    analysis.peak = analysis.peak.max(builder.peak());
-    analysis.tempo.extend_to(duration_secs);
-    analysis.waveform = builder.finish();
-    Ok((analysis, waves, duration_secs))
-}
-
-/// The analyser's waveforms as the file author takes them: the same payloads.
-fn rekordbox_waves(waves: rbl_analysis::wave_creator::Waves) -> rbl_anlz::RekordboxWaves {
-    rbl_anlz::RekordboxWaves {
-        pwav: waves.pwav,
-        pwv2: waves.pwv2,
-        pwvc: waves.pwvc,
-        pwv3: waves.pwv3,
-        pwv4: waves.pwv4,
-        pwv5: waves.pwv5,
-        pwv6: waves.pwv6,
-        pwv7: waves.pwv7,
-    }
+    rbl_library::analysis::analyse_file_with(path, head_secs, drawing, |error| decode_error(&error), run)
 }
 
 /// Prepare a loose file for a USB-only export. All work stays in memory;
@@ -971,6 +866,47 @@ mod tests {
         state.set_library(reloaded, false, None, 0, location);
         assert_eq!(state.registered_analysis(&track), None, "the reloaded index has it, so the note is dropped");
         assert_eq!(read(&state.library().unwrap()), written);
+    }
+
+    /// `tracks analyze` keeps what the window's Analyze Track keeps: the
+    /// same three files byte for byte, and the same row.
+    #[test]
+    fn the_command_line_keeps_the_analysis_the_window_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, location) = unanalysed_click_track(dir.path());
+        let library = state.library().unwrap();
+        let editor = crate::grid::GridEditor::at(&dir.path().join("editor"));
+        let track = rbl_db::fixture::track_id(0);
+        let db = |mode| rbl_db::Library::open(location.clone(), mode).unwrap();
+        // Everything kept, and then the track as it was before.
+        let take = |relative: &str| {
+            let dat = rbl_anlz::resolve(&location.share_root, relative);
+            let files = [dat.clone(), rbl_anlz::sibling(&dat, "EXT"), rbl_anlz::sibling(&dat, "2EX")].map(|path| {
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::remove_file(path).unwrap();
+                bytes
+            });
+            let db = db(rbl_db::OpenMode::ReadWrite);
+            let row: (i64, i64, String, String, i64) = db.connection().query_row(
+                "SELECT c.BPM, c.Analysed, k.ScaleName, c.AnalysisDataPath, c.Length FROM djmdContent c \
+                 JOIN djmdKey k ON k.ID = c.KeyID WHERE c.ID = ?1",
+                [&track], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap();
+            db.connection().execute(
+                "UPDATE djmdContent SET Analysed = 0, AnalysisDataPath = '', BPM = 0, KeyID = '' WHERE ID = ?1", [&track]).unwrap();
+            (files, row)
+        };
+
+        let window = analyse_and_save(&state, &library, &location.share_root, &track, rbl_analysis::AnalysisPreset::Rbxport,
+            &AnalysisSettings::default(), &editor, None).expect("analysed");
+        let window = take(&window.analysis_path);
+
+        let settings = rbl_library::analysis::Settings::default();
+        let analysed = rbl_library::analysis::analyse(&dir.path().join("click.wav"), &settings.options().unwrap()).unwrap();
+        let kept = state.core().keep_analysis(&rbl_library::NoHost, &track, &analysed, &settings, None, &|_| {}).expect("kept");
+        let command = take(&kept.after.analysis_path);
+
+        assert_eq!(command.1, window.1);
+        assert!(command.0 == window.0, "the analysis files differ");
     }
 
     /// wbx-43 review A: an analysis is not saved while Library Protection is

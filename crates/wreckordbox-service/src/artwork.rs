@@ -345,6 +345,15 @@ fn cover(path: &Path, staged: Option<&Path>) -> Gathered {
     }
 }
 
+/// The cover of the file at `path`, staged at `staged` with its extension;
+/// `None` when it has none that can be read within the deadline.
+pub(crate) fn staged_cover(path: &Path, staged: &Path) -> Option<PathBuf> {
+    match read_one(path.to_path_buf(), Some(staged.to_path_buf()), deadline()) {
+        Gathered::Cover(staged) => staged,
+        _ => None,
+    }
+}
+
 /// The mount points this process sees, longest first; empty where the
 /// mount table cannot be read without touching the mounts themselves
 /// (then every file counts as on one disk).

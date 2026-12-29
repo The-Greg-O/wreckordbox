@@ -748,6 +748,18 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::track_analyze::TRACKS_ANALYZE => {
+                // The files are decoded with the Library free; only finding
+                // the tracks and keeping the results take it.
+                let (result, changed) =
+                    crate::track_analyze::answer(&self.stems, &request.args, &|f| {
+                        self.with_library(|library| f(library))
+                    })?;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
             crate::file_tags::TRACKS_FILE_TAGS => {
                 crate::file_tags::answer(&request.args, &|f| {
                     self.with_library(|library| f(library))
