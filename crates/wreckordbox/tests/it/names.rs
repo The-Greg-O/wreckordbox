@@ -282,24 +282,22 @@ fn proposing_records_facts_that_wait_in_review_and_changes_no_track() {
         proposed["run"]["source"],
         json!({"kind": "tool", "name": "names"})
     );
-    // Titles and artists; the label and nothing else is left out.
+    // Titles, artists and the label: `label` is a built-in kind, so nothing is left out.
     let facts = proposed["proposed"].as_array().unwrap();
-    assert_eq!(facts.len(), 5, "{proposed}");
+    assert_eq!(facts.len(), 6, "{proposed}");
     assert!(facts.iter().all(|f| f["fact"].is_i64()));
-    assert_eq!(
-        proposed["skipped"],
-        json!([{"track": id(3), "field": "label", "proposed": "Tin Owl", "because": "no_kind"}])
-    );
-    assert_eq!(proposed["label_kind"], false);
-    let note = proposed["note"].as_str().unwrap();
     assert!(
-        note.contains("1 label fix was reported and not proposed"),
-        "{note}"
+        facts
+            .iter()
+            .any(|f| f["track"] == id(3) && f["field"] == "label" && f["proposed"] == "Tin Owl"),
+        "{proposed}"
     );
+    assert_eq!(proposed["skipped"], json!([]));
+    assert_eq!(proposed["label_kind"], true);
 
     // They wait in Review, with the rule and the evidence in words.
     let rows = waiting(&s);
-    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert_eq!(rows.len(), 6, "{rows:?}");
     let aria = rows
         .iter()
         .find(|row| row["track"] == id(3) && row["field"] == "artist")
@@ -321,7 +319,7 @@ fn proposing_records_facts_that_wait_in_review_and_changes_no_track() {
     assert_eq!(ok(&s, &["tracks", "show", &id(3)]), before);
     let shown = ok(&s, &["runs", "show", &run.to_string()]);
     assert!(
-        shown.to_string().contains("Name style: propose 5 fixes"),
+        shown.to_string().contains("Name style: propose 6 fixes"),
         "{shown}"
     );
 }
@@ -341,8 +339,8 @@ fn proposing_twice_proposes_nothing_new() {
         .iter()
         .filter(|one| one["because"] == "already_proposed")
         .count();
-    assert_eq!(already, 5, "{again}");
-    assert_eq!(waiting(&s).len(), 5);
+    assert_eq!(already, 6, "{again}");
+    assert_eq!(waiting(&s).len(), 6);
     assert_eq!(ok(&s, &["runs", "list"]), runs, "no Run was made");
     let text = s.cli(&["names", "check", "--propose"]).stdout;
     assert!(text.starts_with("Nothing new to propose"), "{text}");
@@ -379,14 +377,14 @@ fn only_the_named_tracks_are_proposed_and_a_run_is_joined() {
     let proposed = check(&s, &["--propose", "--run", &run.to_string(), &id(3)]);
     assert_eq!(proposed["created_run"], false);
     assert_eq!(proposed["run"]["id"], run);
-    assert_eq!(proposed["proposed"].as_array().unwrap().len(), 1);
+    // Its artist and its label.
+    assert_eq!(proposed["proposed"].as_array().unwrap().len(), 2);
     let rows = waiting(&s);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["track"], id(3));
-    assert_eq!(
-        rows[0]["source"],
-        json!({"kind": "agent", "name": "tidier"})
-    );
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert_eq!(row["track"], id(3));
+        assert_eq!(row["source"], json!({"kind": "agent", "name": "tidier"}));
+    }
 
     // The same value from another proposer is not proposed beside it.
     let again = check(&s, &["--propose", &id(3)]);
@@ -423,8 +421,8 @@ fn the_check_and_the_proposing_work_with_library_protection_on() {
     let checked = check(&s, &[]);
     assert_eq!(checked["total"], 9);
     let proposed = check(&s, &["--propose"]);
-    assert_eq!(proposed["proposed"].as_array().unwrap().len(), 5);
-    assert_eq!(waiting(&s).len(), 5);
+    assert_eq!(proposed["proposed"].as_array().unwrap().len(), 6);
+    assert_eq!(waiting(&s).len(), 6);
 
     // Accepting is the Library change, and that is what is refused.
     let listing = ok(&s, &["review", "waiting"]);

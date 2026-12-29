@@ -123,7 +123,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 0bac49099abf00c5 -->
+<!-- guide-content: ffdfea3b21d065f5 -->
 
 ## Rules that bind you
 
@@ -2402,7 +2402,7 @@ writes a name the proposed way is not told of the tracks that do not).
     "codes": ["stray_spaces"], "why": "stray spaces: at the end, doubled", "confidence": 1.0},
    {"track": "10007", "field": "artist", "value": "Aria Vex", "proposed": "ARIA VEX",
     "codes": ["two_spellings"], "why": "written ARIA VEX on 5 other tracks, Aria Vex here", "confidence": 0.8}],
- "proposals_total": 2, "label_kind": false}
+ "proposals_total": 2, "label_kind": true}
 ```
 
 A finding is about one track's field (`value` is the field as the Library
@@ -2431,12 +2431,12 @@ and a spelling in one artist field are one proposal, since two proposals for
 one field could not both be accepted). At most 200 are listed;
 `proposals_total` counts all.
 
-A label is the Library's Label field. Where a text kind `label` is declared
-(`facts kinds`; `label_kind` says), a track whose Label field is empty is
-given its standing `label` Fact instead.
+A label is the Library's Label field. `label` is a built-in text kind
+(`facts kinds`; `label_kind` says whether it can be used here), so a track
+whose Label field is empty is given its standing `label` Fact instead.
 
 **`--propose`** (`[--dry-run] [--run N] [--source ...] [--description ...]`)
-records each proposal as a Fact of the kind `title` or `artist`, with the
+records each proposal as a Fact of the kind `title`, `artist` or `label`, with the
 rule and the evidence as its reason (`Name style: written ARIA VEX on 5 other
 tracks, Aria Vex here`) and a confidence of 1 for spaces, 0.95 for a mix
 name and 0.8 for the rest (the least sure of a proposal's fixes). The Facts
@@ -2451,17 +2451,15 @@ propose" do not refuse it. Without `--run` it is one Run of its own, by
  "proposed": [{"track": "10007", "field": "title", "value": "Quiet  Room ", "proposed": "Quiet Room",
                "codes": ["stray_spaces"], "confidence": 1.0,
                "reason": "Name style: stray spaces: at the end, doubled", "fact": 31}],
- "skipped": [{"track": "10003", "field": "label", "proposed": "Tin Owl", "because": "no_kind"}],
- "remaining": 0, "label_kind": false,
- "note": "1 label fix was reported and not proposed: no text kind `label` is declared, so there is no Fact to record it as"}
+ "skipped": [{"track": "10003", "field": "label", "proposed": "Tin Owl", "because": "already_proposed"}],
+ "remaining": 0, "label_kind": true}
 ```
 
 `skipped` names each proposal not recorded and why: `already_proposed` (the
 same value already waits for that track, from any source), `rejected` (the
 DJ rejected that value for that track, from any source: it is never proposed
 again, though `names check` still reports the finding), `no_kind` (an album
-fix always; a label fix while no text kind `label` is declared: reported
-only). So proposing twice proposes nothing new, and with nothing new to
+fix always; a label fix where `label_kind` is false: reported only). So proposing twice proposes nothing new, and with nothing new to
 record no Run is made (`run` is null). At most 500 Facts are recorded a
 call; `remaining` counts what the next call will propose. An unknown track
 is refused (`track_not_found`), and so is a Library hosted on a Stick
