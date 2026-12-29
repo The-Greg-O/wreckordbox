@@ -21,6 +21,7 @@
  *   save (held before they change anything).
  * - `__holdCueReads(id | null)` / `__releaseCueReads()`: reads of a track's
  *   cues (one track, or every track with `null`) wait, as a slow read.
+ * - `__holdGridReads()` / `__releaseGridReads()`: reads of any track's grid wait.
  * - `__holdGridWrites()` / `__releaseGridWrites()`, `__failGridWrites(message
  *   | null)`, `__gridWrites(kind?)`: the same for grid edits (counted by kind).
  * - `__gridBeatsOf(id)`: the whole grid; `__undoLabels()`: the shared
@@ -67,6 +68,7 @@ export function mockCueHooks(source: MockCueSource) {
   const cueReads = new Gate();
   let heldReadTrack: string | null = null;
   const gridGate = new Gate();
+  const gridReads = new Gate();
   const put = (track: string, cues: readonly Cue[]) => {
     const list = source.cuesOf(track);
     list.splice(0, list.length, ...cues.map((cue) => ({ ...cue })));
@@ -91,6 +93,8 @@ export function mockCueHooks(source: MockCueSource) {
     more.__releaseCueWrites = () => cueWrites.release();
     more.__holdCueReads = (track: string | null) => { heldReadTrack = track; cueReads.hold(); };
     more.__releaseCueReads = () => { heldReadTrack = null; cueReads.release(); };
+    more.__holdGridReads = () => gridReads.hold();
+    more.__releaseGridReads = () => gridReads.release();
     more.__holdGridWrites = () => gridGate.hold();
     more.__releaseGridWrites = () => gridGate.release();
     more.__failGridWrites = (message: string | null) => { failingGrid = message; };
@@ -109,6 +113,8 @@ export function mockCueHooks(source: MockCueSource) {
     /** Waits while reads of `track`'s cues are held. */
     readGate: (track: string): Promise<void> =>
       (heldReadTrack === null || heldReadTrack === track ? cueReads.pass() : Promise.resolve()),
+    /** Waits while grid reads are held. */
+    gridReadGate: (): Promise<void> => gridReads.pass(),
     /** Counts a grid write, waits while they are held, and answers its refusal or `null`. */
     gridWrite: async (kind: string): Promise<string | null> => {
       gridWrites += 1;

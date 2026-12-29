@@ -1690,7 +1690,6 @@ export const Player = memo(function Player({
       case "load": onLoadSelected?.(); break;
       case "analyse": if (track) onAnalyse?.(track.id, track.title); break;
       case "protection": onOpenProtection?.(); break;
-      case "unlock": gridEditor.toggleLock(); break;
       default: break;
     }
   });

@@ -124,6 +124,14 @@
 .bpm[data-tapping] { border-color: var(--role-accent, var(--c-accent)); }
 .bpm:disabled { opacity: 0.45; }
 .button[aria-pressed="true"] { border-color: var(--role-accent, var(--c-accent)); color: var(--role-text-bright, var(--c-text)); }
+/* The label it is not showing, laid out unseen: the button keeps one width. */
+.checked::after {
+  content: attr(data-other-label);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
 .key {
   margin-left: var(--s-shell-space-3);
   padding: 0 var(--s-shell-space-2);

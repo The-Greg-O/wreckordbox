@@ -10,7 +10,7 @@
  */
 
 /** What the DJ can press to lift the reason. */
-export type GridOffAction = "load" | "analyse" | "protection" | "unlock";
+export type GridOffAction = "load" | "analyse" | "protection";
 
 export interface GridOff {
   /** A short sentence, shown beside the controls and as their tooltip. */
@@ -18,6 +18,13 @@ export interface GridOff {
   action: GridOffAction | null;
   /** The action's button. */
   actionLabel: string | null;
+  /**
+   * Said in the tooltips alone. A note beside the controls can wrap them onto
+   * a second line and move everything below, so a reason that comes and goes
+   * as the DJ works a track (its grid being read, the DJ's own lock, which
+   * the checked button already says and lifts) shows none.
+   */
+  quiet: boolean;
 }
 
 export interface GridOffState {
@@ -47,7 +54,8 @@ export interface GridOffState {
   locked: boolean;
 }
 
-const say = (text: string, action: GridOffAction | null = null, actionLabel: string | null = null): GridOff => ({ text, action, actionLabel });
+const say = (text: string, action: GridOffAction | null = null, actionLabel: string | null = null): GridOff => ({ text, action, actionLabel, quiet: false });
+const quietly = (text: string): GridOff => ({ ...say(text), quiet: true });
 
 export function gridOffReason(s: GridOffState): GridOff | null {
   if (!s.hasTrack) {
@@ -63,7 +71,7 @@ export function gridOffReason(s: GridOffState): GridOff | null {
       ? say("Not analysed yet, so there is no beat grid", "analyse", "Analyse now")
       : say("Not analysed yet, so there is no beat grid");
   }
-  if (!s.gridRead) return say("Reading this track's beat grid…");
+  if (!s.gridRead) return quietly("Reading this track's beat grid…");
   if (!s.hasGrid) {
     return s.canAnalyse
       ? say("This track has no beat grid", "analyse", "Analyse now")
@@ -75,6 +83,6 @@ export function gridOffReason(s: GridOffState): GridOff | null {
       ? say("Library Protection is on", "protection", "Turn off in Preferences")
       : say("Library Protection is on: turn it off in Preferences to edit the grid");
   }
-  if (s.locked) return say("Grid is checked and locked", "unlock", "Unlock to edit");
+  if (s.locked) return quietly("Grid is checked and locked: press Unlock to edit it");
   return null;
 }
