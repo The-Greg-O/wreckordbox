@@ -24,6 +24,7 @@ mod lyrics;
 mod lyrics_fetch;
 mod mutants;
 mod mytag_edits;
+mod names;
 mod playlist_edits;
 mod playlist_making;
 mod project;
@@ -194,6 +195,12 @@ enum Commands {
     Mutants {
         #[command(subcommand)]
         command: mutants::MutantCommands,
+    },
+    /// Check the Library against the Name style, and propose the certain
+    /// fixes as Facts for Review. Never changes the Library.
+    Names {
+        #[command(subcommand)]
+        command: names::NamesCommands,
     },
     /// The Intake and Problems queues: tracks with no Prep colour, tracks
     /// marked Problem, and what each still needs.
@@ -664,6 +671,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
         }
         Commands::Intake { command, .. } => {
             print(&intake::run(&mut connect(&config)?, cli.json, command)?);
+        }
+        Commands::Names { command } => {
+            print(&names::run(&mut connect(&config)?, cli.json, command)?);
         }
         Commands::Intensity { command } => {
             print(&intensity::run(&mut connect(&config)?, cli.json, command)?);

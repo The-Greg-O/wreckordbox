@@ -391,6 +391,27 @@ pub fn catalogue() -> Vec<Tool> {
         vec!["ids"],
     );
     b.read(
+        "read_names_check",
+        "names.check",
+        "Every departure from the Name style (`wreckordbox names check`; the style is in the agent \
+         guide, `read_guide` section `name-style`): `two_spellings` (one artist or label written more \
+         than one way), `joiner` (separate artists joined otherwise than by `, `), `stray_spaces`, \
+         `mix_name_case`, `country_suffix`, `same_artists_other_order`, `maybe_same_label`. With `ids` \
+         only what those tracks depart in, still checked against the whole Library: use it on a newly \
+         imported track. `findings` are most certain first, each with its `why` and, where the fix is \
+         certain, `proposed`; `counts` is per code; `proposals` is the one value each track's field \
+         would be given, which `change_names_propose` records for Review.",
+        vec![
+            (
+                "ids",
+                texts("Only what concerns these tracks. Left out: the whole Library."),
+            ),
+            ("limit", integer("The most findings to answer (default 100, at most 500).")),
+            ("offset", integer("Findings to pass over first: `next_offset` of the answer before.")),
+        ],
+        vec![],
+    );
+    b.read(
         "read_tracks_query",
         "tracks.query",
         "Tracks by any field, MyTag or playlist, a page at a time; every argument given must hold \
@@ -1436,6 +1457,28 @@ pub fn catalogue() -> Vec<Tool> {
             ("reason", text("Optional plain-text reason (up to 500 characters) for every Fact that does not say.")),
         ],
         vec!["facts"],
+        json!({}),
+    );
+    b.add(
+        "change_names_propose",
+        "names.propose",
+        Effect::Sidecar,
+        Who::InArgs,
+        "Records each certain Name style fix `read_names_check` proposes as a `title` or `artist` Fact \
+         (a `label` Fact where a text kind `label` is declared), with the rule and the evidence as its \
+         reason, in one Run (`wreckordbox names check --propose`). The Facts wait in Review for the DJ: \
+         nothing is written to the Library, and Library Protection does not refuse it. A fix that \
+         already waits, or whose value the DJ rejected, is not recorded again (`skipped` says which and \
+         why); with nothing new to record no Run is made. At most 500 a call; `remaining` counts the \
+         rest. `dry_run` says what would be recorded and records nothing.",
+        vec![
+            (
+                "ids",
+                texts("Only these tracks' fixes. Left out: the whole Library's."),
+            ),
+            ("dry_run", boolean("Say what would be proposed and record nothing.")),
+        ],
+        vec![],
         json!({}),
     );
     b.add(

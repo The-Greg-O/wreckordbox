@@ -43,6 +43,8 @@ mod mutant_reads;
 pub mod mutants;
 pub mod mytag_edits;
 pub mod mytag_projection;
+pub mod name_style;
+pub mod names;
 pub mod native_stems;
 pub mod playlist_edits;
 pub mod playlist_making;
