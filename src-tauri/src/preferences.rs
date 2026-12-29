@@ -16,6 +16,10 @@ pub const WINDOW: &str = "preferences";
 /// title bar, which macOS draws itself — see design/tokens `prefW`, `prefH`.
 const WIDTH: f64 = 798.0;
 const HEIGHT: f64 = 800.0;
+/// The main window's own least size. A tiling compositor gives a window its
+/// tile whatever least size it asks for, and a window that will not get that
+/// narrow is shown squeezed into the tile, text and all.
+const MIN_SIZE: f64 = 360.0;
 
 /// Opens the window on `pane`, or brings the open one to the front and turns
 /// it to that pane.
@@ -84,7 +88,7 @@ pub async fn open_preferences(app: tauri::AppHandle, pane: String) -> AppResult<
             tracing::debug!(url = %payload.url(), event = ?payload.event(), "preferences page load");
         })
         .inner_size(WIDTH, HEIGHT)
-        .min_inner_size(WIDTH, 480.0)
+        .min_inner_size(MIN_SIZE, MIN_SIZE)
         .visible(false)
         .resizable(true)
         .accept_first_mouse(true)

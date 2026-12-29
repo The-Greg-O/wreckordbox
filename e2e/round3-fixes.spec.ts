@@ -2,8 +2,8 @@
  * What the third round of test users still tripped on, in the view shell
  * (each test is the reproduction of one finding, then its fix):
  *
- * 1. Grid controls that are off say why beside them, with the button that
- *    lifts the reason (a locked grid unlocks; Library Protection opens
+ * 1. Grid controls that are off say why, with the button that lifts the
+ *    reason (the checked button unlocks; Library Protection opens
  *    Preferences).
  * 2. Intake's "needs" names each missing thing, the grid can be marked
  *    checked, and a tag save says nothing about a Tag schema.
@@ -43,23 +43,24 @@ async function shot(page: Page, name: string): Promise<void> {
 const top = async (target: Locator) => (await target.boundingBox())!.y;
 
 test.describe("1: grid controls say why they are off", () => {
-  test("a locked grid says so beside the controls and unlocks from there, in the drawer and in Intake", async ({ page }) => {
+  test("a locked grid says so on its button and unlocks from there, in the drawer and in Intake", async ({ page }) => {
     await load(page, `?writable=1&grids=${FOURTH_ROW_ID}:locked`);
     await expect(drawer(page)).toBeVisible();
     const double = gridGroup(page).getByRole("button", { name: "Double grid BPM" });
     await expect(double).toBeDisabled();
-    await expect(reason(page)).toContainText("Grid is checked and locked");
-    await expect(double).toHaveAttribute("title", "Grid is checked and locked");
+    const checked = gridGroup(page).getByTestId("grid-checked");
+    await expect(checked).toHaveText("✓ Checked · Unlock");
+    await expect(double).toHaveAttribute("title", /^Grid is checked and locked/);
     await shot(page, "1-locked-grid-drawer");
 
     // The same row, and the same sentence, under Intake's large player.
     await tab(page, "Intake").click();
-    await expect(reason(page)).toContainText("Grid is checked and locked");
+    await expect(checked).toHaveText("✓ Checked · Unlock");
     await shot(page, "1-locked-grid-intake");
     const bpm = gridGroup(page).getByTestId("intake-grid-bpm");
     const before = Number(await bpm.inputValue());
-    await reason(page).getByRole("button", { name: "Unlock to edit" }).click();
-    await expect(reason(page)).toHaveCount(0);
+    await checked.click();
+    await expect(checked).toHaveText("Mark grid checked");
     await expect(double).toBeEnabled();
     await double.click();
     await expect.poll(async () => Number(await bpm.inputValue())).toBeCloseTo(before * 2, 1);
@@ -117,7 +118,7 @@ test.describe("2: what Intake still needs", () => {
     const checked = gridGroup(page).getByTestId("grid-checked");
     await expect(checked).toHaveText("Mark grid checked");
     await checked.click();
-    await expect(checked).toHaveText("✓ Grid checked");
+    await expect(checked).toHaveText("✓ Checked · Unlock");
     await expect(checked).toHaveAttribute("aria-pressed", "true");
     await expect(needs).not.toHaveText(/grid check/);
     await shot(page, "2-grid-checked");

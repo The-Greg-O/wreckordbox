@@ -37,6 +37,10 @@ export { padTime, useTrackWriteFailures } from "./cueRowShared";
 
 export const INTAKE_PADS = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
 
+/** The checked button's two labels; it is as wide as the wider in both states. */
+const MARK_CHECKED = "Mark grid checked";
+const CHECKED_UNLOCK = "✓ Checked · Unlock";
+
 /** What one press of a nudge moves, as its tooltip says. */
 export const NUDGE_TITLE = (way: "earlier" | "later") =>
   `Shift the grid ${SHIFT_MS} ms ${way} a click or key press. Held: a key repeats ${SHIFT_MS} ms; `
@@ -69,7 +73,8 @@ export interface IntakeCueRowProps {
     canEdit: boolean;
     /**
      * Why the grid buttons are off, when they are (`gridOffReason`): said
-     * beside them and in their tooltips, with the button that lifts it.
+     * in their tooltips and, unless it is `quiet`, beside them with the
+     * button that lifts it.
      */
     off: GridOff | null;
     /** Does `off.action`. */
@@ -226,8 +231,10 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
         </button>
         <button
           type="button"
-          className={styles.button}
+          className={`${styles.button} ${styles.checked}`}
           data-testid="grid-checked"
+          // Sizes the button for either label, so pressing it moves nothing.
+          data-other-label={grid.locked ? MARK_CHECKED : CHECKED_UNLOCK}
           aria-pressed={grid.locked}
           disabled={!grid.canLock}
           title={!grid.canLock ? why || "This track has no beat grid"
@@ -236,9 +243,9 @@ export const IntakeCueRow = memo(function IntakeCueRow({ gridOnly = false, ready
           onKeyDown={noRepeat}
           onClick={grid.toggleLock}
         >
-          {grid.locked ? "✓ Grid checked" : "Mark grid checked"}
+          {grid.locked ? CHECKED_UNLOCK : MARK_CHECKED}
         </button>
-        {grid.off !== null ? (
+        {grid.off !== null && !grid.off.quiet ? (
           <span className={styles.off} data-testid="grid-off-reason" role="note">
             {grid.off.text}
             {grid.off.action !== null && grid.off.actionLabel !== null ? (

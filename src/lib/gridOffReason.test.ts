@@ -13,19 +13,21 @@ describe("gridOffReason", () => {
     expect(gridOffReason(editable)).toBeNull();
   });
 
-  it("explains a locked grid and offers to unlock it", () => {
-    expect(off({ locked: true })).toEqual({ text: "Grid is checked and locked", action: "unlock", actionLabel: "Unlock to edit" });
+  it("explains a locked grid and a grid being read in the tooltips alone: a note would wrap the row", () => {
+    expect(off({ locked: true })).toEqual({ text: "Grid is checked and locked: press Unlock to edit it", action: null, actionLabel: null, quiet: true });
+    expect(off({ gridRead: false })?.quiet).toBe(true);
+    expect(off({ hasGrid: false })?.quiet).toBe(false);
   });
 
   it("names Library Protection and where to turn it off, ahead of the lock", () => {
     expect(off({ readOnly: true, protection: true, locked: true })).toEqual({
-      text: "Library Protection is on", action: "protection", actionLabel: "Turn off in Preferences",
+      text: "Library Protection is on", action: "protection", actionLabel: "Turn off in Preferences", quiet: false,
     });
     expect(off({ readOnly: true, protection: true, canOpenProtection: false })?.text).toContain("turn it off in Preferences");
   });
 
   it("says rekordbox is running when that is what refuses edits", () => {
-    expect(off({ readOnly: true })).toEqual({ text: "rekordbox is running: quit it to edit the grid", action: null, actionLabel: null });
+    expect(off({ readOnly: true })).toEqual({ text: "rekordbox is running: quit it to edit the grid", action: null, actionLabel: null, quiet: false });
   });
 
   it("offers to load the selected track when nothing is loaded", () => {

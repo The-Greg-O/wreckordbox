@@ -27,6 +27,7 @@ import {
   selectedTracks, type CursorMove, type ExtendMove, type SelectionState,
 } from "@/lib/selection";
 import { ContextMenu } from "@/components/ContextMenu";
+import { TrackContextMenu } from "./TrackContextMenu";
 import {
   deleteKeyAction, deviceTrackMenu, MISSING_TRACK_MENU, MISSING_TRACK_TITLE, trackMenuFor, type MenuTarget,
 } from "@/lib/contextMenus";
@@ -2742,7 +2743,10 @@ export const TrackTable = memo(function TrackTable({
           onClose={() => setTrackMenu(null)}
         />
       ) : trackMenu ? (
-        <ContextMenu
+        <TrackContextMenu
+          // The shell's list only: a split shows its progress in the shell's status line.
+          track={look && trackMenu.row.missing !== true && !hasLooseId(selection.ids) ? trackMenu.row : null}
+          selected={selection.ids.size}
           x={trackMenu.x}
           y={trackMenu.y}
           rows={trackMenu.row.missing === true

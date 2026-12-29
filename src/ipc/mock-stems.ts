@@ -9,6 +9,8 @@
  * URL: `?stems=<id>:current,<id>:stale` seeds Stems; `?stemsDelay=<ms>`
  * (default 1500) is how long a split takes.
  *
+ * `?stemsEngine=missing` is a computer without the separation engine.
+ *
  * Hooks: `__stemsRuns(id?)` (separations the fake engine was asked for),
  * `__stemsReads()` (status reads), `__holdStems()` / `__releaseStems()`
  * (a split finishes only once released), `__failStems(message | null)`
@@ -85,6 +87,7 @@ export function createMockStems(deps: {
       separating: job?.id ?? other,
       unavailable: deps.hasFile(id) ? null : { code: "track_file_missing", message: `the audio file of track ${id} is missing` },
       audio: !deps.hasFile(id) ? "missing" : unchecked.has(id) ? "unchecked" : "checked",
+      engineMissing: params.get("stemsEngine") === "missing" ? "The separation engine is not installed on this computer." : null,
     });
   };
 

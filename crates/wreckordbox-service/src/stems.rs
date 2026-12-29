@@ -664,6 +664,28 @@ impl Stems {
 }
 
 impl Stems {
+    /// Why the separation engine cannot be started, when its program is not
+    /// on this computer. Looks for the file only; starts nothing.
+    pub(crate) fn engine_missing(&self) -> Option<String> {
+        let Some(program) = self.command.first().map(Path::new) else {
+            return Some("no separation engine is configured".to_owned());
+        };
+        // As starting it would look: a bare name on the PATH, else the path.
+        let there = if program.components().count() > 1 {
+            program.is_file()
+        } else {
+            std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
+            })
+        };
+        (!there).then(|| {
+            format!(
+                "The separation engine is not installed on this computer: there is no {}. Set {SEPARATION_COMMAND_ENV} to the command that runs it.",
+                program.display()
+            )
+        })
+    }
+
     /// As [`fingerprint`], read now on this thread, and kept as evidence of
     /// what the file holds, so showing the track later needs no read
     /// (`audio_check`). For commands the DJ starts, with nothing held.

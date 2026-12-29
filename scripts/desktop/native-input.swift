@@ -37,9 +37,38 @@ func wait(_ condition: () -> Bool) -> Bool {
     for _ in 0..<80 { if condition() { return true }; RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1)) }
     return false
 }
+/// Where a drag in progress began, and whether the runner has stopped it.
+let dragLock = NSLock()
+var dragStart: CGPoint?
+var dragStopped = false
 func mouse(_ type: CGEventType, _ at: CGPoint) {
+    dragLock.lock(); defer { dragLock.unlock() }
+    // The stop handler has the pointer now, and ends this process.
+    if dragStopped { return }
+    if type == .leftMouseDown { dragStart = at }
+    post(type,at)
+    if type == .leftMouseUp { dragStart = nil }
+}
+func post(_ type: CGEventType, _ at: CGPoint) {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left) else { fail("Cannot create mouse event") }
     event.post(tap: .cghidEventTap)
+}
+/// The runner stops a drag that takes too long. Left alone, the button would
+/// stay down and the files would drop on whatever is clicked next, so take
+/// them back to where they were picked up, which changes nothing.
+func releaseWhenStopped() -> DispatchSourceSignal {
+    signal(SIGTERM,SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal:SIGTERM,queue:.global())
+    source.setEventHandler {
+        dragLock.lock(); dragStopped = true; let start = dragStart; dragLock.unlock()
+        if let start {
+            for _ in 0..<5 { post(.leftMouseDragged,start); Thread.sleep(forTimeInterval:0.1) }
+            post(.leftMouseUp,start); Thread.sleep(forTimeInterval:0.3)
+        }
+        fail("Stopped before the drag finished")
+    }
+    source.resume()
+    return source
 }
 func setFrame(_ window: AXUIElement, _ position: CGPoint, _ dimensions: CGSize) {
     var p = position; var s = dimensions
@@ -120,6 +149,7 @@ let start = CGPoint(x:origin.x+min(itemSize.width/2,150),y:origin.y+itemSize.hei
 let destination = CGPoint(x: appOrigin.x+x, y:appOrigin.y+finalSize.height-viewport+y)
 requireUncovered(start,finder.processIdentifier,"The Finder drag source")
 requireUncovered(destination,pid,"The drop target")
+let stop = releaseWhenStopped()
 mouse(.mouseMoved,start); Thread.sleep(forTimeInterval:0.15)
 mouse(.leftMouseDown,start); Thread.sleep(forTimeInterval:0.2)
 for step in 1...45 {
@@ -135,5 +165,6 @@ if cancel {
     Thread.sleep(forTimeInterval:0.1)
 }
 mouse(.leftMouseUp,destination)
+stop.cancel()
 Thread.sleep(forTimeInterval:0.7)
 print("{\"nativeDrag\":true,\"cancelled\":\(cancel),\"files\":\(files.count)}")
