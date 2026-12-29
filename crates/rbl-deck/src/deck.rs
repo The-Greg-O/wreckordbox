@@ -277,7 +277,15 @@ impl Worker {
     fn handle(&mut self, command: Command) -> bool {
         match command {
             Command::Load { request, path } => self.load(request, &path),
-            Command::Seek(frame, previous) => self.seek(frame, previous),
+            Command::Seek(frame, previous) => {
+                // One already replaced is not carried out: it would move the
+                // playhead back to where the DJ no longer is, stop the deck if
+                // that was the end, and decode the old place's audio under the
+                // new seek's generation.
+                if !self.clock.take_seek() {
+                    self.seek(frame, previous);
+                }
+            }
             Command::ScrubBegin => self.scrub_begin(),
             Command::ScrubTo(frame, pre_roll, at) => self.scrub_to(frame, pre_roll, at),
             Command::ScrubEnd => self.scrub_end(),
@@ -369,6 +377,7 @@ impl Worker {
             Ok(streamer) => {
                 let total = streamer.total_frames();
                 self.generation = self.clock.bump_generation();
+                self.clock.set_landed(self.generation);
                 self.clock.set_pre_roll(0);
                 self.clock.set_position(0);
                 self.head = 0.0;
@@ -452,6 +461,7 @@ impl Worker {
         self.forget_loop_audio();
         self.restart_stretch();
         self.generation = self.clock.bump_generation();
+        self.clock.set_landed(self.generation);
         if already_failed {
             return;
         }
@@ -645,6 +655,7 @@ impl Worker {
                 // trusting the ring at the same instant. Bumping again here
                 // would start a second changeover for one seek.
                 self.generation = self.clock.generation();
+                self.clock.set_landed(self.generation);
             }
             Err(e) => {
                 self.clock.set_position(previous);
@@ -709,6 +720,7 @@ impl Worker {
         self.streamer = None;
         self.forget_loop_audio();
         self.generation = self.clock.bump_generation();
+        self.clock.set_landed(self.generation);
         self.clock.set_loaded(false);
         self.clock.set_load_id(0);
         self.clock.set_pre_roll(0);
@@ -731,6 +743,7 @@ impl Worker {
         // The blocks already in flight belong to normal playback and are at the
         // wrong place and the wrong speed; a new generation drops them.
         self.generation = self.clock.bump_generation();
+        self.clock.set_landed(self.generation);
         // The window is read from wherever the streamer is sent, and the end
         // of the drag seeks from there.
         self.forget_input();
