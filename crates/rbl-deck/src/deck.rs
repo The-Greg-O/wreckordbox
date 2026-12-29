@@ -625,13 +625,15 @@ impl Worker {
             Ok(landed) => {
                 let ended = streamer.finished();
                 self.failed = false;
-                self.clock.set_end_of_stream(ended);
                 if ended {
                     // A deliberate seek is not natural play-out: it must
                     // not trigger continuous-play or repeat in the window.
+                    // Stopped before the end is announced, or the callback
+                    // could take it for one in between.
                     self.clock.set_playing(false);
                     self.clock.set_start_in(0);
                 }
+                self.clock.set_end_of_stream(ended);
                 // The position first, then the generation: the callback reads
                 // them in that order, and must never take a new generation's
                 // blocks while still believing the old position.

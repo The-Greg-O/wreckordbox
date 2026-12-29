@@ -2048,7 +2048,7 @@ fn boundary_seeks_and_jumps_leave_a_stopped_retryable_deck() {
                 );
                 assert!(
                     !h.engine.snapshot().a.played_out,
-                    "a deliberate end seek must not auto-advance"
+                    "a deliberate end seek must not auto-advance: action {action}, playing {playing}"
                 );
                 h.engine.play(Deck::A);
                 let deadline = Instant::now() + Duration::from_secs(5);

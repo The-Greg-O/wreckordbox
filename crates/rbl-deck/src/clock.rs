@@ -213,9 +213,18 @@ impl DeckClock {
         self.position.load(Ordering::Relaxed)
     }
 
-    /// Written by the audio callback, once per callback.
+    /// Puts the playhead somewhere: a load, a seek, the end of a drag.
     pub fn set_position(&self, frames: u64) {
         self.position.store(frames, Ordering::Relaxed);
+    }
+
+    /// Written by the audio callback, once per callback, from the position it
+    /// read when it began. A seek that moved the playhead in between wins:
+    /// a stopped deck gets no later callback to put it right.
+    pub fn advance_position(&self, from: u64, to: u64) {
+        let _ = self
+            .position
+            .compare_exchange(from, to, Ordering::Relaxed, Ordering::Relaxed);
     }
 
     pub fn total(&self) -> u64 {
@@ -366,6 +375,17 @@ mod tests {
         assert_eq!(snapshot.position_frames, 0);
         assert!(!snapshot.playing);
         assert!(!snapshot.loaded);
+    }
+
+    #[test]
+    fn a_seek_during_a_callback_keeps_the_playhead() {
+        let clock = DeckClock::default();
+        let from = clock.position();
+        clock.set_position(9_000);
+        clock.advance_position(from, 512);
+        assert_eq!(clock.position(), 9_000);
+        clock.advance_position(9_000, 9_512);
+        assert_eq!(clock.position(), 9_512);
     }
 
     #[test]
