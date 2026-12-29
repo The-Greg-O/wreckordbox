@@ -215,7 +215,10 @@ mod tests {
                 .collect();
             fs::write(folder.join("ANLZ0000.DAT"), bytes).unwrap();
         }
-        let files = walk(&tree).iter().filter(|(path, _)| path.is_file()).count();
+        let files = walk(&tree)
+            .iter()
+            .filter(|(path, _)| path.is_file())
+            .count();
         let workers = std::thread::available_parallelism()
             .map_or(2, usize::from)
             .min(files);
