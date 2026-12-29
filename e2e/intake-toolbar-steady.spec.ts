@@ -8,6 +8,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { player, seedShell } from "./compactPlayer";
 
+// Use the built mock on Playwright's preview server.
+test.use({ baseURL: `http://localhost:${(Number(process.env.E2E_PORT) || 1420) + 1}` });
+
 const gridGroup = (page: Page) => player(page).getByRole("group", { name: "Beat grid" });
 const checked = (page: Page) => gridGroup(page).getByTestId("grid-checked");
 const queue = (page: Page) => page.getByRole("listbox", { name: "Intake queue" });
