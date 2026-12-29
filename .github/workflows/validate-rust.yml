@@ -230,10 +230,11 @@ jobs:
             echo "No affected package in this half."
             exit 0
           fi
-          # Hosted shell tests invoke this executable, including narrowed PR runs.
-          if [[ " ${packages[*]} " == *" rbxport "* ]]; then
-            cargo build -p wreckordbox
-          fi
+          # The app shell's and the MCP server's tests run this executable, and
+          # `cargo test` of those packages alone does not build it.
+          case " ${packages[*]} " in
+            *" rbxport "*|*" wreckordbox-mcp "*) cargo build -p wreckordbox ;;
+          esac
           # Examples are only built, never run, by `cargo test`; Clippy's
           # --all-targets already checks that they compile, and building them
           # cost ~8 GB of disk per job. Doctests need their own invocation.

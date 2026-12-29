@@ -25,14 +25,14 @@ use parking_lot::{Condvar, Mutex};
 
 #[derive(Default)]
 struct Points {
-    /// Armed points: whether a writer stands there, whether it may go.
+    /// Armed points: how many writers stand there, whether they may go.
     armed: BTreeMap<String, Point>,
     failures: BTreeSet<String>,
 }
 
 #[derive(Default, Clone, Copy)]
 struct Point {
-    reached: bool,
+    standing: usize,
     released: bool,
 }
 
@@ -45,7 +45,8 @@ pub const EXPORT_CONFIRMED: &str = "export.confirmed";
 pub const SHUTDOWN_CLOSED: &str = "shutdown.closed";
 
 /// A backup's compression worker is about to write to the backup folder
-/// (each write it makes checks the Stick first; wbx-45.14, round 1).
+/// (each write it makes checks the Stick first; wbx-45.14, round 1). Every
+/// worker is held here, not only the first: see [`Armed::reached_by`].
 pub const BACKUP_COMPRESSING: &str = "backup.compressing";
 
 /// A playlist export to a Stick has let the Library go and not yet begun
@@ -102,7 +103,7 @@ pub fn point(name: &str, scope: &Path) {
     let Some(state) = points.as_mut().and_then(|p| p.armed.get_mut(name)) else {
         return;
     };
-    state.reached = true;
+    state.standing += 1;
     CHANGED.notify_all();
     loop {
         match points.as_ref().and_then(|p| p.armed.get(name)) {
@@ -116,12 +117,12 @@ pub fn point(name: &str, scope: &Path) {
     CHANGED.notify_all();
 }
 
-/// Whether a test has armed `name` for `scope` and no writer stands there
-/// yet (cheap when nothing is armed): for a writer that holds only once a
+/// Whether a test has armed `name` for `scope` and not released it yet
+/// (cheap when nothing is armed): for a writer that holds only once a
 /// condition of its own is met.
 pub fn is_armed(name: &str, scope: &Path) -> bool {
     ANY.load(Ordering::Acquire)
-        && with(|p| p.armed.get(&key(name, scope)).is_some_and(|s| !s.reached))
+        && with(|p| p.armed.get(&key(name, scope)).is_some_and(|s| !s.released))
 }
 
 /// Whether the step `name` is to fail, once (armed by [`arm_failure`]).
@@ -173,6 +174,16 @@ impl Armed {
     /// When none arrives within a minute: the race the test meant did not
     /// happen.
     pub fn reached(&self) {
+        self.reached_by(1);
+    }
+
+    /// Waits until `writers` of them stand at the point: for writers on
+    /// several threads, so that none is between its check and its write.
+    ///
+    /// # Panics
+    ///
+    /// When fewer arrive within a minute.
+    pub fn reached_by(&self, writers: usize) {
         let mut points = POINTS.lock();
         let deadline = std::time::Instant::now() + TEST_WAIT;
         loop {
@@ -185,12 +196,12 @@ impl Armed {
                 "{} was released before it was reached",
                 self.name
             );
-            if state.is_some_and(|s| s.reached) {
+            if state.is_some_and(|s| s.standing >= writers) {
                 return;
             }
             assert!(
                 !CHANGED.wait_until(&mut points, deadline).timed_out(),
-                "no writer reached {}",
+                "fewer than {writers} writers reached {}",
                 self.name
             );
         }
@@ -198,7 +209,7 @@ impl Armed {
 
     /// Whether a writer stands at the point now (without waiting).
     pub fn is_reached(&self) -> bool {
-        with(|p| p.armed.get(&self.name).is_some_and(|s| s.reached))
+        with(|p| p.armed.get(&self.name).is_some_and(|s| s.standing > 0))
     }
 
     /// Lets the writer at the point go (and disarms it).
@@ -211,7 +222,7 @@ impl Drop for Armed {
     fn drop(&mut self) {
         with(|p| {
             if let Some(state) = p.armed.get_mut(&self.name) {
-                if state.reached {
+                if state.standing > 0 {
                     state.released = true;
                 } else {
                     p.armed.remove(&self.name);
