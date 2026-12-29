@@ -1384,6 +1384,7 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "add_tracks_to_playlist",
     "adopt_library_protection",
     "analysis_stages",
+    "app_build",
     "app_diagnostics",
     "app_version",
     "audio_devices",
