@@ -62,7 +62,7 @@ test("the browser tests are split into as many parts as there are machines", () 
 
 test("every package whose tests run the prebuilt CLI gets it built first", () => {
   // Those tests say so themselves when it is missing.
-  const found = spawnSync("git", ["grep", "-l", "run `cargo build -p wreckordbox`", "--", "crates/*.rs", "src-tauri/*.rs"], {
+  const found = spawnSync("git", ["grep", "-l", "cargo build -p wreckordbox", "--", "crates/*.rs", "src-tauri/*.rs"], {
     cwd: root, encoding: "utf8",
   });
   const packages = new Set(found.stdout.trim().split("\n").map(file =>
