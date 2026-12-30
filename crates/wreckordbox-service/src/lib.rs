@@ -79,6 +79,7 @@ pub mod tag_panel;
 mod track_extras;
 pub mod track_filter;
 pub mod track_analyze;
+pub mod track_apply;
 pub mod track_import;
 pub mod tracks;
 

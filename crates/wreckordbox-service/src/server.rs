@@ -769,6 +769,20 @@ impl Shared {
                 }
                 Ok(result)
             }
+            crate::track_apply::TRACKS_APPLY => {
+                let (result, changed) = self.with_library(|library| {
+                    crate::track_apply::answer(library, &self.stems, &request.args)
+                })??;
+                if let Some(changed) = changed {
+                    self.tell_host(&changed.event());
+                }
+                Ok(result)
+            }
+            crate::backup::BACKUP_CREATE => {
+                let made = self.with_library(|library| crate::backup::create(library, &self.stems))??;
+                to_value(&made)
+            }
+            crate::backup::BACKUP_LIST => self.with_library(crate::backup::listed)?,
             crate::file_tags::TRACKS_FILE_TAGS => {
                 crate::file_tags::answer(&request.args, &|f| {
                     self.with_library(|library| f(library))

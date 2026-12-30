@@ -24,6 +24,15 @@ say which one this build carries, and `wreckordbox guide --since N` (MCP:
 N by name, with change notes. Add `--full` (MCP `full: true`) for their text. Remember the version you read; when `status` says a later one, ask for
 what changed since yours. Newest first:
 
+- **15** (2026-12-29): Many changes at once, and a backup on demand. New
+  command `tracks apply FILE [--dry-run] [--backup]` changes many tracks'
+  MyTags and ratings from one JSON file, in one Run, and can make the MyTags
+  it needs. It checks everything first and changes nothing when one change
+  cannot be made. New command `backup create` backs up the Library and its
+  Sidecar now. New MCP tools `read_apply`, `change_apply`, `read_backups` and
+  `change_backup_create`. Restoring stays the DJ's, from the command line.
+  Sections: `change-many-tracks-from-one-file`, `tracks-apply`,
+  `backup-create`, `backup`, `undo`, `tools`.
 - **14** (2026-12-29): Analysis from the command line. New command
   `tracks analyze [TRACK_ID...] [--unanalyzed] [--dry-run]` gives tracks
   their BPM, beat grid, key, length, waveforms and cover, as Track > Analyze
@@ -144,7 +153,7 @@ what changed since yours. Newest first:
 - **1** (2026-11-30): The guide as it stood before it had versions.
   Sections: `rules-that-bind-you`.
 
-<!-- guide-content: 20f9dc14287e2efc -->
+<!-- guide-content: 0f4ad61e16d24fc2 -->
 
 ## Rules that bind you
 
@@ -297,7 +306,7 @@ take back your most recent changes from the window. **Not all of them:**
   window brings them back; a restore from a backup is the only way. Ask the DJ
   first, every time.
 - **Outside the Undo history** (they are not Undo steps, and they end the
-  window's Redo): `mytags create`, `mytags rename`, `tracks import` and
+  window's Redo): `mytags create` (and a MyTag `tracks apply` creates), `mytags rename`, `tracks import` and
   `tracks analyze`. An analysis cannot be taken back: a track's earlier beat
   grid is only in a backup. To take one of the others back, delete the new tag or rename it again. An imported track is taken
   back out with `tracks remove ID --confirm`, which is permanent and the DJ's
@@ -397,6 +406,22 @@ wreckordbox --json runs finish 7 --outcome "2 tracks rated, 1 coloured"
 
 The star rating is Energy. A Prep colour is a colour label; `intake colours`
 lists them with the DJ's names for them.
+
+### Change many tracks from one file
+
+For more than a handful of tracks, write the changes to one file instead of
+running a command a track:
+
+```sh
+wreckordbox --json tracks apply changes.json --dry-run      # what each track would get
+wreckordbox --json tracks apply changes.json --backup --source agent:claude --description "New tags for the warm-up crate"
+wreckordbox --json runs unwind 12 --dry-run                 # the way back
+```
+
+See [`tracks apply`](#wreckordbox-tracks-apply) for the file. To move tracks
+from one set of MyTags to another, create the new ones and swap them on the
+tracks in one file, check the result, and only then ask the DJ about deleting
+the old ones: `mytags delete` cannot be undone.
 
 ### Set MyTags
 
@@ -1318,6 +1343,65 @@ Fails, each for the whole call: `track_not_found`, `invalid_settings` (the BPM
 range: 40 to 300, slowest first), `library_protected`, `stick_protected`,
 `write_refused`. Turned on part-way, Library Protection stops the command: the
 tracks already done stay, and the rest are `failed` with that code.
+
+### `wreckordbox tracks apply`
+
+**Changes the Library** (not with `--dry-run`): many tracks' MyTags and ratings
+in one call and one Run. Arguments: `<FILE>`, a JSON file, or `-` for standard
+input; `--dry-run`; `--backup`; `--comments`; and the Run options (`--run`,
+`--source`, `--description`).
+
+```json
+{"create_tags": [{"category": "Mood", "name": "Hazy"}],
+ "tracks": [
+   {"id": "10001", "rating": 4, "add_tags": ["Mood/Hazy"], "remove_tags": ["700003"]},
+   {"id": "10002", "add_tags": ["Mood/Hazy", "Situation/Peak"]}]}
+```
+
+- `tracks`: each track once, by its `id`, with only what is to change.
+  `rating` is 0 to 5 (0 clears it). `add_tags` and `remove_tags` name a MyTag
+  by its identifier or as `Category/Name`; the track's other tags stay.
+- `create_tags`: MyTags to make first, at the end of a `category` (its
+  identifier or its name). One that is there already is used as it is.
+
+```sh
+wreckordbox --json tracks apply changes.json --source agent:claude
+```
+```json
+{"dry_run": false, "created_tags": ["Mood/Hazy"], "changed": 2, "tags_added": 3, "tags_removed": 1,
+ "ratings_changed": 1, "generation": 6,
+ "tracks": [
+  {"id": "10001", "title": "Fixture Track 1", "changed": true, "added": ["Mood/Hazy"],
+   "removed": ["Situation/Warm-up"], "rating": {"from": 0, "to": 4}},
+  {"id": "10002", "title": "Fixture Track 2", "changed": true, "added": ["Mood/Hazy", "Situation/Peak"]}],
+ "take_back": "...", "run": {"id": 12, ...}}
+```
+
+The answer says what differs, not what was asked: a track that is as asked
+already is `changed: false`, and the same file applied twice changes nothing
+the second time and makes no Run.
+
+**All or nothing.** Everything is checked before anything is written. One change
+that cannot be made refuses the file with `invalid_changes`, whose message
+lists every problem (the first 20) by its place in the file. `--dry-run` makes
+the same checks, and is not refused under Library Protection.
+
+**A backup first.** `--backup` backs up the Library and its Sidecar before the
+write, and `large_run.backup.path` says where. Without it, that is done only
+for a Run over the DJ's backup threshold (200 tracks unless set otherwise).
+
+**Taking it back.** `runs unwind` puts back every tag and rating. In the window
+the tags are one Undo step and the ratings another. A MyTag created here stays,
+empty: deleting it is the DJ's (`mytags delete`). Unlike `tracks rate`, a rating
+or tag a track already has is not recorded as the DJ's confirmation of it.
+
+MCP: `read_apply` (the dry run), `change_apply`.
+
+Fails: `invalid_changes`, `bad_request` (the file is not JSON, has a field not
+named above, or holds no changes), `library_protected`, `stick_protected`,
+`write_refused`, `run_backup_failed`. When a write fails part-way, the message
+says what of the file was written before it; applying the file again makes only
+what is missing.
 
 ### `wreckordbox cues`
 
@@ -3557,11 +3641,30 @@ Changes the Ledger: rejected suggestions wait again, as the DJ's decision.
 
 ### `wreckordbox backup`
 
-The group for backups of the Library and its Sidecar. Needs no service.
+The group for backups of the Library and its Sidecar. Only `backup create`
+needs the service.
+
+### `wreckordbox backup create`
+
+Backs up the Library and its Sidecar now, as a `.zip` in the backup folder the
+window uses. Changes nothing in the Library, and works while the window is open
+and while Library Protection is on. Stem audio is in it only when the DJ's
+backup settings say so. Older backups are kept, so make one before a change
+`runs unwind` cannot take back, not before every edit.
+
+```sh
+wreckordbox --json backup create
+```
+```json
+{"backup": {"path": "...", "created_at": 1798570800000, "bytes": 48210432, "sidecar": true, "stems": false}}
+```
+
+MCP: `change_backup_create`. Fails: `run_backup_failed` (the disk is full, say),
+`stick_protected` (the backup folder is on a protected Stick).
 
 ### `wreckordbox backup list`
 
-Reads this Library's backups, newest first.
+Reads this Library's backups, newest first. MCP: `read_backups`.
 
 ```json
 {"backups": []}
@@ -3776,6 +3879,15 @@ every track not analysed yet) and `change_analyze` (`tracks analyze`), which
 takes `tracks`, at most 50 and better about ten a call, since it answers when
 all are done. `again: true` is `--force`: only when the DJ asked. It always
 answers `unwind: null`: an agent cannot take an analysis back.
+
+Many changes: `read_apply` (`tracks apply --dry-run`) and `change_apply`
+(`tracks apply`), which take the file's `tracks` and `create_tags` as
+arguments. `change_apply` also takes `max`, `all` and `dry_run` as the bulk
+tools below do.
+
+Backups: `read_backups` (`backup list`) and `change_backup_create` (`backup
+create`), which changes nothing in the Library or the Sidecar. Restoring one is
+the DJ's and has no tool.
 
 Artwork: `read_artwork_fill` (`tracks artwork fill`, the dry run) and
 `change_artwork_fill` (`tracks artwork fill --apply`), a bulk Library edit

@@ -24,7 +24,7 @@ use crate::protocol::{
 use crate::server::open_error;
 
 /// The most stars a track can have.
-const MAX_RATING: u8 = 5;
+pub(crate) const MAX_RATING: u8 = 5;
 
 pub(crate) struct OpenLibrary {
     /// The one in-memory Library. The service's own when it runs by itself;

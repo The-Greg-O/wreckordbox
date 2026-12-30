@@ -764,6 +764,7 @@ pub(crate) fn takes_run(command: &str) -> bool {
         || command == crate::date_added::TRACKS_SET_DATE_ADDED
         || command == crate::track_import::TRACKS_IMPORT
         || command == crate::track_analyze::TRACKS_ANALYZE
+        || command == crate::track_apply::TRACKS_APPLY
         || command == crate::cues::REMOVE
         // Settings that decide how the Library is treated: recorded with
         // their caller's source in a Run (review 1.2, 2.4).

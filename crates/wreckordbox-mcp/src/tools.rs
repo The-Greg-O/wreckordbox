@@ -8,6 +8,8 @@
 //! that checks them and says what is wrong.
 
 mod analyze;
+mod apply;
+mod backups;
 pub(crate) mod intensity;
 pub(crate) mod set_plan;
 pub(crate) mod sound;
@@ -25,6 +27,8 @@ pub enum Effect {
     Sidecar,
     /// The Library Protection switch.
     Protection,
+    /// The backup folder: a new backup in it.
+    Backups,
 }
 
 /// How a tool says whose work a change is.
@@ -250,6 +254,7 @@ impl Builder {
             Effect::Library => LIBRARY_EDIT,
             Effect::Sidecar => SIDECAR_WRITE,
             Effect::Protection => "Changes Library Protection, not the Library.",
+            Effect::Backups => "Changes the backup folder only, by one new file; not the Library or the Sidecar.",
         };
         self.tools.push(Tool {
             name,
@@ -1345,6 +1350,8 @@ pub fn catalogue() -> Vec<Tool> {
         json!({"dry_run": false}),
     );
     analyze::register(&mut b);
+    apply::register(&mut b);
+    backups::register(&mut b);
     b.add(
         "change_protection_on",
         "protection.set",
@@ -1758,6 +1765,7 @@ pub fn bulk_other(command: &str) -> bool {
     matches!(
         command,
         "facts.record"
+            | "tracks.apply"
             | "playlists.copy"
             | "playlists.reorder"
             | "setplans.build"

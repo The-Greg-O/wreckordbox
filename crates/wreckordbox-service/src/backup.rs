@@ -10,8 +10,8 @@
 //! by the next owner before it opens either store. What a restore checks,
 //! and its journal, are `rbl_backup::restore`'s.
 //!
-//! Making a backup is the window's (Preferences › Backups); there is no
-//! `backup create` here yet.
+//! Making one is the service's (`backup.create`), which has the Library
+//! open: the same backup a large Run takes first ([`crate::large_run`]).
 
 use std::path::{Path, PathBuf};
 
@@ -437,10 +437,51 @@ pub(crate) fn found(database: &Path, recovery: &Path) -> Option<bool> {
     Some(false)
 }
 
+/// Backs up the Library and its Sidecar now, whoever has it open: takes no
+/// arguments, answers a [`Backup`].
+pub const BACKUP_CREATE: &str = "backup.create";
+
+/// This Library's backups, newest first: takes no arguments, answers
+/// `{"backups": [`[`Backup`]`]}`.
+pub const BACKUP_LIST: &str = "backup.list";
+
+/// Answers `backup.list`.
+pub(crate) fn listed(
+    library: &crate::library::OpenLibrary,
+) -> Result<serde_json::Value, ServiceError> {
+    let (state_dir, location, _) = library.for_backup();
+    let location = location.ok_or_else(|| {
+        ServiceError::new(codes::LIBRARY_LOADING, rbl_library::NOT_LOADED.to_owned())
+    })?;
+    Ok(serde_json::json!({ "backups": list_in(&location, state_dir)? }))
+}
+
+/// Answers `backup.create`: the backup made, as [`list`] names it.
+pub(crate) fn create(
+    library: &crate::library::OpenLibrary,
+    stems: &crate::stems::Stems,
+) -> Result<Backup, ServiceError> {
+    let made = crate::large_run::take_now(library, stems)?;
+    let contents = rbl_backup::sidecar_part::Contents::read(&made.path)
+        .ok()
+        .flatten();
+    Ok(Backup {
+        path: made.path,
+        created_at: made.created_at,
+        bytes: made.bytes,
+        sidecar: contents.is_some(),
+        stems: contents.is_some_and(|contents| contents.stems),
+    })
+}
+
 /// The backups of `library` in the backup folder the window saves new ones
 /// in, newest first.
 pub fn list(library: &LibraryLocation, config: &Config) -> Result<Vec<Backup>, ServiceError> {
-    let folder = rbl_backup::default_destination(&config.recovery_dir);
+    list_in(library, &config.recovery_dir)
+}
+
+fn list_in(library: &LibraryLocation, state_dir: &Path) -> Result<Vec<Backup>, ServiceError> {
+    let folder = rbl_backup::default_destination(state_dir);
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

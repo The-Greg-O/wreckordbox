@@ -354,6 +354,12 @@ pub fn receipt(tool: &Tool, args: &Map<String, Value>, result: &mut Value) {
         });
         return;
     }
+    if tool.command == "backup.create" {
+        result["unwind"] = Value::Null;
+        result["unwind_note"] =
+            json!("Nothing in the Library or the Sidecar changed, so there is nothing to unwind.");
+        return;
+    }
     // A setting (Library Protection, the Intake colours) is recorded in a
     // Run with what it was, but is not an edit Unwind reverses: it is put
     // back by setting it again (review 1.2, 2.4).
@@ -439,6 +445,14 @@ fn special_count(
             tracks.len()
         };
         return Ok(Some(count));
+    }
+    if command == "tracks.apply" {
+        let mut preview = args.clone();
+        preview.insert("dry_run".into(), json!(true));
+        let plan: Value = client.call(command, json!(preview))?;
+        return Ok(plan["changed"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok()));
     }
     if command == "library.rebuild_from_stick" {
         let mut preview = args.clone();

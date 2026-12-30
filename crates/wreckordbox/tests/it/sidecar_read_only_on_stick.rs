@@ -64,6 +64,7 @@ const LIBRARY_EDITS: &[&str] = &[
     "tracks.artwork.fill",
     "tracks.import",
     "tracks.analyze",
+    "tracks.apply",
     "intake.set_tags",
     "library.rebuild_from_stick",
     "mytags.assign",
@@ -97,6 +98,9 @@ const LIBRARY_EDITS: &[&str] = &[
 /// dry run (it reads a Stick, not the Sidecar), and the connection's own
 /// controls.
 const OTHERS: &[&str] = &[
+    // Reads the Sidecar into an archive in the backup folder, itself
+    // refused on a protected Stick; writes nothing in the Sidecar.
+    "backup.create",
     "intensity.cancel",
     // A spill's inspection (needs a real spill id) and the Ledger's own
     // recovery of accepted writes: on a Stick only while it is unlocked,
@@ -119,6 +123,7 @@ const OTHERS: &[&str] = &[
 fn reads(track: &str) -> Vec<(&'static str, Value)> {
     vec![
         ("mcp.snapshot", json!({})),
+        ("backup.list", json!({})),
         ("whereabouts", json!({})),
         ("cues.list", json!({ "track": track })),
         ("facts.stale", json!({})),

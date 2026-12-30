@@ -1922,6 +1922,10 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // write guard refuses a Library on a protected Stick.
     "tracks.import",
     "tracks.analyze",
+    "tracks.apply",
+    // A backup: its folder is authorized as a Stick write (`large_run::take`),
+    // so one on a protected Stick is refused.
+    "backup.create", "backup.list",
     // Dates added: a Library edit through the core, whose write guard
     // refuses a Library on a protected Stick.
     "tracks.set_date_added",

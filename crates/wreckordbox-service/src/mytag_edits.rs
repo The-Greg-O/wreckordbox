@@ -639,17 +639,17 @@ fn kind_of(row: &MyTagRow) -> Kind {
 const REORDER: &str = "Reorder My Tags";
 
 /// What a category has for a parent.
-const ROOT: &str = "root";
+pub(crate) const ROOT: &str = "root";
 
 /// The My Tag categories and tags as the Library holds them now, read from
 /// the database and not from the index, which keeps no category
 /// identifiers.
-struct Vocabulary {
-    rows: Vec<MyTagRow>,
+pub(crate) struct Vocabulary {
+    pub(crate) rows: Vec<MyTagRow>,
 }
 
 impl Vocabulary {
-    fn read(library: &OpenLibrary) -> Result<Self, ServiceError> {
+    pub(crate) fn read(library: &OpenLibrary) -> Result<Self, ServiceError> {
         Ok(Self {
             rows: library.with_db(|db| {
                 rbl_db::export_info::my_tags(db.connection()).map_err(|e| open_error(&e))
@@ -691,7 +691,7 @@ impl Vocabulary {
 
     /// The My Tag with this identifier, named with its category. A
     /// category is not a tag.
-    fn tag(&self, id: &str) -> Result<MyTag, ServiceError> {
+    pub(crate) fn tag(&self, id: &str) -> Result<MyTag, ServiceError> {
         let row = self.row(id)?;
         let category = self.rows.iter().find(|parent| parent.id == row.parent);
         match category {
@@ -710,7 +710,10 @@ impl Vocabulary {
 
     /// The tags of the category `parent`, or the categories when it is
     /// `root`, in order.
-    fn tags_in<'a>(&'a self, parent: &'a str) -> impl Iterator<Item = &'a MyTagRow> + 'a {
+    pub(crate) fn tags_in<'a>(
+        &'a self,
+        parent: &'a str,
+    ) -> impl Iterator<Item = &'a MyTagRow> + 'a {
         self.rows.iter().filter(move |row| row.parent == parent)
     }
 
