@@ -1384,6 +1384,8 @@ const NOT_STICK_WRITERS: &[&str] = &[
     "add_tracks_to_playlist",
     "adopt_library_protection",
     "analysis_stages",
+    // The app's state folder, never on a Stick (rbl_library::analysis).
+    "set_analysis_defaults",
     "app_build",
     "app_diagnostics",
     "app_version",
@@ -1919,6 +1921,7 @@ const SERVICE_NOT_STICK_WRITERS: &[&str] = &[
     // the new rows are written through the Library core's one edit, whose
     // write guard refuses a Library on a protected Stick.
     "tracks.import",
+    "tracks.analyze",
     // Dates added: a Library edit through the core, whose write guard
     // refuses a Library on a protected Stick.
     "tracks.set_date_added",

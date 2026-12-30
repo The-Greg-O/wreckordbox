@@ -270,7 +270,7 @@ fn lookout() -> &'static wreckordbox_bounded::Lookout {
 /// Resolves the readable audio file: offline copy first (never touches the
 /// original's mount), otherwise checks the original through the bounded-probe
 /// lookout before decoding.
-fn resolve_audio(original: &Path) -> Result<(PathBuf, &'static str), ServiceError> {
+pub(crate) fn resolve_audio(original: &Path) -> Result<(PathBuf, &'static str), ServiceError> {
     if original.as_os_str().is_empty() {
         return Err(ServiceError::new(
             codes::AUDIO_MISSING,

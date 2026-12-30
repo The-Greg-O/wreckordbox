@@ -7,6 +7,7 @@
 //! are, with the fixed ones of [`Tool::fixed`] added, so it is the service
 //! that checks them and says what is wrong.
 
+mod analyze;
 pub(crate) mod intensity;
 pub(crate) mod set_plan;
 pub(crate) mod sound;
@@ -1337,12 +1338,13 @@ pub fn catalogue() -> Vec<Tool> {
          information only. Refused whole, with nothing added, on `too_many_files` or `walk_limit`. The Run's \
          Ledger entry names each added track and its path (`read_run`); `recording_pending` with a `warning` \
          means the tracks were added and that entry is still waiting to be written. A new track is not \
-         analysed: no tempo, beat grid, waveform, analysed key or artwork until the window analyses it; go on \
-         with Intake by its `id` (`wreckordbox tracks import`).",
+         analysed: no tempo, beat grid, waveform, analysed key or artwork until `change_analyze` gives it them; \
+         then go on with Intake by its `id` (`wreckordbox tracks import`).",
         vec![("paths", texts("Audio files, or folders to walk for the audio files under them, as absolute paths; at most 200 files."))],
         vec!["paths"],
         json!({"dry_run": false}),
     );
+    analyze::register(&mut b);
     b.add(
         "change_protection_on",
         "protection.set",

@@ -517,6 +517,24 @@ impl OpenLibrary {
         })
     }
 
+    /// The tracks whose analysis is locked.
+    pub(crate) fn locked_analyses(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, ServiceError> {
+        self.core.locked_analyses().map_err(|e| edit_error(&e))
+    }
+
+    /// Keeps the analyses of `tracks`, which `write` does one by one and
+    /// then reads the index again once; `None` when it kept none.
+    pub(crate) fn keep_analyses(
+        &self,
+        tracks: Vec<String>,
+        write: impl FnOnce(&LibraryCore, &dyn Host) -> Result<Option<rbl_library::Change>, DbError>,
+    ) -> Result<Option<LibraryChanged>, ServiceError> {
+        self.guarded(crate::large_run::Planned::Tracks(tracks), write)
+            .map(|change| change.map(Into::into))
+    }
+
     /// Applies `Edit::Downbeat { time_ms }` to `track` through the Library
     /// core's guarded, journalled, history-recorded grid edit path.
     pub(crate) fn apply_grid_downbeat(

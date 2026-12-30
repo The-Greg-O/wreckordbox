@@ -1327,6 +1327,7 @@ fn review_read_tools_refuse_a_caller_supplied_write_switch() {
             "read_import",
             json!({"paths":["/nowhere-at-all/one.wav"], "dry_run":false}),
         ),
+        ("read_analyze", json!({"tracks":["10001"], "dry_run":false})),
     ] {
         assert_eq!(refused(&server.call(tool, args))["code"], "bad_request");
     }
@@ -2874,6 +2875,40 @@ fn an_agent_imports_a_downloaded_file_and_goes_on_by_its_id() {
     };
     assert!(described("change_import").contains("This cannot be undone by an agent"));
     assert!(!described("read_import").contains("cannot be undone"));
+}
+
+#[test]
+fn an_agent_finds_the_unanalysed_track_and_analyses_it() {
+    let sandbox = Sandbox::new();
+    let file = sandbox.path("paper-lanterns.wav");
+    tagged_audio(&file, "Paper Lanterns", "Quiet Harbour");
+    let mut server = sandbox.server();
+    server.start();
+    let added = structured(&server.call("change_import", json!({"paths": [file]}))).clone();
+    let id = added["files"][0]["id"].as_str().unwrap().to_owned();
+
+    let read = structured(&server.call("read_analyze", json!({"unanalysed": true}))).clone();
+    let waiting = |read: &Value| -> Vec<Value> {
+        read["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|track| track["id"] == id.as_str())
+            .cloned()
+            .collect()
+    };
+    assert_eq!(waiting(&read)[0]["outcome"], "would_analyse", "{read}");
+
+    let done = structured(&server.call("change_analyze", json!({"tracks": [id]}))).clone();
+    assert_eq!(done["tracks"][0]["outcome"], "analysed", "{done}");
+    // The agent's own Run, and no command that would not work.
+    assert!(done["run_id"].is_i64(), "{done}");
+    assert!(done["unwind"].is_null(), "{done}");
+    let note = done["unwind_note"].as_str().unwrap_or_default();
+    assert!(note.contains("does not reverse an analysis"), "{done}");
+
+    let after = structured(&server.call("read_analyze", json!({"unanalysed": true}))).clone();
+    assert!(waiting(&after).is_empty(), "{after}");
 }
 
 /// An import whose Ledger entry could not be written is committed all the

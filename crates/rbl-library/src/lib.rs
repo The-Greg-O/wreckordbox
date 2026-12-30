@@ -10,6 +10,7 @@
 //! opens an [`rbl_db::write::Writer`], which refuses while rekordbox is
 //! running and, under `RBXPORT_TEST`, for a detected real Library.
 
+pub mod analysis;
 mod committed_write;
 pub mod entry_copy;
 pub mod plan_playlist;

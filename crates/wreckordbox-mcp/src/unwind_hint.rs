@@ -92,6 +92,10 @@ pub const BY_HAND: &[(&str, &str)] = &[
         "tracks.import",
         "the new tracks stay until the DJ removes them (`wreckordbox tracks remove ID --confirm`, the DJ's decision; the audio files stay where they are)",
     ),
+    (
+        "tracks.analyze",
+        "the earlier BPM and key are in the Run's entries, and the earlier beat grid only in a backup",
+    ),
 ];
 
 /// What to say before `command` changes anything, when an agent cannot
@@ -110,13 +114,15 @@ pub fn beforehand(command: &str) -> Option<String> {
 
 /// Withdraws the hint of a change no Run of which is ever reversed, without
 /// reading its Run, and answers whether it did. An import adds rows with no
-/// before-values; and its Run can read as empty, as if there were nothing
+/// before-values, and an analysis replaces files it keeps no copy of; and its Run can read as empty, as if there were nothing
 /// to say against the hint, while its entry is still waiting to be written
 /// (`recording_pending`), which the note then says too.
 fn never_reversed(command: &str, id: i64, result: &mut Value) -> bool {
-    if command != "tracks.import" {
-        return false;
-    }
+    let (what, shows) = match command {
+        "tracks.import" => ("an import", "the tracks added"),
+        "tracks.analyze" => ("an analysis", "each track's earlier BPM and key"),
+        _ => return false,
+    };
     let by_hand = BY_HAND
         .iter()
         .find(|(known, _)| *known == command)
@@ -131,8 +137,8 @@ fn never_reversed(command: &str, id: i64, result: &mut Value) -> bool {
     };
     result["unwind"] = Value::Null;
     result["unwind_note"] = json!(format!(
-        "This cannot be undone by an agent: `change_run_unwind {{\"id\":{id}}}` does not reverse an import. \
-         Undo is the DJ's, in the window; `read_run {{\"id\":{id}}}` lists the tracks added.{by_hand}{pending}"
+        "This cannot be undone by an agent: `change_run_unwind {{\"id\":{id}}}` does not reverse {what}. \
+         Undo is the DJ's, in the window; `read_run {{\"id\":{id}}}` lists {shows}.{by_hand}{pending}"
     ));
     true
 }

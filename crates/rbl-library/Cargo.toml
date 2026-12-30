@@ -13,6 +13,9 @@ workspace = true
 rbl-db = { path = "../rbl-db" }
 rbl-index = { path = "../rbl-index" }
 rbl-anlz = { path = "../rbl-anlz" }
+# Analysing a track: the decode and the analysis both front ends run.
+rbl-analysis = { path = "../rbl-analysis" }
+rbl-audio = { path = "../rbl-audio" }
 rbl-backup = { path = "../rbl-backup" }
 rbl-core = { path = "../rbl-core" }
 uuid = { version = "1", features = ["v4"] }

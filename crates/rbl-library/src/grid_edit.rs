@@ -249,6 +249,27 @@ fn legacy_locked(root: &Path, track: &str) -> bool {
     serde_json::from_str::<BTreeSet<String>>(&text).is_ok_and(|locks| locks.contains(track))
 }
 
+/// Every track whose analysis is locked, by rekordbox's mark on its row or
+/// the window's legacy lock list.
+pub(crate) fn locked(
+    db: &rbl_db::Library,
+    location: &LibraryLocation,
+    recovery_dir: &Path,
+) -> Result<BTreeSet<String>, DbError> {
+    let mut tracks: BTreeSet<String> =
+        std::fs::read_to_string(editor_root(location, recovery_dir).join("grid-locks.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+    let mut marked = db
+        .connection()
+        .prepare("SELECT ID FROM djmdContent WHERE (Analysed & 128) != 0")?;
+    for id in marked.query_map([], |row| row.get(0))? {
+        tracks.insert(id?);
+    }
+    Ok(tracks)
+}
+
 fn back_up_once(
     backup_dir: &Path,
     file: &Path,

@@ -83,6 +83,7 @@ mod stick_preview_fingerprints;
 mod stick_rebuild;
 mod tag_schema;
 mod track_filter;
+mod tracks_analyze;
 mod tracks_import;
 mod tracks_import_review;
 mod tracks_import_review_2;

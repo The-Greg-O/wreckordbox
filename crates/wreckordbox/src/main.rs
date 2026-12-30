@@ -49,6 +49,7 @@ mod stems_write;
 mod stick;
 mod stick_load;
 mod stick_rebuild;
+mod track_analyze;
 mod track_fields;
 mod track_import;
 mod tracks;
@@ -403,9 +404,9 @@ enum TrackCommands {
     /// not Unicode is skipped (`not_representable`).
     ///
     /// A new track has what its file's tags say and is not analysed: no
-    /// tempo, beat grid, waveform, analysed key or artwork until the
-    /// window analyses it (`tracks artwork fill` takes the cover from the
-    /// file). It is waiting for Intake (`intake list`).
+    /// tempo, beat grid, waveform, analysed key or artwork until
+    /// `tracks analyze` gives it them. It is waiting for Intake
+    /// (`intake list`).
     ///
     /// A file whose title and artists are those of a track already in
     /// the Library under another path is still imported; the answer names
@@ -420,6 +421,25 @@ enum TrackCommands {
     /// of these the whole import is refused (`too_many_files`,
     /// `walk_limit`) and nothing is added.
     Import(track_import::ImportArgs),
+    /// Analyse tracks as Track > Analyze Track in the window does: BPM,
+    /// beat grid, key, length and waveforms, and the file's cover for a
+    /// track with no artwork. Each track is answered `analysed` (with its
+    /// BPM and key), `already_analysed`, `locked` or `failed` with why;
+    /// one that fails does not stop the others.
+    ///
+    /// Name the tracks, or `--unanalyzed` for every track that has no
+    /// analysis yet. It uses the window's Preferences > Analysis unless
+    /// told otherwise here. Keys go in the Library only, never into the
+    /// audio files' tags.
+    ///
+    /// Several seconds a track. Each is saved as it is done, so stopping
+    /// the command keeps the ones it has told of.
+    ///
+    /// Refused while Library Protection is on. `runs unwind` does not
+    /// reverse an analysis, so a track that has one is left alone without
+    /// `--force`, and a locked one always is.
+    #[command(visible_alias = "analyse")]
+    Analyze(track_analyze::AnalyzeArgs),
 }
 
 fn main() -> ExitCode {
@@ -628,6 +648,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ServiceError> {
             command: TrackCommands::Remove(args),
             ..
         } => print(&edits::remove(&mut connect(&config)?, cli.json, args)?),
+        Commands::Tracks {
+            command: TrackCommands::Analyze(args),
+            ..
+        } => print(&track_analyze::run(&mut connect(&config)?, cli.json, args)?),
         Commands::Tracks {
             command: TrackCommands::Import(args),
             ..

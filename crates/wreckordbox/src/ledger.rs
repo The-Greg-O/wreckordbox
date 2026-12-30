@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use clap::Args;
 use serde_json::{json, Value};
-use wreckordbox_service::facts::{Run, SourceArg};
+use wreckordbox_service::facts::{FinishRun, Run, SourceArg, SourceKind, StartRun};
 use wreckordbox_service::ledger::{
     commands, LedgerEntry, ListRuns, RunArg, RunList, RunShown, RunSummary, ShowRun,
 };
@@ -82,6 +82,50 @@ pub fn attribute(client: &mut Client) {
         client.in_run(invocation.options.named());
         client.tell_runs(Arc::clone(&invocation.reported));
     }
+}
+
+/// Starts one Run for a command that makes several calls, by the source it
+/// was given, and joins it; `None` when it was told a Run to join.
+pub fn one_run(client: &mut Client, description: &str) -> Result<Option<i64>, ServiceError> {
+    let options = INVOCATION
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|invocation| invocation.options.clone())
+        .unwrap_or_default();
+    if options.run.is_some() {
+        return Ok(None);
+    }
+    // `runs.start` edits nothing, so it takes no Run on its request.
+    client.in_run(None);
+    let run: Run = client.call(
+        wreckordbox_service::facts::commands::RUNS_START,
+        json!(StartRun {
+            source: options.source.unwrap_or_else(|| SourceArg {
+                kind: SourceKind::Tool,
+                name: "wreckordbox".to_owned(),
+            }),
+            description: options
+                .description
+                .unwrap_or_else(|| description.to_owned()),
+        }),
+    )?;
+    client.in_run(Some(RunArg {
+        id: Some(run.id.0),
+        ..RunArg::default()
+    }));
+    Ok(Some(run.id.0))
+}
+
+/// Ends a Run [`one_run`] started.
+pub fn end_run(client: &mut Client, id: i64, outcome: Option<String>) -> Result<(), ServiceError> {
+    client.in_run(None);
+    client
+        .call::<Value>(
+            wreckordbox_service::facts::commands::RUNS_FINISH,
+            json!(FinishRun { id, outcome }),
+        )
+        .map(|_| ())
 }
 
 /// `output` with the Run the command's changes are in: a `run` key in the

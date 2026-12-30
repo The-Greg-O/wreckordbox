@@ -63,6 +63,7 @@ const LIBRARY_EDITS: &[&str] = &[
     "cues.remove",
     "tracks.artwork.fill",
     "tracks.import",
+    "tracks.analyze",
     "intake.set_tags",
     "library.rebuild_from_stick",
     "mytags.assign",
