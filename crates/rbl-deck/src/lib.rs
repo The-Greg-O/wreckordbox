@@ -690,7 +690,7 @@ impl Engine {
         handle.clock().set_start_in(0);
         handle.clock().ask(true);
         handle.send(deck::Command::Play(0));
-        self.settle_device();
+        self.start_device();
     }
 
     /// Starts a deck after `frames` of output have passed in silence.
@@ -713,7 +713,7 @@ impl Engine {
         handle.clock().set_start_in(frames);
         handle.clock().ask(true);
         handle.send(deck::Command::Play(frames));
-        self.settle_device();
+        self.start_device();
     }
 
     pub fn pause(&self, deck: Deck) {
@@ -758,6 +758,7 @@ impl Engine {
         // back as 1.4106, 24 ms in front of it, and the next press then moved
         // the cue point there because it was outside `CUE_TOLERANCE`.
         handle.clock().bump_generation();
+        handle.clock().queue_seek();
         handle.send(deck::Command::Seek(frame, previous));
         handle.send(deck::Command::Wake);
     }
@@ -999,12 +1000,22 @@ impl Engine {
     /// A stream that is left running costs a callback every 11 ms for silence,
     /// which is exactly the sort of idle cost the budget rules out.
     fn settle_device(&self) {
-        let wanted = self.any_sounding();
-        let result = if wanted {
-            self.sink.start()
+        if self.any_sounding() {
+            self.start_device();
         } else {
-            self.sink.stop()
-        };
+            Self::report_device(self.sink.stop());
+        }
+    }
+
+    /// Starts the device for a deck just told to play, without asking the
+    /// clocks: a seek to the end still queued ahead of that Play stops the
+    /// deck for a moment, and a device left asleep on that account would stay
+    /// asleep under a deck that says it is playing.
+    fn start_device(&self) {
+        Self::report_device(self.sink.start());
+    }
+
+    fn report_device(result: Result<()>) {
         if let Err(e) = result {
             tracing::error!(error = %e, "the audio device would not change state");
         }
@@ -1229,14 +1240,16 @@ impl DeckReader {
         // that is not the end leaves the deck playing and writes silence,
         // which is a glitch rather than a stop. Nor is a deck the DJ sent to
         // the end, by a seek or a drag: it stops there, and must not look
-        // played out, which would go on to the next track.
+        // played out, which would go on to the next track. Nor is one with a
+        // seek still to land, whose end of stream is that of the place it left.
         if done < frames
             && self.current.is_none()
             && self.consumer.is_empty()
+            && self.generation == self.clock.generation()
+            && self.clock.landed()
             && self.clock.end_of_stream()
             && self.clock.playing()
             && !self.clock.scrubbing()
-            && self.generation == self.clock.generation()
         {
             self.clock.play_out();
         }

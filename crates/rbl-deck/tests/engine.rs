@@ -593,7 +593,7 @@ fn a_pause_is_not_playing_out_and_a_restart_clears_it() {
 
     h.engine.play(Deck::A);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while h.engine.snapshot().a.playing && Instant::now() < deadline {
+    while !h.engine.snapshot().a.played_out && Instant::now() < deadline {
         h.sink.pull(512);
     }
     assert!(h.engine.snapshot().a.played_out);
@@ -2060,6 +2060,63 @@ fn boundary_seeks_and_jumps_leave_a_stopped_retryable_deck() {
                 assert!(h.engine.snapshot().a.playing);
             }
         }
+    }
+}
+
+/// PLAY straight after a jump to the end, before the decode thread has made
+/// the jump: the jump stops the deck as it lands, and must neither leave the
+/// device asleep nor the deck stopped. Repeated, because it is a race.
+#[test]
+fn play_pressed_straight_after_a_jump_to_the_end_starts_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.wav");
+    ramp(&path, RATE as usize);
+    let h = harness();
+    h.engine.load(Deck::A, &path);
+    h.wait_for_load(1);
+    let total = h.engine.snapshot().a.total_frames;
+    for round in 0..300 {
+        h.engine.seek_frames(Deck::A, total);
+        h.engine.play(Deck::A);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(1024..total).contains(&h.position(Deck::A)) {
+            h.sink.pull(256);
+            assert!(Instant::now() < deadline, "round {round}: {:?}", h.engine.snapshot().a);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert!(h.engine.snapshot().a.playing, "round {round}");
+        h.engine.pause(Deck::A);
+        h.sink.pull(1024);
+    }
+}
+
+/// A seek back in the last moments of a track, with everything decoded and
+/// the end announced: the deck plays on from there. Taken for the end of the
+/// track, it would stop and the window would go on to the next one.
+#[test]
+fn a_seek_back_as_the_track_runs_out_plays_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("short.wav");
+    ramp(&path, RATE as usize);
+    let h = harness();
+    h.engine.load(Deck::A, &path);
+    h.wait_for_load(1);
+    let total = h.engine.snapshot().a.total_frames;
+    for round in 0..100 {
+        h.engine.seek_frames(Deck::A, total - 2048);
+        h.engine.play(Deck::A);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(total - 1024..total).contains(&h.position(Deck::A)) {
+            h.sink.pull(64);
+            assert!(Instant::now() < deadline, "round {round}: {:?}", h.engine.snapshot().a);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        h.engine.seek_frames(Deck::A, 0);
+        for _ in 0..20 {
+            h.sink.pull(256);
+        }
+        let state = h.engine.snapshot().a;
+        assert!(state.playing && !state.played_out, "round {round}: {state:?}");
     }
 }
 

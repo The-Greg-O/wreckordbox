@@ -26,6 +26,12 @@ pub struct DeckClock {
     /// generation they were decoded under, so the callback can drop the ones
     /// that belong to where the playhead used to be.
     generation: AtomicU32,
+    /// The generation the decode thread has caught up with. While it is behind
+    /// `generation` a seek has not landed, and `end_of_stream` still speaks of
+    /// where the playhead used to be.
+    landed: AtomicU32,
+    /// Seeks asked for that the decode thread has not taken off its queue.
+    seeks_queued: AtomicU32,
     /// The device rate, which is the rate everything downstream of the
     /// resampler is in.
     sample_rate: AtomicU32,
@@ -404,6 +410,31 @@ impl DeckClock {
     pub fn bump_generation(&self) -> u32 {
         self.generation.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
     }
+
+    /// Counts a seek about to be queued for the decode thread.
+    pub fn queue_seek(&self) {
+        self.seeks_queued.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Takes one seek off the queue; whether a newer one is still on it.
+    pub fn take_seek(&self) -> bool {
+        // Only the decode thread takes them, so none can go in between.
+        if self.seeks_queued.load(Ordering::Acquire) == 0 {
+            return false;
+        }
+        self.seeks_queued.fetch_sub(1, Ordering::AcqRel) > 1
+    }
+
+    /// Whether the decode thread has carried out the newest seek. Read before
+    /// `end_of_stream`, which it is written after.
+    pub fn landed(&self) -> bool {
+        self.landed.load(Ordering::Acquire) == self.generation()
+    }
+
+    /// Written by the decode thread when it takes up `generation`.
+    pub fn set_landed(&self, generation: u32) {
+        self.landed.store(generation, Ordering::Release);
+    }
 }
 
 #[cfg(test)]
@@ -428,6 +459,16 @@ mod tests {
         assert_eq!(clock.position(), 9_000);
         clock.advance_position(9_000, 9_512);
         assert_eq!(clock.position(), 9_512);
+    }
+
+    #[test]
+    fn a_seek_is_replaced_while_a_newer_one_is_queued() {
+        let clock = DeckClock::default();
+        clock.queue_seek();
+        clock.queue_seek();
+        assert!(clock.take_seek());
+        assert!(!clock.take_seek());
+        assert!(!clock.take_seek());
     }
 
     #[test]
